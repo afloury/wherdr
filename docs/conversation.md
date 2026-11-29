@@ -174,7 +174,11 @@ Claude Code, Codex, Devin, Command Code, Antigravity and Hermes Agent terminals 
   the pm tasks folder; another project's task only within its reach; a task's file is read on the
   machine the task ran on, and the command fails with `not_found`, naming that machine, when it is
   not there), or a task's screenshots (`wherdr pm ui show shots WHR-12`, once the task
-  has some). On a wide computer they open in the side panel, in place of Settings (drag its left
+  has some). A task with no screenshots of a step (a study, say) shows the images of its folder's
+  `shots/` instead (`<pm tasks folder>/WHR-12/shots/`, on the machine the task ran on; PNG, JPEG, WebP or GIF,
+  subfolders up to two deep, hidden files and links left out, the first 500) as a plain gallery with
+  each file's name, loaded one by one, with no total size limit (50 MB per image); with neither, it
+  is refused. On a wide computer they open in the side panel, in place of Settings (drag its left
   edge, or the arrow keys on it, to resize; double-click: default width; kept on the device): the file
   read-only as in Files, as a document under the panel's one header (see [One file shown alone](files.md#one-file); an HTML page runs as a page up to 256 KB, a larger one shows its start as text), the screenshots by step, before and after side by side, with a button
   to open the task. On a phone a card shows above the message field, in the conversation column and as wide as the
