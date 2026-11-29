@@ -10,11 +10,12 @@ import { folderPath, showBlock, taskFilePath, tasksDirOf, type UiShowEvent } fro
 import { shownTaskId } from '../../shared/pm/projectKey'
 import type { Task } from '../../shared/pm/run'
 import { HerdrError } from './herdr'
+import { folderShots } from './pmShotsFolder'
 import type { PmStore } from './pmStore'
 
 type Client = UiClient & { send: (data: string) => void }
 
-export interface UiOpenDeps { store: PmStore, panes: () => Pane[], clients: () => Iterable<Client> }
+export interface UiOpenDeps { store: PmStore, panes: () => Pane[], clients: () => Iterable<Client>, folderShots?: (task: Task) => Promise<{ files: string[] }> }
 
 // The agent's own conversation, and the open app the user is on now.
 async function ownPane(deps: UiOpenDeps, scope: string) {
@@ -57,7 +58,8 @@ export const uiTargetsList = () => ({ targets: uiTargetList(), note: 'Highlight 
 
 // `ui show file <path> | shots <task>`: the file (inside the agent's folder, or
 // of a task's folder: ABC-24/report.md) or the task's screenshots, beside the
-// conversation of the app the user is on. taskOf: the task a path names, once
+// conversation of the app the user is on (a task with none of a step: the images
+// of its folder's shots/, pmShotsFolder.ts). taskOf: the task a path names, once
 // the caller checked the agent may reach it (throws otherwise); tasksDir: the
 // pm tasks folder when the agent's folder is not a coordinator's (Alfred's).
 type ShowFile = { what: 'file', path: string, taskOf?: (id: string) => Promise<Pick<Task, 'id'>>, tasksDir?: string }
@@ -77,7 +79,9 @@ export async function showUi(deps: UiOpenDeps, o: { scope: string, turn: Turn, b
     if (inTask && !tasks) throw new HerdrError('not_found', 'The tasks folder is unknown from your folder: give the user the path instead')
     arg = inTask ? `${tasks}/${task!.id}/${inTask.rel}` : p!
   } else {
-    if (!Object.values(o.task.step?.shots ?? {}).some(l => l.length)) throw new HerdrError('refused', 'This task has no screenshots yet')
+    // A step's screenshots, else the images of the task's own shots/ folder.
+    const stepShots = Object.values(o.task.step?.shots ?? {}).some(l => l.length)
+    if (!stepShots && !(await (deps.folderShots ?? ((t: Task) => folderShots(deps, t)))(o.task)).files.length) throw new HerdrError('refused', 'This task has no screenshots yet')
     arg = shownTaskId(await deps.store.projects(), o.task.id)
   }
   send(to, { type: 'ui-show', pane: pane.id, what: o.what, arg, by: o.by }, give)

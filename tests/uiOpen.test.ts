@@ -164,7 +164,12 @@ describe('ui show', () => {
     const out = await showUi(deps, { ...web, turn: 'user', what: 'shots', task })
     expect(JSON.parse(got[0]!.msgs[0]!)).toMatchObject({ what: 'shots', arg: 'WB-3' })
     expect(out.note).toContain('ui action step WB-3')
-    await expect(showUi(deps, { ...web, turn: 'user', what: 'shots', task: { ...task, step: undefined } })).rejects.toThrow(/no screenshots/)
+    // No screenshots of a step: its folder's shots/, else refused.
+    const bare = { ...task, step: undefined }
+    deps.folderShots = async () => ({ files: ['home.png'] })
+    await expect(showUi(deps, { ...web, turn: 'user', what: 'shots', task: bare })).resolves.toMatchObject({ shown: 'shots WB-3' })
+    deps.folderShots = async () => ({ files: [] })
+    await expect(showUi(deps, { ...web, turn: 'user', what: 'shots', task: bare })).rejects.toThrow(/no screenshots/)
   })
 
   it('parses the command and the kept block', () => {
