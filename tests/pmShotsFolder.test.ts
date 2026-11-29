@@ -7,7 +7,7 @@ import { localMachine } from '../server/utils/machines'
 import { folderShot, folderShots } from '../server/utils/pmShotsFolder'
 
 let home = ''
-const task = { id: 'WEB-3', project: 'WEB' }
+const task = { id: 'WEB-3', project: 'WEB', run: undefined }
 const deps = { store: { projects: async () => [] }, machine: async () => ({ ...localMachine, home }) }
 beforeAll(async () => {
   home = await mkdtemp(path.join(os.tmpdir(), 'shots-folder-'))
