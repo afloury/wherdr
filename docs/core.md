@@ -280,7 +280,8 @@ Hermes' own Python, without copying the database.
 Text left unsent in Claude Code's own input box (a draft or paste never submitted, or the
 prompt Claude puts back after an interrupt) shows at the end of the conversation as
 **Not sent** once it has stayed unchanged for two seconds and the colored screen (the first
-paint of a passive `terminal.attach`) confirms it is typed text, not Claude's gray suggestion, with **Send now** (Enter, pressed
+paint of a passive `terminal.attach`) confirms it is typed text, not Claude's gray suggestion. Its photos show above it as on a sent
+message (thumbnails for those wherdr sent, an image tile for each other `[Image #N]`), with **Send now** (Enter, pressed
 again every ~1 s while the box still holds that text alone, then a check that the box emptied and a turn started) and **Clear**. When Claude's queue offers
 "ctrl+enter to send now", the conversation offers **Send now** too (ctrl+enter, then a check
 that Claude took its queue), under the queued message it sends: a note wherdr typed itself (a
