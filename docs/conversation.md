@@ -171,7 +171,9 @@ Claude Code, Codex, Devin, Command Code, Antigravity and Hermes Agent terminals 
   folder (`wherdr pm ui show file docs/plan.md`, a path relative to its folder: never `~`, `..`
   or a path outside it), a coordinator also a file of one of its project's tasks' folders (its
   report, screenshots, mockups: `ui show file ABC-24/mockups/page.html`, or the absolute path under
-  the pm tasks folder; another project's task only within its reach), or a task's screenshots (`wherdr pm ui show shots WHR-12`, once the task
+  the pm tasks folder; another project's task only within its reach; a task's file is read on the
+  machine the task ran on, and the command fails with `not_found`, naming that machine, when it is
+  not there), or a task's screenshots (`wherdr pm ui show shots WHR-12`, once the task
   has some). On a wide computer they open in the side panel, in place of Settings (drag its left
   edge, or the arrow keys on it, to resize; double-click: default width; kept on the device): the file
   read-only as in Files, as a document under the panel's one header (see [One file shown alone](files.md#one-file); an HTML page runs as a page up to 256 KB, a larger one shows its start as text), the screenshots by step, before and after side by side, with a button
