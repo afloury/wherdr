@@ -90,6 +90,22 @@ describe('core input routes', () => {
     expect(typed()).toEqual(['one', 'two'])
   })
 
+  it('Claude\'s screen not read before the send: nothing typed; a send with no answer still holds the next one (WHR-619)', async () => {
+    let reads = 0
+    const t = deps(m => (m === 'terminal.send' ? new CoreError('timeout', 'no answer') : {}))
+    t.d.settleMs = 1
+    t.d.startByMs = 200
+    t.d.field = async () => null
+    t.d.screen = async () => { if (!reads++) throw new CoreError('timeout', 'no answer'); return 'idle' }
+    const send = (pane_id: string, text: string) => coreSend(t.d, { pane_id, text })
+    // One failed read is read again.
+    await expect(send('t2', 'one')).rejects.toMatchObject({ code: 'timeout' })
+    await expect(send('t2', 'two')).rejects.toMatchObject({ code: 'input_busy' })
+    t.d.screen = async () => { throw new CoreError('timeout', 'no answer') }
+    await expect(send('t1', 'three')).rejects.toMatchObject({ code: 'input_busy' })
+    expect(t.calls.map(c => c[1].text)).toEqual(['one'])
+  })
+
   it('Claude\'s input cannot be read (still pasting, core lost): looked at again, never typed over', async () => {
     const t = deps(() => ({ started: true }))
     t.d.settleMs = 1

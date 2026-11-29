@@ -188,9 +188,10 @@ const BUSY_LOOKS = 5
 // idle, a loaded machine): the message still waits in the terminal's input, and
 // the next one typed behind it reaches Claude in the same read, as one message.
 // Its screen is then unchanged since before the send: a message counts as taken
-// only once the field is empty on a screen drawn again. By terminal: the screen
-// of a send Claude had not read when its wait ended; nothing is typed while it
-// is still there (WHR-619).
+// only once the field is empty on a screen drawn again, and nothing is typed
+// without that screen read first. By terminal: the screen before a send Claude
+// is not yet seen to have read, however that send ended; nothing is typed while
+// it is still there (WHR-619).
 const unread = new Map<string, string>()
 // Plain screen, undefined when not read.
 const screenOf = async (deps: CoreInputDeps, p: Pane) => deps.screen?.(p).catch(() => undefined)
@@ -216,15 +217,25 @@ async function typeIn(deps: CoreInputDeps, p: Pane, text: string, pastes: unknow
     }
     await new Promise(res => setTimeout(res, deps.settleMs ?? 400))
   }
+  let before: string | undefined
+  for (let i = 0; field && deps.screen && (before = await screenOf(deps, p)) === undefined; i++) {
+    if (i >= BUSY_LOOKS || Date.now() >= startBy) throw new HerdrError('input_busy', 'Claude’s screen could not be read: nothing was typed, send again.')
+    await new Promise(res => setTimeout(res, deps.settleMs ?? 400))
+  }
+  const sent = () => { if (before !== undefined) unread.set(p.coreAddress!, before) }
   if (!isSlashCommand(text)) keepPastes(text, pastes)
   // Noted before the send: a restart during it or during the Enters resumes it.
   const forget = field && deps.submitting ? deps.submitting(p.coreAddress!, text) : () => {}
   try {
     const send = (hold = true) => deps.call<{ started?: boolean | null, status?: string | null }>('terminal.send', { terminal: p.coreAddress, text: field && hold ? holdEnter(text) : text }, 30000)
-    const before = field ? await screenOf(deps, p) : undefined
     // The photo wait counts from here: before core's send returns (WHR-472).
     const pastedAt = Date.now()
-    const r = await send()
+    // A send with no answer may have been typed too.
+    const r = await send().catch((e: unknown) => {
+      if (e instanceof CoreError && (e.kind === 'timeout' || e.kind === 'disconnected')) sent()
+      throw e
+    })
+    sent()
     let started = r?.started ?? null
     // Claude takes a multi-line send (photo lines, text + "\n@file") as a paste and
     // may leave it in its input: core reports no turn started. A large photo is
@@ -393,15 +404,17 @@ async function submitLeftInput(deps: CoreInputDeps, p: Pane, field: (p: Pane) =>
     if (now === null) {
       const read = before === undefined || (screen !== undefined && screen !== before)
       // Just back from a stall: one more look, it may not have taken it all in.
-      if (read && !stalled) return 0
+      if (read && !stalled) {
+        unread.delete(p.coreAddress!)
+        return 0
+      }
       stalled = !read
       if (!late) continue
-      if (!read) {
-        console.warn(`[wherdr] message to ${p.coreAddress}: not read by Claude after ${Date.now() - started} ms, its screen unchanged`)
-        unread.set(p.coreAddress!, before!)
-      }
+      if (!read) console.warn(`[wherdr] message to ${p.coreAddress}: not read by Claude after ${Date.now() - started} ms, its screen unchanged`)
       return 0
     }
+    // Text in a field seen empty before the send: Claude read it.
+    unread.delete(p.coreAddress!)
     if (fieldHolds(now, text, true)) break
     rawLooks = fieldHoldsRawPhoto(now, text) ? rawLooks + 1 : 0
     const hidden = rawLooks > 0 && hidesHold(now, text) && (rawLooks >= RAW_LOOKS || late)

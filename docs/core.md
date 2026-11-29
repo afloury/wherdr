@@ -299,8 +299,9 @@ the message was taken (but an empty box with *Pasting…* under it is Claude sti
 the photos, several seconds for three large ones: wherdr keeps waiting). An empty box only
 counts on a screen drawn again since the send: a Claude reading nothing (stalled after an
 idle, a loaded machine) shows the same screen, and a second message typed behind the first
-would reach it in the same read, as one message. When the screen stays unchanged for those
-18 seconds, the next message waits for Claude to draw again, and is refused (**Not sent**,
+would reach it in the same read, as one message. Nothing is typed when that screen cannot be
+read first. When the screen stays unchanged for those 18 seconds (or the send got no answer),
+the next message waits for Claude to draw again, and is refused (**Not sent**,
 with Retry) if it does not in time. Otherwise wherdr waits up to 18 seconds from the paste for the box to hold that
 message alone, each photo as its placeholder (Claude draws the placeholders before the
 text; only their count is compared), presses Enter, and presses it again while the
