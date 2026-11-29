@@ -1397,7 +1397,11 @@ it follows you across devices like the Board's picker.
   writes its result in the task's History each time, even when it fails the
   same way. PR details that come back unreadable are read again (1, 2, 4 and
   8 minutes later), then the error ends with the last lines of the output,
-  private parts masked.
+  private parts masked. An action herdr-core refuses because 16 commands
+  already run on the machine (*16 execs are running already*) is tried again
+  in the same way, and a pipeline watch polls again later. wherdr's own
+  background reads run at most 8 at a time on each machine; a read that waits
+  longer than its own time limit for its turn is skipped.
 - **Ask the agent to fix it**: on a block the task's worker could fix (a
   failed step action such as a conflict, red checks, a refused push or new
   commits to review, a stalled or ended worker, a step past its time limit),

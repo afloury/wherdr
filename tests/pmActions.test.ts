@@ -72,6 +72,21 @@ const job = (over: Partial<ActionJob> = {}): ActionJob => ({
 })
 
 describe('runAction', () => {
+  // herdr-core's refusal of a machine.exec is thrown, not a script's answer.
+  const busy = () => { throw new Error('16 execs are running already') }
+
+  it('tries again when herdr-core has too many execs running, a watch polls later', async () => {
+    expect(isTransient(1, '16 execs are running already')).toBe(true)
+    const f = fakeDeps([{ code: 0, out: 'c0ffee' }, { code: 0, out: 'origin/dev' }])
+    const sh = f.deps.sh
+    let refusals = 1
+    f.deps.sh = async (...a) => refusals-- > 0 ? busy() : sh(...a)
+    expect(await runAction(f.deps, job())).toMatchObject({ ok: true, commit: 'c0ffee' })
+    expect(f.sleeps).toEqual([RETRY_MS[0]])
+    for (const action of [{ kind: 'pipeline.watch' as const }, { kind: 'pipeline.watch' as const, source: 'command' as const, command: 'true' }])
+      expect(await watch({ sh: async () => busy() }, { action, worktree: '/w' })).toEqual({ ok: false, later: true })
+  })
+
   it('tries unreadable PR details again, then says why with the output\'s tail, private parts masked', async () => {
     const cut = { code: 0, out: 'abc123\n[{"url":"https://pr/1","body":"cut\nsh: 1: cd: /home/sam/project: warning' }
     const f = fakeDeps(Array.from({ length: RETRY_MS.length + 1 }, () => cut))
