@@ -15,6 +15,12 @@ export interface OutboxItem extends Omit<QueuedMessage, 'state'> {
   goneAt?: number
   // Saved while sending (see toSave): it may have reached the agent.
   unsure?: boolean
+  // Only the answer was lost (network, deadline): "Not confirmed". Its Retry
+  // is never typed twice (the server knows the id, server/utils/delivered.ts).
+  lost?: boolean
+  // Refused: the same message was sent there at this time ("Already sent at
+  // HH:MM", Send anyway / Cancel).
+  repeatAt?: number
 }
 
 // A record the server no longer lists (the agent took the message) stays
@@ -42,10 +48,12 @@ export function settle(list: OutboxItem[], id: string, server: QueuedMessage | n
   return list.map(q => (q.id !== id ? q : server ? { ...server, id, at: q.at ?? server.at, settledAt: now } : { id, text: q.text, at: q.at, settledAt: now }))
 }
 
-// The request failed: the bubble stays, "Not sent", with Retry / Cancel.
-export function failLocal(list: OutboxItem[], id: string): OutboxItem[] {
-  return list.map(q => (q.id === id ? { id: q.id, text: q.text, at: q.at, state: 'failed', local: true } : q))
+// The request failed: the bubble stays, "Not sent" (or `why`: "Not
+// confirmed", "Already sent"), with Retry / Cancel.
+export function failLocal(list: OutboxItem[], id: string, why: Pick<OutboxItem, 'lost' | 'repeatAt'> = {}): OutboxItem[] {
+  return list.map(q => (q.id === id ? { id: q.id, text: q.text, at: q.at, state: 'failed', local: true, ...kept(why) } : q))
 }
+const kept = (q: Pick<OutboxItem, 'lost' | 'repeatAt'>) => ({ ...(q.lost ? { lost: true } : {}), ...(typeof q.repeatAt === 'number' ? { repeatAt: q.repeatAt } : {}) })
 
 // Retry of a message the server never got: sending again, same bubble.
 export function resend(list: OutboxItem[], id: string): OutboxItem[] {
@@ -60,10 +68,14 @@ export function resend(list: OutboxItem[], id: string): OutboxItem[] {
 // stays "Not sent", unless the server lists it: then it got the message after
 // all (the answer was lost on the way), and its record decides from now on,
 // so that once the message lands the old "Not sent" does not come back.
-export function prune(list: OutboxItem[], server: QueuedMessage[], now: number, readAt = 0): OutboxItem[] {
+// One the server lists as typed (`delivered`, its answer lost) is a sent
+// message from then on, gone after the next read like any other.
+export function prune(list: OutboxItem[], server: QueuedMessage[], now: number, readAt = 0, delivered: string[] = []): OutboxItem[] {
   const known = new Set(server.map(q => q.id))
+  const typed = new Set(delivered)
   const out: OutboxItem[] = []
-  for (const q of list) {
+  for (const q0 of list) {
+    const q = q0.local && typed.has(q0.id) ? { id: q0.id, text: q0.text, at: q0.at, settledAt: now } : q0
     if (q.state === 'sending') out.push(q)
     // Held on the server for a Codex not ready yet: the local copy stays until
     // it is typed, or comes back into the field (see returnHeld).
@@ -89,16 +101,16 @@ export function prune(list: OutboxItem[], server: QueuedMessage[], now: number, 
 export type SavedOutbox = Record<string, OutboxItem[]>
 export function toSave(list: OutboxItem[]): OutboxItem[] {
   return list.filter(q => q.local || q.state === 'sending')
-    .map(q => ({ id: q.id, text: q.text, at: q.at, state: 'failed' as const, local: true, ...(q.unsure || q.state === 'sending' ? { unsure: true } : {}) }))
+    .map(q => ({ id: q.id, text: q.text, at: q.at, state: 'failed' as const, local: true, ...kept(q), ...(q.unsure || q.state === 'sending' ? { unsure: true } : {}) }))
 }
 export function fromSaved(raw: unknown): { boxes: SavedOutbox, back: SavedOutbox } {
   const boxes: SavedOutbox = {}, back: SavedOutbox = {}
   if (!raw || typeof raw !== 'object') return { boxes, back }
   for (const [paneId, list] of Object.entries(raw as Record<string, unknown>)) {
     const ok = savedItems(list)
-    const kept = ok.filter(q => !q.unsure).map(q => ({ id: q.id, text: q.text, at: q.at, state: 'failed' as const, local: true }))
+    const failed = ok.filter(q => !q.unsure).map(q => ({ id: q.id, text: q.text, at: q.at, state: 'failed' as const, local: true, ...kept(q) }))
     const lost = ok.filter(q => q.unsure).map(q => ({ id: q.id, text: q.text, at: q.at, unsure: true }))
-    if (kept.length) boxes[paneId] = kept
+    if (failed.length) boxes[paneId] = failed
     if (lost.length) back[paneId] = lost
   }
   return { boxes, back }

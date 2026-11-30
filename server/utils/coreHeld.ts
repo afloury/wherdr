@@ -16,8 +16,8 @@
 import fs from 'node:fs'
 import type { Pane, QueuedMessage } from '../../shared/types'
 import { writeJsonAtomicSync } from './atomicWrite'
+import { CLIENT_ID } from './delivered'
 
-const CLIENT_ID = /^w-[a-z0-9]{1,32}$/
 const ready = (p: Pane) => p.agent === 'codex' && !p.installing && !p.stopped && p.status !== 'working' && p.status !== 'blocked'
 // Timed out, or the connection lost during the send (failure() in coreInput.ts): it may have been typed.
 const mayHaveReached = (e: unknown) => (e as { code?: string })?.code === 'timeout' || (e as { unconfirmed?: boolean })?.unconfirmed === true

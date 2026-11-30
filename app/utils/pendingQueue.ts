@@ -38,6 +38,9 @@ export interface PendingMessage {
   state: 'held' | 'failed' | 'sending' | null
   // Never reached the server: Retry / Cancel act on the app's copy.
   local?: boolean
+  // Its answer lost ("Not confirmed"), or refused as a repeat ("Already sent"), see outbox.ts.
+  lost?: boolean
+  repeatAt?: number
   // Stored names of its photos.
   photos: string[]
   // Photos Claude's queue counts but whose files are unknown.
@@ -191,6 +194,8 @@ export function pendingQueue(o: {
       phase: q.state || inAgentQueue || inInput ? 'queued' : q.settledAt && o.idle && !o.screen && !q.id.startsWith('cc-') ? 'sent' : phases[i]!,
       state: q.state || null,
       ...(q.local ? { local: true } : {}),
+      ...(q.lost ? { lost: true } : {}),
+      ...(q.repeatAt ? { repeatAt: q.repeatAt } : {}),
       photos: uploadNames(q.text),
       missing: q.missing || 0,
       ...(q.pasted ? { pasted: q.pasted } : {}),

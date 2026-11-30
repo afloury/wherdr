@@ -11,6 +11,7 @@ import { type CoreAlertKind, createCoreAlerts } from './coreAlerts'
 import { notificationAllowed } from './notificationRules'
 import { DATA_DIR, HOME, NOTIFY_SETTLE_MS, POLL_MS, log } from './env'
 import { sleep } from './herdr'
+import { deliveredMemory } from './delivered'
 import { takeBackInterrupted } from './interruptRestore'
 import { uploadNames } from '../../shared/queuedMatch'
 import { startingState } from '../../shared/stateReady'
@@ -180,6 +181,11 @@ export async function poll() {
   state = await readCoreState(state)
   // Core unreadable (its panes are the last known, none at startup): nothing is dropped.
   if (state.ok !== false) heldMessages.apply(state.panes)
+  // The app's messages typed there lately: their "Not sent" records go (delivered.ts).
+  for (const p of state.panes) {
+    const ids = p.coreAddress ? deliveredMemory().ids(p.coreAddress) : []
+    if (ids.length) p.delivered = ids
+  }
   await coreScreens().enrich(state.panes).catch(() => {})
   void coreTranscriptsOf().observe(state.panes)
   corePreviews().apply(state.panes)

@@ -377,11 +377,14 @@ export class ApiError extends Error {
   status: number
   // The server may have done it (a message typed, its Enter lost): never redone as is.
   unconfirmed?: boolean
-  constructor(message: string, status: number, code?: string, unconfirmed?: boolean) {
+  // 'already_sent': when that message was sent (server/utils/delivered.ts).
+  at?: number
+  constructor(message: string, status: number, code?: string, unconfirmed?: boolean, at?: unknown) {
     super(message)
     this.status = status
     this.code = code
     if (unconfirmed) this.unconfirmed = true
+    if (typeof at === 'number') this.at = at
   }
 }
 
@@ -402,7 +405,7 @@ export async function api<T = Record<string, unknown>>(path: string, body?: unkn
   // herdr-projects' own refusal (a wait in a circle, an unknown task…): its words as they are,
   // never pieced together from the dictionary's templates.
   if (!r.ok && data.code === 'projects_failed' && data.error) throw new ApiError(String(data.error), r.status, data.code)
-  if (!r.ok) throw new ApiError(t(known || data.error || `HTTP ${r.status}`), r.status, data.code, data.unconfirmed === true)
+  if (!r.ok) throw new ApiError(t(known || data.error || `HTTP ${r.status}`), r.status, data.code, data.unconfirmed === true, data.at)
   return data as T
 }
 

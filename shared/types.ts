@@ -155,6 +155,8 @@ export interface Pane {
   since?: number
   pendingPrompt?: boolean
   queued?: QueuedMessage[]
+  // Ids of the app's messages the server typed there lately (server/utils/delivered.ts).
+  delivered?: string[]
   prompt?: Choices
   // Live wait in this pane, independent of the account-wide quota gauges.
   usageLimit?: UsageLimit
