@@ -40,7 +40,7 @@ import { readAloudEngine, stopSpeaking } from '~/composables/useReadAloud'
 import { foldableReply } from '~/utils/wakeReply'
 import { TONE_ICON, firstSentence, quietStreaks, runSum, wakeSum, type RunSum, type WakeSum } from '~/utils/wakeSummary'
 import { openTaskSheet } from '~/composables/useTaskSheet'
-import { QUESTIONS_HOST, type QuestionsHost } from '~/utils/questionsCard'
+import { splitNote, withNote, QUESTIONS_HOST, type QuestionsHost } from '~/utils/questionsCard'
 
 const props = defineProps<{ pane: Pane, localQueued: OutboxItem[] }>()
 // A version of a reply replaced while the agent writes takes its question marks with it.
@@ -1243,9 +1243,18 @@ function syncChoices() {
     const key = group.closest<HTMLElement>('[data-hit-key]')?.dataset.hitKey || ''
     const buttons = [...group.querySelectorAll<HTMLButtonElement>('.q-choice')]
     const ref = buttons[0] ? choiceRef(buttons[0]) : null
-    const given = ref ? sentAnswer(key, ref)?.toLowerCase() ?? null : null
+    const sent = ref ? sentAnswer(key, ref) : null
+    const { reply, note } = splitNote(sent ?? '')
+    const given = sent === null ? null : reply.trim().toLowerCase()
     const live = given === null && !readOnly.value
     group.classList.toggle('done', !live)
+    let shown = group.querySelector<HTMLElement>('.w-note-given')
+    if (note && !live && !shown) {
+      shown = document.createElement('p')
+      shown.className = 'w-note-given'
+      group.append(shown)
+    }
+    if (shown) shown.textContent = live ? '' : note
     for (const b of buttons) {
       b.disabled = !live
       b.setAttribute('aria-pressed', String(given !== null && given === (b.dataset.a || '').toLowerCase()))
@@ -1256,7 +1265,8 @@ function choose(btn: HTMLButtonElement) {
   const ref = choiceRef(btn)
   if (!ref || btn.disabled || !btn.dataset.a) return
   haptic()
-  emit('choose', `${refLine(ref)}\n${btn.dataset.a}`)
+  const note = btn.closest('.w-choices')?.querySelector<HTMLInputElement>('.w-note-input')?.value
+  emit('choose', withNote(`${refLine(ref)}\n${btn.dataset.a}`, note))
 }
 // A `questions` card (QuestionsCard.vue): live and answered as `choices` are;
 // its Send sends all its answers as one reply, quoted to the message.

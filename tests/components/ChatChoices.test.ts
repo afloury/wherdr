@@ -1,6 +1,7 @@
 // `choices` buttons of a wherdr block (utils/markdown.ts): a tap sends the
 // option quoted to the question; a card stays live until a sent message
-// answers it, even under a later agent message (WHR-526); answered, or in a
+// answers it, even under a later agent message (WHR-526), with the comment
+// typed under it (WHR-623); answered, or in a
 // read-only conversation, it is greyed with the answer given pressed.
 import { afterEach, describe, expect, it } from 'vitest'
 import { mountSuspended, registerEndpoint } from '@nuxt/test-utils/runtime'
@@ -18,7 +19,7 @@ const items: ChatItem[] = [
 registerEndpoint('/api/chat', () => ({ available: true, token: `choices${items.length}`, file: '/tmp/demo/transcript.jsonl', items }))
 const mount = () => mountSuspended(ChatView, { props: { pane, localQueued: [] }, global: { stubs: { UTooltip: { template: '<slot />' } } } })
 const live = (el: { classes: () => string[], findAll: (s: string) => { element: Element }[] }) =>
-  !el.classes().includes('done') && el.findAll('button').every(b => !b.element.hasAttribute('disabled'))
+  !el.classes().includes('done') && el.findAll('.q-choice').every(b => !b.element.hasAttribute('disabled'))
 
 describe('choice buttons in the conversation', () => {
   afterEach(() => { herdrState.value = { ok: false, workspaces: [], panes: [] }; cachedAt.value = null })
@@ -32,11 +33,14 @@ describe('choice buttons in the conversation', () => {
       const [old, last] = w.findAll('.w-choices')
       expect(live(old!)).toBe(true)
       expect(live(last!)).toBe(true)
-      await old!.findAll('button')[1]!.trigger('click')
+      // With a comment (WHR-623): the option, then the note on its own line.
+      await old!.find('[data-testid="choices-note-open"]').trigger('click')
+      await old!.find('[data-testid="choices-note"]').setValue('keep the tags')
+      await old!.findAll('.q-choice')[1]!.trigger('click')
       sent = w.emitted('choose')?.[0]?.[0] as string
       // Quoted to the message (to its question in a browser: DOMPurify drops
       // the paragraph under happy-dom, see tests/markQuestions.test.ts).
-      expect(sent.split('\n')).toEqual([expect.stringMatching(/^↳ Quote (?:point|message) .* : How shall I merge it\? —$/), 'Rebase'])
+      expect(sent.split('\n')).toEqual([expect.stringMatching(/^↳ Quote (?:point|message) .* : How shall I merge it\? —$/), 'Rebase', 'Note: keep the tags'])
     } finally { w.unmount() }
 
     items.push({ role: 'user', text: sent, ts: '2026-01-01T09:03:00Z' })
@@ -45,7 +49,8 @@ describe('choice buttons in the conversation', () => {
       await expect.poll(() => w.findAll('.w-choices').length).toBe(2)
       const [old, last] = w.findAll('.w-choices')
       await expect.poll(() => old!.classes()).toContain('done')
-      expect(old!.findAll('button').map(b => [b.element.hasAttribute('disabled'), b.attributes('aria-pressed')])).toEqual([[true, 'false'], [true, 'true']])
+      expect(old!.findAll('.q-choice').map(b => [b.element.hasAttribute('disabled'), b.attributes('aria-pressed')])).toEqual([[true, 'false'], [true, 'true']])
+      expect(old!.find('.w-note-given').text()).toBe('keep the tags')
       expect(live(last!)).toBe(true)
     } finally { w.unmount() }
   }, 60000) // the file's first ChatView mount is slow when cold
@@ -66,8 +71,8 @@ describe('choice buttons in the conversation', () => {
     herdrState.value = { ok: true, workspaces: [], panes: [pane] }
     const w = await mountSuspended(ChatView, { props: { pane, localQueued: [] }, global: { stubs: { UTooltip: { template: '<slot />' } } } })
     try {
-      await expect.poll(() => w.findAll('.w-choices button').length).toBe(1)
-      await w.find('.w-choices button').trigger('click')
+      await expect.poll(() => w.findAll('.w-choices .q-choice').length).toBe(1)
+      await w.find('.w-choices .q-choice').trigger('click')
       expect((w.emitted('choose')?.[0]?.[0] as string).split('\n').at(-1)).toBe('OK, fix the test')
     } finally { w.unmount() }
   })

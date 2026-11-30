@@ -7,7 +7,7 @@
 // which ReviewSheet types to the agent (POST /api/pm/answer). The button pressed alone
 // loads until the server answered (the others disabled), then shows it was sent.
 import type { Card } from '#shared/pm/board'
-import { QUESTIONS_HOST, type QuestionsHost } from '~/utils/questionsCard'
+import { QUESTIONS_HOST, splitNote, withNote, type QuestionsHost } from '~/utils/questionsCard'
 
 const props = defineProps<{ card: Card, busy: boolean, sent?: string }>()
 const emit = defineEmits<{ send: [text: string] }>()
@@ -27,11 +27,13 @@ provide<QuestionsHost>(QUESTIONS_HOST, {
   send: (_el, text) => send(text, 'card'),
 })
 // Sent from the field (Send), not a choice: Sent on its button.
-const sentOther = computed(() => !!props.sent && !options.value.includes(props.sent))
-// A choice button drawn in the message itself answers too (its choice button loads).
+const sentOther = computed(() => !!props.sent && !options.value.includes(splitNote(props.sent).reply))
+// A choice button drawn in the message itself answers too (its choice button
+// loads), with the comment typed under it if any (ChoicesNote.vue).
 const onMessageClick = (e: MouseEvent) => {
   const b = (e.target as HTMLElement).closest<HTMLButtonElement>('.q-choice')
-  if (b?.dataset.a) send(b.dataset.a)
+  const note = b?.closest('.w-choices')?.querySelector<HTMLInputElement>('.w-note-input')?.value
+  if (b?.dataset.a) send(withNote(b.dataset.a, note), b.dataset.a)
 }
 </script>
 

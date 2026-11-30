@@ -197,6 +197,7 @@ function fillTaskSlots() {
   for (const to of found) to.replaceChildren()
   taskSlots.value = found.map(to => ({ to, id: to.dataset.task! }))
   fillQuestionSlots()
+  fillChoiceNotes()
 }
 // Its `questions` cards (QuestionsCard.vue): whether one is live, the reply it
 // got and its Send come from the view around (ChatView, ReviewQuestion); with
@@ -212,6 +213,19 @@ function fillQuestionSlots() {
       return [{ to, items }]
     } catch { return [] }
   })
+}
+// The comment field of its `choices` buttons (ChoicesNote.vue), where a view
+// sends them (the same views give the questions cards their host).
+const noteSlots = shallowRef<HTMLElement[]>([])
+function fillChoiceNotes() {
+  noteSlots.value = questionsHost
+    ? Array.from(el.value?.querySelectorAll<HTMLElement>('.w-choices') ?? []).map((group) => {
+        const slot = document.createElement('div')
+        slot.className = 'w-note'
+        group.append(slot)
+        return slot
+      })
+    : []
 }
 const questionsState = (to: HTMLElement) => questionsHost?.state(to) ?? { live: false, given: null }
 function onClick() {
@@ -357,6 +371,9 @@ onBeforeUnmount(() => {
   <div ref="el" v-bind="$attrs" class="md-body" :class="{ typing: typing !== null }" @click.capture="onClick" @click="onAppLink($event); onSvgToggle($event); onCheckRow($event)" @change="onCheck" @keydown="onKey" @error.capture="onImageError" v-html="html" />
   <Teleport v-for="(s, i) in taskSlots" :key="`${i}:${s.id}`" :to="s.to">
     <ChatTaskCard :id="s.id" />
+  </Teleport>
+  <Teleport v-for="(to, i) in noteSlots" :key="`n${i}`" :to="to">
+    <ChoicesNote />
   </Teleport>
   <Teleport v-for="(s, i) in questionSlots" :key="`q${i}`" :to="s.to">
     <QuestionsCard :items="s.items" v-bind="questionsState(s.to)" @send="questionsHost?.send(s.to, $event)" />
