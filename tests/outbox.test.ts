@@ -244,3 +244,22 @@ describe('outbox: a delivered message loses its "Not sent" record', () => {
     expect(removedElsewhere(mine, new Set(['w-a']), mine).size).toBe(0)
   })
 })
+
+describe('outbox: Not confirmed, Already sent, delivered ids', () => {
+  const failed = (why = {}) => failLocal(addSending([], 'w-a', 'fix it', T0), 'w-a', why)
+
+  it('labels a lost answer and a repeat, and keeps them across a reload', () => {
+    expect(shown([], failed({ lost: true }))).toEqual([expect.objectContaining({ state: 'failed', lost: true })])
+    expect(shown([], failed({ repeatAt: T0 - 5000 }))).toEqual([expect.objectContaining({ state: 'failed', repeatAt: T0 - 5000 })])
+    const back = fromSaved(JSON.parse(JSON.stringify({ p1: toSave([...failed({ lost: true }), ...failed({ repeatAt: T0 }).map(q => ({ ...q, id: 'w-b' }))]) })))
+    expect(back.boxes.p1).toEqual([expect.objectContaining({ id: 'w-a', lost: true }), expect.objectContaining({ id: 'w-b', repeatAt: T0 })])
+  })
+
+  it('a record the server lists as delivered becomes a sent message, gone after the next read', () => {
+    const box = prune(failed({ lost: true }), [], T0 + 1000, 0, ['w-a'])
+    expect(box).toEqual([{ id: 'w-a', text: 'fix it', at: T0, settledAt: T0 + 1000, goneAt: T0 + 1000 }])
+    expect(toSave(box)).toEqual([])
+    expect(prune(box, [], T0 + 1000 + SETTLED_MS, T0 + 1000 + SETTLED_MS)).toEqual([])
+    expect(prune(failed(), [], T0 + 1000, 0, ['w-b'])).toEqual(failed())
+  })
+})

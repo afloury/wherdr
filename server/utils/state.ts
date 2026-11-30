@@ -11,6 +11,7 @@ import { type CoreAlertKind, createCoreAlerts } from './coreAlerts'
 import { notificationAllowed } from './notificationRules'
 import { DATA_DIR, HOME, NOTIFY_SETTLE_MS, POLL_MS, log } from './env'
 import { sleep } from './herdr'
+import { deliveredMemory } from './delivered'
 import { takeBackInterrupted } from './interruptRestore'
 import { uploadNames } from '../../shared/queuedMatch'
 import { startingState } from '../../shared/stateReady'
@@ -173,7 +174,9 @@ export function takeBackFromClaude(p: Pane, io: { screen: () => Promise<string>,
 // ---------------------------------------------------------------- held messages
 // Sent while Codex installs or updates itself: typed once it is ready (coreHeld.ts),
 // kept on disk so that a restart of wherdr resumes them.
-export const heldMessages = createHeld((p, q) => coreSend(coreInputDeps(), { pane_id: p.id, text: q.text }), Date.now, heldFile(path.join(DATA_DIR, 'held.json')))
+// With the app's id (delivered.ts): typed once, listed as delivered. Checked
+// as a repeat when held (prompt.post.ts), never again when typed: the user chose.
+export const heldMessages = createHeld((p, q) => coreSend(coreInputDeps(), { pane_id: p.id, text: q.text, client_id: q.id, force: true }), Date.now, heldFile(path.join(DATA_DIR, 'held.json')))
 
 // ---------------------------------------------------------------- poll
 export async function poll() {
@@ -181,6 +184,11 @@ export async function poll() {
   state = await readCoreState(state)
   // Core unreadable (its panes are the last known, none at startup): nothing is dropped.
   if (state.ok !== false) heldMessages.apply(state.panes)
+  // The app's messages typed there lately: their "Not sent" records go (delivered.ts).
+  for (const p of state.panes) {
+    const ids = p.coreAddress ? deliveredMemory().ids(p.coreAddress) : []
+    if (ids.length) p.delivered = ids
+  }
   await coreScreens().enrich(state.panes).catch(() => {})
   void coreTranscriptsOf().observe(state.panes)
   corePreviews().apply(state.panes)

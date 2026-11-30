@@ -355,6 +355,17 @@ same text, same photos) was delivered: its record is deleted on the device, in e
 never comes back as **Not sent** once the conversation has moved past it. A message typed whose Enter then failed (machine
 unreachable) is never **Not sent** with Retry: the text is already in the terminal, a toast
 says to check it.
+The server remembers each message it typed (the app's id for it and a hash of its text, three
+days, at most 500, kept across a wherdr restart in `delivered.json` of its data folder). The pane
+state lists those ids, so a **Not sent** record of a message that did go is dropped on every
+device, also in a conversation never opened again. The same id sent again (Retry after a lost
+answer, from any device) is answered as sent and never typed twice; one still being typed gets
+that send's own answer. Only a message the agent took is remembered, never a refused one. When
+only the answer was lost (the network, no answer in 120 s), the bubble reads **Not confirmed**
+with Retry instead of **Not sent**. A new message with uploads or 200 characters or more whose
+text matches one typed there in the last three days is refused: its bubble reads **Already sent
+at HH:MM** with **Send anyway** and **Cancel** (Cancel puts it back in the field). Short repeats
+(*yes*, *continue*) always go.
 A message whose photo still reached Claude as its path is shown as sent, its photo as a
 photo, and leaves one line in the server log (photo count and text size, never the text). This also holds for a
 message sent while Claude works or ends its turn: Enter then puts it in Claude's own queue.

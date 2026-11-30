@@ -225,7 +225,10 @@ Claude Code, Codex, Devin, Command Code, Antigravity and Hermes Agent terminals 
   field or its list does not show that job, nothing is pressed and the sheet says to use the
   Terminal tab. Other agents show no such line.
 - **Composer**: send messages while the agent works (queued: the agent's own queue when it takes
-  them, else held by wherdr and sent when the turn ends; never sent twice; a message sent while
+  them, else held by wherdr and sent when the turn ends; never sent twice, also on Retry from
+  another device; a send whose answer was lost reads **Not confirmed** rather than **Not sent**,
+  and a message with photos or a long text already sent there asks first, **Already sent at
+  HH:MM** with **Send anyway** / **Cancel**, see [Conversations on hc](core.md#conversations); a message sent while
   wherdr types a wake or another of its own messages into the agent waits for it, then goes;
   while Codex installs or updates itself, a message waits as **Queued · sent when Codex is ready**,
   and comes back into the field if Codex exits instead, see [Codex updates](quotas.md#codex-updates)), attach or paste

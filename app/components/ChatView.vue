@@ -1660,18 +1660,21 @@ function cancelQueued(q: { id: string, raw: string }) {
   emit('restored')
 }
 const retrying = ref<string | null>(null)
-async function retryQueued(q: { id: string }) {
+// "Send anyway" for a message refused as already sent (its `repeatAt`).
+async function retryQueued(q: { id: string, repeatAt?: number }) {
   if (retrying.value) return
   retrying.value = q.id
   haptic()
   try {
-    await outboxRetry(props.pane, props.pane.id, q.id)
+    await outboxRetry(props.pane, props.pane.id, q.id, Boolean(q.repeatAt))
   } catch (err) {
     toast((err as Error).message, true)
   } finally {
     retrying.value = null
   }
 }
+// Refused or failed: an answer lost on the way may hide a delivered message.
+const failedLabel = (q: { lost?: boolean, repeatAt?: number }) => (q.repeatAt ? tl(`Already sent at ${fmtTime(q.repeatAt)}`) : q.lost ? tl('Not confirmed') : t('Not sent'))
 function queuedLabel(q: Pick<PendingMessage, 'phase' | 'state' | 'inAgentQueue' | 'inInput' | 'raw'>) {
   const l = pendingLabel(q, waitFor.value, props.pane.agent, props.pane.sending)
   switch (l.kind) {
@@ -2295,9 +2298,9 @@ defineExpose({ scrollToEnd, reload: () => setTimeout(loadChat, 400), focusSearch
               </template>
             </UChatMessage>
             <div v-if="q.state === 'failed' && !q.inInput" class="queued-tag failed" role="alert">
-              <UIcon name="i-lucide-circle-alert" /><span>{{ t('Not sent') }}</span>
+              <UIcon name="i-lucide-circle-alert" /><span>{{ failedLabel(q) }}</span>
               <button type="button" class="queued-cancel" :disabled="Boolean(retrying)" @click="retryQueued(q)">
-                <UIcon :name="retrying === q.id ? 'i-lucide-loader-circle' : 'i-lucide-rotate-cw'" :class="{ spin: retrying === q.id }" />{{ t('Retry') }}
+                <UIcon :name="retrying === q.id ? 'i-lucide-loader-circle' : q.repeatAt ? 'i-lucide-send' : 'i-lucide-rotate-cw'" :class="{ spin: retrying === q.id }" />{{ q.repeatAt ? tl('Send anyway') : t('Retry') }}
               </button>
               <button type="button" class="queued-cancel" @click="cancelQueued(q)">
                 <UIcon name="i-lucide-undo-2" />{{ t('Cancel') }}

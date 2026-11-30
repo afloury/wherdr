@@ -126,9 +126,11 @@ export function outboxLanded(paneId: string, items: ChatItem[]) {
 
 // Send after the earlier sends of this conversation (utils/outbox.ts
 // chainSend); the bubble moves to the server's record, or to "Not sent" if the
-// request fails or gets no answer (error rethrown).
-function deliver(p: Pane | undefined, paneId: string, id: string, text: string): Promise<QueuedMessage | null> {
-  const run = chainSend(chains.get(paneId), signal => sendMessage(p, paneId, text, id, signal))
+// request fails, "Not confirmed" if its answer was lost (the network, no
+// answer in time), "Already sent at HH:MM" if the server refused it as a
+// repeat (error rethrown).
+function deliver(p: Pane | undefined, paneId: string, id: string, text: string, force = false): Promise<QueuedMessage | null> {
+  const run = chainSend(chains.get(paneId), signal => sendMessage(p, paneId, text, id, signal, force))
   chains.set(paneId, run)
   return run.then(
     (q) => { update(paneId, l => settle(l, id, q, Date.now())); return q },
@@ -136,7 +138,8 @@ function deliver(p: Pane | undefined, paneId: string, id: string, text: string):
       // Typed, its Enter lost (or no answer from core): never "Not sent" with a
       // Retry that would type it again; it stays as sent, the toast says to check.
       if (err instanceof ApiError && (err.unconfirmed || err.code === 'timeout')) update(paneId, l => settle(l, id, null, Date.now()))
-      else update(paneId, l => failLocal(l, id))
+      else if (err instanceof ApiError && err.code === 'already_sent' && err.at) update(paneId, l => failLocal(l, id, { repeatAt: err.at }))
+      else update(paneId, l => failLocal(l, id, { lost: !(err instanceof ApiError) }))
       throw err instanceof SendTimeout
         ? new Error(tl('No answer from the server: check the conversation before sending it again.', 'Pas de réponse du serveur : vérifie la conversation avant de le renvoyer.'))
         : err
@@ -151,12 +154,13 @@ export function outboxSend(p: Pane | undefined, paneId: string, text: string): P
   return deliver(p, paneId, id, text)
 }
 
-// Retry of a message the server never got.
-export function outboxRetry(p: Pane | undefined, paneId: string, id: string): Promise<QueuedMessage | null> {
+// Retry of a message the server never got (or may have: the server never
+// types an id twice). `force`: Send anyway, past "Already sent".
+export function outboxRetry(p: Pane | undefined, paneId: string, id: string, force = false): Promise<QueuedMessage | null> {
   const q = outboxFor(paneId).find(x => x.id === id)
   if (!q) return Promise.resolve(null)
   update(paneId, l => resend(l, id))
-  return deliver(p, paneId, id, q.text)
+  return deliver(p, paneId, id, q.text, force)
 }
 
 // Cancel of a message the server never got: its text (photo paths included).
@@ -172,8 +176,8 @@ export function outboxAdd(paneId: string, q: QueuedMessage) {
   update(paneId, l => [...l.filter(x => x.id !== q.id), { ...q, settledAt: Date.now() }])
 }
 
-export function outboxPrune(paneId: string, server: QueuedMessage[]) {
-  if (boxes.has(paneId)) update(paneId, l => prune(l, server, Date.now(), reads.get(paneId) ?? 0))
+export function outboxPrune(paneId: string, server: QueuedMessage[], delivered?: string[]) {
+  if (boxes.has(paneId)) update(paneId, l => prune(l, server, Date.now(), reads.get(paneId) ?? 0, delivered))
 }
 
 // With each state, for every conversation with messages here (open or not):
@@ -194,7 +198,7 @@ export function outboxSync(paneId: string, p: Pane | undefined, stateOk: boolean
       ? tl('Codex stopped before your message reached it: it is back in the field')
       : tl('Codex may not have received your message: it is back in the field, check before sending it again'))
   }
-  outboxPrune(paneId, server)
+  outboxPrune(paneId, server, p?.delivered)
 }
 watch(herdrState, (s) => {
   for (const id of new Set([...boxes.keys(), ...unsure.keys()])) outboxSync(id, s.panes.find(x => x.id === id), s.ok)
