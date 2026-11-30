@@ -1,6 +1,6 @@
 // Claude Code's background jobs (WHR-625): the list from its transcript, their output, Stop through its dialog.
 import { describe, expect, it } from 'vitest'
-import { agentTail, dialogSelection, namesJob, parseClaudeJobs, readClaudeJobs, shellTail, stopClaudeJob } from '../server/utils/claudeJobs'
+import { agentTail, namesJob, parseClaudeJobs, publicJob, readDialog, readParsedJobs, rowOf, shellTail, stopClaudeJob } from '../server/utils/claudeJobs'
 import type { MachineFs } from '../server/utils/fsx'
 
 const DIR = '/home/user/project/.tmp/session-1/tasks'
@@ -9,14 +9,14 @@ const use = (id: string, name: string, input: object) => JSON.stringify({ type: 
 const result = (id: string, text: string, s = 2) => JSON.stringify({ type: 'user', timestamp: at(s), message: { content: [{ type: 'tool_result', tool_use_id: id, content: text }] } })
 const ended = (id: string, status: string) => JSON.stringify({ type: 'queue-operation', content: `<task-notification>\n<task-id>${id}</task-id>\n<status>${status}</status>\n</task-notification>` })
 const userText = (text: string, s = 3) => JSON.stringify({ type: 'user', timestamp: at(s), message: { content: text } })
+const shell = (id: string, command: string) => [use(`t-${id}`, 'Bash', { command, run_in_background: true }),
+  result(`t-${id}`, `Command running in background with ID: ${id}. Output is being written to: ${DIR}/${id}.output.`)]
 
 const TRANSCRIPT = [
-  use('t1', 'Bash', { command: 'npm run build', run_in_background: true }),
-  result('t1', `Command running in background with ID: b1. Output is being written to: ${DIR}/b1.output. You will be notified when it completes.`),
+  ...shell('b1', 'npm run build'),
   use('t2', 'Agent', { description: 'Review the parser', run_in_background: true }),
   result('t2', [{ type: 'text', text: `Async agent launched successfully.\nagentId: a2 (internal ID)\noutput_file: ${DIR}/a2.output\nDo NOT Read it.` }] as unknown as string),
-  use('t3', 'Bash', { command: 'sleep 9', run_in_background: true }),
-  result('t3', `Command running in background with ID: b3. Output is being written to: ${DIR}/b3.output.`),
+  ...shell('b3', 'sleep 9'),
   ended('b3', 'completed'),
   userText('<bash-input>tail -f app.log</bash-input>'),
   userText(`<bash-stdout>Command was manually backgrounded by user with ID: b4. Output is being written to: ${DIR}/b4.output.</bash-stdout><bash-stderr></bash-stderr>`, 4),
@@ -26,15 +26,24 @@ const TRANSCRIPT = [
   result('t6', 'Command running in background with ID: b6. Output is being written to: /etc/passwd.'),
   use('t7', 'TaskStop', { task_id: 'b6' }),
   result('t7', 'Stopped'),
+  use('t8', 'Agent', { name: 'tester', team_name: 'web', description: 'Write the e2e tests' }),
+  result('t8', 'Spawned successfully. (internal metadata)\nagent_id: tester@web\nname: tester\nThe agent is now running and will receive instructions via mailbox.'),
+  use('t9', 'Agent', { name: 'docs', team_name: 'web', description: 'Update the docs' }),
+  result('t9', 'Spawned successfully. (internal metadata)\nagent_id: docs@web\nname: docs\nThe agent is now running.'),
+  userText('<teammate-message teammate_id="team-lead">{"type":"teammate_terminated","message":"docs has shut down."}</teammate-message>', 5),
+  // Quoted, not said: a command's output that prints these phrases starts no job and ends none.
+  use('t10', 'Bash', { command: 'grep -r "with ID" logs' }),
+  result('t10', 'log: Command running in background with ID: b9. Output is being written to: /x/tasks/b9.output.\n<task-notification><task-id>b1</task-id><status>killed</status>'),
 ]
 
 describe('Claude Code background jobs', () => {
-  it('lists the running ones, newest first, from the Bash, Agent and Monitor calls and a "!" sent to the background', () => {
-    expect(parseClaudeJobs(TRANSCRIPT)).toEqual([
-      { id: 'b5', kind: 'monitor', command: 'CI checks', file: `${DIR}/b5.output`, startedAt: Date.parse(at(2)) },
-      { id: 'b4', kind: 'shell', command: 'tail -f app.log', file: `${DIR}/b4.output`, startedAt: Date.parse(at(4)) },
-      { id: 'a2', kind: 'agent', command: 'Review the parser', file: `${DIR}/a2.output`, startedAt: Date.parse(at(2)) },
-      { id: 'b1', kind: 'shell', command: 'npm run build', file: `${DIR}/b1.output`, startedAt: Date.parse(at(2)) },
+  it('lists the running shells, agents, teammates and monitors, newest first, from the whole transcript', () => {
+    expect(parseClaudeJobs(TRANSCRIPT, '/home/user/.claude/projects/p/s1.jsonl').map(j => [j.id, j.kind, j.command, j.files ?? j.file])).toEqual([
+      ['tester@web', 'teammate', '@tester · Write the e2e tests', [`${DIR}/tester-web.output`, '/home/user/.claude/projects/p/s1/subagents/agent-tester-web.jsonl']],
+      ['b5', 'monitor', 'CI checks', [`${DIR}/b5.output`]],
+      ['b4', 'shell', 'tail -f app.log', `${DIR}/b4.output`],
+      ['a2', 'agent', 'Review the parser', `${DIR}/a2.output`],
+      ['b1', 'shell', 'npm run build', `${DIR}/b1.output`],
     ])
   })
 
@@ -48,25 +57,33 @@ describe('Claude Code background jobs', () => {
     expect(agentTail(agent, false)).toEqual(['Reading the parser.', 'Read ~/project/a.ts', 'Bash npm test'])
   })
 
-  it('reads the jobs with their output from the machine\'s files', async () => {
-    const files: Record<string, string> = { '/t.jsonl': TRANSCRIPT.join('\n'), [`${DIR}/b1.output`]: 'compiling\ndone\n' }
-    const fs = {
-      stat: async (p: string) => { if (!(p in files)) throw new Error('missing'); return { isFile: true, size: files[p]!.length, mtimeMs: 0 } },
-      read: async (p: string, start: number, len: number) => Buffer.from(files[p]!.slice(start, start + len)),
-    } as unknown as MachineFs
-    const jobs = await readClaudeJobs(fs, '/t.jsonl')
-    expect(jobs.map(j => [j.id, j.lines])).toEqual([['b5', []], ['b4', []], ['a2', []], ['b1', ['compiling', 'done']]])
+  const machine = (files: Record<string, string>) => ({
+    stat: async (p: string) => { if (!(p in files)) throw new Error('missing'); return { isFile: true, size: Buffer.byteLength(files[p]!), mtimeMs: 0 } },
+    read: async (p: string, start: number, len: number) => Buffer.from(files[p]!).subarray(start, start + len),
+  }) as unknown as MachineFs
+
+  it('keeps every running job however long the conversation since, reading only what was added', async () => {
+    const nine = Array.from({ length: 9 }, (_, i) => shell(`b${i}`, `job ${i}`)).flat()
+    const filler = JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: 'é'.repeat(1_100_000) }] } })
+    const files: Record<string, string> = { '/t.jsonl': `${[...nine, filler, filler, filler, filler].join('\n')}\n`, [`${DIR}/b0.output`]: 'first\n' }
+    const fs = machine(files)
+    const jobs = await readParsedJobs(fs, '/t.jsonl')
+    expect(jobs.map(j => j.id)).toEqual(['b8', 'b7', 'b6', 'b5', 'b4', 'b3', 'b2', 'b1', 'b0'])
+    expect(jobs.at(-1)!.lines).toEqual(['first'])
+    expect(publicJob(jobs.at(-1)!)).toEqual({ id: 'b0', kind: 'shell', command: 'job 0', lines: ['first'], startedAt: Date.parse(at(2)) })
+    files['/t.jsonl'] += `${ended('b0', 'completed')}\n`
+    expect((await readParsedJobs(fs, '/t.jsonl')).map(j => j.id)).not.toContain('b0')
   })
 })
 
 const FOOTER = '────\n❯ \n────\n  ⏵⏵ auto mode on · 2 shells · ↓ to manage'
-const LIST = (sel: number) => ['  Background', '  2 shells',
-  `  ${sel === 0 ? '❯' : ' '} ● sleep 400                                            running`,
-  `  ${sel === 1 ? '❯' : ' '} ● for i in $(seq 1 300); do echo tick $i; sleep 1; …   running`,
+const LIST = (rows: string[], sel: number) => ['  Background', `  ${rows.length} shells`,
+  ...rows.map((r, i) => `  ${i === sel ? '❯' : ' '} ● ${r.padEnd(52)}   running`),
   '      Earlier in this session (0)', '  ↑/↓ to navigate · x to stop · Enter to view · Esc to close'].join('\n')
 const DETAIL = '  sleep 400\n  shell\n  Status:   running\n  Command:  sleep 400\n  Output\n  No output yet\n  ← to go back · x to stop · Enter/Space to close · Esc to close'
+const AFTER_X = '  Background\n  1 shell\n  ❯   Earlier in this session (0)\n  ↑/↓ to navigate · Esc to close'
 
-function fakeClaude(screens: Record<string, string>, first = FOOTER) {
+function fakeClaude(rows: string[] | null, first = FOOTER) {
   const sent: string[] = []
   let screen = first
   let sel = 0
@@ -77,43 +94,62 @@ function fakeClaude(screens: Record<string, string>, first = FOOTER) {
       read: async () => screen,
       keys: async (k: string[]) => {
         sent.push(...k)
-        if (k[0] === 'down' && screen === FOOTER) screen = '────\n❯ \n────\n  ⏵⏵ auto mode on · 2 shells · enter to view tasks'
-        else if (k[0] === 'enter') screen = screens.enter!
-        else if (k[0] === 'down') screen = LIST(++sel)
-        else if (k[0] === 'x') screen = screens.x!
+        if (k[0] === 'down' && screen === FOOTER) screen = FOOTER.replace('↓ to manage', 'enter to view tasks')
+        else if (k[0] === 'enter') screen = rows ? LIST(rows, sel) : DETAIL
+        else if (k[0] === 'down' || k[0] === 'up') screen = LIST(rows!, sel += k[0] === 'down' ? 1 : -1)
+        else if (k[0] === 'x') screen = rows ? AFTER_X : FOOTER
         else if (k[0] === 'esc') screen = FOOTER
       },
     },
   }
 }
 
+const DEPLOY = '"npm run deploy -- --environment …'
+const prod = { command: '"npm run deploy -- --environment production --confirm"' }
+const staging = { command: '"npm run deploy -- --environment staging --confirm"' }
+
 describe('Stop through Claude Code\'s Background dialog', () => {
-  it('reads the selected row or the details view, a long command cut by "…"', () => {
-    expect(dialogSelection(LIST(1))).toEqual({ detail: false, text: 'for i in $(seq 1 300); do echo tick $i; sleep 1; …' })
-    expect(dialogSelection(DETAIL)).toEqual({ detail: true, text: 'sleep 400' })
-    expect(dialogSelection(FOOTER)).toBeNull()
-    expect(namesJob('for i in $(seq 1 300); do echo tick $i; sleep 1; …', { command: 'for i in $(seq 1 300); do echo tick $i; sleep 1; done' })).toBe(true)
+  it('reads the running rows and the selection, or the details view', () => {
+    expect(readDialog(LIST(['sleep 400', 'for i in $(seq 1 300); do echo tick $i; sleep 1; …'], 1)))
+      .toEqual({ rows: ['sleep 400', 'for i in $(seq 1 300); do echo tick $i; sleep 1; …'], selected: 1 })
+    expect(readDialog(DETAIL)).toEqual({ detail: 'sleep 400' })
+    expect(readDialog('  Command:  : aaaa production; while :; do echo production;\n            sleep 1; done\n  Output\n  x to stop · Esc to close'))
+      .toEqual({ detail: ': aaaa production; while :; do echo production; sleep 1; done' })
+    expect(readDialog(FOOTER)).toBeNull()
+    expect(namesJob('for i in $(seq 1 300); do …', { command: 'for i in $(seq 1 300); do echo $i; done' })).toBe(true)
     expect(namesJob('sleep 400', { command: 'sleep 4000' })).toBe(false)
+    expect(namesJob('@tester', { command: '@tester · Write the e2e tests', names: ['@tester · Write the e2e tests', '@tester', 'tester'] })).toBe(true)
   })
 
-  it('moves to the job\'s row, presses x, then closes the list', async () => {
-    const c = fakeClaude({ enter: LIST(0), x: '  Background\n  1 shell\n  ❯   Earlier in this session (0)\n  ↑/↓ to navigate · Esc to close' })
-    expect(await stopClaudeJob(c.deps, { command: 'for i in $(seq 1 300); do echo tick $i; sleep 1; done' }, 2)).toBe('stopped')
+  it('finds a row only when nothing else could be named by it, or when the whole list lines up', () => {
+    expect(rowOf([DEPLOY, DEPLOY], [prod, staging], 1)).toBe(1) // same count, same order: the list is ours
+    expect(rowOf([DEPLOY, DEPLOY], [prod, staging, { command: 'sleep 1' }], 1)).toBe('ambiguous')
+    expect(rowOf([DEPLOY], [prod, staging], 1)).toBe('ambiguous')
+    expect(rowOf(['sleep 1', DEPLOY], [staging], 0)).toBe(1)
+    expect(rowOf(['sleep 1'], [staging], 0)).toBe('not_found')
+  })
+
+  it('moves to the job\'s own row, checks it is selected, presses x, then closes the list', async () => {
+    const c = fakeClaude([DEPLOY, DEPLOY])
+    expect(await stopClaudeJob(c.deps, [prod, staging], 1)).toBe('stopped')
     expect(c.sent).toEqual(['down', 'enter', 'down', 'x', 'esc'])
   })
 
-  it('one job: x from its details, which close themselves', async () => {
-    const c = fakeClaude({ enter: DETAIL, x: FOOTER })
-    expect(await stopClaudeJob(c.deps, { command: 'sleep 400' }, 1)).toBe('stopped')
-    expect(c.sent).toEqual(['down', 'enter', 'x'])
+  it('refuses a row it cannot tell apart, without pressing x', async () => {
+    const c = fakeClaude([DEPLOY, DEPLOY, 'sleep 1'])
+    expect(await stopClaudeJob(c.deps, [prod, staging], 1)).toBe('ambiguous')
+    expect(c.sent).toEqual(['down', 'enter', 'esc'])
   })
 
-  it('never stops another job, and touches nothing while Claude is not at rest', async () => {
-    const c = fakeClaude({ enter: DETAIL })
-    expect(await stopClaudeJob(c.deps, { command: 'npm run dev' }, 1)).toBe('not_found')
-    expect(c.sent).toEqual(['down', 'enter', 'esc'])
-    const busy = fakeClaude({}, '✻ Orbiting… (3s)\n────\n❯ \n────\n  ⏵⏵ auto mode on')
-    expect(await stopClaudeJob(busy.deps, { command: 'sleep 400' }, 1)).toBe('busy')
+  it('one job: x from its details, which close themselves; never another job; nothing while Claude is busy', async () => {
+    const one = fakeClaude(null)
+    expect(await stopClaudeJob(one.deps, [{ command: 'sleep 400' }], 0)).toBe('stopped')
+    expect(one.sent).toEqual(['down', 'enter', 'x'])
+    const other = fakeClaude(null)
+    expect(await stopClaudeJob(other.deps, [{ command: 'npm run dev' }], 0)).toBe('not_found')
+    expect(other.sent).toEqual(['down', 'enter', 'esc'])
+    const busy = fakeClaude(null, '✻ Orbiting… (3s)\n────\n❯ \n────\n  ⏵⏵ auto mode on')
+    expect(await stopClaudeJob(busy.deps, [{ command: 'sleep 400' }], 0)).toBe('busy')
     expect(busy.sent).toEqual([])
   })
 })

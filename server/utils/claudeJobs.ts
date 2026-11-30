@@ -3,80 +3,130 @@
 // and Stop through its own Background dialog.
 //
 // Transcript (Claude Code 2.1.x), one JSON line each:
-//   assistant tool_use Bash { command, run_in_background } / Agent { description } / Monitor
+//   assistant tool_use Bash { command, run_in_background } / Agent { description, name?, team_name? } / Monitor
 //   its tool_result: "Command running in background with ID: b1x. Output is being written to: <dir>/tasks/b1x.output."
+//                    (toolUseResult.backgroundTaskId); after a ctrl+b: "Command was manually backgrounded by user with ID: …"
 //                    "Async agent launched successfully. … agentId: a1x … output_file: <dir>/tasks/a1x.output"
+//                    "Spawned successfully. … agent_id: name@team / name: name" (a teammate, toolUseResult.status "teammate_spawned")
 //                    "Monitor started (task b2x, …"
 //   a "!" command sent to the background (ctrl+b): <bash-input>cmd</bash-input>, then
 //                    <bash-stdout>Command was manually backgrounded by user with ID: b3x. Output is being written to: …
 //   its end:         <task-notification><task-id>b1x</task-id>…<status>completed|failed|killed|stopped</status>
-// A shell's or a monitor's output file is its plain output; an agent's is its own transcript.
+//                    a teammate's: a message carrying {"type":"teammate_terminated","message":"name has shut down."}
+//                    or {"type":"shutdown_approved","from":"name"}; any job: Claude's own TaskStop / KillShell on it.
+// A shell's or a monitor's output file is its plain output; an agent's is its own transcript
+// (a teammate's: <dir>/tasks/<id>.output, else <session>/subagents/agent-<id>.jsonl).
+// Only the start or the end of a message counts, never a phrase quoted inside other text.
 import type { BackgroundJob } from '../../shared/types'
 import type { MachineFs } from './fsx'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any
-export interface ParsedJob extends Omit<BackgroundJob, 'lines'> { file: string | null }
+// `names`: what Claude's Background list may show for it (the command, a teammate's @name…).
+export interface ParsedJob extends Omit<BackgroundJob, 'lines'> { file: string | null, files?: string[], names: string[] }
 
-const STARTED = /with ID: ([\w-]+)\. Output is being written to: (\S+?\.output)/
-const AGENT = /agentId: ([\w-]+)[\s\S]*?output_file: (\S+?\.output)/
+const STARTED = /^(?:Command running in background|Command was manually backgrounded by user) with ID: ([\w-]+)\. Output is being written to: (\S+?\.output)/
+const AGENT = /^Async agent launched successfully\.[\s\S]*?\nagentId: ([\w-]+)[\s\S]*?\noutput_file: (\S+?\.output)/
+const TEAMMATE = /^Spawned successfully\.[\s\S]*?\nagent_id: (\S+)\nname: (\S+)/
 const MONITOR = /^Monitor started \(task ([\w-]+)/
-const ENDED = /<task-id>([\w-]+)<\/task-id>[\s\S]*?<status>([a-z_]+)<\/status>/
+const ENDED = /^<task-notification>[\s\S]*?<task-id>([\w-]+)<\/task-id>[\s\S]*?<status>([a-z_]+)<\/status>/
+const TEAM_END = /"type":\s*"teammate_terminated"[\s\S]*?"message":\s*"([^"\s]+) has shut down|"type":\s*"shutdown_approved"[\s\S]*?"from":\s*"([^"]+)"/
 const BASH_INPUT = /^<bash-input>([\s\S]*)<\/bash-input>$/
-const MARKS = ['tool_use', 'with ID:', 'agentId:', 'Monitor started', '<task-id>', '<bash-input>']
+const MARKS = ['tool_use', 'with ID:', 'agentId:', 'agent_id:', 'Monitor started', '<task-notification>', '<bash-input>', 'teammate_terminated', 'shutdown_approved']
+// The calls whose result may start or stop a job: the others are forgotten at once.
+const JOB_TOOLS = new Set(['Bash', 'Agent', 'Task', 'Monitor', 'TaskStop', 'KillShell'])
 
 const textOf = (c: Json): string => typeof c === 'string' ? c : Array.isArray(c) ? c.map(p => typeof p === 'string' ? p : p?.text ?? textOf(p?.content)).join('\n') : ''
 const tsOf = (d: Json) => { const t = Date.parse(d?.timestamp); return Number.isFinite(t) ? t : null }
 // Only a file named after the job, in a tasks folder: never a path the transcript could point elsewhere.
 const safeFile = (id: string, file: string) => (file.startsWith('/') && file.endsWith(`/tasks/${id}.output`) && !file.includes('/../') ? file : null)
+const fileId = (id: string) => id.replace(/[^\w-]/g, '-')
 
-/** Pure: the jobs still running, newest first, from transcript lines (JSONL). */
-export function parseClaudeJobs(lines: string[]): ParsedJob[] {
-  const calls = new Map<string, { name: string, input: Json }>()
-  const jobs = new Map<string, ParsedJob>()
-  let bashInput = ''
-  const add = (id: string, kind: BackgroundJob['kind'], command: string, file: string | null, at: number | null) => {
-    jobs.delete(id)
-    jobs.set(id, { id, kind, command: command.trim(), file: file && safeFile(id, file), startedAt: at })
+/** The transcript read so far: fed line by line, it keeps only what a still-running job needs. */
+export class JobScan {
+  private calls = new Map<string, { name: string, input: Json }>()
+  private jobs = new Map<string, ParsedJob>()
+  private bashInput = ''
+  constructor(private transcript = '') {}
+
+  private add(id: string, kind: BackgroundJob['kind'], command: string, file: string | null, at: number | null, names: string[] = []) {
+    this.jobs.delete(id)
+    const c = command.trim()
+    this.jobs.set(id, { id, kind, command: c, file: file && safeFile(id, file), startedAt: at, names: [c, ...names].filter(Boolean) })
   }
-  for (const line of lines) {
-    if (!MARKS.some(m => line.includes(m))) continue
-    let d: Json
-    try { d = JSON.parse(line) } catch { continue }
-    const ended = ENDED.exec(d.type === 'queue-operation' ? String(d.content || '') : textOf(d.message?.content))
-    if (ended) { jobs.delete(ended[1]!); continue }
-    const content = d.message?.content
-    if (d.type === 'assistant' && Array.isArray(content)) {
-      for (const p of content) if (p?.type === 'tool_use' && p.id) calls.set(p.id, { name: String(p.name || ''), input: p.input || {} })
-      continue
+
+  feed(lines: Iterable<string>) {
+    for (const line of lines) {
+      if (!MARKS.some(m => line.includes(m))) continue
+      let d: Json
+      try { d = JSON.parse(line) } catch { continue }
+      this.line(d)
     }
-    if (d.type !== 'user') continue
+    return this
+  }
+
+  private line(d: Json) {
+    const content = d.message?.content
+    const said = (d.type === 'queue-operation' ? String(d.content || '') : textOf(content)).trimStart()
+    const ended = ENDED.exec(said)
+    if (ended) { this.jobs.delete(ended[1]!); return }
+    if (d.type !== 'assistant') {
+      const team = TEAM_END.exec(said)
+      if (team) for (const [id, j] of this.jobs) if (j.kind === 'teammate' && j.names.includes(`@${team[1] || team[2]}`)) this.jobs.delete(id)
+    }
+    if (d.type === 'assistant' && Array.isArray(content)) {
+      for (const p of content) if (p?.type === 'tool_use' && p.id && JOB_TOOLS.has(p.name)) this.calls.set(p.id, { name: String(p.name), input: p.input || {} })
+      return
+    }
+    if (d.type !== 'user') return
     if (typeof content === 'string') {
       const b = BASH_INPUT.exec(content.trim())
-      if (b) { bashInput = b[1]!; continue }
-      const m = STARTED.exec(content)
-      if (m && content.includes('<bash-stdout>')) add(m[1]!, 'shell', bashInput, m[2]!, tsOf(d))
-      continue
+      if (b) { this.bashInput = b[1]!; return }
+      const m = content.startsWith('<bash-stdout>') ? STARTED.exec(content.slice('<bash-stdout>'.length)) : null
+      if (m) this.add(m[1]!, 'shell', this.bashInput, m[2]!, tsOf(d))
+      return
     }
-    if (!Array.isArray(content)) continue
+    if (!Array.isArray(content)) return
     for (const p of content) {
       if (p?.type !== 'tool_result') continue
-      const call = calls.get(p.tool_use_id)
-      const input = call?.input || {}
-      const text = textOf(p.content)
+      const call = this.calls.get(p.tool_use_id)
+      this.calls.delete(p.tool_use_id)
+      if (!call || p.is_error) continue
+      const input = call.input
+      const text = textOf(p.content).trimStart()
       let m: RegExpExecArray | null
-      if ((m = AGENT.exec(text))) add(m[1]!, 'agent', String(input.description || input.prompt || ''), m[2]!, tsOf(d))
-      else if ((m = STARTED.exec(text))) add(m[1]!, 'shell', String(input.command || input.description || ''), m[2]!, tsOf(d))
-      else if ((m = MONITOR.exec(text.trim()))) add(m[1]!, 'monitor', String(input.description || input.command || ''), null, tsOf(d))
+      if ((m = AGENT.exec(text))) this.add(m[1]!, 'agent', String(input.description || input.prompt || ''), m[2]!, tsOf(d))
+      else if ((m = TEAMMATE.exec(text))) this.teammate(m[1]!, m[2]!, input, tsOf(d))
+      else if ((m = STARTED.exec(text))) this.add(m[1]!, 'shell', String(input.command || input.description || ''), m[2]!, tsOf(d))
+      else if ((m = MONITOR.exec(text))) this.add(m[1]!, 'monitor', String(input.description || input.command || ''), null, tsOf(d))
       // Stopped by Claude itself (TaskStop, KillShell): gone once the call answered.
-      else if (/^(?:TaskStop|KillShell)$/.test(call?.name || '') && !p.is_error) jobs.delete(String(input.task_id || input.shell_id || ''))
+      else if (call.name === 'TaskStop' || call.name === 'KillShell') this.jobs.delete(String(input.task_id || input.shell_id || ''))
     }
   }
-  // A monitor's output sits next to the others' (same session folder).
-  const dir = [...jobs.values()].find(j => j.file)?.file?.replace(/[^/]+$/, '')
-  for (const j of jobs.values()) if (!j.file && dir) j.file = `${dir}${j.id}.output`
-  return [...jobs.values()].reverse()
+
+  private teammate(id: string, name: string, input: Json, at: number | null) {
+    const what = String(input.description || '').trim()
+    this.add(id, 'teammate', what ? `@${name} · ${what}` : `@${name}`, null, at, [`@${name}`, name, what])
+  }
+
+  /** The jobs still running, newest first. */
+  running(): ParsedJob[] {
+    const jobs = [...this.jobs.values()].map(j => ({ ...j }))
+    // A monitor's or a teammate's output sits next to the others' (same session folder).
+    const dir = jobs.find(j => j.file)?.file?.replace(/[^/]+$/, '')
+    const session = this.transcript.replace(/\.jsonl$/, '')
+    for (const j of jobs) {
+      if (j.file) continue
+      const id = fileId(j.id)
+      j.files = [...(dir ? [`${dir}${id}.output`] : []), ...(j.kind === 'teammate' && session ? [`${session}/subagents/agent-${id}.jsonl`] : [])]
+      j.file = j.files[0] ?? null
+    }
+    return jobs.reverse()
+  }
 }
+
+/** Pure: the jobs still running, newest first, from transcript lines (JSONL). */
+export const parseClaudeJobs = (lines: string[], transcript = ''): ParsedJob[] => new JobScan(transcript).feed(lines).running()
 
 // eslint-disable-next-line no-control-regex
 const ANSI = /\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*(?:\x07|\x1b\\)/g
@@ -112,9 +162,8 @@ export function agentTail(text: string, cut: boolean, max = JOB_LINES): string[]
   return out.slice(-max)
 }
 
-const TRANSCRIPT_BYTES = 2 * 1024 * 1024
 const OUTPUT_BYTES = 16 * 1024
-const MAX_JOBS = 8
+const CHUNK_BYTES = 4 * 1024 * 1024
 async function tail(fs: MachineFs, file: string, bytes: number): Promise<{ text: string, cut: boolean } | null> {
   const st = await fs.stat(file).catch(() => null)
   if (!st?.isFile) return null
@@ -122,67 +171,142 @@ async function tail(fs: MachineFs, file: string, bytes: number): Promise<{ text:
   return { text: (await fs.read(file, start, st.size - start)).toString('utf8'), cut: start > 0 }
 }
 
-/** The running jobs of a Claude Code conversation file, with their latest output. */
-export async function readClaudeJobs(fs: MachineFs, transcript: string): Promise<BackgroundJob[]> {
-  const t = await tail(fs, transcript, TRANSCRIPT_BYTES)
-  if (!t) return []
-  const lines = t.text.split('\n')
-  if (t.cut) lines.shift()
-  return Promise.all(parseClaudeJobs(lines).slice(0, MAX_JOBS).map(async ({ file, ...j }) => {
-    const out = file ? await tail(fs, file, j.kind === 'agent' ? 8 * OUTPUT_BYTES : OUTPUT_BYTES).catch(() => null) : null
-    return { ...j, lines: out ? (j.kind === 'agent' ? agentTail : shellTail)(out.text, out.cut) : [] }
-  }))
+// The whole transcript is scanned once, then only what was added since (append-only JSONL):
+// a job started long ago, under megabytes of conversation, is still found. Per machine, per file.
+interface Scanned { size: number, ino?: number, rest: Buffer, scan: JobScan }
+const scanned = new WeakMap<MachineFs, Map<string, Scanned>>()
+async function scanOf(fs: MachineFs, file: string): Promise<JobScan | null> {
+  const st = await fs.stat(file).catch(() => null)
+  if (!st?.isFile) return null
+  let files = scanned.get(fs)
+  if (!files) scanned.set(fs, files = new Map())
+  let s = files.get(file)
+  // Shorter or another file under the same name: read again from the start.
+  if (!s || st.size < s.size || (s.ino && st.ino && s.ino !== st.ino)) s = { size: 0, ino: st.ino, rest: Buffer.alloc(0), scan: new JobScan(file) }
+  while (s.size < st.size) {
+    const chunk = await fs.read(file, s.size, Math.min(CHUNK_BYTES, st.size - s.size))
+    if (!chunk.length) break
+    s.size += chunk.length
+    const buf = s.rest.length ? Buffer.concat([s.rest, chunk]) : chunk
+    const nl = buf.lastIndexOf(10)
+    s.scan.feed(buf.subarray(0, nl + 1).toString('utf8').split('\n'))
+    s.rest = Buffer.from(buf.subarray(nl + 1))
+  }
+  files.delete(file)
+  files.set(file, s)
+  if (files.size > 64) files.delete(files.keys().next().value!)
+  return s.scan
+}
+
+/** What the app gets of a job: never its files' paths. */
+export const publicJob = (j: ParsedJob & { lines: string[] }): BackgroundJob =>
+  ({ id: j.id, kind: j.kind, command: j.command, lines: j.lines, startedAt: j.startedAt })
+/** The running jobs of a Claude Code conversation file, with their latest output (all of them, newest first). */
+export async function readParsedJobs(fs: MachineFs, transcript: string): Promise<(ParsedJob & { lines: string[] })[]> {
+  const jobs = (await scanOf(fs, transcript))?.running() ?? []
+  const out: (ParsedJob & { lines: string[] })[] = []
+  // Four output files at a time.
+  for (let i = 0; i < jobs.length; i += 4) {
+    out.push(...await Promise.all(jobs.slice(i, i + 4).map(async (j) => {
+      const transcriptLike = j.kind === 'agent' || j.kind === 'teammate'
+      let lines: string[] = []
+      for (const f of j.files ?? (j.file ? [j.file] : [])) {
+        const t = await tail(fs, f, transcriptLike ? 8 * OUTPUT_BYTES : OUTPUT_BYTES).catch(() => null)
+        if (t) { lines = (transcriptLike ? agentTail : shellTail)(t.text, t.cut); break }
+      }
+      return { ...j, lines }
+    })))
+  }
+  return out
 }
 
 // ---------------------------------------------------------------- Stop
 // Through Claude Code's own Background dialog, never a kill of the process:
 //   ↓ (the footer's "· 1 shell · ↓ to manage" becomes "enter to view tasks"), Enter:
 //   one job: its details ("Command:  sleep 400", "← to go back · x to stop · …"), x stops it and closes;
-//   several: a list, newest first ("❯ ● sleep 400   running"), ↓ moves, x stops the selected row, Esc closes.
+//   several: a list, newest first ("❯ ● sleep 400   running"), ↓/↑ move, x stops the selected row, Esc closes.
+// The list shows no job ID: the row is the job's only when nothing else could be named by it,
+// or when every row lines up with the running jobs read from the transcript (same count, same order).
 export interface StopDeps {
   keys: (keys: string[]) => Promise<unknown>
   read: () => Promise<string>
   sleep?: (ms: number) => Promise<void>
 }
-export type StopResult = 'stopped' | 'not_found' | 'busy'
+export type StopResult = 'stopped' | 'not_found' | 'busy' | 'ambiguous'
+type Named = { command: string, names?: string[] }
 const norm = (s: string) => s.replace(/\s+/g, ' ').trim()
 /** Pure: does a row or a title of Claude's dialog name this job ("long comma…" is cut)? */
-export function namesJob(shown: string, job: { command: string }): boolean {
+export function namesJob(shown: string, job: Named): boolean {
+  const cut = shown.trim().endsWith('…')
   const s = norm(shown).replace(/\s*…$/, '')
-  const c = norm(job.command)
-  return !!s && !!c && (shown.trim().endsWith('…') ? c.startsWith(s) : c === s)
+  return !!s && (job.names?.length ? job.names : [job.command]).some((n) => {
+    const c = norm(n)
+    return !!c && (cut ? c.startsWith(s) : c === s)
+  })
 }
 const lastLines = (screen: string, n: number) => screen.trimEnd().split('\n').slice(-n).map(l => l.trimEnd())
-/** Pure: the dialog's selected job, or null when it is not open. */
-export function dialogSelection(screen: string): { detail: boolean, text: string } | null {
+const DONE = /^(?:completed|failed|killed|stopped|done|error)$/i
+const ROW = /^\s*(❯)?\s*[●○◐◯•✓✗✔✘] (.*?)(?:\s{2,}(\S+))?$/
+
+/** Pure: Claude's Background dialog as the screen shows it, or null when it is not open. */
+export function readDialog(screen: string): { detail: string } | { rows: string[], selected: number } | null {
   const lines = lastLines(screen, 40)
   if (!lines.some(l => /\bx to stop\b/.test(l))) return null
-  const cmd = lines.map(l => /^\s*Command:\s+(.*)$/.exec(l)).find(Boolean)
-  if (cmd) return { detail: true, text: cmd[1]! }
-  const row = lines.map(l => /^\s*❯ [●○◐◯•] (.*?)(?:\s{2,}\S+)?$/.exec(l)).find(Boolean)
-  return row ? { detail: false, text: row[1]! } : null
+  // A long command wraps onto lines indented under its value, up to "Output".
+  const c = lines.findIndex(l => /^\s*Command:\s+\S/.test(l))
+  if (c >= 0) {
+    const indent = lines[c]!.length - lines[c]!.replace(/^\s*Command:\s+/, '').length
+    const parts = [lines[c]!.slice(indent)]
+    for (let i = c + 1; i < lines.length && /^\s+\S/.test(lines[i]!) && lines[i]!.length - lines[i]!.trimStart().length >= indent; i++) parts.push(lines[i]!.trim())
+    return { detail: parts.join(' ') }
+  }
+  const rows: string[] = []
+  let selected = -1
+  for (const l of lines) {
+    const m = ROW.exec(l)
+    if (!m || (m[3] && DONE.test(m[3]))) continue
+    if (m[1]) selected = rows.length
+    rows.push(m[2]!)
+  }
+  return rows.length ? { rows, selected } : null
+}
+
+/** Pure: the row of `target` in the dialog's running rows, or why there is none. */
+export function rowOf(rows: string[], jobs: Named[], target: number): number | 'not_found' | 'ambiguous' {
+  if (rows.length === jobs.length && rows.every((r, i) => namesJob(r, jobs[i]!))) return target
+  const mine = rows.flatMap((r, i) => namesJob(r, jobs[target]!) ? [i] : [])
+  if (!mine.length) return 'not_found'
+  if (mine.length > 1 || jobs.some((j, i) => i !== target && namesJob(rows[mine[0]!]!, j))) return 'ambiguous'
+  return mine[0]!
 }
 
 // Still open (after x, a list whose selected row is gone shows only "↑/↓ to navigate · Esc to close").
 const dialogOpen = (screen: string) => lastLines(screen, 3).some(l => /\bEsc to close\b/.test(l))
 
-export async function stopClaudeJob(deps: StopDeps, job: { command: string }, count: number): Promise<StopResult> {
+/** `jobs`: every running job, newest first (readParsedJobs); `target`: the one to stop. */
+export async function stopClaudeJob(deps: StopDeps, jobs: Named[], target: number): Promise<StopResult> {
   const sleep = deps.sleep ?? (ms => new Promise<void>(r => setTimeout(r, ms)))
   const step = async (k: string[]) => { await deps.keys(k); await sleep(400); return deps.read() }
+  const close = async (screen: string, r: StopResult) => { if (dialogOpen(screen)) await deps.keys(['esc']); return r }
   // Only from Claude at rest with its footer offering the jobs: never into a turn or a typed field.
   if (!lastLines(await deps.read(), 4).some(l => /↓ to manage/.test(l))) return 'busy'
   if (!lastLines(await step(['down']), 4).some(l => /enter to view tasks/.test(l))) { await deps.keys(['esc']); return 'busy' }
   let screen = await step(['enter'])
-  for (let i = 0; i <= count; i++) {
-    const sel = dialogSelection(screen)
-    if (!sel) break
-    if (namesJob(sel.text, job)) {
-      if (dialogOpen(await step(['x']))) await deps.keys(['esc'])
-      return 'stopped'
-    }
-    if (sel.detail) break
-    screen = await step(['down'])
+  let d = readDialog(screen)
+  if (!d) return close(screen, 'not_found')
+  if ('detail' in d) {
+    if (!namesJob(d.detail, jobs[target]!)) return close(screen, 'not_found')
+    if (jobs.some((j, i) => i !== target && namesJob(d && 'detail' in d ? d.detail : '', j))) return close(screen, 'ambiguous')
+    return close(await step(['x']), 'stopped')
   }
-  if (dialogOpen(screen)) await deps.keys(['esc'])
-  return 'not_found'
+  const at = rowOf(d.rows, jobs, target)
+  if (typeof at !== 'number') return close(screen, at)
+  const rows = d.rows
+  for (let moves = 0; d && 'rows' in d && d.selected !== at && moves <= rows.length; moves++) {
+    screen = await step([d.selected < at ? 'down' : 'up'])
+    d = readDialog(screen)
+  }
+  // The selection must stand on that row of the same list before x.
+  if (!d || !('rows' in d) || d.selected !== at || d.rows.join('\n') !== rows.join('\n')) return close(screen, 'not_found')
+  return close(await step(['x']), 'stopped')
 }

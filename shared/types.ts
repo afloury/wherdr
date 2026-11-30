@@ -72,8 +72,8 @@ export interface QueuedMessage { inputText?: string, id: string, text: string, a
 // A job Claude Code runs in the background (WHR-625: the sheet of the "1 shell running in the background" line).
 export interface BackgroundJob {
   id: string
-  kind: 'shell' | 'agent' | 'monitor'
-  // The shell's command, or the agent's or monitor's description.
+  kind: 'shell' | 'agent' | 'teammate' | 'monitor'
+  // The shell's command, the agent's or monitor's description, a teammate's "@name · description".
   command: string
   // Its latest output lines (an agent: its latest words and tool calls).
   lines: string[]

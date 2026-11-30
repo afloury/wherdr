@@ -28,7 +28,7 @@ watch(open, (v) => {
 }, { immediate: true })
 onBeforeUnmount(() => { if (timer) clearTimeout(timer) })
 
-const KIND = { shell: 'Shell', agent: 'Agent', monitor: 'Monitor' } as const
+const KIND = { shell: 'Shell', agent: 'Agent', teammate: 'Teammate', monitor: 'Monitor' } as const
 function since(at: number | null) {
   if (!at) return ''
   const s = Math.max(0, Math.round((now.value - at) / 1000))

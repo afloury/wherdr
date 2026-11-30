@@ -23,7 +23,7 @@ import { ANCHOR_BYTES, anchorHash, createBoundedReads, MAX_READ_BYTES, PAGE_ITEM
 import { createAgyTranscripts } from './agyTranscripts'
 import { agySession } from './agySessions'
 import { type HermesLoc, createHermesTranscripts, locateHermes } from './hermesTranscripts'
-import { readClaudeJobs } from './claudeJobs'
+import { readParsedJobs } from './claudeJobs'
 
 const PREVIEW_BYTES = 256 * 1024 // card previews read this much first (latestReply)
 
@@ -2289,7 +2289,7 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
   async function jobs(pane: TranscriptPane) {
     if (pane.agent !== 'claude') return []
     const loc = await locate(pane)
-    return loc && transcriptKind(loc.file) !== 'cmd' ? readClaudeJobs(fs, loc.file) : []
+    return loc && transcriptKind(loc.file) !== 'cmd' ? readParsedJobs(fs, loc.file) : []
   }
 
   // opts.since : token of the last state seen ("unchanged" reply if it has not moved)
