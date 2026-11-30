@@ -3346,21 +3346,7 @@ body.kb .interactive-terminal { top: var(--vv-top, 0px); bottom: auto; height: v
 .q-choice:disabled { color: var(--dim); border-left-color: var(--line); cursor: default; }
 .q-choice:disabled[aria-pressed="true"] { color: var(--text-2); border-color: var(--accent); background: color-mix(in srgb, var(--accent) 7%, transparent); }
 .q-choice:disabled[aria-pressed="true"]::before { content: "✓ "; color: var(--accent); }
-/* Its optional comment (ChoicesNote.vue), under the buttons; the comment sent shown once answered. */
-.w-note { display: flex; flex-basis: 100%; min-width: 0; }
-.w-choices.done .w-note { display: none; }
-.w-note-toggle {
-  display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 2px;
-  color: var(--muted); font: inherit; font-size: 12px; background: none; border: 0; cursor: pointer;
-}
-.w-note-toggle:is(:hover, :focus-visible) { color: var(--accent); outline: 0; }
-.w-note-input {
-  width: min(100%, 420px); min-height: 36px; padding: 6px 10px; font: inherit; font-size: 13px;
-  color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 0; outline: 0;
-}
-.w-note-input:focus { border-color: var(--accent); }
-.w-note-given { flex-basis: 100%; margin: 0; color: var(--text-2); font-size: 13px; overflow-wrap: anywhere; }
-@media (pointer: coarse) { .q-choice, .w-note-toggle, .w-note-input { min-height: 44px; } }
+@media (pointer: coarse) { .q-choice { min-height: 44px; } }
 /* Room for it under the last message, as long as that message asks something. */
 .chat-list.asking { padding-bottom: 36px; }
 .composer-ask-anchor { position: relative; height: 0; z-index: 3; }

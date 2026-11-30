@@ -3,11 +3,11 @@
 // (pmSummary.ts, none while the pace holds it), the agent's whole last message
 // folded under it (open alone when there is no summary), drawn as in the chat
 // (Markdown, `wherdr` blocks, a `questions` card answered there), last; first the options of its `choices` line
-// as buttons and a field for another answer. Each sends `send` with the text,
+// as buttons and a field for another answer (its `choices` buttons are not drawn again in the message). Each sends `send` with the text,
 // which ReviewSheet types to the agent (POST /api/pm/answer). The button pressed alone
 // loads until the server answered (the others disabled), then shows it was sent.
 import type { Card } from '#shared/pm/board'
-import { QUESTIONS_HOST, splitNote, withNote, type QuestionsHost } from '~/utils/questionsCard'
+import { QUESTIONS_HOST, type QuestionsHost } from '~/utils/questionsCard'
 
 const props = defineProps<{ card: Card, busy: boolean, sent?: string }>()
 const emit = defineEmits<{ send: [text: string] }>()
@@ -27,16 +27,7 @@ provide<QuestionsHost>(QUESTIONS_HOST, {
   send: (_el, text) => send(text, 'card'),
 })
 // Sent from the field (Send), not a choice: Sent on its button.
-// The option sent, without its comment (`Note: …`, ChoicesNote.vue).
-const sentChoice = computed(() => (props.sent ? splitNote(props.sent).reply : undefined))
-const sentOther = computed(() => !!props.sent && !options.value.includes(sentChoice.value!))
-// A choice button drawn in the message itself answers too (its choice button
-// loads), with the comment typed under it if any (ChoicesNote.vue).
-const onMessageClick = (e: MouseEvent) => {
-  const b = (e.target as HTMLElement).closest<HTMLButtonElement>('.q-choice')
-  const note = b?.closest('.w-choices')?.querySelector<HTMLInputElement>('.w-note-input')?.value
-  if (b?.dataset.a) send(withNote(b.dataset.a, note), b.dataset.a)
-}
+const sentOther = computed(() => !!props.sent && !options.value.includes(props.sent))
 </script>
 
 <template>
@@ -45,8 +36,8 @@ const onMessageClick = (e: MouseEvent) => {
     <!-- eslint-disable-next-line vue/no-v-html -- HTML sanitized by DOMPurify (utils/markdown.ts) -->
     <div v-if="summary" class="question-tldr md-body" data-testid="review-question-tldr" v-html="summary" />
     <div v-if="options.length" class="question-choices" role="group" :aria-label="tl('Answers')">
-      <UButton v-for="o in options" :key="o" size="xl" color="neutral" variant="outline" :class="{ confirmed: sentChoice === o }"
-        :icon="sentChoice === o ? 'i-lucide-check' : undefined" :loading="sending(o)" :disabled="busy || (!!sent && sentChoice !== o)" :data-choice="o" data-testid="review-choice" @click="send(o)">{{ o }}</UButton>
+      <UButton v-for="o in options" :key="o" size="xl" color="neutral" variant="outline" :class="{ confirmed: sent === o }"
+        :icon="sent === o ? 'i-lucide-check' : undefined" :loading="sending(o)" :disabled="busy || (!!sent && sent !== o)" :data-choice="o" data-testid="review-choice" @click="send(o)">{{ o }}</UButton>
     </div>
     <form class="question-other" data-testid="review-other" @submit.prevent="send(other, 'other')">
       <UTextarea v-model="other" :rows="1" autoresize maxlength="4000" size="xl" :placeholder="tl('Another answer')" :aria-label="tl('Another answer')" data-testid="review-other-text" />
@@ -54,7 +45,7 @@ const onMessageClick = (e: MouseEvent) => {
     </form>
     <details class="question-full" :open="!summary || undefined" data-testid="review-question-full">
       <summary class="mono-label"><UIcon name="i-lucide-chevron-right" class="question-fold" />{{ tl('Full question') }}</summary>
-      <div class="md-body question-md" @click="onMessageClick">
+      <div class="md-body question-md">
         <ChatMarkdown :html="html" :typing="null" />
       </div>
     </details>
@@ -72,6 +63,8 @@ const onMessageClick = (e: MouseEvent) => {
 .question-fold { width: 14px; height: 14px; transition: transform .15s ease-out; }
 .question-full[open] .question-fold { transform: rotate(90deg); }
 .question-md { min-width: 0; padding: 4px 0 0; overflow-wrap: anywhere; }
+/* Its choices are the buttons above: the message shows its text only. */
+.question-md :deep(.w-choices) { display: none; }
 .question-choices { display: flex; flex-wrap: wrap; gap: 8px; }
 .question .confirmed { pointer-events: none; border-color: var(--done); background: var(--done); color: var(--bg); }
 .question-other { display: flex; gap: 8px; align-items: flex-end; min-width: 0; }

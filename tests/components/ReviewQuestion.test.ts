@@ -61,9 +61,6 @@ it('the pressed answer alone loads while it is sent, the others disabled, then i
   expect(send().html()).not.toContain('animate-spin')
   await w.setProps({ busy: false, sent: 'Write it without testing' })
   expect([choice(1).classes().includes('confirmed'), choice(1).html().includes('animate-spin')]).toEqual([true, false])
-  // Sent with a comment (WHR-623): the same option shows sent, the field's Send does not.
-  await w.setProps({ sent: 'Write it without testing\nNote: just this once' })
-  expect([choice(1).classes().includes('confirmed'), choice(1).attributes('disabled'), send().text()]).toEqual([true, undefined, 'Send'])
   // Another answer: Send loads, no choice does; then Sent.
   await w.setProps({ sent: undefined })
   await w.find('[data-testid="review-other"] textarea').setValue('Use the CI')

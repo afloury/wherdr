@@ -352,11 +352,10 @@ choices "Rate limits" | "CSV export" | "Both"
 ````
 
 A tap sends that option at once as your reply, quoted to the last question written before the
-block (to the whole message when there is none), the same as typing it. **Add a comment**, under
-the buttons, opens a field: the option tapped next goes with your words in the same reply, on a
-last line `Note: <your words>`; without a comment a tap still sends at once. The buttons stay live
+block (to the whole message when there is none), the same as typing it; to add words, type your
+own reply in the message field instead. The buttons stay live
 until a sent message answers them, even when the agent wrote another message below (a wake, a
-report); then they are greyed, the answer given marked, the comment sent under them. A `wherdr` block with a line wherdr does not understand (a
+report); then they are greyed, the answer given marked. A `wherdr` block with a line wherdr does not understand (a
 missing quote, no option or more than four, an option over 80 characters, an unknown kind) shows as ordinary code.
 
 **Several questions in one card.** When an agent has several questions at once (a plan to

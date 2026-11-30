@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest'
 import { marked } from 'marked'
 import { md, messageChoices, parseWherdrBlock } from '../app/utils/markdown'
-import { questionsReply, readQuestionsReply, splitNote, withNote } from '../app/utils/questionsCard'
+import { questionsReply, readQuestionsReply, splitNote } from '../app/utils/questionsCard'
 import { markQuestions } from '../app/utils/questionReply'
 import { taskRow, type Card } from '../shared/pm/board'
 
@@ -56,9 +56,8 @@ describe('wherdr blocks', () => {
     const alone = questionsReply(items, [null, null], 'later')
     expect(alone).toBe('1 skip\n2 skip\nNote: later')
     expect(readQuestionsReply(items, alone)).toEqual([null, null])
-    // A choice with or without its comment.
-    expect(withNote('Rebase', '  ')).toBe('Rebase')
-    expect(splitNote(withNote('Rebase', 'keep the tags'))).toEqual({ reply: 'Rebase', note: 'keep the tags' })
+    // A blank comment adds nothing.
+    expect(questionsReply(items, [{ option: 0 }, null], '  ')).toBe('1A Postgres\n2 skip')
   })
 
   it('draws an invalid block as an ordinary code block', () => {

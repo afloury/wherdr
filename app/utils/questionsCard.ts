@@ -8,7 +8,7 @@
 // is sent as `skip`. An answer is one line (an option, or the card's
 // one-line field), so the line breaks alone separate them: the user's words
 // reach the agent exactly as typed, and the reply reads back whole.
-// An optional comment for the whole card (or a `choices` click) goes last, on
+// An optional comment for the whole card goes last, on
 // its own line: `Note: <words>`, never read as an answer (no leading number).
 import type { WherdrQuestion } from './markdown'
 
@@ -22,7 +22,7 @@ const clean = (text: string) => text.replace(/\s*\n\s*/g, ' ').trim()
 
 export const NOTE = 'Note: '
 // A reply with its comment, if any, as its last line.
-export function withNote(reply: string, note = ''): string {
+function withNote(reply: string, note = ''): string {
   const text = clean(note)
   return text ? `${reply}${SEP}${NOTE}${text}` : reply
 }
