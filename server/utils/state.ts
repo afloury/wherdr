@@ -55,6 +55,7 @@ export const transcripts = {
   image: (p: TranscriptPane, file: string | null, ref: string | null, i: number) => coreTranscriptsOf().image(p, file, ref, i),
   model: (p: TranscriptPane) => coreTranscriptsOf().model(p),
   locate: (p: TranscriptPane) => coreTranscriptsOf().locate(p),
+  jobs: (p: TranscriptPane) => coreTranscriptsOf().jobs(p),
   pendingTool: (p: TranscriptPane) => coreTranscriptsOf().pendingTool(p),
   pendingAsk: (p: TranscriptPane) => coreTranscriptsOf().pendingAsk(p),
   pendingClaudeQuestions: (p: TranscriptPane) => coreTranscriptsOf().pendingClaudeQuestions(p),

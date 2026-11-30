@@ -2,7 +2,7 @@
 // Alfred, two projects and their coordinators, three task agents, another
 // agent and a dev server (the projects' tasks: projects.ts). Everything here is fiction, in
 // English, with no real path, machine, person or conversation.
-import type { ChatItem, ModelInfo, OmpToolView, Pane, Quotas, Tab, Workspace } from '#shared/types'
+import type { BackgroundJob, ChatItem, ModelInfo, OmpToolView, Pane, Quotas, Tab, Workspace } from '#shared/types'
 import type { TaskAgent } from '#shared/pm/taskAgents'
 
 export const HOME = '/Users/demo'
@@ -65,10 +65,18 @@ export function panes(now: number): Pane[] {
     pane({ id: WEB_COORD, workspace: 'w5', agent: 'claude', cwd: `${HOME}/.wherdr/coordinators/WEB`, status: 'idle', model: MODELS.claude, stateSeq: 5, bornAt: now - 3000_000, coreAddress: 'demo/coord-web', preview: 'WEB-7 is reviewed: look at its screenshots, then merge.' }),
     pane({ id: CODEX, workspace: 'w2', agent: 'codex', cwd: `${WT}/API-12`, status: 'working', model: MODELS.codex, stateSeq: 7, bornAt: now - 1800_000, coreAddress: 'demo/codex', task: 'API-12', role: 'worker', since: now - 8 * 60_000 }),
     pane({ id: OMP, workspace: 'w3', agent: 'omp', cwd: `${WT}/API-13`, status: 'blocked', model: MODELS.omp, stateSeq: 9, bornAt: now - 1500_000, coreAddress: 'demo/omp', task: 'API-13', role: 'worker', since: now - 2 * 60_000, prompt: approval('npm test -- export.spec.ts --repeat 20') }),
-    pane({ id: CLAUDE_WEB, workspace: 'w4', agent: 'claude', cwd: WEB, status: 'done', model: MODELS.claude, stateSeq: 8, bornAt: now - 2400_000, coreAddress: 'demo/claude-web', task: 'WEB-7', role: 'worker' }),
+    pane({ id: CLAUDE_WEB, workspace: 'w4', agent: 'claude', cwd: WEB, status: 'done', model: MODELS.claude, stateSeq: 8, bornAt: now - 2400_000, coreAddress: 'demo/claude-web', task: 'WEB-7', role: 'worker', background: '1 shell, 1 agent' }),
     pane({ id: DEV_SERVER, workspace: 'w4', agent: null, cwd: WEB, command: 'npm run dev', status: null, agentSession: null }),
   ]
 }
+
+// Claude's background jobs on WEB-7 (GET /api/jobs, BackgroundJobsSheet.vue).
+export const jobs = (now: number): BackgroundJob[] => [
+  { id: 'a1', kind: 'agent', command: 'Check the checkout page at phone width', startedAt: now - 95_000, lines: [
+    'Opening the checkout page at 390 × 844.', 'Bash npx playwright screenshot --viewport-size=390,844 http://localhost:5173/checkout', 'The pay button wraps under the total: a 2 px overflow.', 'Read ~/code/acme-web/src/pages/Checkout.vue'] },
+  { id: 'b1', kind: 'shell', command: 'npm run test:e2e -- --watch', startedAt: now - 7 * 60_000 - 12_000, lines: [
+    '  ✓ cart › adds an item (412 ms)', '  ✓ cart › removes an item (388 ms)', '  ✓ checkout › shows the total (501 ms)', '  ✓ checkout › pays with a test card (1.2 s)', '', ' Tests  4 passed (4)', ' Waiting for file changes…'] },
+]
 
 // The task agents' rows (GET /api/pm/agents): Codex on its task (by address),
 // omp fixing red CI (by its task and role labels, as after a restart).

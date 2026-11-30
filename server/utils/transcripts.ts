@@ -23,6 +23,7 @@ import { ANCHOR_BYTES, anchorHash, createBoundedReads, MAX_READ_BYTES, PAGE_ITEM
 import { createAgyTranscripts } from './agyTranscripts'
 import { agySession } from './agySessions'
 import { type HermesLoc, createHermesTranscripts, locateHermes } from './hermesTranscripts'
+import { readClaudeJobs } from './claudeJobs'
 
 const PREVIEW_BYTES = 256 * 1024 // card previews read this much first (latestReply)
 
@@ -2284,6 +2285,13 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
     return { ...await searchFile(fs, loc.file, kind, home, query, deadline), kind }
   }
 
+  // Claude Code's jobs still running in the background, with their latest output (claudeJobs.ts).
+  async function jobs(pane: TranscriptPane) {
+    if (pane.agent !== 'claude') return []
+    const loc = await locate(pane)
+    return loc && transcriptKind(loc.file) !== 'cmd' ? readClaudeJobs(fs, loc.file) : []
+  }
+
   // opts.since : token of the last state seen ("unchanged" reply if it has not moved)
   // opts.from  : re-read the bottom from this byte (continuity with older pages)
   // opts.before: load the older slice ending at this byte
@@ -2713,7 +2721,7 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
     claudeAskCache.delete(paneId)
   }
 
-  return { chat, preview, latestReply, image, forget, locate, model, observe, wasActive: activity.was, search, pendingTool, pendingAsk, pendingClaudeQuestions, current, live }
+  return { chat, preview, latestReply, image, forget, locate, model, jobs, observe, wasActive: activity.was, search, pendingTool, pendingAsk, pendingClaudeQuestions, current, live }
 }
 
 export type Transcripts = ReturnType<typeof createTranscripts>
