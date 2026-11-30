@@ -349,7 +349,10 @@ Claude's `[Pasted text #N]` stand-in, also once the send is over and the message
 conversation at once, without leaving it.
 A message reading **Not sent** survives a page reload, with its Retry; one still reading
 **Sending…** when the page reloaded may have been typed, so it comes back into the message
-field to check, never sent again by itself. A message typed whose Enter then failed (machine
+field to check, never sent again by itself, unless the conversation already shows it. A
+**Not sent** or **Sending…** message found in the conversation (a user message at or after it,
+same text, same photos) was delivered: its record is deleted on the device, in every tab, so it
+never comes back as **Not sent** once the conversation has moved past it. A message typed whose Enter then failed (machine
 unreachable) is never **Not sent** with Retry: the text is already in the terminal, a toast
 says to check it.
 A message whose photo still reached Claude as its path is shown as sent, its photo as a
