@@ -36,6 +36,13 @@ const TRANSCRIPT = [
   result('t10', 'log: Command running in background with ID: b9. Output is being written to: /x/tasks/b9.output.\n<task-notification><task-id>b1</task-id><status>killed</status>'),
 ]
 
+const machine = (files: Record<string, string>, mtimes: Record<string, number> = {}) => ({
+  readdir: async (d: string) => Object.keys(files).filter(f => f.startsWith(d) && !f.slice(d.length).includes('/')).map(f => f.slice(d.length)),
+  statMany: async (ps: string[]) => ps.map(p => p in files ? { isFile: true, isDir: false, size: Buffer.byteLength(files[p]!), mtimeMs: mtimes[p] ?? 0 } : null),
+  stat: async (p: string) => { if (!(p in files)) throw new Error('missing'); return { isFile: true, size: Buffer.byteLength(files[p]!), mtimeMs: mtimes[p] ?? 0 } },
+  read: async (p: string, start: number, len: number) => Buffer.from(files[p]!).subarray(start, start + len),
+}) as unknown as MachineFs
+
 describe('Claude Code background jobs', () => {
   it('lists the running shells, agents, teammates and monitors, newest first, from the whole transcript', () => {
     expect(parseClaudeJobs(TRANSCRIPT, '/home/user/.claude/projects/p/s1.jsonl').map(j => [j.id, j.kind, j.command, j.files ?? j.file])).toEqual([
@@ -57,10 +64,6 @@ describe('Claude Code background jobs', () => {
     expect(agentTail(agent, false)).toEqual(['Reading the parser.', 'Read ~/project/a.ts', 'Bash npm test'])
   })
 
-  const machine = (files: Record<string, string>) => ({
-    stat: async (p: string) => { if (!(p in files)) throw new Error('missing'); return { isFile: true, size: Buffer.byteLength(files[p]!), mtimeMs: 0 } },
-    read: async (p: string, start: number, len: number) => Buffer.from(files[p]!).subarray(start, start + len),
-  }) as unknown as MachineFs
 
   it('keeps every running job however long the conversation since, reading only what was added', async () => {
     const nine = Array.from({ length: 9 }, (_, i) => shell(`b${i}`, `job ${i}`)).flat()
@@ -73,6 +76,27 @@ describe('Claude Code background jobs', () => {
     expect(publicJob(jobs.at(-1)!)).toEqual({ id: 'b0', kind: 'shell', command: 'job 0', lines: ['first'], startedAt: Date.parse(at(2)) })
     files['/t.jsonl'] += `${ended('b0', 'completed')}\n`
     expect((await readParsedJobs(fs, '/t.jsonl')).map(j => j.id)).not.toContain('b0')
+  })
+})
+
+describe('Claude Code teammates\' output', () => {
+  const said = (text: string, extra: object = {}) => JSON.stringify({ type: 'assistant', ...extra, message: { content: [{ type: 'text', text }] } })
+  const spawn = (id: string, name: string, result: object) => [use(`s-${name}`, 'Agent', { name, team_name: 'web', description: `${name} work` }),
+    JSON.stringify({ type: 'user', timestamp: at(2), toolUseResult: { status: 'teammate_spawned', agent_id: id, name, team_name: 'web', ...result },
+      message: { content: [{ type: 'tool_result', tool_use_id: `s-${name}`, content: `Spawned successfully. (internal metadata)\nagent_id: ${id}\nname: ${name}\nThe agent is now running.` }] } })]
+
+  it('reads one in its own pane from its own session in the lead\'s folder, and one in-process from its output file', async () => {
+    const P = '/home/user/.claude/projects/p/'
+    const files: Record<string, string> = {
+      [`${P}lead.jsonl`]: `${[...spawn('tester@web', 'tester', { is_splitpane: true, tmux_pane_id: '%3' }), ...spawn('docs@web', 'docs', { is_splitpane: false, outputFile: `${DIR}/docs-web.output` })].join('\n')}\n`,
+      [`${P}old.jsonl`]: said('An older session.', { teamName: 'web', agentName: 'tester' }),
+      [`${P}other.jsonl`]: said('Another teammate.', { teamName: 'web', agentName: 'reviewer' }),
+      [`${P}child.jsonl`]: [said('Writing the checkout spec.', { teamName: 'web', agentName: 'tester', sessionId: 'c1' }), said('3 tests pass.', { teamName: 'web', agentName: 'tester' })].join('\n'),
+      [`${DIR}/docs-web.output`]: said('Docs updated.'),
+    }
+    const spawned = Date.parse(at(2))
+    const jobs = await readParsedJobs(machine(files, { [`${P}old.jsonl`]: spawned - 3_600_000, [`${P}other.jsonl`]: spawned + 5000, [`${P}child.jsonl`]: spawned + 9000 }), `${P}lead.jsonl`)
+    expect(jobs.map(j => [j.id, j.lines])).toEqual([['docs@web', ['Docs updated.']], ['tester@web', ['Writing the checkout spec.', '3 tests pass.']]])
   })
 })
 

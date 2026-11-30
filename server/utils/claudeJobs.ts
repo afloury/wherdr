@@ -15,7 +15,10 @@
 //                    a teammate's: a message carrying {"type":"teammate_terminated","message":"name has shut down."}
 //                    or {"type":"shutdown_approved","from":"name"}; any job: Claude's own TaskStop / KillShell on it.
 // A shell's or a monitor's output file is its plain output; an agent's is its own transcript
-// (a teammate's: <dir>/tasks/<id>.output, else <session>/subagents/agent-<id>.jsonl).
+// A teammate's: in-process, the spawn result's own toolUseResult.outputFile (else <dir>/tasks/<id>.output,
+// <session>/subagents/agent-<id>.jsonl); in its own pane (toolUseResult.is_splitpane), another Claude
+// started with --agent-id name@team --team-name team --parent-session-id: its own session file, in the
+// lead's project folder, whose lines carry "agentName":"name" and "teamName":"team" (findTeammate).
 // Only the start or the end of a message counts, never a phrase quoted inside other text.
 import type { BackgroundJob } from '../../shared/types'
 import type { MachineFs } from './fsx'
@@ -23,7 +26,8 @@ import type { MachineFs } from './fsx'
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any
 // `names`: what Claude's Background list may show for it (the command, a teammate's @name…).
-export interface ParsedJob extends Omit<BackgroundJob, 'lines'> { file: string | null, files?: string[], names: string[] }
+// `team`: a teammate running in its own pane, whose session is looked for (findTeammate).
+export interface ParsedJob extends Omit<BackgroundJob, 'lines'> { file: string | null, files?: string[], names: string[], team?: { name: string, team: string } }
 
 const STARTED = /^(?:Command running in background|Command was manually backgrounded by user) with ID: ([\w-]+)\. Output is being written to: (\S+?\.output)/
 const AGENT = /^Async agent launched successfully\.[\s\S]*?\nagentId: ([\w-]+)[\s\S]*?\noutput_file: (\S+?\.output)/
@@ -96,7 +100,7 @@ export class JobScan {
       const text = textOf(p.content).trimStart()
       let m: RegExpExecArray | null
       if ((m = AGENT.exec(text))) this.add(m[1]!, 'agent', String(input.description || input.prompt || ''), m[2]!, tsOf(d))
-      else if ((m = TEAMMATE.exec(text))) this.teammate(m[1]!, m[2]!, input, tsOf(d))
+      else if ((m = TEAMMATE.exec(text))) this.teammate(m[1]!, m[2]!, input, d.toolUseResult || {}, tsOf(d))
       else if ((m = STARTED.exec(text))) this.add(m[1]!, 'shell', String(input.command || input.description || ''), m[2]!, tsOf(d))
       else if ((m = MONITOR.exec(text))) this.add(m[1]!, 'monitor', String(input.description || input.command || ''), null, tsOf(d))
       // Stopped by Claude itself (TaskStop, KillShell): gone once the call answered.
@@ -104,9 +108,14 @@ export class JobScan {
     }
   }
 
-  private teammate(id: string, name: string, input: Json, at: number | null) {
+  private teammate(id: string, name: string, input: Json, result: Json, at: number | null) {
     const what = String(input.description || '').trim()
     this.add(id, 'teammate', what ? `@${name} · ${what}` : `@${name}`, null, at, [`@${name}`, name, what])
+    const j = this.jobs.get(id)!
+    const out = String(result.outputFile || '')
+    if (out.startsWith('/') && out.includes('/tasks/') && out.endsWith('.output') && !out.includes('/../')) j.file = out
+    const team = String(result.team_name || input.team_name || id.split('@')[1] || '')
+    if (result.is_splitpane === true && team) j.team = { name, team }
   }
 
   /** The jobs still running, newest first. */
@@ -116,7 +125,7 @@ export class JobScan {
     const dir = jobs.find(j => j.file)?.file?.replace(/[^/]+$/, '')
     const session = this.transcript.replace(/\.jsonl$/, '')
     for (const j of jobs) {
-      if (j.file) continue
+      if (j.file || j.team) continue
       const id = fileId(j.id)
       j.files = [...(dir ? [`${dir}${id}.output`] : []), ...(j.kind === 'teammate' && session ? [`${session}/subagents/agent-${id}.jsonl`] : [])]
       j.file = j.files[0] ?? null
@@ -198,6 +207,37 @@ async function scanOf(fs: MachineFs, file: string): Promise<JobScan | null> {
   return s.scan
 }
 
+// A teammate in its own pane writes its own session in the lead's project folder: the newest
+// session files changed since its spawn are read from their start, and the one whose lines name
+// it ("agentName":"tester" and "teamName":"web") is it. Found once per lead and teammate; a miss
+// is looked for again after TEAM_RETRY_MS.
+const TEAM_HEAD = 64 * 1024
+const TEAM_CANDIDATES = 20
+const TEAM_RETRY_MS = 10_000
+const teammates = new WeakMap<MachineFs, Map<string, { file: string | null, at: number }>>()
+export async function findTeammate(fs: MachineFs, lead: string, who: { name: string, team: string }, since: number | null, now = Date.now()): Promise<string | null> {
+  let found = teammates.get(fs)
+  if (!found) teammates.set(fs, found = new Map())
+  const key = `${lead}|${who.name}@${who.team}`
+  const was = found.get(key)
+  if (was && (was.file || now - was.at < TEAM_RETRY_MS)) return was.file
+  const dir = lead.replace(/[^/]+$/, '')
+  const names = (await fs.readdir(dir)).filter(n => n.endsWith('.jsonl') && `${dir}${n}` !== lead).map(n => `${dir}${n}`)
+  const stats = await fs.statMany(names)
+  const fresh = names.map((f, i) => ({ f, st: stats[i] }))
+    .filter(c => c.st?.isFile && (since === null || c.st.mtimeMs >= since - 60_000))
+    .sort((a, b) => b.st!.mtimeMs - a.st!.mtimeMs).slice(0, TEAM_CANDIDATES)
+  const marks = [`"agentName":"${who.name}"`, `"teamName":"${who.team}"`]
+  let file: string | null = null
+  for (const c of fresh) {
+    const head = (await fs.read(c.f, 0, Math.min(TEAM_HEAD, c.st!.size))).toString('utf8')
+    if (head.split('\n').some(l => marks.every(m => l.includes(m)))) { file = c.f; break }
+  }
+  found.set(key, { file, at: now })
+  if (found.size > 256) found.delete(found.keys().next().value!)
+  return file
+}
+
 /** What the app gets of a job: never its files' paths. */
 export const publicJob = (j: ParsedJob & { lines: string[] }): BackgroundJob =>
   ({ id: j.id, kind: j.kind, command: j.command, lines: j.lines, startedAt: j.startedAt })
@@ -210,7 +250,8 @@ export async function readParsedJobs(fs: MachineFs, transcript: string): Promise
     out.push(...await Promise.all(jobs.slice(i, i + 4).map(async (j) => {
       const transcriptLike = j.kind === 'agent' || j.kind === 'teammate'
       let lines: string[] = []
-      for (const f of j.files ?? (j.file ? [j.file] : [])) {
+      const own = j.team ? await findTeammate(fs, transcript, j.team, j.startedAt).catch(() => null) : null
+      for (const f of own ? [own] : j.files ?? (j.file ? [j.file] : [])) {
         const t = await tail(fs, f, transcriptLike ? 8 * OUTPUT_BYTES : OUTPUT_BYTES).catch(() => null)
         if (t) { lines = (transcriptLike ? agentTail : shellTail)(t.text, t.cut); break }
       }

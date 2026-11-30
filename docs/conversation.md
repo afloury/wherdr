@@ -213,7 +213,7 @@ Claude Code, Codex, Devin, Command Code, Antigravity and Hermes Agent terminals 
   background*, instead of *Claude is working…*; the composer is at rest, messages go at once.
   Tap the line to open **Background jobs**: a sheet with each job Claude Code still runs (its
   shells started with `run_in_background`, a `!` command sent there with ctrl+b, its background
-  agents, its teammates (*@name · description*) and monitors), all of them, newest first, each with its kind and running time, its command (an agent's
+  agents, its teammates (*@name · description*; the output of one in its own pane read from its own session) and monitors), all of them, newest first, each with its kind and running time, its command (an agent's
   or monitor's description), its latest output (12 lines; an agent: its latest words and tool
   calls) and **Stop**. wherdr reads the list from Claude's whole transcript, read once then only
   what was added (a job's start, then its *task-notification*, or a teammate's shutdown, once it ends) and the output from the file Claude Code writes it to, on the
