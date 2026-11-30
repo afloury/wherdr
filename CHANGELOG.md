@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Plugins can read a core document their manifest declares.** `"docs"` names up to 8 documents (herdr-core's name rule), and `wherdr.readDoc(name, { etag })` reads one through the new `GET /api/client-plugins/<id>/docs/<name>` route: this `HC_SOCKET` session only, `no-store` and the CAS version as an ETag with `304`, and one identical `404` for every refused name before any core call. The `backlot-header` example is its first user ([Plugins](docs/plugins.md#core-documents-wherdrreaddoc)).
+
 ## [3.2.3] — 2026-11-28
 
 wherdr 3.2.3 makes sending and answering dependable: messages are never sent twice or lost, an agent's prompt can be answered from the conversation while it is pending, and Tasks to review shows an agent's question or permission only when you are needed. It also brings tickable checklists, copy on select, snooze and dismiss in Tasks to review, named agents and per-program models, a ⌘K palette, Private notifications, plugin header actions and drafts, Command Code conversations, and many terminal and omp fixes. Release notes: [docs/release-notes-3.2.3.md](docs/release-notes-3.2.3.md).
