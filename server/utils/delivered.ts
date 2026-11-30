@@ -15,6 +15,8 @@ import path from 'node:path'
 import { uploadNames } from '../../shared/queuedMatch'
 import { writeJsonAtomicSync } from './atomicWrite'
 import { DATA_DIR } from './env'
+import { HerdrError } from './herdr'
+import type { QueuedMessage } from '../../shared/types'
 
 export interface DeliveredRecord { id: string, terminal: string, hash: string, at: number }
 export interface DeliveredStore { load: () => unknown, save: (list: DeliveredRecord[]) => void }
@@ -64,6 +66,14 @@ export function createDelivered(store?: DeliveredStore, now = Date.now) {
   }
 }
 export type DeliveredMemory = ReturnType<typeof createDelivered>
+
+// A new message (uploads or long text) whose text was typed there, or waits
+// there to be typed (`held`, coreHeld.ts), is refused with that time, unless `force`.
+export function checkRepeat(mem: DeliveredMemory, terminal: string, text: string, force: unknown, held: QueuedMessage[] = []) {
+  if (force === true || !repeatChecked(text)) return
+  const at = mem.sentAt(terminal, text) ?? held.find(q => q.text.trim() === text.trim())?.at
+  if (at) throw Object.assign(new HerdrError('already_sent', 'This message was already sent'), { at })
+}
 
 let memory: DeliveredMemory | undefined
 export const deliveredMemory = () => (memory ||= createDelivered(deliveredFile(path.join(DATA_DIR, 'delivered.json'))))

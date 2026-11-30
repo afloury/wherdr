@@ -3,7 +3,7 @@
 // message with the same long text or uploads asks first.
 import { describe, expect, it, vi } from 'vitest'
 vi.hoisted(async () => { const { mkdtempSync } = await import('node:fs'); const { tmpdir } = await import('node:os'); process.env.DATA_DIR = mkdtempSync(`${tmpdir()}/wherdr-delivered-`) })
-import { DELIVERED_MAX, DELIVERED_TTL_MS, createDelivered, repeatChecked, type DeliveredRecord, type DeliveredStore } from '../server/utils/delivered'
+import { DELIVERED_MAX, DELIVERED_TTL_MS, checkRepeat, createDelivered, repeatChecked, type DeliveredRecord, type DeliveredStore } from '../server/utils/delivered'
 import { coreSend, type CoreInputDeps } from '../server/utils/coreInput'
 import type { Pane } from '../shared/types'
 
@@ -37,6 +37,16 @@ describe('delivered: the server memory of what it typed', () => {
     expect(mem.has(`w-${DELIVERED_MAX}`)).toBe(true)
     // All listed in the state: a device back after many sends drops its oldest record too.
     expect(mem.ids('m/t1')).toHaveLength(DELIVERED_MAX)
+  })
+
+  it('refuses a held message whose text was delivered or already waits there', () => {
+    const mem = createDelivered(memoryStore(), () => T0)
+    mem.record('m/t1', 'w-a', LONG)
+    expect(() => checkRepeat(mem, 'm/t1', LONG, undefined)).toThrow(expect.objectContaining({ code: 'already_sent', at: T0 }))
+    expect(() => checkRepeat(mem, 'm/t1', LONG, true)).not.toThrow()
+    const held = [{ id: 'w-h', text: `${LONG}!`, at: T0 + 5 }]
+    expect(() => checkRepeat(mem, 'm/t2', `${LONG}!`, undefined, held)).toThrow(expect.objectContaining({ at: T0 + 5 }))
+    expect(() => checkRepeat(mem, 'm/t2', 'yes', undefined, [{ id: 'w-y', text: 'yes', at: T0 }])).not.toThrow()
   })
 
   it('checks only messages with uploads or a long text', () => {

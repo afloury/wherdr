@@ -9,7 +9,7 @@ import { corePaint, pasting, readDraft, sameText } from './coreDraft'
 import { noteSubmitting, type Submitting } from './submitting'
 import { clearKeys } from './unqueue'
 import { inTurn, typingInto } from './terminalTurns'
-import { CLIENT_ID, deliveredMemory, repeatChecked, type DeliveredMemory } from './delivered'
+import { CLIENT_ID, checkRepeat, deliveredMemory, type DeliveredMemory } from './delivered'
 import type { Pane } from '../../shared/types'
 
 type Call = <T>(method: string, params: object, timeout: number) => Promise<T>
@@ -150,10 +150,7 @@ export async function coreSend(deps: CoreInputDeps, b: { pane_id?: unknown, text
   if (running) return running
   const p = target(deps, b.pane_id)
   const text = typeof b.text === 'string' ? b.text : ''
-  const check = () => {
-    const at = b.force === true || !repeatChecked(text) ? undefined : mem.sentAt(p.coreAddress!, text)
-    if (at) throw Object.assign(new HerdrError('already_sent', 'This message was already sent'), { at })
-  }
+  const check = () => checkRepeat(mem, p.coreAddress!, text, b.force)
   check()
   const run = sendOnce(deps, b, { check, done: () => mem.record(p.coreAddress!, id, text) }).finally(() => sending.delete(id))
   sending.set(id, run)
