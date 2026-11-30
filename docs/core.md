@@ -405,6 +405,17 @@ the other hc clients:
 - **Read / unread** writes `herdr.seen`: opening a finished agent marks its turn as read.
 - **Keep after restart** sets `terminal.keep`: a kept terminal comes back as a shell when core
   restarts or loses it.
+- **A task's worker comes back by itself** on a core that resumes programs (it says so in
+  `rpc.discover`: terminal.run's `keep` names OSC 7577, herdr-core after 0.1.22). A worker whose
+  conversation id is known at its start (Claude's, always; Codex's when wherdr resumes a session)
+  reports its resume command just before it starts, with herdr-core's Program Resume Protocol
+  (`ESC ] 7577 ; pid=…:time=…:argv=…:cwd=…:mac=… BEL`, signed with the terminal's
+  `OSC7577_TOKEN`), and keeps its terminal. After a reboot, a crash or a core stop, herdr-core
+  starts it again in its worktree with no client connected: Claude `--resume <id>`, Codex
+  `resume <id>`, told it was interrupted and to check git status and continue. The resumed worker
+  reports again, so a second reboot resumes it too. An older core, or one without the token (its
+  state folder not private), gets the usual line: nothing is kept, and the engine resumes the
+  task ([Project management](project-management.md#the-engine-resumes-the-work)).
 - **Answers** to a question (one-tap or typed) re-read the screen first; a question that changed
   meanwhile is refused instead of answered blindly. A choice is sent with `terminal.keys`.
 - **Attachments** (photos and files) are copied to the agent's machine with `terminal.put`,

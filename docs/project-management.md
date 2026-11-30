@@ -1777,6 +1777,10 @@ Once the cause is gone, the engine resumes it by itself, every minute:
 - **in order**: the tasks before it (`after`) first. A task that starts after
   one being resumed stays to do and *Waits for WEB-1 to resume*, never
   *stopped*; it starts once that one is done;
+- **herdr-core first**: a worker herdr-core resumed itself ([herdr-core](core.md#agent-actions))
+  is live again in its terminal: the engine finds it by its labels, takes it back (*herdr-core
+  resumed its worker after incident …: not started again*) and starts none. While wherdr runs or
+  at its start, a kept terminal herdr-core is bringing back counts as running: no incident;
 - **within the rules**: on its own machine when that machine has room and its
   account's pace lets it ([Machines](machines.md#manage-machines)), one start per machine and
   minute, never a second worker on the task;
