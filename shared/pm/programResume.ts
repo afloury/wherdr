@@ -44,11 +44,15 @@ export type Resumable = 'claude' | 'codex'
 // A worker herdr-core can resume: Claude or Codex, which take a conversation up again by its id.
 export const resumable = (program: string): program is Resumable => program === 'claude' || program === 'codex'
 
-// How the reporter reads the agent's ($a) conversation id now. Codex keeps its
-// conversation's rollout file open: Linux /proc, else lsof.
+// The agent ($a) and its descendants (npm's Codex launcher may spawn the native
+// Codex as a child): one ps for the whole tree; just $a when ps cannot say.
+const TREE = `p=$(ps -A -o pid= -o ppid= 2>/dev/null | awk -v a=$a '{ k[$2] = k[$2] " " $1 } END { o = a; q = a; while (q != "") { n = split(q, x, " "); q = ""; for (i = 1; i <= n; i++) { m = split(k[x[i]], y, " "); for (j = 1; j <= m; j++) { o = o " " y[j]; q = q " " y[j] } } } print o }'); p=\${p:-$a}`
+
+// How the reporter reads the agent's conversation id now. Codex keeps its
+// conversation's rollout file open, in the agent or a descendant: Linux /proc, else lsof.
 const FIND: Record<Resumable, string> = {
   claude: `cat "$${SESSION_VAR}" 2>/dev/null`,
-  codex: `{ ls -l /proc/$a/fd 2>/dev/null || lsof -p $a -Fn 2>/dev/null; } | sed -n 's/.*rollout-.*\\(${UUID}\\)\\.jsonl$/\\1/p' | tail -n 1`,
+  codex: `${TREE}; { if [ -d /proc/$a/fd ]; then for q in $p; do ls -l /proc/$q/fd 2>/dev/null; done; else lsof -p "$(echo $p | tr ' ' ,)" -Fn 2>/dev/null; fi; } | sed -n 's/.*rollout-.*\\(${UUID}\\)\\.jsonl$/\\1/p' | tail -n 1`,
 }
 
 // The shell words that start the reporter of a `program` agent in `cwd`

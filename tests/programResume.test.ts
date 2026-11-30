@@ -53,6 +53,11 @@ describe('OSC 7577 resume report', () => {
     expect(frames(out)).toEqual([{ argv: resumeArgv(ID2), cwd: '/w' }])
   })
 
+  it('a Codex whose launcher spawned the native agent: the rollout file a descendant holds is found', () => {
+    const out = runLine(`${reporter('codex', '/w', 0.1)}; ( ( exec 3>"$D/rollout-2026-11-30T10-00-00-${ID1}.jsonl"; sleep 0.6 ); true ); true`)
+    expect(frames(out)).toEqual([{ argv: resumeArgv(ID1), cwd: '/w' }])
+  })
+
   it('reports nothing and keeps nothing without the token (a core that does not resume)', () => {
     expect(runLine(`${reporter('claude', '/w', 0.1)}; printf %s ${ID1} > "$WHERDR_SESSION_FILE"; sleep 0.3`, {})).toBe('')
     expect(kept()).toBe('')
