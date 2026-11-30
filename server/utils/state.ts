@@ -173,7 +173,9 @@ export function takeBackFromClaude(p: Pane, io: { screen: () => Promise<string>,
 // ---------------------------------------------------------------- held messages
 // Sent while Codex installs or updates itself: typed once it is ready (coreHeld.ts),
 // kept on disk so that a restart of wherdr resumes them.
-export const heldMessages = createHeld((p, q) => coreSend(coreInputDeps(), { pane_id: p.id, text: q.text }), Date.now, heldFile(path.join(DATA_DIR, 'held.json')))
+// With the app's id (delivered.ts): typed once, listed as delivered. Not
+// checked as a repeat: the user already chose to send it.
+export const heldMessages = createHeld((p, q) => coreSend(coreInputDeps(), { pane_id: p.id, text: q.text, client_id: q.id, force: true }), Date.now, heldFile(path.join(DATA_DIR, 'held.json')))
 
 // ---------------------------------------------------------------- poll
 export async function poll() {

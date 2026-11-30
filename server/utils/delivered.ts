@@ -21,8 +21,6 @@ export interface DeliveredStore { load: () => unknown, save: (list: DeliveredRec
 
 export const DELIVERED_TTL_MS = 3 * 24 * 3600_000
 export const DELIVERED_MAX = 500
-// Ids listed per pane in the state.
-const LISTED = 50
 export const CLIENT_ID = /^w-[a-z0-9]{1,32}$/
 // Short repeats ("yes", "continue") are legitimate: only a message with
 // uploads or a long text is checked.
@@ -56,7 +54,8 @@ export function createDelivered(store?: DeliveredStore, now = Date.now) {
       list = [...fresh().filter(r => r.id !== id), { id, terminal, hash: hashOf(text), at: now() }].slice(-DELIVERED_MAX)
       store?.save(list)
     },
-    ids: (terminal: string) => fresh().filter(r => r.terminal === terminal).slice(-LISTED).map(r => r.id),
+    // All of them: a device back after many sends still drops its records.
+    ids: (terminal: string) => fresh().filter(r => r.terminal === terminal).map(r => r.id),
     // When the same text last went to this terminal, if it did.
     sentAt: (terminal: string, text: string) => {
       const h = hashOf(text)

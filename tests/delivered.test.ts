@@ -35,7 +35,8 @@ describe('delivered: the server memory of what it typed', () => {
     for (let i = 0; i <= DELIVERED_MAX; i++) mem.record('m/t1', `w-${i}`, `text ${i}`)
     expect(mem.has('w-0')).toBe(false)
     expect(mem.has(`w-${DELIVERED_MAX}`)).toBe(true)
-    expect(mem.ids('m/t1')).toHaveLength(50)
+    // All listed in the state: a device back after many sends drops its oldest record too.
+    expect(mem.ids('m/t1')).toHaveLength(DELIVERED_MAX)
   })
 
   it('checks only messages with uploads or a long text', () => {
@@ -89,5 +90,13 @@ describe('delivered: coreSend with the app id', () => {
     await coreSend(t.d, { pane_id: 't1', text: 'yes', client_id: 'w-e' })
     await coreSend(t.d, { pane_id: 't1', text: LONG, client_id: 'w-b', force: true })
     expect(t.sends).toEqual([LONG, LONG, 'yes', 'yes', LONG])
+  })
+
+  it('two sends of the same long text at once: the second asks first', async () => {
+    const t = deps()
+    const [a, b] = await Promise.allSettled([coreSend(t.d, { pane_id: 't1', text: LONG, client_id: 'w-a' }), coreSend(t.d, { pane_id: 't1', text: LONG, client_id: 'w-b' })])
+    expect(a.status).toBe('fulfilled')
+    expect(b).toMatchObject({ status: 'rejected', reason: { code: 'already_sent' } })
+    expect(t.sends).toEqual([LONG])
   })
 })
