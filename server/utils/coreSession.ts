@@ -43,12 +43,17 @@ export class CoreSession {
 
   // Terminals with a status but no time get it from `statusTime`, one after the other.
   // Until it answers they show no time (never wherdr's clock); a time that arrived
-  // meanwhile (a live event) is kept.
+  // meanwhile (a live event) is kept. Each lookup belongs to the terminal as a snapshot,
+  // a resync or a created/restarted event gave it: one replaced since is discarded (the
+  // replacement has its own lookup).
   private filling = false
   private missing = new Set<string>()
+  private revision = 0
+  private revisions = new Map<string, number>()
   private fill(addresses: Iterable<string>) {
     if (!this.opts.statusTime) return
     for (const a of addresses) {
+      this.revisions.set(a, ++this.revision)
       const t = this.terminals.get(a)
       if (t?.status && typeof t.status_ms !== 'number') this.missing.add(a)
     }
@@ -57,9 +62,10 @@ export class CoreSession {
     void (async () => {
       for (const a of this.missing) {
         this.missing.delete(a)
+        const asked = this.revisions.get(a)
         const ms = await this.opts.statusTime!(a).catch(() => null)
         const t = this.terminals.get(a)
-        if (typeof ms !== 'number' || !t || typeof t.status_ms === 'number') continue
+        if (typeof ms !== 'number' || !t || typeof t.status_ms === 'number' || this.revisions.get(a) !== asked) continue
         this.terminals.set(a, { ...t, status_ms: ms })
         this.opts.onChange?.('terminal')
       }

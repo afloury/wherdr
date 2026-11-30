@@ -61,6 +61,22 @@ it('reads a remote terminal\'s status time with a get when the snapshot has none
   session.stop()
 })
 
+it('discards a status time lookup for a terminal a resync replaced since', async () => {
+  const pending: ((ms: number) => void)[] = []
+  const statusTime = () => new Promise<number>(resolve => pending.push(resolve))
+  const { session, sockets } = open({ statusTime })
+  await Promise.resolve()
+  sockets[0]!.feed({ jsonrpc: '2.0', id: 1, result: { seq: 1, terminals: [term('machine-a/t1', { status: { state: 'working' }, status_ms: null })] } })
+  sockets[0]!.feed({ jsonrpc: '2.0', method: 'missed', params: { seq: 2, terminals: [term('machine-a/t1', { status: { state: 'blocked' }, status_ms: null })] } })
+  pending[0]!(1000)
+  await vi.advanceTimersByTimeAsync(0)
+  expect(session.get('machine-a/t1')?.status_ms).toBeNull()
+  pending[1]!(2000)
+  await vi.advanceTimersByTimeAsync(0)
+  expect(session.get('machine-a/t1')).toMatchObject({ status: { state: 'blocked' }, status_ms: 2000 })
+  session.stop()
+})
+
 it('buffers events that arrive before the snapshot and skips those it already holds', async () => {
   const { session, sockets } = open()
   await Promise.resolve()
