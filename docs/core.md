@@ -406,11 +406,13 @@ the other hc clients:
 - **Keep after restart** sets `terminal.keep`: a kept terminal comes back as a shell when core
   restarts or loses it.
 - **A task's worker comes back by itself** on a core that resumes programs (it says so in
-  `rpc.discover`: terminal.run's `keep` names OSC 7577, herdr-core after 0.1.22). A worker whose
-  conversation id is known at its start (Claude's, always; Codex's when wherdr resumes a session)
-  reports its resume command just before it starts, with herdr-core's Program Resume Protocol
+  `rpc.discover`: terminal.run's `keep` names OSC 7577, herdr-core after 0.1.22). A Claude or Codex
+  worker's line starts a small reporter beside the agent: once its conversation id is known, and
+  again each time it changes (Claude's `/clear` or `/resume`, read from a SessionStart hook added
+  with `--settings` for that launch only; Codex's conversation, fresh or `/new`, from the rollout
+  file it keeps open), it reports how to resume it with herdr-core's Program Resume Protocol
   (`ESC ] 7577 ; pid=…:time=…:argv=…:cwd=…:mac=… BEL`, signed with the terminal's
-  `OSC7577_TOKEN`), and keeps its terminal. After a reboot, a crash or a core stop, herdr-core
+  `OSC7577_TOKEN`), and keeps its terminal once it has. After a reboot, a crash or a core stop, herdr-core
   starts it again in its worktree with no client connected: Claude `--resume <id>`, Codex
   `resume <id>`, told it was interrupted and to check git status and continue. The resumed worker
   reports again, so a second reboot resumes it too. An older core, or one without the token (its

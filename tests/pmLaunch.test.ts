@@ -378,7 +378,9 @@ describe('startTask', () => {
     const env = runs[0]!.env as Record<string, string>
     expect(runs[0]!.line).toContain('OSC7577_TOKEN')
     expect(runs[0]!.line).toMatch(new RegExp(`'--session-id' '${worker.session}' '[^']+'$`))
-    expect(env.WHERDR_RESUME).toMatch(new RegExp(`'--resume' '${worker.session}' 'You were interrupted \\(herdr-core or wherdr restarted`))
+    expect(env.WHERDR_RESUME).toContain(`'--model' 'opus' '--resume' "$1" 'You were interrupted (herdr-core or wherdr restarted`)
+    expect([runs[0]!.line, env.WHERDR_RESUME].map(l => (l as string).includes("exec claude '--settings' '{\"hooks\""))).toEqual([true, true])
+    expect(runs[0]!.line).toContain(`printf %s '${worker.session}' > "$WHERDR_SESSION_FILE"`)
     expect(env.DISABLE_AUTOUPDATER).toBe('1')
     // A reboot: the engine saw the agent gone, then its core brought the kept terminal back.
     const [i] = await store.addIncidents([{ at: Date.now(), machine, label: machine, cause: 'restart', evidence: [], tasks: ['WEB-1'], runs: [worker.id] }])

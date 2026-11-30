@@ -1,54 +1,83 @@
 // herdr-core's Program Resume Protocol (OSC 7577): a kept terminal whose program
 // reported how to resume itself is started again with that command, in its
 // folder, after a reboot, a crash or a core stop, with no client connected.
-// Claude Code and Codex do not report it, so the launch line of a worker whose
-// conversation id is known does, just before it execs the agent:
+// Claude Code and Codex do not report it, so a worker's launch line starts a
+// reporter beside the agent, which reports again whenever the agent's
+// conversation id changes (Claude's /clear or /resume, Codex's /new):
 //
 //   ESC ] 7577 ; pid=<pid>:time=<unix seconds>:argv=<b64>,<b64>…:cwd=<b64>:mac=<hex> BEL
 //
 // mac: the SHA-256, in lowercase hex, of everything before `:mac=`, then `:`,
 // then the terminal's OSC7577_TOKEN. Only a core that resumes sets that token
-// (and only with a private state folder), so the line reports nothing elsewhere,
-// and it marks its terminal kept (hc keep) only when it reported.
-// pid=$$: the shell, which becomes the agent through exec: the record lives as
-// long as the agent, and goes when it exits on its own (an exit is final).
+// (and only with a private state folder), so the reporter does nothing elsewhere,
+// and keeps its terminal (hc keep) only once it reported.
+// pid: the shell that becomes the agent through exec: the record lives as long
+// as the agent, and goes when it exits on its own (an exit is final).
 // time: within a minute of the core's clock. argv: standard base64 of each word.
 import { LABEL, type LabelledTerminal, type Run } from './run'
 
-// The resume line, kept in the terminal's environment: herdr-core starts a lost
-// terminal again with the environment it was started with, so the resumed shell
-// finds it and runs it, which reports itself again (after each resume the core
-// waits for a new report).
+// The resume line, kept in the terminal's environment (herdr-core starts a lost
+// terminal again with the environment it was started with), the conversation
+// id its "$1": the resumed shell runs it, which starts the reporter again
+// (after each resume the core waits for a new report).
 export const RESUME_VAR = 'WHERDR_RESUME'
-export const RESUME_ARGV = ['sh', '-c', `eval "$${RESUME_VAR}"`]
+// Claude's current conversation id, written down by its SessionStart hook (CLAUDE_HOOK).
+export const SESSION_VAR = 'WHERDR_SESSION_FILE'
+export const resumeArgv = (id: string) => ['sh', '-c', `eval "$${RESUME_VAR}"`, 'sh', id]
+// Where the id goes in a resume line agentLine built (it quotes it): "$1".
+export const ID = 'WHERDR-ID'
+export const idArg = (line: string) => line.replace(`'${ID}'`, '"$1"')
 // herdr-core reads at most 8192 bytes per report.
 const LIMIT = 8192
 
 const b64 = (s: string) => btoa(String.fromCodePoint(...new TextEncoder().encode(s)))
+const UUID = '[0-9a-f]\\{8\\}-[0-9a-f]\\{4\\}-[0-9a-f]\\{4\\}-[0-9a-f]\\{4\\}-[0-9a-f]\\{12\\}'
 
-// The shell words that report RESUME_ARGV in `cwd`, then keep the terminal;
-// undefined when the report could not be read (a control character, too long).
-export function reportLine(cwd: string): string | undefined {
-  // eslint-disable-next-line no-control-regex
-  if (!cwd.startsWith('/') || /[\u0000-\u001f\u007f]/.test(cwd)) return
-  const body = `argv=${RESUME_ARGV.map(b64).join(',')}:cwd=${b64(cwd)}`
-  // `\x1b]7577;` + pid, time, mac and BEL: well under 120 bytes.
-  if (body.length + 120 > LIMIT) return
-  return `if [ -n "\${OSC7577_TOKEN:-}" ]; then r="pid=$$:time=$(date +%s):${body}"; `
-    + `m=$(printf '%s:%s' "$r" "$OSC7577_TOKEN" | { sha256sum 2>/dev/null || shasum -a 256 2>/dev/null; } | cut -c1-64); `
-    + `case "$m" in *[!0-9a-f]*|'') ;; *) [ \${#m} -eq 64 ] && printf '\\033]7577;%s:mac=%s\\007' "$r" "$m" && hc keep "$HC_TERMINAL_ID" >/dev/null 2>&1;; esac; fi; unset r m`
+// Claude tells its hooks the conversation it starts, clears to or resumes: a
+// SessionStart hook added for this launch only (--settings, never ~/.claude) writes it down.
+export const CLAUDE_HOOK = JSON.stringify({ hooks: { SessionStart: [{ hooks: [{
+  type: 'command',
+  command: `i=$(sed -n 's/.*"session_id" *: *"\\([0-9a-f-]*\\)".*/\\1/p' | head -n 1); [ -z "$i" ] || printf %s "$i" > "$${SESSION_VAR}"; exit 0`,
+}] }] } })
+
+export type Resumable = 'claude' | 'codex'
+// A worker herdr-core can resume: Claude or Codex, which take a conversation up again by its id.
+export const resumable = (program: string): program is Resumable => program === 'claude' || program === 'codex'
+
+// How the reporter reads the agent's ($a) conversation id now. Codex keeps its
+// conversation's rollout file open: Linux /proc, else lsof.
+const FIND: Record<Resumable, string> = {
+  claude: `cat "$${SESSION_VAR}" 2>/dev/null`,
+  codex: `{ ls -l /proc/$a/fd 2>/dev/null || lsof -p $a -Fn 2>/dev/null; } | sed -n 's/.*rollout-.*\\(${UUID}\\)\\.jsonl$/\\1/p' | tail -n 1`,
 }
 
-// A worker herdr-core can resume: one whose conversation id is known at its
-// start (Claude's pinned --session-id; Codex's only when wherdr resumes it).
-export const resumable = (run: Pick<Run, 'program' | 'session'>) => !!run.session && (run.program === 'claude' || run.program === 'codex')
+// The shell words that start the reporter of a `program` agent in `cwd`
+// (it looks every `every` seconds while the agent runs); undefined when its
+// report could not be read (a control character, too long).
+export function reporter(program: Resumable, cwd: string, every = 5): string | undefined {
+  // eslint-disable-next-line no-control-regex
+  if (!cwd.startsWith('/') || /[\u0000-\u001f\u007f]/.test(cwd)) return
+  const fixed = `argv=${resumeArgv('').slice(0, 4).map(b64).join(',')},`
+  // `\x1b]7577;`, pid, time, the id's 48 characters, mac and BEL: well under 200 bytes.
+  if (fixed.length + b64(cwd).length + 200 > LIMIT) return
+  return `if [ -n "\${OSC7577_TOKEN:-}" ]; then a=$$; ( k=; while kill -0 $a 2>/dev/null; do i=$(${FIND[program]}); `
+    + `case "$i" in *[!0-9a-f-]*|'') ;; "$k") ;; *) r="pid=$a:time=$(date +%s):${fixed}$(printf %s "$i" | base64 | tr -d '\\n'):cwd=${b64(cwd)}"; `
+    + `m=$(printf '%s:%s' "$r" "$OSC7577_TOKEN" | { sha256sum 2>/dev/null || shasum -a 256 2>/dev/null; } | cut -c1-64); `
+    + `[ \${#m} -eq 64 ] && printf '\\033]7577;%s:mac=%s\\007' "$r" "$m" && { [ -n "$k" ] || hc keep "$HC_TERMINAL_ID" >/dev/null 2>&1; k=$i; };; esac; `
+    + `sleep ${every}; done ) </dev/null & fi`
+}
 
-// The launch line and environment of a resumable worker on a core that resumes:
-// `start` is run now, `resume` by herdr-core after a loss. Both report first.
-export function withResume(setup: string, start: string, resume: string, cwd: string) {
-  const report = reportLine(cwd)
+// The launch line and environment of a worker on a core that resumes: `start`
+// is run now, `resume` (its id "$1", idArg) by herdr-core after a loss; both
+// start the reporter. id: Claude's, pinned at its start, written down before its hook does.
+export function withResume(o: { program: Resumable, setup: string, start: string, resume: string, cwd: string, sessionFile: string, id?: string, every?: number }) {
+  const report = reporter(o.program, o.cwd, o.every)
   if (!report) return
-  return { line: `${setup}; ${report}; ${start}`, env: { [RESUME_VAR]: `${setup}; ${report}; ${resume}` } }
+  const note = (id: string) => (o.program === 'claude' ? `printf %s ${id} > "$${SESSION_VAR}"; ` : '')
+  return {
+    line: `${o.setup}; ${o.id ? note(`'${o.id}'`) : ''}${report}; ${o.start}`,
+    env: { [RESUME_VAR]: `${o.setup}; ${note('"$1"')}${report}; ${o.resume}`, [SESSION_VAR]: o.sessionFile },
+  }
 }
 
 // The worker's terminal, live again on its core after the incident that ended its
