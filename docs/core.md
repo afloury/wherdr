@@ -56,6 +56,9 @@ application/template/command names. Identity does not gate status: OSC 7501
 Working and Blocked lift any program's workspace into Working or Your turn.
 Idle and Done appear in Ready; absent or unrecognised status also appears in Ready (as in v2.5).
 For online machines, the three home counters (your turn, working, ready) count the same rows as their headings, and the machine tabs count rows too. The Herdr sessions row is hidden; `/api/phone` and a read-only `GET /api/update` (no one-tap update) answer.
+A state's time (an agent card's "since") is core's `status_ms`. Cores up to 0.1.22 leave
+it empty for another machine's terminals in a subscription snapshot: wherdr then reads it
+with `terminal.get`, and shows no time until it has one, never the time it connected.
 A mixed workspace follows its most urgent terminal. On connection loss the last
 inventory stays visible offline; subsequent polls reconcile it with core.
 
@@ -67,6 +70,10 @@ and shows a banner, and does not resize the terminal again until the user takes 
 typing in the terminal (or in the composer from the conversation view, never under the
 terminal), a key of the keybar, or "Fit to this screen".
 A watch-only viewer attaches at the terminal's current size.
+The terminal's own answers to a program's queries (cursor position, colors, DECRQSS…)
+are not typing: they never take control, and go as `AUTOMATIC_INPUT` when core's hello
+and the attach both offer it (core 0.1.18+), so core does not count them as a draft and
+later sends do not wait for it; an older core gets them as plain input, as before.
 The browser returns credit after xterm has written each chunk (core's 256 KiB window
 bounds the relay) and scrolls the history it received locally. In an Antigravity
 (`agy`) pane, a program that erases the saved lines (`ESC[3J`, as agy does on a
@@ -342,9 +349,23 @@ Claude's `[Pasted text #N]` stand-in, also once the send is over and the message
 conversation at once, without leaving it.
 A message reading **Not sent** survives a page reload, with its Retry; one still reading
 **Sending…** when the page reloaded may have been typed, so it comes back into the message
-field to check, never sent again by itself. A message typed whose Enter then failed (machine
+field to check, never sent again by itself, unless the conversation already shows it. A
+**Not sent** or **Sending…** message found in the conversation (a user message at or after it,
+same text, same photos) was delivered: its record is deleted on the device, in every tab, so it
+never comes back as **Not sent** once the conversation has moved past it. A message typed whose Enter then failed (machine
 unreachable) is never **Not sent** with Retry: the text is already in the terminal, a toast
 says to check it.
+The server remembers each message it typed (the app's id for it and a hash of its text, three
+days, at most 500, kept across a wherdr restart in `delivered.json` of its data folder). The pane
+state lists those ids, so a **Not sent** record of a message that did go is dropped on every
+device, also in a conversation never opened again. The same id sent again (Retry after a lost
+answer, from any device) is answered as sent and never typed twice; one still being typed gets
+that send's own answer. Only a message the agent took is remembered, never a refused one. When
+only the answer was lost (the network, no answer in 120 s), the bubble reads **Not confirmed**
+with Retry instead of **Not sent**. A new message with uploads or 200 characters or more whose
+text matches one typed there in the last three days is refused: its bubble reads **Already sent
+at HH:MM** with **Send anyway** and **Cancel** (Cancel puts it back in the field). Short repeats
+(*yes*, *continue*) always go.
 A message whose photo still reached Claude as its path is shown as sent, its photo as a
 photo, and leaves one line in the server log (photo count and text size, never the text). This also holds for a
 message sent while Claude works or ends its turn: Enter then puts it in Claude's own queue.
@@ -405,6 +426,19 @@ the other hc clients:
 - **Read / unread** writes `herdr.seen`: opening a finished agent marks its turn as read.
 - **Keep after restart** sets `terminal.keep`: a kept terminal comes back as a shell when core
   restarts or loses it.
+- **A task's worker comes back by itself** on a core that resumes programs (it says so in
+  `rpc.discover`: terminal.run's `keep` names OSC 7577, herdr-core after 0.1.22). A Claude or Codex
+  worker's line starts a small reporter beside the agent: once its conversation id is known, and
+  again each time it changes (Claude's `/clear` or `/resume`, read from a SessionStart hook added
+  with `--settings` for that launch only; Codex's conversation, fresh or `/new`, from the rollout
+  file it keeps open), it reports how to resume it with herdr-core's Program Resume Protocol
+  (`ESC ] 7577 ; pid=…:time=…:argv=…:cwd=…:mac=… BEL`, signed with the terminal's
+  `OSC7577_TOKEN`), and keeps its terminal once it has. After a reboot, a crash or a core stop, herdr-core
+  starts it again in its worktree with no client connected: Claude `--resume <id>`, Codex
+  `resume <id>`, told it was interrupted and to check git status and continue. The resumed worker
+  reports again, so a second reboot resumes it too. An older core, or one without the token (its
+  state folder not private), gets the usual line: nothing is kept, and the engine resumes the
+  task ([Project management](project-management.md#the-engine-resumes-the-work)).
 - **Answers** to a question (one-tap or typed) re-read the screen first; a question that changed
   meanwhile is refused instead of answered blindly. A choice is sent with `terminal.keys`.
 - **Attachments** (photos and files) are copied to the agent's machine with `terminal.put`,

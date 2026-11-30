@@ -532,6 +532,8 @@ async function loadStep(current: () => boolean): Promise<boolean> {
         if (!m.clear) return false
       }
       resetChat(r.reason || 'unsupported')
+      // No conversation to check: a message sending at the reload goes back to its field.
+      outboxLanded(pane, [])
       integration.value = r.reason === 'no_integration' ? r.integration || null : null
       // Conversation opened before its first reply: that reply is new.
       synced = true
@@ -587,6 +589,8 @@ async function loadStep(current: () => boolean): Promise<boolean> {
     if (stale()) return false
     retainToolUpdates(pendingUpdates, [chat.value.tail, chat.value.older], updates)
     saveChat(pane, items.value, chat.value.file, chat.value.queue)
+    // Delivered messages lose their "Not sent" record (see composables/useOutbox.ts).
+    outboxLanded(pane, items.value)
     // Paint the prepared tail first, then revalidate using its token and cursor.
     if (ready) return true
   } catch (err) {
@@ -676,6 +680,7 @@ async function loadOlder() {
     if (staleGen(gen)) return
     retainToolUpdates(pendingUpdates, [chat.value.tail, chat.value.older], updates)
     saveChat(pane, items.value, chat.value.file, chat.value.queue)
+    outboxLanded(pane, items.value)
     if (b) b.scrollTop = b.scrollHeight - fromBottom
   } catch (err) {
     if (staleGen(gen)) return
@@ -1655,18 +1660,21 @@ function cancelQueued(q: { id: string, raw: string }) {
   emit('restored')
 }
 const retrying = ref<string | null>(null)
-async function retryQueued(q: { id: string }) {
+// "Send anyway" for a message refused as already sent (its `repeatAt`).
+async function retryQueued(q: { id: string, repeatAt?: number }) {
   if (retrying.value) return
   retrying.value = q.id
   haptic()
   try {
-    await outboxRetry(props.pane, props.pane.id, q.id)
+    await outboxRetry(props.pane, props.pane.id, q.id, Boolean(q.repeatAt))
   } catch (err) {
     toast((err as Error).message, true)
   } finally {
     retrying.value = null
   }
 }
+// Refused or failed: an answer lost on the way may hide a delivered message.
+const failedLabel = (q: { lost?: boolean, repeatAt?: number }) => (q.repeatAt ? tl(`Already sent at ${fmtTime(q.repeatAt)}`) : q.lost ? tl('Not confirmed') : t('Not sent'))
 function queuedLabel(q: Pick<PendingMessage, 'phase' | 'state' | 'inAgentQueue' | 'inInput' | 'raw'>) {
   const l = pendingLabel(q, waitFor.value, props.pane.agent, props.pane.sending)
   switch (l.kind) {
@@ -1727,11 +1735,13 @@ function statusNow() {
   }
   if (p.status === 'working') return { typing: true, text: `${kindLabel(p.agent)} ${tl('is working…', 'travaille…')}` }
   // Claude's turn is over, only its background jobs run ("1 shell"): a calm line, the composer at rest.
-  if (p.agent === 'claude' && p.background && !p.error) return { typing: false, calm: true, text: `${p.background} ${t('running in the background')}` }
+  if (p.agent === 'claude' && p.background && !p.error) return { typing: false, calm: true, jobs: !readOnly.value, text: `${p.background} ${t('running in the background')}` }
   if (p.error) return { typing: false, error: true, text: p.error }
   if (p.status === 'blocked' && !p.menu && !waiting.value && !(p.prompt && p.prompt.options) && !knownScreen(p)) return { typing: false, text: t('Waiting for your reply — details in the Terminal tab') }
   return null
 }
+// Claude's background jobs' sheet, opened from the status line (WHR-625).
+const jobsOpen = ref(false)
 // The status line sits outside the list too: no ResizeObserver on its growth.
 watch(() => props.pane.status, () => nextTick(() => scrollToEnd(false)))
 
@@ -2288,9 +2298,9 @@ defineExpose({ scrollToEnd, reload: () => setTimeout(loadChat, 400), focusSearch
               </template>
             </UChatMessage>
             <div v-if="q.state === 'failed' && !q.inInput" class="queued-tag failed" role="alert">
-              <UIcon name="i-lucide-circle-alert" /><span>{{ t('Not sent') }}</span>
+              <UIcon name="i-lucide-circle-alert" /><span>{{ failedLabel(q) }}</span>
               <button type="button" class="queued-cancel" :disabled="Boolean(retrying)" @click="retryQueued(q)">
-                <UIcon :name="retrying === q.id ? 'i-lucide-loader-circle' : 'i-lucide-rotate-cw'" :class="{ spin: retrying === q.id }" />{{ t('Retry') }}
+                <UIcon :name="retrying === q.id ? 'i-lucide-loader-circle' : q.repeatAt ? 'i-lucide-send' : 'i-lucide-rotate-cw'" :class="{ spin: retrying === q.id }" />{{ q.repeatAt ? tl('Send anyway') : t('Retry') }}
               </button>
               <button type="button" class="queued-cancel" @click="cancelQueued(q)">
                 <UIcon name="i-lucide-undo-2" />{{ t('Cancel') }}
@@ -2312,12 +2322,13 @@ defineExpose({ scrollToEnd, reload: () => setTimeout(loadChat, 400), focusSearch
           <CodexRestartCard v-if="!readOnly && pane.stopped" :pane-id="pane.id" />
         </div>
 
-        <ChatStatusLine :get="readStatus" />
+        <ChatStatusLine :get="readStatus" @jobs="jobsOpen = true" />
       </UChatMessages>
     </div>
     <UDropdownMenu v-if="!sheetMenus" v-model:open="codeMenu.open" :items="codeMenuDropdown" :content="{ align: 'start', side: 'bottom', sideOffset: 4 }" :ui="{ content: 'hw-dropdown' }">
       <span class="path-anchor" :style="{ left: `${codeMenu.x}px`, top: `${codeMenu.y}px`, width: `${codeMenu.w}px`, height: `${codeMenu.h}px` }" aria-hidden="true" />
     </UDropdownMenu>
+    <BackgroundJobsSheet v-if="pane.agent === 'claude'" v-model:open="jobsOpen" :pane-id="pane.id" />
     <AppSheet v-model:open="filePeek.open" :title="filePeek.name || fileName(stripPosition(filePeek.path))" wide full screen>
       <template #sub><div :id="filePeekHead" /></template>
       <FilesView v-if="filePeek.open" :key="filePeek.path" :pane-id="paneId" :file="filePeek.path" :head="filePeekHead" @name="filePeek.name = $event" />

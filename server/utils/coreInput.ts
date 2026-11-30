@@ -9,6 +9,7 @@ import { corePaint, pasting, readDraft, sameText } from './coreDraft'
 import { noteSubmitting, type Submitting } from './submitting'
 import { clearKeys } from './unqueue'
 import { inTurn, typingInto } from './terminalTurns'
+import { CLIENT_ID, checkRepeat, deliveredMemory, type DeliveredMemory } from './delivered'
 import type { Pane } from '../../shared/types'
 
 type Call = <T>(method: string, params: object, timeout: number) => Promise<T>
@@ -30,6 +31,8 @@ export interface CoreInputDeps {
   photoWaitMs?: number
   /** Longest time before typing starts (its turn, the looks at the field), from the request (START_BY_MS). */
   startByMs?: number
+  /** What was typed, by the app's message id (delivered.ts). */
+  delivered?: DeliveredMemory
   /** Quiet time after a send before the next writer of the terminal (see terminalTurns.ts). */
   turnSettleMs?: number
 }
@@ -60,6 +63,7 @@ export function coreInputDeps(): CoreInputDeps {
     },
     screen: async p => ((await coreCall(process.env.HC_SOCKET || '', 'terminal.read', { terminal: p.coreAddress, lines: 0 }, 4000)) as { text?: string }).text,
     submitting: noteSubmitting,
+    delivered: deliveredMemory(),
     takeBack: (p) => {
       const call = (method: string, params: object, t: number) => coreCall(process.env.HC_SOCKET || '', method, params, t)
       return takeBackFromClaude(p, {
@@ -131,7 +135,31 @@ export function failure(e: unknown): never {
 // left there, a draft typed in the terminal): Claude would submit both as one
 // message. It is refused instead, and the conversation shows that text with
 // Send now / Clear (see coreDraft.ts): the user decides, then sends again.
-export async function coreSend(deps: CoreInputDeps, b: { pane_id?: unknown, text?: unknown, pastes?: unknown }) {
+// With the app's id for the message (`client_id`, see delivered.ts): one
+// already typed is answered as sent, not typed again, and one still being
+// typed gets that send's own answer. A new message with the text of one
+// delivered there is refused ('already_sent', with its time) unless `force`:
+// checked again and recorded inside the terminal's turn, so two sends of the
+// same text in a row never both type it.
+export async function coreSend(deps: CoreInputDeps, b: { pane_id?: unknown, text?: unknown, pastes?: unknown, client_id?: unknown, force?: unknown }) {
+  const id = typeof b.client_id === 'string' && CLIENT_ID.test(b.client_id) ? b.client_id : null
+  const mem = deps.delivered
+  if (!id || !mem) return sendOnce(deps, b)
+  if (mem.has(id)) return { ok: true, started: null, delivered: true }
+  const running = sending.get(id)
+  if (running) return running
+  const p = target(deps, b.pane_id)
+  const text = typeof b.text === 'string' ? b.text : ''
+  const check = () => checkRepeat(mem, p.coreAddress!, text, b.force)
+  check()
+  const run = sendOnce(deps, b, { check, done: () => mem.record(p.coreAddress!, id, text) }).finally(() => sending.delete(id))
+  sending.set(id, run)
+  return run
+}
+const sending = new Map<string, ReturnType<typeof sendOnce>>()
+
+// `turn`: run in the terminal's turn, before typing (`check`) and once typed (`done`).
+async function sendOnce(deps: CoreInputDeps, b: { pane_id?: unknown, text?: unknown, pastes?: unknown }, turn?: { check: () => void, done: () => void }) {
   const p = target(deps, b.pane_id)
   const text = typeof b.text === 'string' ? b.text : ''
   if (!text.trim() || isBareBang(text)) throw new HerdrError('empty', 'Empty message')
@@ -149,16 +177,17 @@ export async function coreSend(deps: CoreInputDeps, b: { pane_id?: unknown, text
   const late = () => new HerdrError('busy', 'Another message to this terminal took too long: nothing was typed, send again.')
   let expired = false
   let timer: ReturnType<typeof setTimeout> | undefined
-  const turn = inTurn(p.coreAddress!, () => {
+  const mine = inTurn(p.coreAddress!, () => {
     clearTimeout(timer)
     if (expired || Date.now() >= startBy) throw late()
-    return typeIn(deps, p, text, b.pastes, waited, startBy, queuedAt + SEND_BUDGET_MS)
+    turn?.check()
+    return typeIn(deps, p, text, b.pastes, waited, startBy, queuedAt + SEND_BUDGET_MS).then((r) => { turn?.done(); return r })
   }, deps.turnSettleMs)
   const deadline = new Promise<never>((_, reject) => {
     timer = setTimeout(() => { expired = true; reject(late()) }, Math.max(0, startBy - Date.now()))
   })
   // The timer only refuses a request still waiting for its turn: once typing started it is cleared.
-  return Promise.race([turn, deadline])
+  return Promise.race([mine, deadline])
 }
 const START_BY_MS = 25_000
 // The longest step started before it (a key and a field read, ~27 s) still ends under 120 s.

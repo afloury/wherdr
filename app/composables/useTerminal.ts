@@ -19,6 +19,7 @@ import { bindTerminalSelection } from '~/utils/terminalSelection'
 import { copyOnSelect } from './useCopyOnSelect'
 import { bindTerminalLinks, type TerminalLinks } from '~/utils/terminalLinks'
 import { bindTerminalKeys } from '~/utils/terminalKeys'
+import { terminalReplies } from '~/utils/terminalReplies'
 import { bindTerminalImagePaste } from '~/utils/terminalPaste'
 import { fmtBytes } from '~/utils/bytes'
 import { OSC52_MAX_BYTES, bindTerminalOsc52, copyAgentText } from '~/utils/terminalOsc52'
@@ -319,8 +320,13 @@ export function createTerminal(paneId: string, opts: { setBanner: (b: Banner | n
     })
     // Shift+Enter as a named key; Ctrl+V (outside Apple) and F12 left to the browser.
     bindTerminalKeys(term, key => sendVirtualKey(key))
+    const isReply = terminalReplies(term)
     term.onData(d => {
+      const reply = isReply()
       if (opts.input?.() === false) return
+      // The terminal answering a query: no typing, so no modifier, scroll or control
+      // side effect (server/utils/coreTerm.ts sends it as AUTOMATIC_INPUT).
+      if (reply) { if (tws?.readyState === 1) tws.send(JSON.stringify({ type: 'terminal.input', text: d, auto: true })); return }
       // IME-committed text is data, not a keystroke: a composed ASCII
       // character must not spend an armed modifier as a shortcut.
       if (composition.active || composition.takeEnded()) {

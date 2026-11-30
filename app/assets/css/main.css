@@ -3651,3 +3651,20 @@ button.msg-ref:is(:hover, :focus-visible) { border-color: color-mix(in srgb, var
 .board-tags { display: flex; flex-wrap: wrap; gap: 4px; }
 .board-chip { font: 500 12px var(--font-mono); padding: 2px 6px; border: 1px solid var(--line); color: var(--text-2); }
 a.board-chip { color: var(--accent); text-decoration: none; }
+
+/* Background jobs sheet (BackgroundJobsSheet.vue, WHR-625). */
+.bg-jobs { display: flex; flex-direction: column; min-width: 0; }
+.bg-job { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 14px 0; border-top: 1px solid var(--line-soft); }
+.bg-job:first-child { border-top: 0; padding-top: 0; }
+.bg-job-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; }
+.bg-job-kind { font: 500 11px/1 var(--font-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.bg-job-stop { position: relative; }
+.bg-job-stop::after { content: ''; position: absolute; inset: -6px 0; }
+.bg-job-cmd { display: block; font: 500 13px/1.45 var(--font-mono); color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
+.bg-job-out { margin: 0; padding: 8px 10px; max-height: 14lh; overflow: hidden; background: var(--surface); border: 1px solid var(--line-soft); font: 400 12px/1.5 var(--font-mono); color: var(--text-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+.bg-job-empty, .bg-jobs-note { margin: 0; font-size: 13px; color: var(--muted); }
+.bg-job-skel { height: 96px; margin-bottom: 12px; }
+/* Its 44 px target stays clear of the composer's "1 question unanswered" tab, which rises 24 px over the conversation. */
+.chat-status:has(> .chat-status-open) { padding-bottom: 28px; }
+.chat-status-open { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; margin: -12px 0 0; padding: 0; background: none; border: 0; color: inherit; font: inherit; cursor: pointer; text-decoration: underline dotted var(--dim); text-underline-offset: 3px; }
+.chat-status-open:hover { color: var(--text); }
