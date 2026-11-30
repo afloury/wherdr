@@ -70,6 +70,19 @@ export function rememberSent(paneId: string, list: OutboxItem[]): OutboxItem[] {
   return memories.get(paneId)!
 }
 
+// The record's message is in the loaded conversation, for sure: a user message
+// written at or after the record's time, holding its text and every one of its
+// photos. Stricter than pendingQueue's display match, since the record is then
+// deleted (useOutbox.ts outboxLanded): a false match would lose a message that
+// truly failed.
+export function landedIn(q: Pick<OutboxItem, 'text' | 'at'>, items: ChatItem[]): boolean {
+  const names = uploadNames(q.text)
+  const sent = withoutUploads(q.text)
+  if (!q.at || (!names.length && !normText(sent))) return false
+  return items.some(i => i.role === 'user' && Boolean(i.ts) && Date.parse(i.ts!) >= q.at!
+    && names.every(n => i.text.includes(n)) && (!normText(sent) || holds(i.text, sent)))
+}
+
 type Entry = OutboxItem & { missing?: number }
 const timeOf = (ts: string | null) => (ts && Date.parse(ts)) || undefined
 // Both sources in sending order, the oldest first. Each is in order already;
