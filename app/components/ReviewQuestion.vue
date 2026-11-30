@@ -27,7 +27,9 @@ provide<QuestionsHost>(QUESTIONS_HOST, {
   send: (_el, text) => send(text, 'card'),
 })
 // Sent from the field (Send), not a choice: Sent on its button.
-const sentOther = computed(() => !!props.sent && !options.value.includes(splitNote(props.sent).reply))
+// The option sent, without its comment (`Note: …`, ChoicesNote.vue).
+const sentChoice = computed(() => (props.sent ? splitNote(props.sent).reply : undefined))
+const sentOther = computed(() => !!props.sent && !options.value.includes(sentChoice.value!))
 // A choice button drawn in the message itself answers too (its choice button
 // loads), with the comment typed under it if any (ChoicesNote.vue).
 const onMessageClick = (e: MouseEvent) => {
@@ -43,8 +45,8 @@ const onMessageClick = (e: MouseEvent) => {
     <!-- eslint-disable-next-line vue/no-v-html -- HTML sanitized by DOMPurify (utils/markdown.ts) -->
     <div v-if="summary" class="question-tldr md-body" data-testid="review-question-tldr" v-html="summary" />
     <div v-if="options.length" class="question-choices" role="group" :aria-label="tl('Answers')">
-      <UButton v-for="o in options" :key="o" size="xl" color="neutral" variant="outline" :class="{ confirmed: sent === o }"
-        :icon="sent === o ? 'i-lucide-check' : undefined" :loading="sending(o)" :disabled="busy || (!!sent && sent !== o)" :data-choice="o" data-testid="review-choice" @click="send(o)">{{ o }}</UButton>
+      <UButton v-for="o in options" :key="o" size="xl" color="neutral" variant="outline" :class="{ confirmed: sentChoice === o }"
+        :icon="sentChoice === o ? 'i-lucide-check' : undefined" :loading="sending(o)" :disabled="busy || (!!sent && sentChoice !== o)" :data-choice="o" data-testid="review-choice" @click="send(o)">{{ o }}</UButton>
     </div>
     <form class="question-other" data-testid="review-other" @submit.prevent="send(other, 'other')">
       <UTextarea v-model="other" :rows="1" autoresize maxlength="4000" size="xl" :placeholder="tl('Another answer')" :aria-label="tl('Another answer')" data-testid="review-other-text" />
