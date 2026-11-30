@@ -112,7 +112,9 @@ export function outboxLanded(paneId: string, items: ChatItem[]) {
   const lost = unsure.get(paneId)
   if (lost) {
     unsure.delete(paneId)
-    const back = lost.filter(q => !landed(q))
+    // Another tab may have found it already (and removed it from storage).
+    const elsewhere = removedElsewhere(stored(paneId), seen.get(paneId) || new Set(), lost)
+    const back = lost.filter(q => !elsewhere.has(q.id) && !landed(q))
     for (const q of back) restoreDraft(useDraft(paneId), q.text, [], true)
     if (back.length) toast(tl('A message was still sending when the page reloaded: it is back in the field, check the conversation before sending it again'))
   }

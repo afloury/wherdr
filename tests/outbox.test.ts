@@ -217,6 +217,11 @@ describe('outbox: a delivered message loses its "Not sent" record', () => {
     expect(landedIn(q, [{ role: 'assistant', text: 'fix the build please', ts: new Date(T0 + 1000).toISOString() }])).toBe(false)
     expect(landedIn(q, [user('another message', T0 + 1000)])).toBe(false)
     expect(landedIn({ ...q, at: undefined }, [user('fix the build please', T0 + 1000)])).toBe(false)
+    // The whole message, never a part of it.
+    const yes = failed('yes')[0]!
+    expect(landedIn(yes, [user('Yesterday the build failed', T0 + 1000)])).toBe(false)
+    expect(landedIn(q, [user('fix the build please, and the tests too', T0 + 1000)])).toBe(false)
+    expect(landedIn(yes, [user('Yes', T0 + 1000)])).toBe(true)
   })
 
   it('a message with photos needs the same photos', () => {
@@ -226,7 +231,9 @@ describe('outbox: a delivered message loses its "Not sent" record', () => {
     expect(landedIn(q, [user(`look at these\n${photo('a.jpg')}\n${photo('b.jpg')}`, T0 + 1000)])).toBe(true)
     const alone = failed(photo('c.jpg'))[0]!
     expect(landedIn(alone, [{ ...user('[Image #1]', T0 + 1000), images: 1 }])).toBe(false)
-    expect(landedIn(alone, [user(photo('c.jpg'), T0 + 1000)])).toBe(true)
+    expect(landedIn(alone, [user('Do not use c.jpg', T0 + 1000)])).toBe(false)
+    expect(landedIn(alone, [user(`${photo('c.jpg')}\n${photo('d.jpg')}`, T0 + 1000)])).toBe(false)
+    expect(landedIn(alone, [user(`${photo('c.jpg')}\n[Image #1]`, T0 + 1000)])).toBe(true)
   })
 
   it('a record another tab removed from storage is not written back', () => {

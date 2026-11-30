@@ -32,6 +32,15 @@ describe('outboxLanded', () => {
     expect(localStorage.getItem(KEY)).toBeNull()
   })
 
+  it('a message sending at the reload that another tab found already never goes back to the field', async () => {
+    localStorage.setItem(KEY, JSON.stringify([record('w-a', 'found elsewhere', { unsure: true })]))
+    const o = await load()
+    localStorage.removeItem(KEY)
+    o.outboxLanded('p1', [])
+    expect(useDraft('p1').text).toBe('')
+    expect(localStorage.getItem(KEY)).toBeNull()
+  })
+
   it('a tab that loaded a record does not write it back once another tab removed it', async () => {
     localStorage.setItem(KEY, JSON.stringify([record('w-a', 'delivered')]))
     const o = await load()
