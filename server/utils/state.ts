@@ -243,7 +243,8 @@ export function startPolling() {
     coreSession = new CoreSession({ endpoint,
       onEvent: (e, before, after) => coreAlerts?.onEvent(e, before, after),
       onChange: (what) => { if (what !== 'terminal') staleCoreDocs(); scheduleCorePoll() },
-      onStatus: scheduleCorePoll })
+      onStatus: scheduleCorePoll,
+      statusTime: a => hcCall<{ status_ms?: number | null }>('terminal.get', { terminal: a }, 3000).then(t => t?.status_ms) })
     useCoreSession(coreSession)
     coreSession.start()
   }

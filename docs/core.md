@@ -56,6 +56,9 @@ application/template/command names. Identity does not gate status: OSC 7501
 Working and Blocked lift any program's workspace into Working or Your turn.
 Idle and Done appear in Ready; absent or unrecognised status also appears in Ready (as in v2.5).
 For online machines, the three home counters (your turn, working, ready) count the same rows as their headings, and the machine tabs count rows too. The Herdr sessions row is hidden; `/api/phone` and a read-only `GET /api/update` (no one-tap update) answer.
+A state's time (an agent card's "since") is core's `status_ms`. Cores up to 0.1.22 leave
+it empty for another machine's terminals in a subscription snapshot: wherdr then reads it
+with `terminal.get`, and shows no time until it has one, never the time it connected.
 A mixed workspace follows its most urgent terminal. On connection loss the last
 inventory stays visible offline; subsequent polls reconcile it with core.
 
@@ -67,6 +70,10 @@ and shows a banner, and does not resize the terminal again until the user takes 
 typing in the terminal (or in the composer from the conversation view, never under the
 terminal), a key of the keybar, or "Fit to this screen".
 A watch-only viewer attaches at the terminal's current size.
+The terminal's own answers to a program's queries (cursor position, colors, DECRQSS…)
+are not typing: they never take control, and go as `AUTOMATIC_INPUT` when core's hello
+and the attach both offer it (core 0.1.18+), so core does not count them as a draft and
+later sends do not wait for it; an older core gets them as plain input, as before.
 The browser returns credit after xterm has written each chunk (core's 256 KiB window
 bounds the relay) and scrolls the history it received locally. In an Antigravity
 (`agy`) pane, a program that erases the saved lines (`ESC[3J`, as agy does on a
