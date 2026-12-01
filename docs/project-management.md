@@ -1269,7 +1269,8 @@ An agent's question shows its [summary](#tldr), the options of the agent's
 `choices` line as buttons and *Another answer* with *Send*: either goes to the
 agent as if you had typed it in its conversation, and the next task slides in.
 Under them, *Full question*, folded: the agent's whole last message, drawn as in
-its conversation (Markdown, its `wherdr` blocks), scrolling inside the window
+its conversation (Markdown, its `wherdr` blocks; its `choices`, already the
+buttons above, are not drawn again), scrolling inside the window
 when it is long (open when there is no summary). *Open the task* stays. A question answered anywhere (here, in the agent's conversation, a
 coordinator's `tell`) leaves *Tasks to review* and *Tasks to handle* at once,
 without waiting for the engine's next pass; so does a question or permission

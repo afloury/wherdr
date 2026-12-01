@@ -368,7 +368,8 @@ choices "Rate limits" | "CSV export" | "Both"
 ````
 
 A tap sends that option at once as your reply, quoted to the last question written before the
-block (to the whole message when there is none), the same as typing it. The buttons stay live
+block (to the whole message when there is none), the same as typing it; to add words, type your
+own reply in the message field instead. The buttons stay live
 until a sent message answers them, even when the agent wrote another message below (a wake, a
 report); then they are greyed, the answer given marked. A `wherdr` block with a line wherdr does not understand (a
 missing quote, no option or more than four, an option over 80 characters, an unknown kind) shows as ordinary code.
@@ -393,9 +394,13 @@ answer. On a computer, with the focus in the card, a digit goes to that question
 (`a` to `d`) picks that option and moves to the next one. **Send** sends all the answers as one
 reply, quoted to the message, one line per question: `1A Postgres`, then `2B No, remove it`: the
 number, the option's letter and its text, or your own words, exactly as typed, after the number. Send needs one answer at least; a question left
-unanswered is sent as `skip`, and the card says how many will be. Like choice buttons, the card stays
+unanswered is sent as `skip`, and the card says how many will be. **Add a comment**, under the
+questions, takes words for the whole card ("yes, and also…"): they go in the same reply, on a
+last line of their own, `Note: <your words>`, which the agent is told to read and follow; a
+comment alone is enough to send (every question then `skip`). Typing in it or in an Other… field
+never triggers the digit and letter keys. Like choice buttons, the card stays
 live until you answer it, even under a later agent message; once answered it is greyed with the
-answers given. In
+answers given and the comment under them. In
 Tasks to review, the card in the agent's question answers it the same way.
 
 Above the field, **N questions unanswered** counts the questions of the agent's last message
