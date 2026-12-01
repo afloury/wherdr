@@ -134,3 +134,12 @@ it('refuses every rejected request with one identical answer, never reaching cor
   expect(answers[0]!.headers['cache-control']).toBe('no-store')
   expect(answers[0]!.headers.etag).toBeUndefined()
 })
+
+it('keeps each plugin to its own namespace when plugin ids contain dots', async () => {
+  const { docsRefusal } = await import('../server/utils/pluginDocs')
+  const name = 'plugin.acme.tools.cfg'
+  const plugins = [{ id: 'acme', docs: [name] }, { id: 'acme.tools', docs: [name] }]
+  const ask = (id: string) => docsRefusal({ community: true, plugins, id, name, state: PLUGIN_RUNNING } as Parameters<typeof docsRefusal>[0])
+  expect(ask('acme')).toBe('another plugin')
+  expect(ask('acme.tools')).toBeNull()
+})

@@ -23,9 +23,14 @@ export function docsRefusal({ community, plugins, id, name, state }: DocsRequest
   if (!plugin) return 'not installed'
   if (state !== PLUGIN_RUNNING) return 'not enabled'
   if (name === 'herdr-app') return 'herdr-app'
-  // `plugin.<x>.…` belongs to plugin <x>: another plugin's names are refused.
-  const owner = name.split('.')[1]
-  if (name.startsWith('plugin.') && owner !== id) return 'another plugin'
+  // `plugin.<id>.…` belongs to plugin <id>. Ids may contain dots, so the owner is
+  // the installed plugin with the longest matching id: another plugin's names are refused.
+  if (name.startsWith('plugin.')) {
+    const owner = plugins
+      .filter(p => name.startsWith(`plugin.${p.id}.`))
+      .reduce<string | null>((best, p) => (best && best.length >= p.id.length ? best : p.id), null)
+    if (owner !== id) return 'another plugin'
+  }
   if (!isPluginDocName(name)) return 'invalid name'
   if (!plugin.docs?.includes(name)) return 'not declared'
   return null
