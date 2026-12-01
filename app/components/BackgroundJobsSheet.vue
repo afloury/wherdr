@@ -26,37 +26,49 @@ function quiet() {
   slow.value = false
 }
 
-// One request at a time: a refresh or Try again during one waits for its answer.
-let busy = false
-async function load() {
+// One request at a time: a refresh during one waits for its answer; opening the sheet or
+// Try again cancels it and starts over, so a stalled refresh never holds the first read.
+let request: AbortController | null = null
+async function load(restart = false) {
   if (timer) clearTimeout(timer)
   timer = null
-  if (busy) return
-  busy = true
+  if (request && !restart) return
+  request?.abort()
+  const mine = request = new AbortController()
   const first = jobs.value === null
-  if (first) { quiet(); slowTimer = setTimeout(() => { slow.value = true }, SLOW_MS) }
+  let deadline: ReturnType<typeof setTimeout> | null = null
+  if (first) {
+    quiet()
+    slowTimer = setTimeout(() => { slow.value = true }, SLOW_MS)
+    deadline = setTimeout(() => mine.abort(new DOMException('Timed out', 'TimeoutError')), FIRST_MS)
+  }
   try {
-    jobs.value = (await api<{ jobs: BackgroundJob[] }>(`/api/jobs?pane=${encodeURIComponent(props.paneId)}`, undefined, first ? AbortSignal.timeout(FIRST_MS) : undefined)).jobs
+    const got = (await api<{ jobs: BackgroundJob[] }>(`/api/jobs?pane=${encodeURIComponent(props.paneId)}`, undefined, mine.signal)).jobs
+    if (request !== mine) return
+    jobs.value = got
     error.value = ''
     now.value = Date.now()
   } catch (e) {
+    if (request !== mine) return
     error.value = (e as Error).name === 'TimeoutError' ? t('Reading the conversation took too long.') : (e as Error).message
-  }
-  busy = false
+  } finally { if (deadline) clearTimeout(deadline) }
+  request = null
   if (first) quiet()
   if (open.value) timer = setTimeout(load, 2000)
 }
 function retry() {
   error.value = ''
-  void load()
+  void load(true)
 }
 watch(open, (v) => {
-  if (v) { jobs.value = null; error.value = ''; void load() } else {
+  if (v) { jobs.value = null; error.value = ''; void load(true) } else {
     if (timer) { clearTimeout(timer); timer = null }
+    request?.abort()
+    request = null
     quiet()
   }
 }, { immediate: true })
-onBeforeUnmount(() => { if (timer) clearTimeout(timer); quiet() })
+onBeforeUnmount(() => { if (timer) clearTimeout(timer); request?.abort(); quiet() })
 
 const KIND = { shell: 'Shell', agent: 'Agent', teammate: 'Teammate', monitor: 'Monitor' } as const
 function since(at: number | null) {

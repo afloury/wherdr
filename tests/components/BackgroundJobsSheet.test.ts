@@ -5,27 +5,30 @@ import { mountSuspended } from '@nuxt/test-utils/runtime'
 import BackgroundJobsSheet from '~/components/BackgroundJobsSheet.vue'
 
 const stubs = { AppSheet: { template: '<section><slot /></section>' } }
+const JOBS = { jobs: [{ id: 'b1', kind: 'shell', command: 'npm run dev', lines: ['ready'], startedAt: null }] }
 
 afterEach(() => { vi.clearAllTimers(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
-it('says it is reading a slow conversation, gives up with Try again, and shows the jobs once read', async () => {
+// `/api/jobs` answers while `answer()` is true, else hangs until its request is aborted.
+function server(answer: () => boolean) {
   vi.useFakeTimers()
-  const deadline = new AbortController()
-  vi.spyOn(AbortSignal, 'timeout').mockReturnValue(deadline.signal)
-  let answer = false
   vi.stubGlobal('fetch', vi.fn((path: string, opts?: RequestInit) => {
     if (!path.startsWith('/api/jobs?')) return Promise.resolve(Response.json({}))
-    if (answer) return Promise.resolve(Response.json({ jobs: [{ id: 'b1', kind: 'shell', command: 'npm run dev', lines: ['ready'], startedAt: null }] }))
+    if (answer()) return Promise.resolve(Response.json(JOBS))
     return new Promise<Response>((_resolve, reject) => opts?.signal?.addEventListener('abort', () => reject(opts.signal!.reason), { once: true }))
   }))
+}
+
+it('says it is reading a slow conversation, gives up with Try again, and shows the jobs once read', async () => {
+  let answer = false
+  server(() => answer)
   const w = await mountSuspended(BackgroundJobsSheet, { props: { paneId: 'w1:p1', open: true }, global: { stubs } })
   try {
     expect(w.text()).not.toContain('Reading the conversation…')
     await vi.advanceTimersByTimeAsync(1500)
     expect(w.text()).toContain('Reading the conversation…')
 
-    deadline.abort(new DOMException('signal timed out', 'TimeoutError'))
-    await flushPromises()
+    await vi.advanceTimersByTimeAsync(18_500)
     expect(w.text()).toContain('Reading the conversation took too long.')
     expect(w.text()).not.toContain('Reading the conversation…')
 
@@ -34,5 +37,23 @@ it('says it is reading a slow conversation, gives up with Try again, and shows t
     await flushPromises()
     expect(w.text()).toContain('npm run dev')
     expect(w.text()).not.toContain('too long')
+  } finally { w.unmount() }
+})
+
+it('reopened while a refresh hangs, starts a new read with its note and deadline', async () => {
+  let answer = true
+  server(() => answer)
+  const w = await mountSuspended(BackgroundJobsSheet, { props: { paneId: 'w1:p1', open: true }, global: { stubs } })
+  try {
+    await flushPromises()
+    expect(w.text()).toContain('npm run dev')
+    answer = false
+    await vi.advanceTimersByTimeAsync(2000) // the refresh now hangs
+    await w.setProps({ open: false })
+    await w.setProps({ open: true })
+    await vi.advanceTimersByTimeAsync(1500)
+    expect(w.text()).toContain('Reading the conversation…')
+    await vi.advanceTimersByTimeAsync(18_500)
+    expect(w.text()).toContain('Reading the conversation took too long.')
   } finally { w.unmount() }
 })
