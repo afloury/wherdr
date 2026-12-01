@@ -13,20 +13,50 @@ let timer: ReturnType<typeof setTimeout> | null = null
 // The clock of the elapsed times, moved on each refresh.
 const now = ref(Date.now())
 
+// The first read of a long conversation can take a while (claudeJobs.ts reads its end first):
+// past SLOW_MS the sheet says so, past FIRST_MS it gives up with Try again. The server keeps
+// what it read, so Try again goes on from there.
+const SLOW_MS = 1500
+const FIRST_MS = 20_000
+const slow = ref(false)
+let slowTimer: ReturnType<typeof setTimeout> | null = null
+function quiet() {
+  if (slowTimer) clearTimeout(slowTimer)
+  slowTimer = null
+  slow.value = false
+}
+
+// One request at a time: a refresh or Try again during one waits for its answer.
+let busy = false
 async function load() {
   if (timer) clearTimeout(timer)
   timer = null
+  if (busy) return
+  busy = true
+  const first = jobs.value === null
+  if (first) { quiet(); slowTimer = setTimeout(() => { slow.value = true }, SLOW_MS) }
   try {
-    jobs.value = (await api<{ jobs: BackgroundJob[] }>(`/api/jobs?pane=${encodeURIComponent(props.paneId)}`)).jobs
+    jobs.value = (await api<{ jobs: BackgroundJob[] }>(`/api/jobs?pane=${encodeURIComponent(props.paneId)}`, undefined, first ? AbortSignal.timeout(FIRST_MS) : undefined)).jobs
     error.value = ''
     now.value = Date.now()
-  } catch (e) { error.value = (e as Error).message }
+  } catch (e) {
+    error.value = (e as Error).name === 'TimeoutError' ? t('Reading the conversation took too long.') : (e as Error).message
+  }
+  busy = false
+  if (first) quiet()
   if (open.value) timer = setTimeout(load, 2000)
 }
+function retry() {
+  error.value = ''
+  void load()
+}
 watch(open, (v) => {
-  if (v) { jobs.value = null; error.value = ''; void load() } else if (timer) { clearTimeout(timer); timer = null }
+  if (v) { jobs.value = null; error.value = ''; void load() } else {
+    if (timer) { clearTimeout(timer); timer = null }
+    quiet()
+  }
 }, { immediate: true })
-onBeforeUnmount(() => { if (timer) clearTimeout(timer) })
+onBeforeUnmount(() => { if (timer) clearTimeout(timer); quiet() })
 
 const KIND = { shell: 'Shell', agent: 'Agent', teammate: 'Teammate', monitor: 'Monitor' } as const
 function since(at: number | null) {
@@ -52,8 +82,9 @@ async function stop(j: BackgroundJob) {
     <div class="bg-jobs">
       <template v-if="jobs === null && !error">
         <USkeleton v-for="i in 2" :key="i" class="bg-job-skel" />
+        <p v-if="slow" class="bg-jobs-note">{{ t('Reading the conversation…') }}</p>
       </template>
-      <p v-else-if="error && !jobs" class="bg-jobs-note">{{ error }} <UButton color="neutral" variant="link" @click="load">{{ t('Try again') }}</UButton></p>
+      <p v-else-if="error && !jobs" class="bg-jobs-note">{{ error }} <UButton color="neutral" variant="link" @click="retry">{{ t('Try again') }}</UButton></p>
       <p v-else-if="!jobs?.length" class="bg-jobs-note">{{ t('No job left running in the background.') }}</p>
       <section v-for="j in jobs" v-else :key="j.id" class="bg-job">
         <div class="bg-job-head">

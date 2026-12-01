@@ -180,31 +180,91 @@ async function tail(fs: MachineFs, file: string, bytes: number): Promise<{ text:
   return { text: (await fs.read(file, start, st.size - start)).toString('utf8'), cut: start > 0 }
 }
 
-// The whole transcript is scanned once, then only what was added since (append-only JSONL):
-// a job started long ago, under megabytes of conversation, is still found. Per machine, per file.
-interface Scanned { size: number, ino?: number, rest: Buffer, scan: JobScan }
-const scanned = new WeakMap<MachineFs, Map<string, Scanned>>()
+// A long transcript (hundreds of MB, read 4 MB per exec on a remote machine) is first scanned
+// from its last TAIL_BYTES only, cut at a line start: a running job was nearly always started
+// recently, so the first answer comes after a couple of reads. The whole file is then scanned
+// from byte 0 in the background, and its scan replaces the tail's once it reaches the same point.
+// Until then, a job started more than TAIL_BYTES of conversation before the end at the first
+// read is missed (also a job whose tool_use sits before the window and its result after it):
+// rare, and only for the first seconds after a server start on a very long conversation.
+// Every scan keeps its progress as it goes (cached before its first read, moved after each
+// chunk), so a request that gives up never starts over, and requests at once share one read.
+// After that, only what was added is read (append-only JSONL). Per machine, per file.
+// The background read always runs once per file and server start, like the whole scan did before.
+export const TAIL_BYTES = 8 * 1024 * 1024
+interface Scanned { size: number, rest: Buffer, scan: JobScan, cut: boolean }
+interface Entry { ino?: number, from: number, s: Scanned, full: Scanned | null, busy: Promise<unknown> | null, filling: Promise<void> | null }
+const scanned = new WeakMap<MachineFs, Map<string, Entry>>()
+const fresh = (file: string, from: number): Scanned => ({ size: from, rest: Buffer.alloc(0), scan: new JobScan(file), cut: from > 0 })
+
+/** Reads `s` on to `size`, one chunk at a time, `s` moved after each. */
+async function advance(fs: MachineFs, file: string, s: Scanned, size: number) {
+  while (s.size < size) {
+    const chunk = await fs.read(file, s.size, Math.min(CHUNK_BYTES, size - s.size))
+    if (!chunk.length) break
+    s.size += chunk.length
+    let buf = s.rest.length ? Buffer.concat([s.rest, chunk]) : chunk
+    // A window that starts inside a line: that line is dropped.
+    if (s.cut) {
+      const first = buf.indexOf(10)
+      if (first < 0) { s.rest = Buffer.from(buf); continue }
+      buf = buf.subarray(first + 1)
+      s.cut = false
+    }
+    const nl = buf.lastIndexOf(10)
+    s.scan.feed(buf.subarray(0, nl + 1).toString('utf8').split('\n'))
+    s.rest = Buffer.from(buf.subarray(nl + 1))
+  }
+}
+
+// One read of a file at a time: a request that comes meanwhile waits for it, then reads what is left.
+function serial<T>(e: Entry, run: () => Promise<T>): Promise<T> {
+  const next = (e.busy ?? Promise.resolve()).catch(() => {}).then(run)
+  e.busy = next
+  return next
+}
+
+// The history before the tail's window, in the background: from byte 0 to where the tail is,
+// then it takes the tail's place (the same lines seen, and the older ones too).
+function fill(fs: MachineFs, file: string, e: Entry) {
+  if (e.filling || !e.full) return
+  const full = e.full
+  e.filling = (async () => {
+    while (e.full === full) {
+      const target = e.s.size
+      if (full.size >= target) {
+        await serial(e, async () => {
+          if (e.full !== full) return
+          await advance(fs, file, full, e.s.size)
+          if (full.size === e.s.size) { e.s = full; e.full = null; e.from = 0 }
+        })
+        continue
+      }
+      const was = full.size
+      await advance(fs, file, full, target)
+      if (full.size === was) return // the file got shorter: the next request starts over
+    }
+  })().catch(() => {}).finally(() => { e.filling = null })
+}
+
 async function scanOf(fs: MachineFs, file: string): Promise<JobScan | null> {
   const st = await fs.stat(file).catch(() => null)
   if (!st?.isFile) return null
   let files = scanned.get(fs)
   if (!files) scanned.set(fs, files = new Map())
-  let s = files.get(file)
-  // Shorter or another file under the same name: read again from the start.
-  if (!s || st.size < s.size || (s.ino && st.ino && s.ino !== st.ino)) s = { size: 0, ino: st.ino, rest: Buffer.alloc(0), scan: new JobScan(file) }
-  while (s.size < st.size) {
-    const chunk = await fs.read(file, s.size, Math.min(CHUNK_BYTES, st.size - s.size))
-    if (!chunk.length) break
-    s.size += chunk.length
-    const buf = s.rest.length ? Buffer.concat([s.rest, chunk]) : chunk
-    const nl = buf.lastIndexOf(10)
-    s.scan.feed(buf.subarray(0, nl + 1).toString('utf8').split('\n'))
-    s.rest = Buffer.from(buf.subarray(nl + 1))
+  let e = files.get(file)
+  // Shorter or another file under the same name: read again.
+  if (!e || st.size < e.s.size || (e.ino && st.ino && e.ino !== st.ino)) {
+    const from = st.size > TAIL_BYTES ? st.size - TAIL_BYTES : 0
+    e = { ino: st.ino, from, s: fresh(file, from), full: from ? fresh(file, 0) : null, busy: null, filling: null }
   }
   files.delete(file)
-  files.set(file, s)
+  files.set(file, e)
   if (files.size > 64) files.delete(files.keys().next().value!)
-  return s.scan
+  const entry = e
+  await serial(entry, () => advance(fs, file, entry.s, st.size))
+  fill(fs, file, entry)
+  return entry.s.scan
 }
 
 // A teammate in its own pane writes its own session in the lead's project folder: the newest

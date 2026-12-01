@@ -1,6 +1,6 @@
 // Claude Code's background jobs (WHR-625): the list from its transcript, their output, Stop through its dialog.
 import { describe, expect, it } from 'vitest'
-import { agentTail, namesJob, parseClaudeJobs, publicJob, readDialog, readParsedJobs, rowOf, shellTail, stopClaudeJob } from '../server/utils/claudeJobs'
+import { TAIL_BYTES, agentTail, namesJob, parseClaudeJobs, publicJob, readDialog, readParsedJobs, rowOf, shellTail, stopClaudeJob } from '../server/utils/claudeJobs'
 import type { MachineFs } from '../server/utils/fsx'
 
 const DIR = '/home/user/project/.tmp/session-1/tasks'
@@ -70,12 +70,48 @@ describe('Claude Code background jobs', () => {
     const filler = JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: 'é'.repeat(1_100_000) }] } })
     const files: Record<string, string> = { '/t.jsonl': `${[...nine, filler, filler, filler, filler].join('\n')}\n`, [`${DIR}/b0.output`]: 'first\n' }
     const fs = machine(files)
+    // Past TAIL_BYTES: the older jobs come once the history is read in the background.
+    await expect.poll(async () => (await readParsedJobs(fs, '/t.jsonl')).map(j => j.id)).toEqual(['b8', 'b7', 'b6', 'b5', 'b4', 'b3', 'b2', 'b1', 'b0'])
     const jobs = await readParsedJobs(fs, '/t.jsonl')
-    expect(jobs.map(j => j.id)).toEqual(['b8', 'b7', 'b6', 'b5', 'b4', 'b3', 'b2', 'b1', 'b0'])
     expect(jobs.at(-1)!.lines).toEqual(['first'])
     expect(publicJob(jobs.at(-1)!)).toEqual({ id: 'b0', kind: 'shell', command: 'job 0', lines: ['first'], startedAt: Date.parse(at(2)) })
     files['/t.jsonl'] += `${ended('b0', 'completed')}\n`
     expect((await readParsedJobs(fs, '/t.jsonl')).map(j => j.id)).not.toContain('b0')
+  })
+})
+
+describe('A long transcript', () => {
+  it('answers from its end first, completes the history in the background, and keeps the progress', async () => {
+    const filler = `${JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: 'x'.repeat(1_000_000) }] } })}\n`
+    const lines = (l: string[]) => `${l.join('\n')}\n`
+    let text = lines(shell('b0', 'old job')) + filler.repeat(Math.ceil(TAIL_BYTES / filler.length) + 3) + lines(shell('b1', 'new job'))
+    let buf = Buffer.from(text)
+    let read = 0
+    let head: (() => void) | null = null
+    const held = new Promise<void>((r) => { head = r })
+    const fs = {
+      stat: async (p: string) => { if (p !== '/long.jsonl') throw new Error('missing'); return { isFile: true, size: buf.length, mtimeMs: 0, ino: 1 } },
+      read: async (_p: string, start: number, len: number) => {
+        // The history's first chunk waits: the answer must not need it.
+        if (start === 0) await held
+        read += Math.min(len, buf.length - start)
+        return buf.subarray(start, start + len)
+      },
+    } as unknown as MachineFs
+    const [one, two] = await Promise.all([readParsedJobs(fs, '/long.jsonl'), readParsedJobs(fs, '/long.jsonl')])
+    expect(one.map(j => j.id)).toEqual(['b1'])
+    expect(two.map(j => j.id)).toEqual(['b1'])
+    expect(read).toBeLessThanOrEqual(TAIL_BYTES)
+    head!()
+    await expect.poll(async () => (await readParsedJobs(fs, '/long.jsonl')).map(j => j.id)).toEqual(['b1', 'b0'])
+    const whole = read
+    expect(whole).toBeLessThan(2 * buf.length)
+    // Then only what was added is read.
+    const before = buf.length
+    text += lines([ended('b1', 'completed')])
+    buf = Buffer.from(text)
+    expect((await readParsedJobs(fs, '/long.jsonl')).map(j => j.id)).toEqual(['b0'])
+    expect(read - whole).toBe(buf.length - before)
   })
 })
 

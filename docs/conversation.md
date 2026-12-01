@@ -215,9 +215,12 @@ Claude Code, Codex, Devin, Command Code, Antigravity and Hermes Agent terminals 
   shells started with `run_in_background`, a `!` command sent there with ctrl+b, its background
   agents, its teammates (*@name · description*; the output of one in its own pane read from its own session) and monitors), all of them, newest first, each with its kind and running time, its command (an agent's
   or monitor's description), its latest output (12 lines; an agent: its latest words and tool
-  calls) and **Stop**. wherdr reads the list from Claude's whole transcript, read once then only
-  what was added (a job's start, then its *task-notification*, or a teammate's shutdown, once it ends) and the output from the file Claude Code writes it to, on the
-  machine the agent runs on; the sheet refreshes every 2 s. Stop asks first, then goes through
+  calls) and **Stop**. wherdr reads the list from Claude's whole transcript: its last 8 MB first,
+  so a long conversation answers at once (a job started earlier shows a moment later, once the
+  rest is read in the background), then only what was added (a job's start, then its *task-notification*, or a teammate's shutdown, once it ends) and the output from the file Claude Code writes it to, on the
+  machine the agent runs on; the sheet refreshes every 2 s. A slow first read says *Reading the
+  conversation…*, and after 20 s *Reading the conversation took too long.* with **Try again**,
+  which goes on from what was read. Stop asks first, then goes through
   Claude Code itself, as you would in its terminal: ↓ to its footer, Enter for its Background
   list, the job's row, x. Claude's list shows no job ID: the row is taken as the job's only when
   no other running job could be shown the same way (two commands cut to the same *…*), or when
