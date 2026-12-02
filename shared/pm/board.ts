@@ -249,6 +249,21 @@ export const canStart = (c: Pick<Card, 'phase' | 'stopped' | 'state'>) => c.phas
 export const waitsFor = (c: Pick<Card, 'after'>, cards: Pick<Card, 'id' | 'phase'>[]) =>
   (c.after ?? []).filter(id => cards.some(x => x.id === id && x.phase !== 'done'))
 
+// What goes once this task is done (Mark done's confirmation): the tasks that start
+// (an 'after' of theirs, the last one still waited for) and those whose PR may then
+// merge (a 'mergeAfter' of theirs, likewise). An abandoned one is still waited for
+// (advance.ts, mergeQueue.ts); a stopped task does not start.
+type Waiter = Pick<Card, 'id' | 'phase' | 'after' | 'mergeAfter' | 'state' | 'stopped'>
+export function goesWhenDone(id: string, cards: Waiter[]) {
+  const waited = (x: string) => x !== id && cards.some(c => c.id === x && (c.phase !== 'done' || !!c.state?.abandoned))
+  const last = (ids: string[] | undefined) => !!ids?.includes(id) && !ids.some(waited)
+  const live = cards.filter(c => c.id !== id && c.phase !== 'done' && !c.stopped)
+  return {
+    start: live.filter(c => !c.state?.started && last(c.after)).map(c => c.id),
+    merge: live.filter(c => last(c.mergeAfter)).map(c => c.id),
+  }
+}
+
 export const mainLink = (c: Pick<Card, 'links'>) => c.links.find(l => /^pr$/i.test(l.label)) ?? c.links[0]
 // A pull request's address, whatever its host: GitHub /pull/12, Bitbucket
 // /pull-requests/12, GitLab /merge_requests/12, Azure DevOps /pullrequest/12;
@@ -309,9 +324,11 @@ export function prNow(pr: (PrInfo & { mergeStateStatus?: string }) | undefined, 
 export const requiredChecks = (plan: PlannedStep[]) => plan.flatMap(p => (p.action?.kind === 'github.merge' ? p.action.checks ?? [] : []))
 
 // Its PR's state in one word, a small badge on its link (the task sheet): merged,
-// red CI, conflict, else open; none once done without a merge of its own.
-export type PrState = 'open' | 'merged' | 'red CI' | 'conflict'
+// red CI, conflict, else open; closed once marked done where it stood (refused
+// while its PR was open); none once done otherwise without a merge of its own.
+export type PrState = 'open' | 'merged' | 'red CI' | 'conflict' | 'closed'
 export function prState(c: Pick<Card, 'plan' | 'state' | 'prNow' | 'queueOut'>): PrState | undefined {
+  if (c.state?.markedDone) return 'closed'
   if (c.state?.done) return mergedByStep(c.plan, c.state) ? 'merged' : undefined
   if (c.prNow === 'merged') return 'merged'
   if (redAtMerge(c) || c.prNow?.startsWith('checks failed')) return 'red CI'

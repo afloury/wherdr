@@ -324,7 +324,8 @@ export async function userDecide(store: PmStore, id: unknown, choice: unknown) {
 }
 
 // The user finishes the task where it stands (Mark done): done, with no step's action run.
-export const userClose = (store: PmStore, id: unknown) => userEvent(store, id, { kind: 'close' })
+// pr: its PR as GitHub says now (pmGhCheck.ts markDone), when it has one.
+export const userClose = (store: PmStore, id: unknown, pr?: 'open' | 'merged' | 'closed') => userEvent(store, id, { kind: 'close', ...(pr ? { pr } : {}) })
 
 // The user sends their step (a visual merge) back to the worker, saying what to change.
 // shots: screenshots of the task the user points at (the worker's, or their own
