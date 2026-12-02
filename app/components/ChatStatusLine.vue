@@ -12,20 +12,33 @@ const emit = defineEmits<{ jobs: [] }>()
 const status = computed(() => props.get())
 
 // Exactly one job: the line names it (a shell by its description, an agent or a monitor by
-// its own), read once each time Claude's count changes. Several, or a shell without one: the count.
+// its own). Read when Claude's count changes, then every NAME_MS while it stays at one: a job
+// can end and another start under the same count ("1 shell"). Several, or a shell without one: the count.
+const NAME_MS = 10_000
 const name = ref('')
 const one = computed(() => (status.value?.jobs && /^1 /.test(status.value.background || '') ? status.value.background! : ''))
 const nameOf = (j: BackgroundJob) => j.title || (j.kind === 'shell' ? '' : j.command)
 let asked = 0
-watch([one, () => props.paneId], async ([o, pane]) => {
+let timer: ReturnType<typeof setTimeout> | null = null
+async function ask(pane: string) {
   const mine = ++asked
-  name.value = ''
-  if (!o || !pane) return
   try {
     const { jobs } = await api<{ jobs: BackgroundJob[] }>(`/api/jobs?pane=${encodeURIComponent(pane)}`)
-    if (mine === asked && jobs.length === 1) name.value = nameOf(jobs[0]!)
-  } catch { /* the count stays */ }
+    if (mine === asked) name.value = jobs.length === 1 ? nameOf(jobs[0]!) : ''
+  } catch { if (mine === asked) name.value = '' }
+  if (mine === asked) timer = setTimeout(() => ask(pane), NAME_MS)
+}
+function stop() {
+  asked++
+  if (timer) clearTimeout(timer)
+  timer = null
+}
+watch([one, () => props.paneId], ([o, pane]) => {
+  stop()
+  name.value = ''
+  if (o && pane) void ask(pane)
 }, { immediate: true })
+onBeforeUnmount(stop)
 </script>
 
 <template>

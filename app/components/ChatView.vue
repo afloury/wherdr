@@ -1011,7 +1011,7 @@ const blocks = computed<Block[]>(() => {
       // A scheduled prompt starts folded: it is not what the user wrote.
       out.push(lazyHtml({ k: 'notice' as const, key, label: t(label), icon, scheduled: it.name === 'scheduled', long: it.name === 'scheduled' || it.text.split('\n').length > SHELL_LINES || it.text.length > 1200, ...msOf(it) }, () => md(it.text)))
     } else if (it.role === 'system' && it.name === 'recap') {
-      out.push(lazyHtml({ k: 'recap' as const, key, text: it.text }, () => md(it.text)))
+      out.push(lazyHtml({ k: 'recap' as const, key, text: it.text }, () => md(it.text, { inline: true })))
     } else {
       const effort = it.role === 'system' ? it.text.match(/^Effort : (low|medium|high|xhigh|max|ultracode) \(cette session\)$/) : null
       // Local "/" command: one-line system separator ("/cost → …"); a tap

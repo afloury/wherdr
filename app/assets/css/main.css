@@ -1440,8 +1440,7 @@ button.omp-tool-head:hover .omp-tool-chev { color: var(--text-strong); }
 .msg-recap { display: flex; align-items: baseline; gap: 8px; margin: 4px 0; padding-left: 10px; border-left: 2px solid var(--line-soft); font-size: 13px; line-height: 1.5; color: var(--dim); }
 .msg-recap-label { flex: none; font: 500 10.5px/1 var(--mono); letter-spacing: .12em; text-transform: uppercase; }
 .msg-recap-text { min-width: 0; font-style: italic; overflow-wrap: anywhere; }
-.msg-recap-text > * { display: inline; margin: 0; font: inherit; }
-.msg-recap-text > * + *::before { content: ' '; }
+.msg-recap-text code { font-style: normal; }
 .msg-recap.latest { color: var(--muted); border-left-color: var(--line); }
 /* Local "/" command with more output: the line opens it (see ChatView). */
 .msg-cmd > button.msg-system { width: 100%; background: none; border: 0; padding: 0; cursor: pointer; color: var(--dim); }
