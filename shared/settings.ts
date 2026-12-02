@@ -7,6 +7,8 @@
 export const SYNCED_SETTINGS = [
   // Notification policy follows the user across every device.
   'notificationRules',
+  // '1': every push shows one generic line, no user text, title or link (server/utils/push.ts)
+  'privateNotifications',
   // Appearance
   'theme', 'themeMode', 'customThemes',
   // Machine bar and groups
@@ -23,7 +25,7 @@ export const SYNCED_SETTINGS = [
   // Coordinators section: their order and Hidden group (shared/pm/coordinatorOrder.ts)
   'coordinatorOrder', 'coordinatorsHidden',
   // Conversation
-  'typewriterSpeed', 'encryptedText', 'defaultViewMode',
+  'typewriterSpeed', 'encryptedText', 'defaultViewMode', 'copyOnSelect',
   // Board
   'boardGrouping', 'boardDone', 'boardFolds', 'boardProject',
   // Notes panel: its filter (shared/notes.ts)

@@ -11,6 +11,7 @@ import { type CoreAlertKind, createCoreAlerts } from './coreAlerts'
 import { notificationAllowed } from './notificationRules'
 import { DATA_DIR, HOME, NOTIFY_SETTLE_MS, POLL_MS, log } from './env'
 import { sleep } from './herdr'
+import { deliveredMemory } from './delivered'
 import { takeBackInterrupted } from './interruptRestore'
 import { uploadNames } from '../../shared/queuedMatch'
 import { startingState } from '../../shared/stateReady'
@@ -46,6 +47,7 @@ let coreSubtitles: ReturnType<typeof createCorePreviews> | null = null
 const corePreviews = () => coreSubtitles ||= createCorePreviews({
   reply: p => coreTranscriptsOf().latestReply(p),
   read: async address => (await hcCall<{ text?: string }>('terminal.read', { terminal: address }, 4000)).text || '',
+  viewed: isViewed,
   wake: () => scheduleCorePoll(),
 })
 export const transcripts = {
@@ -54,7 +56,8 @@ export const transcripts = {
   image: (p: TranscriptPane, file: string | null, ref: string | null, i: number) => coreTranscriptsOf().image(p, file, ref, i),
   model: (p: TranscriptPane) => coreTranscriptsOf().model(p),
   locate: (p: TranscriptPane) => coreTranscriptsOf().locate(p),
-  pendingTool: (p: TranscriptPane, tool?: string | null) => coreTranscriptsOf().pendingTool(p, tool),
+  jobs: (p: TranscriptPane) => coreTranscriptsOf().jobs(p),
+  pendingTool: (p: TranscriptPane) => coreTranscriptsOf().pendingTool(p),
   pendingAsk: (p: TranscriptPane) => coreTranscriptsOf().pendingAsk(p),
   pendingClaudeQuestions: (p: TranscriptPane) => coreTranscriptsOf().pendingClaudeQuestions(p),
   search: (p: TranscriptPane, query: string, deadline: number) => coreTranscriptsOf().search(p, query, deadline),
@@ -64,7 +67,9 @@ export const transcripts = {
 // ---------------------------------------------------------------- clients
 // What each device is looking at (no notification for the agent shown on screen),
 // its kind and when the user last used it (`ui open` goes to that one).
-export interface EventClient { send: (data: string) => void, pane: string | null, visible: boolean, device?: 'phone' | 'computer', activeAt?: number }
+// `visible`: on screen, focused and recently used (the notification lease).
+// `shown`: only on screen, which is what the screen poll's pace follows.
+export interface EventClient { send: (data: string) => void, pane: string | null, visible: boolean, shown?: boolean, device?: 'phone' | 'computer', activeAt?: number }
 export const eventClients = new Map<string, EventClient>()
 
 let state: HerdrState = startingState()
@@ -92,6 +97,12 @@ export function announceRestart() {
 
 export function isViewed(paneId: string) {
   for (const v of eventClients.values()) if (v.pane === paneId && v.visible) return true
+  return false
+}
+// On someone's screen, used or not: a conversation (or its terminal window)
+// watched without touching it is still read at the viewed pace.
+export function isShown(paneId: string) {
+  for (const v of eventClients.values()) if (v.pane === paneId && (v.visible || v.shown)) return true
   return false
 }
 
@@ -163,7 +174,9 @@ export function takeBackFromClaude(p: Pane, io: { screen: () => Promise<string>,
 // ---------------------------------------------------------------- held messages
 // Sent while Codex installs or updates itself: typed once it is ready (coreHeld.ts),
 // kept on disk so that a restart of wherdr resumes them.
-export const heldMessages = createHeld((p, q) => coreSend(coreInputDeps(), { pane_id: p.id, text: q.text }), Date.now, heldFile(path.join(DATA_DIR, 'held.json')))
+// With the app's id (delivered.ts): typed once, listed as delivered. Checked
+// as a repeat when held (prompt.post.ts), never again when typed: the user chose.
+export const heldMessages = createHeld((p, q) => coreSend(coreInputDeps(), { pane_id: p.id, text: q.text, client_id: q.id, force: true }), Date.now, heldFile(path.join(DATA_DIR, 'held.json')))
 
 // ---------------------------------------------------------------- poll
 export async function poll() {
@@ -171,9 +184,16 @@ export async function poll() {
   state = await readCoreState(state)
   // Core unreadable (its panes are the last known, none at startup): nothing is dropped.
   if (state.ok !== false) heldMessages.apply(state.panes)
+  // The app's messages typed there lately: their "Not sent" records go (delivered.ts).
+  for (const p of state.panes) {
+    const ids = p.coreAddress ? deliveredMemory().ids(p.coreAddress) : []
+    if (ids.length) p.delivered = ids
+  }
   await coreScreens().enrich(state.panes).catch(() => {})
   void coreTranscriptsOf().observe(state.panes)
   corePreviews().apply(state.panes)
+  // A task's question or permission gone from its agent leaves Tasks to review now (pmMechanic.ts).
+  if (state.ok !== false) { const panes = state.panes; void import('./pmMechanic').then(m => m.clearGoneWaits(pmStore(), panes)).catch(() => {}) }
   const json = JSON.stringify(state)
   if (json !== stateJson) { stateJson = json; broadcastState() }
 }
@@ -232,7 +252,8 @@ export function startPolling() {
     coreSession = new CoreSession({ endpoint,
       onEvent: (e, before, after) => coreAlerts?.onEvent(e, before, after),
       onChange: (what) => { if (what !== 'terminal') staleCoreDocs(); scheduleCorePoll() },
-      onStatus: scheduleCorePoll })
+      onStatus: scheduleCorePoll,
+      statusTime: a => hcCall<{ status_ms?: number | null }>('terminal.get', { terminal: a }, 3000).then(t => t?.status_ms) })
     useCoreSession(coreSession)
     coreSession.start()
   }

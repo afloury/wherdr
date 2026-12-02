@@ -241,6 +241,12 @@ async function stepActionOf(deps: CoreAdminDeps & { store: PmStore }, task: Task
       : { ok: false, error: 'No worktree: the task never started' }
     // Past its time limit, the step was the engine's again: this late result is only said.
     if (lost()) return store.logTask(await fresh(), 'engine', `${act.step}: a run past its time limit ended (${result.ok ? 'done' : result.error ?? 'failed'}): its result is dropped`)
+    // A PR opened on a new branch (the old one's PR was merged): the task follows it from now on.
+    if (result.ok && run && result.branch && result.branch !== run.branch) {
+      for (const r of (await store.runs()).filter(x => x.task === task.id && x.branch === run.branch)) await store.saveRun({ ...r, branch: result.branch })
+      await store.saveTask({ ...(await fresh()), branch: result.branch })
+      run.branch = result.branch
+    }
     if (userSaid && by === 'user' && !result.ok && act.action.kind === 'git.verify-merged')
       result = { ok: true, ...(result.commit ? { commit: result.commit } : {}), note: `verify-merged disagreed: ${(result.error ?? 'no answer').replace(/^verify-merged: /, '')}` }
     if (result.ok && early.length) result = { ...result, note: [result.note, `merged before ${early.join(', ')} ${early.length > 1 ? 'were' : 'was'} done: the merge order (merge after) was not kept`].filter(Boolean).join('. ') }
@@ -420,15 +426,15 @@ export async function reviewHide(store: PmStore, body: { id?: unknown, until?: u
   const id = typeof body.id === 'string' ? body.id : ''
   const task = id ? await store.task(id) : undefined
   if (!task) throw new HerdrError('not_found', `No task ${id || ''}`.trim())
-  const card = body.dismiss ? (await board(store)).cards.find(c => c.id === id) : undefined
-  if (body.dismiss && !card?.yourTurn) throw new HerdrError('bad_input', 'Nothing waits for you on this task')
+  const card = body.show ? undefined : (await board(store)).cards.find(c => c.id === id)
+  if (!body.show && !card?.yourTurn) throw new HerdrError('bad_input', 'Nothing waits for you on this task')
   const until = body.until === undefined ? undefined : snoozeEnd(body.until, now)
   if (body.until !== undefined && until === undefined) throw new HerdrError('bad_input', 'until: a time in the future, within a month')
   if (!body.show && !body.dismiss && until === undefined) throw new HerdrError('bad_input', 'until, dismiss or show')
   const known = new Set((await store.tasks()).map(t => t.id))
   await patchSettings((cur) => {
     const h = readHidden(cur.reviewHidden)
-    const next = body.show ? showHidden(h, id) : body.dismiss ? dismiss(h, card!, now) : snooze(h, id, until!, now)
+    const next = body.show ? showHidden(h, id) : body.dismiss ? dismiss(h, card!, now) : snooze(h, card!, until!, now)
     return { reviewHidden: writeHidden(next, now, k => known.has(k)) }
   })
 }

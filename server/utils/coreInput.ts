@@ -9,6 +9,7 @@ import { corePaint, pasting, readDraft, sameText } from './coreDraft'
 import { noteSubmitting, type Submitting } from './submitting'
 import { clearKeys } from './unqueue'
 import { inTurn, typingInto } from './terminalTurns'
+import { CLIENT_ID, checkRepeat, deliveredMemory, type DeliveredMemory } from './delivered'
 import type { Pane } from '../../shared/types'
 
 type Call = <T>(method: string, params: object, timeout: number) => Promise<T>
@@ -21,6 +22,8 @@ export interface CoreInputDeps {
   takeBack?: (p: Pane) => Promise<{ text: string, lost: number } | null>
   /** Claude: text in its input field now (its gray suggestion left out), null when empty. */
   field?: (p: Pane) => Promise<string | null>
+  /** Claude: its plain screen, to tell an empty field from a Claude reading nothing (see `unread`). */
+  screen?: (p: Pane) => Promise<string | undefined>
   /** Notes a message to Claude being submitted, for a restart to resume it (submitting.ts); returns what forgets it. */
   submitting?: (terminal: string, text: string) => () => void
   settleMs?: number
@@ -28,6 +31,8 @@ export interface CoreInputDeps {
   photoWaitMs?: number
   /** Longest time before typing starts (its turn, the looks at the field), from the request (START_BY_MS). */
   startByMs?: number
+  /** What was typed, by the app's message id (delivered.ts). */
+  delivered?: DeliveredMemory
   /** Quiet time after a send before the next writer of the terminal (see terminalTurns.ts). */
   turnSettleMs?: number
 }
@@ -56,7 +61,9 @@ export function coreInputDeps(): CoreInputDeps {
       if (pasting(plain)) throw new HerdrError('pasting', 'Claude is still pasting')
       return null
     },
+    screen: async p => ((await coreCall(process.env.HC_SOCKET || '', 'terminal.read', { terminal: p.coreAddress, lines: 0 }, 4000)) as { text?: string }).text,
     submitting: noteSubmitting,
+    delivered: deliveredMemory(),
     takeBack: (p) => {
       const call = (method: string, params: object, t: number) => coreCall(process.env.HC_SOCKET || '', method, params, t)
       return takeBackFromClaude(p, {
@@ -128,7 +135,31 @@ export function failure(e: unknown): never {
 // left there, a draft typed in the terminal): Claude would submit both as one
 // message. It is refused instead, and the conversation shows that text with
 // Send now / Clear (see coreDraft.ts): the user decides, then sends again.
-export async function coreSend(deps: CoreInputDeps, b: { pane_id?: unknown, text?: unknown, pastes?: unknown }) {
+// With the app's id for the message (`client_id`, see delivered.ts): one
+// already typed is answered as sent, not typed again, and one still being
+// typed gets that send's own answer. A new message with the text of one
+// delivered there is refused ('already_sent', with its time) unless `force`:
+// checked again and recorded inside the terminal's turn, so two sends of the
+// same text in a row never both type it.
+export async function coreSend(deps: CoreInputDeps, b: { pane_id?: unknown, text?: unknown, pastes?: unknown, client_id?: unknown, force?: unknown }) {
+  const id = typeof b.client_id === 'string' && CLIENT_ID.test(b.client_id) ? b.client_id : null
+  const mem = deps.delivered
+  if (!id || !mem) return sendOnce(deps, b)
+  if (mem.has(id)) return { ok: true, started: null, delivered: true }
+  const running = sending.get(id)
+  if (running) return running
+  const p = target(deps, b.pane_id)
+  const text = typeof b.text === 'string' ? b.text : ''
+  const check = () => checkRepeat(mem, p.coreAddress!, text, b.force)
+  check()
+  const run = sendOnce(deps, b, { check, done: () => mem.record(p.coreAddress!, id, text) }).finally(() => sending.delete(id))
+  sending.set(id, run)
+  return run
+}
+const sending = new Map<string, ReturnType<typeof sendOnce>>()
+
+// `turn`: run in the terminal's turn, before typing (`check`) and once typed (`done`).
+async function sendOnce(deps: CoreInputDeps, b: { pane_id?: unknown, text?: unknown, pastes?: unknown }, turn?: { check: () => void, done: () => void }) {
   const p = target(deps, b.pane_id)
   const text = typeof b.text === 'string' ? b.text : ''
   if (!text.trim() || isBareBang(text)) throw new HerdrError('empty', 'Empty message')
@@ -146,16 +177,17 @@ export async function coreSend(deps: CoreInputDeps, b: { pane_id?: unknown, text
   const late = () => new HerdrError('busy', 'Another message to this terminal took too long: nothing was typed, send again.')
   let expired = false
   let timer: ReturnType<typeof setTimeout> | undefined
-  const turn = inTurn(p.coreAddress!, () => {
+  const mine = inTurn(p.coreAddress!, () => {
     clearTimeout(timer)
     if (expired || Date.now() >= startBy) throw late()
-    return typeIn(deps, p, text, b.pastes, waited, startBy, queuedAt + SEND_BUDGET_MS)
+    turn?.check()
+    return typeIn(deps, p, text, b.pastes, waited, startBy, queuedAt + SEND_BUDGET_MS).then((r) => { turn?.done(); return r })
   }, deps.turnSettleMs)
   const deadline = new Promise<never>((_, reject) => {
     timer = setTimeout(() => { expired = true; reject(late()) }, Math.max(0, startBy - Date.now()))
   })
   // The timer only refuses a request still waiting for its turn: once typing started it is cleared.
-  return Promise.race([turn, deadline])
+  return Promise.race([mine, deadline])
 }
 const START_BY_MS = 25_000
 // The longest step started before it (a key and a field read, ~27 s) still ends under 120 s.
@@ -181,8 +213,27 @@ const hidesHold = (field: string, text: string) => PASTE_TAG.test(field) && hold
 // text out of the field: a few looks before calling the field busy.
 const BUSY_LOOKS = 5
 
+// An empty field proves nothing while Claude reads nothing (stalled after an
+// idle, a loaded machine): the message still waits in the terminal's input, and
+// the next one typed behind it reaches Claude in the same read, as one message.
+// Its screen is then unchanged since before the send: a message counts as taken
+// only once the field is empty on a screen drawn again, and nothing is typed
+// without that screen read first. By terminal: the screen before a send Claude
+// is not yet seen to have read, however that send ended; nothing is typed while
+// it is still there (WHR-619).
+const unread = new Map<string, string>()
+// Plain screen, undefined when not read.
+const screenOf = async (deps: CoreInputDeps, p: Pane) => deps.screen?.(p).catch(() => undefined)
+
 async function typeIn(deps: CoreInputDeps, p: Pane, text: string, pastes: unknown, waited: boolean, startBy = Infinity, until = Infinity) {
   const field = p.agent === 'claude' ? deps.field : undefined
+  for (let left = unread.get(p.coreAddress!); field && left !== undefined; left = unread.get(p.coreAddress!)) {
+    const now = await screenOf(deps, p)
+    if (now !== undefined && now !== left) unread.delete(p.coreAddress!)
+    else if (Date.now() >= startBy) throw new HerdrError('input_busy', 'Claude has not read the previous message yet: nothing was typed, send again.')
+    // Drawn again: a moment more, for that message to show in the field.
+    await new Promise(res => setTimeout(res, deps.settleMs ?? 400))
+  }
   // A failed read (Claude still taking in a paste included) is no empty field:
   // looked at again, then refused, never typed over.
   for (let i = 0; field; i++) {
@@ -195,6 +246,12 @@ async function typeIn(deps: CoreInputDeps, p: Pane, text: string, pastes: unknow
     }
     await new Promise(res => setTimeout(res, deps.settleMs ?? 400))
   }
+  let before: string | undefined
+  for (let i = 0; field && deps.screen && (before = await screenOf(deps, p)) === undefined; i++) {
+    if (i >= BUSY_LOOKS || Date.now() >= startBy) throw new HerdrError('input_busy', 'Claude’s screen could not be read: nothing was typed, send again.')
+    await new Promise(res => setTimeout(res, deps.settleMs ?? 400))
+  }
+  const sent = () => { if (before !== undefined) unread.set(p.coreAddress!, before) }
   if (!isSlashCommand(text)) keepPastes(text, pastes)
   // Noted before the send: a restart during it or during the Enters resumes it.
   const forget = field && deps.submitting ? deps.submitting(p.coreAddress!, text) : () => {}
@@ -202,7 +259,12 @@ async function typeIn(deps: CoreInputDeps, p: Pane, text: string, pastes: unknow
     const send = (hold = true) => deps.call<{ started?: boolean | null, status?: string | null }>('terminal.send', { terminal: p.coreAddress, text: field && hold ? holdEnter(text) : text }, 30000)
     // The photo wait counts from here: before core's send returns (WHR-472).
     const pastedAt = Date.now()
-    const r = await send()
+    // A send with no answer may have been typed too.
+    const r = await send().catch((e: unknown) => {
+      if (e instanceof CoreError && (e.kind === 'timeout' || e.kind === 'disconnected')) sent()
+      throw e
+    })
+    sent()
     let started = r?.started ?? null
     // Claude takes a multi-line send (photo lines, text + "\n@file") as a paste and
     // may leave it in its input: core reports no turn started. A large photo is
@@ -214,20 +276,28 @@ async function typeIn(deps: CoreInputDeps, p: Pane, text: string, pastes: unknow
     // took the message (WHR-398). So the field is always looked at: empty, the
     // message was taken; holding it, it is submitted (WHR-413).
     if (field) {
-      const enters = await submitLeftInput(deps, p, field, text, async (hold) => { await send(hold) }, pastedAt, until)
-      if (enters) started = null // unconfirmed: Enter pressed, no turn observed yet
+      const enters = await submitLeftInput(deps, p, field, text, async (hold) => { await send(hold) }, pastedAt, until, before)
+      if (enters || unread.has(p.coreAddress!)) started = null // unconfirmed: Enter pressed, no turn observed yet
     } else if (started === false && text.includes('\n')) {
       // Without a field reading: on an empty input, one more Enter is harmless.
       await new Promise(res => setTimeout(res, deps.settleMs ?? 400))
       const t = await deps.call<{ status?: string | { state?: string } | null }>('terminal.get', { terminal: p.coreAddress }, 3000).catch(() => null)
       const state = typeof t?.status === 'string' ? t.status : t?.status?.state
       if (state === 'idle' || state === 'done') {
-        await deps.call('terminal.keys', { terminal: p.coreAddress, keys: ['enter'] }, 10000)
+        // The text is typed: a failed Enter must never lead to typing it again.
+        await deps.call('terminal.keys', { terminal: p.coreAddress, keys: ['enter'] }, 10000).catch(typedNotSubmitted)
         started = null // unconfirmed: Enter pressed, no turn observed yet
       }
     }
     return { ok: true, started }
   } catch (e) { failure(e) } finally { forget(); deps.refresh() }
+}
+
+// The message is in the terminal, only its Enter failed: unconfirmed (the held
+// queue and the conversation's Retry never type it again, see coreHeld.ts and
+// app/composables/useOutbox.ts).
+function typedNotSubmitted(): never {
+  throw Object.assign(new HerdrError('not_submitted', 'The message was typed but its Enter failed: check the terminal, it may need Enter.'), { unconfirmed: true })
 }
 
 // After a restart: the sends it interrupted are submitted the same way, only
@@ -281,12 +351,13 @@ const RESUBMIT_AFTER = [1, 2, 3, 4, 5, 5, 5, 5, 5, 5]
 // The field was empty before the send, so other text there is ours still
 // being drawn (a photo path not yet an "[Image #N]"); Enter is never pressed
 // on it. Never sent twice: the field holds one copy, and an empty field (the
-// message taken, or queued during a turn) ends it; an empty field under
+// message taken, or queued during a turn; on a screen changed since `before`,
+// see `unread`) ends it; an empty field under
 // "Pasting…" is not read yet (WHR-419). Returns the Enters pressed.
 // A photo left as its path: pasted `again` once (RAW_LOOKS); still a path
 // then, or when the wait ends, the message goes as it is, which the agent
 // can still open, the lone "\" of holdEnter taken out first (WHR-454).
-async function submitLeftInput(deps: CoreInputDeps, p: Pane, field: (p: Pane) => Promise<string | null>, text: string, again?: (hold: boolean) => Promise<void>, pastedAt = Date.now(), until = Infinity): Promise<number> {
+async function submitLeftInput(deps: CoreInputDeps, p: Pane, field: (p: Pane) => Promise<string | null>, text: string, again?: (hold: boolean) => Promise<void>, pastedAt = Date.now(), until = Infinity, before?: string): Promise<number> {
   const settle = deps.settleMs ?? 400
   const started = pastedAt
   const waitMs = deps.photoWaitMs ?? PHOTO_WAIT_MS
@@ -323,9 +394,13 @@ async function submitLeftInput(deps: CoreInputDeps, p: Pane, field: (p: Pane) =>
   // decision is on the latest read; a failed read decides nothing.
   const over = (need = 0) => Date.now() + need >= until
   let plain = false
+  let stalled = false
   for (let i = 0, rawLooks = 0, clearing = 0; ; i++) {
     if (i >= SUBMIT_LOOKS || over()) giveUp(clearing)
-    const now = await look()
+    await new Promise(res => setTimeout(res, settle))
+    // The screen first: the field read after it is at least as recent.
+    const screen = before === undefined || clearing ? undefined : await screenOf(deps, p)
+    const now = await look(0)
     const late = i + 1 >= SUBMIT_LOOKS || Date.now() >= deadline
     if (now === undefined) {
       if (late) giveUp(clearing)
@@ -355,7 +430,20 @@ async function submitLeftInput(deps: CoreInputDeps, p: Pane, field: (p: Pane) =>
       clearing++
       continue
     }
-    if (now === null) return 0
+    if (now === null) {
+      const read = before === undefined || (screen !== undefined && screen !== before)
+      // Just back from a stall: one more look, it may not have taken it all in.
+      if (read && !stalled) {
+        unread.delete(p.coreAddress!)
+        return 0
+      }
+      stalled = !read
+      if (!late) continue
+      if (!read) console.warn(`[wherdr] message to ${p.coreAddress}: not read by Claude after ${Date.now() - started} ms, its screen unchanged`)
+      return 0
+    }
+    // Text in a field seen empty before the send: Claude read it.
+    unread.delete(p.coreAddress!)
     if (fieldHolds(now, text, true)) break
     rawLooks = fieldHoldsRawPhoto(now, text) ? rawLooks + 1 : 0
     const hidden = rawLooks > 0 && hidesHold(now, text) && (rawLooks >= RAW_LOOKS || late)

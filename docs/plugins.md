@@ -71,6 +71,12 @@ Settings shows it as a link to the repository at that commit, with:
 { "id": "hello-mic", "name": "Hello mic", "version": "1.0.0", "description": "What it does.", "main": "index.js", "folder": "dist" }
 ```
 
+An optional `"docs": ["backlot"]` names the herdr-core documents the plugin may
+read through [`wherdr.readDoc`](#core-documents-wherdrreaddoc): up to 8 names,
+each following herdr-core's document name rule (1–32 of `a-z 0-9 - _ .`,
+starting with a letter or digit, not shaped like a terminal id). Other names are
+refused.
+
 Users then type `you/your-repo` in Install from GitHub.
 
 ### Install by hand
@@ -94,21 +100,27 @@ is kept per device. They load only while [Community plugins](#community-plugins-
 
 ### Build and install a plugin (step by step)
 
-A plugin is two files in one folder: `manifest.json` and a prebuilt ES module. The complete
-working example is [`docs/examples/plugins/hello-mic/`](examples/plugins/hello-mic/): a microphone
-button next to Send that inserts a fixed sample text (no audio). To follow the steps without
-writing code, install it as is.
+A plugin is two files in one folder: `manifest.json` and a prebuilt ES module. Three working examples ship in the repository:
+
+- [`docs/examples/plugins/hello-header/`](examples/plugins/hello-header/): a button in `header-actions` that inserts a template into the draft and focuses the composer, using only the public API.
+- [`docs/examples/plugins/hello-mic/`](examples/plugins/hello-mic/): a microphone button in `composer-actions` that inserts a fixed sample text (no audio).
+- [`docs/examples/plugins/backlot-header/`](examples/plugins/backlot-header/): a read-only header count of what needs the person in [backlot](https://github.com/followcat/backlot)'s studios, read through `wherdr.readDoc`.
+
+To follow the steps without writing code, install either example as is.
 
 1. **Write** `src/index.ts` (or plain `index.js`). Export an object `{ activate(wherdr), deactivate() }`
    (or a function) as described in [The module](#the-module). Find your zone with its
    `data-wherdr` marker, and attach to it again when it reappears (use a `MutationObserver` and/or
-   `wherdr.onNavigate`). Undo everything in `deactivate()`. Do nothing at the top level of the module:
-   it runs as soon as the file loads, even when the plugin is turned off before it activates.
+   `wherdr.onNavigate`), or use a host helper such as `wherdr.mountHeaderAction` where one is
+   offered. Undo your own DOM side effects in `deactivate()`; what you registered
+   through the `wherdr` object is disposed automatically when the plugin stops. Do nothing at the
+   top level of the module: it runs as soon as the file loads, even when the plugin is turned off
+   before it activates.
 2. **Build** one ES module with no external imports (the example uses esbuild, installed with the repo's
    dependencies; any bundler works): `npx esbuild src/index.ts --bundle --format=esm --target=es2020 --outfile=index.js`.
-   For the example: `npm run build:example-plugin` from the repo root.
+   For the examples: `npm run build:example-plugin` from the repo root.
 3. **Install**: copy `manifest.json` and `index.js` (not the sources) to
-   `<DATA_DIR>/plugins/<id>/`, e.g. `mkdir -p data/plugins/hello-mic && cp docs/examples/plugins/hello-mic/{manifest.json,index.js} data/plugins/hello-mic/`.
+   `<DATA_DIR>/plugins/<id>/`, e.g. `mkdir -p data/plugins/hello-header && cp docs/examples/plugins/hello-header/{manifest.json,index.js} data/plugins/hello-header/`.
    Reload the page: no restart needed. Turn on Community plugins if it is off.
 4. **Check**: Settings › Plugins lists it as "On". If it says "Disabled after an error", the message is
    the exception; fix it and flip the switch.
@@ -133,17 +145,90 @@ export default function (wherdr) {
 | API | Meaning |
 |---|---|
 | `wherdr.apiVersion` | `1`. Additions keep the number; a breaking change raises it. |
+| `wherdr.draft.get()` | The open conversation's draft text, or `null` when no conversation is open. |
+| `wherdr.draft.set(text)` | Replaces the draft of the open conversation (nothing is sent). No-op when no conversation is open. |
 | `wherdr.draft.insert(text)` | Appends `text` to the draft of the open conversation (nothing is sent). No-op when no conversation is open. |
+| `wherdr.draft.focus()` | Focuses the open conversation's composer. Never steals the focus of an open window; on iOS it raises the keyboard only inside a user gesture. |
 | `wherdr.currentAgent()` | `{ id, agent, name, machine }` of the open conversation, or `null` (`agent` is `claude`, `codex`, `omp`… or `null` for a terminal). |
-| `wherdr.onNavigate(cb)` | `cb(path)` after each page change (`/`, `/settings?section=plugins`…). Returns the function that unsubscribes. |
+| `wherdr.onNavigate(cb)` | `cb(path)` after each page change (`/`, `/settings?section=plugins`…). Returns a tracked, idempotent disposer. |
+| `wherdr.mountHeaderAction(render)` | Mounts a widget into every `[data-wherdr="header-actions"]` slot (the Home header and each agent header). Returns a tracked, idempotent disposer. |
+| `wherdr.readDoc(name, { etag })` | Reads a core document declared in the manifest's `docs`. Resolves `{ value, etag }`, `{ notModified: true }` for a matching ETag, or `null`. |
 
-### Failures are isolated
+### Drafts (`wherdr.draft`)
 
-A plugin that throws while loading or activating, does not answer within 8 seconds, has no valid
-default export, or whose `onNavigate` callback throws, is **disabled**: its listeners are removed
-and Settings › Plugins shows it as "Disabled after an error" with the message. The other plugins
-and the app keep working. The switch tries it again. Errors thrown by your own DOM listeners
-(like the button above) are yours to catch.
+A plugin can prepare input in the open conversation's composer; sending stays with the person:
+
+- **`wherdr.draft.get()`** returns the current draft text, or `null` when no conversation is open.
+- **`wherdr.draft.set(text)`** replaces the draft text (`""` clears it). Does nothing when no conversation is open.
+- **`wherdr.draft.insert(text)`** appends `text`, after a space when the draft does not end in one. Does nothing when no conversation is open.
+- **`wherdr.draft.focus()`** focuses the composer's field. It never steals the focus of an open window (a sheet, a dialog), and **on iOS it raises the keyboard only when called synchronously inside a user gesture** (such as a button's `click` handler).
+
+**Nothing is ever sent.** No plugin call submits a draft, sends a message or answers an agent's question, menu or permission prompt: the human stays the sender.
+
+### Header actions (`wherdr.mountHeaderAction`)
+
+`wherdr.mountHeaderAction(render)` mounts small header widgets without querying the DOM or
+managing a `MutationObserver`:
+
+- **wherdr owns the container.** Whenever a `[data-wherdr="header-actions"]` slot exists — the
+  Home header and each agent header, now and after later navigations — wherdr creates a child
+  element in it and calls `render(el)`.
+- **Cleanup.** `render(el)` may return a cleanup function `() => void`, called when that header
+  goes away or the widget is disposed. Everything appended to the given element goes with it.
+- **Disposer.** The returned disposer unmounts every copy at once.
+- Keep widgets small: the slot's populated width is measured and the header's own buttons fold
+  into their menu first. A renderer that throws or rejects disables the plugin, like any other
+  host-invoked callback.
+
+### Core documents (`wherdr.readDoc`)
+
+A plugin can read a herdr-core document only when its manifest declares the name:
+
+```json
+{ "name": "Backlot header", "version": "1.0.0", "main": "index.js", "docs": ["backlot"] }
+```
+
+`wherdr.readDoc(name, { etag })` resolves:
+
+- `{ value, etag }`: the document's JSON (its CAS version as the ETag), with `value: null` for a
+  name never written;
+- `{ notModified: true }` when `etag` matches, so a poll costs no body;
+- `null`: the name was refused, or herdr-core is unavailable. Nothing throws.
+
+A plugin never builds the URL: the host calls
+`GET /api/client-plugins/<its id>/docs/<name>` with the plugin's own id, behind the same
+[gate](security.md) as every other route. The name must be one of that plugin's manifest `docs`,
+the plugin must be installed and running on the device, and the name is refused when it is
+`herdr-app` or another plugin's `plugin.<id>.…` namespace. **Every refusal is the same 404**, with
+the same headers and body whether or not the document exists, and is decided before any core
+call, so the route cannot be used to probe which documents are there.
+
+The route reads only the session in `HC_SOCKET`, with `doc.get { name }`: never `on`, another
+machine or another session, and it never writes, lists terminals or reads another plugin's names.
+It answers `Cache-Control: no-store` and `ETag: "<version>"`, and `304` to a matching
+`If-None-Match`. When herdr-core is unavailable it answers `503`, the route's usual unavailable
+answer; a name allowed but unreadable never reveals whether the document exists.
+
+This is a **narrow read route, not a permission**: plugins still run with full access to the page
+and its API (above), and `fetch('/api/*')` is outside the plugin contract. The rule only keeps a
+declared, read-only path convenient and small.
+
+### Lifecycle and failure isolation
+
+The host owns the lifecycle of what a plugin registers:
+
+- **Tracked, idempotent disposers.** Every call that registers something (`onNavigate`, `mountHeaderAction`) returns a
+  disposer `() => void`; calling it more than once, or after the plugin stopped, is safe.
+- **Cleaned up on stop.** When a plugin stops — its switch, an update, a removal, [Community
+  plugins](#community-plugins-switch) turned off, or a failure — the host disposes everything it
+  registered, whether `deactivate()` is missing, throws, or returns a rejected promise. A
+  registration made after the plugin stopped never reaches the page.
+- **Failures are isolated.** A plugin that throws while loading or activating, does not answer
+  within 8 seconds, has no valid default export, or whose `onNavigate` callback throws or returns a
+  rejected promise is **disabled**: its registrations are disposed and Settings › Plugins shows it
+  as "Disabled after an error" with the message. The other plugins and the app keep working. The
+  switch tries it again. Errors thrown by your own DOM listeners (like the button above) are yours
+  to catch.
 
 ### Markers: `data-wherdr`
 
@@ -155,15 +240,18 @@ not renamed or removed within a major version; the markup inside a zone is not p
 | `composer` | The whole message box of a conversation. |
 | `composer-field` | The text field. |
 | `composer-actions` | An empty slot in the field's footer, just before Send: append your buttons to it. |
+| `header-actions` | An empty, zero-width slot in the Home header and in each agent header, before the existing buttons; its populated width is accounted for by header folding. Prefer `wherdr.mountHeaderAction` to filling it yourself. |
 | `conversation` | The conversation view (the messages). |
 | `home-list` | The home screen with the list of agents. |
 | `settings` | The Settings page. |
 | `settings-plugins` | The wherdr plugins block of Settings › Plugins. |
 
-Plugins run before or after a zone is created (zones come and go with navigation): look up the
+Plugins run before or after a zone is created (zones come and go with navigation): use the host
+helpers where one is offered (`wherdr.mountHeaderAction`), or look up the
 marker on each `onNavigate`, or observe the document, rather than once at load.
 
 ### Not yet
 
-A server part for plugins, and signing or permissions. A plugin's CSS is its
-own business: use wherdr's theme variables (`var(--line)`, `var(--dim)`…) to blend in.
+Signing or permissions for plugins, and writes to core documents. The document
+route above is read-only; a plugin's CSS is its own business: use wherdr's theme
+variables (`var(--line)`, `var(--dim)`…) to blend in.

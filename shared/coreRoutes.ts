@@ -38,18 +38,21 @@ const BASE = [
   'auth/status', 'auth/lock', 'auth/lock-all', 'auth/disable', 'auth/max-session',
   'auth/login/options', 'auth/login/verify', 'auth/register/options', 'auth/register/verify',
   'core', 'core/terminals', 'client-plugins', 'client-plugins/:id/:file',
+  'client-plugins/:id/docs/:name',
   'client-plugins/preview', 'client-plugins/install', 'client-plugins/check', 'client-plugins/remove',
   'state', 'config', 'settings', 'health', 'search',
   'chat', 'chat/image', 'prompt', 'input', 'interrupt', 'close', 'agents', 'codex-restart',
   'dirs', 'isgit', 'quotas', 'claude-statusline', 'claude-setup',
   'machine/add', 'machine/connect', 'machine/core', 'machine/core-rename', 'machine/core-forget',
-  'upload', 'attach', 'file', 'keep', 'open-editor',
+  'upload', 'attach', 'file', 'keep', 'checklist', 'open-editor', 'open-terminal', 'open-folder',
   'dictation/status', 'dictation/key', 'dictation/transcribe', 'dictation/prepare', 'GET dictation/models',
   'dictation/rewrite', 'GET dictation/text-models',
   // Action buttons an agent puts in its reply (shared/uiActions.ts).
   'GET ui/card', 'ui/act',
   // The notes agents write, read-only (NotesPanel.vue).
   'GET notes', 'GET notes/file',
+  // What an omp or Claude Code terminal's "/" list offers, read-only (Composer.vue).
+  'GET commands',
 ]
 
 export const CORE_ROUTES = [...BASE, ...a, ...b, ...c, ...d, ...e, ...f, ...g, ...h, ...i, ...j, ...k, ...l, ...m, ...n, ...o, ...p, ...q, ...r, ...s, ...t, ...u, ...v, ...w, ...x, ...y, ...z]
