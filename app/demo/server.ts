@@ -366,7 +366,7 @@ export class DemoServer {
         case '/api/settings': return ok({ settings: this.settings })
         case '/api/push/quiet': return ok({})
         case '/api/push/devices': return ok({ devices: [] })
-        case '/api/jobs': return ok({ jobs: this.pane(paneId)?.background ? S.jobs(now) : [] })
+        case '/api/jobs': return ok({ jobs: this.pane(paneId)?.background ? S.jobs(now, paneId) : [] })
         case '/api/chat': return this.chatReply(paneId, q.get('since'), q.get('before'))
         case '/api/files': return ok(q.get('path') === 'src'
           ? { root: `${S.HOME}/code/acme-web`, path: 'src', truncated: false, entries: [

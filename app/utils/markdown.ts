@@ -44,7 +44,10 @@ export function onMdDropped(fn: (html: string) => void) { dropListeners.add(fn) 
 // blocks get light syntax colours and only Copy, inline code is plain text
 // (no control, no kind glyph), and an image with a relative path keeps it in `data-src` (no
 // request to the app's own address): FilesView loads it from the folder.
-export interface MdOptions { plain?: boolean, doc?: boolean }
+// `inline`: one quiet line (Claude Code's recap): inline Markdown only (bold, italic, code, links),
+// as in `plain` (no control); a block (list, fence, heading) stays its text, newlines become spaces.
+export interface MdOptions { plain?: boolean, doc?: boolean, inline?: boolean }
+const INLINE_TAGS = ['strong', 'em', 'code', 'del', 'a']
 const PLAIN = { FORBID_TAGS: ['style', 'form', 'textarea', 'select', 'option', 'optgroup', 'fieldset', 'legend', 'label', 'datalist', 'output', 'dialog'], FORBID_ATTR: ['style'] }
 let plainNow = false
 let docNow = false
@@ -162,7 +165,7 @@ function wherdrHtml(els: WherdrElement[]): string {
 
 export function md(text: string, options: MdOptions = {}): string {
   // The modes never share a cached result.
-  const key = options.doc ? `\0doc\0${text}` : options.plain ? `\0plain\0${text}` : text
+  const key = options.inline ? `\0inline\0${text}` : options.doc ? `\0doc\0${text}` : options.plain ? `\0plain\0${text}` : text
   const hit = cache.get(key)
   if (hit !== undefined) return hit
   if (!hooked) {
@@ -283,13 +286,17 @@ export function md(text: string, options: MdOptions = {}): string {
     })
   }
   let html: string
-  plainNow = Boolean(options.plain || options.doc)
+  plainNow = Boolean(options.plain || options.doc || options.inline)
   docNow = Boolean(options.doc)
   try {
-    const parsed = marked.parse(text, { breaks: !docNow, gfm: true, async: false }) as string
+    const parsed = options.inline
+      ? marked.parseInline(text.replace(/\s*\n\s*/g, ' '), { gfm: true, async: false }) as string
+      : marked.parse(text, { breaks: !docNow, gfm: true, async: false }) as string
     // Raw inline SVG is not a preview request and must not enter the parent
     // DOM. The explicit fenced subset above renders only as an inert image.
-    const config = { ...(plainNow ? PLAIN : {}), FORBID_TAGS: [...(plainNow ? PLAIN.FORBID_TAGS : []), 'svg'] }
+    const config = options.inline
+      ? { ALLOWED_TAGS: INLINE_TAGS, ALLOWED_ATTR: ['href', 'target', 'rel', 'data-k'] }
+      : { ...(plainNow ? PLAIN : {}), FORBID_TAGS: [...(plainNow ? PLAIN.FORBID_TAGS : []), 'svg'] }
     html = DOMPurify.sanitize(parsed, config)
   } catch { html = `<p>${escHtml(text)}</p>` }
   finally { plainNow = false; docNow = false }

@@ -75,6 +75,8 @@ export interface BackgroundJob {
   kind: 'shell' | 'agent' | 'teammate' | 'monitor'
   // The shell's command, the agent's or monitor's description, a teammate's "@name · description".
   command: string
+  // A shell's own short description (the Bash call's `description`), shown above its command.
+  title?: string
   // Its latest output lines (an agent: its latest words and tool calls).
   lines: string[]
   startedAt: number | null

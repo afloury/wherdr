@@ -3,7 +3,7 @@
 // and Stop through its own Background dialog.
 //
 // Transcript (Claude Code 2.1.x), one JSON line each:
-//   assistant tool_use Bash { command, run_in_background } / Agent { description, name?, team_name? } / Monitor
+//   assistant tool_use Bash { command, description?, run_in_background } (the description: the job's title) / Agent { description, name?, team_name? } / Monitor
 //   its tool_result: "Command running in background with ID: b1x. Output is being written to: <dir>/tasks/b1x.output."
 //                    (toolUseResult.backgroundTaskId); after a ctrl+b: "Command was manually backgrounded by user with ID: …"
 //                    "Async agent launched successfully. … agentId: a1x … output_file: <dir>/tasks/a1x.output"
@@ -53,10 +53,11 @@ export class JobScan {
   private bashInput = ''
   constructor(private transcript = '') {}
 
-  private add(id: string, kind: BackgroundJob['kind'], command: string, file: string | null, at: number | null, names: string[] = []) {
+  private add(id: string, kind: BackgroundJob['kind'], command: string, file: string | null, at: number | null, names: string[] = [], title = '') {
     this.jobs.delete(id)
     const c = command.trim()
-    this.jobs.set(id, { id, kind, command: c, file: file && safeFile(id, file), startedAt: at, names: [c, ...names].filter(Boolean) })
+    const t = title.trim()
+    this.jobs.set(id, { id, kind, command: c, ...(t && t !== c ? { title: t } : {}), file: file && safeFile(id, file), startedAt: at, names: [c, ...names].filter(Boolean) })
   }
 
   feed(lines: Iterable<string>) {
@@ -101,7 +102,7 @@ export class JobScan {
       let m: RegExpExecArray | null
       if ((m = AGENT.exec(text))) this.add(m[1]!, 'agent', String(input.description || input.prompt || ''), m[2]!, tsOf(d))
       else if ((m = TEAMMATE.exec(text))) this.teammate(m[1]!, m[2]!, input, d.toolUseResult || {}, tsOf(d))
-      else if ((m = STARTED.exec(text))) this.add(m[1]!, 'shell', String(input.command || input.description || ''), m[2]!, tsOf(d))
+      else if ((m = STARTED.exec(text))) this.add(m[1]!, 'shell', String(input.command || input.description || ''), m[2]!, tsOf(d), [], String(input.description || ''))
       else if ((m = MONITOR.exec(text))) this.add(m[1]!, 'monitor', String(input.description || input.command || ''), null, tsOf(d))
       // Stopped by Claude itself (TaskStop, KillShell): gone once the call answered.
       else if (call.name === 'TaskStop' || call.name === 'KillShell') this.jobs.delete(String(input.task_id || input.shell_id || ''))
@@ -300,7 +301,7 @@ export async function findTeammate(fs: MachineFs, lead: string, who: { name: str
 
 /** What the app gets of a job: never its files' paths. */
 export const publicJob = (j: ParsedJob & { lines: string[] }): BackgroundJob =>
-  ({ id: j.id, kind: j.kind, command: j.command, lines: j.lines, startedAt: j.startedAt })
+  ({ id: j.id, kind: j.kind, command: j.command, ...(j.title ? { title: j.title } : {}), lines: j.lines, startedAt: j.startedAt })
 /** The running jobs of a Claude Code conversation file, with their latest output (all of them, newest first). */
 export async function readParsedJobs(fs: MachineFs, transcript: string): Promise<(ParsedJob & { lines: string[] })[]> {
   const jobs = (await scanOf(fs, transcript))?.running() ?? []
