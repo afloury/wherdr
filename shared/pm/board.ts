@@ -222,14 +222,26 @@ export function shownTexts(projects: Parameters<typeof showIds>[0], c: Card): Ca
   }
 }
 
-export interface ToHandle { id: string, shown: string, project: string, color?: string, title: string, action: string, label: string, terminal?: string, needsHuman?: Card['needsHuman'] }
-export const toHandle = (cards: Card[]): ToHandle[] => cards.filter(c => c.yourTurn && !c.hidden).map(taskRow)
+export interface ToHandle { id: string, shown: string, project: string, color?: string, title: string, action: string, label: string, terminal?: string, needsHuman?: Card['needsHuman'], needsPerson?: true }
+// The one rule for every count of what waits for the user (Tasks to review, Home's card, the board's
+// To review, the coordinators' "n waiting for you"): the task's step or a block hands it
+// to them, it is not done, they did not snooze or dismiss it (Card.hidden), and none of its agents is
+// working (`working`: the client's live read of the panes; the server cannot see them and passes none),
+// unless it needs a person (needsPerson). A task whose agent works again keeps its step and guards: it
+// only leaves the counts until the agent is idle.
+export const waitsOnYou = (c: Pick<Card, 'id' | 'yourTurn' | 'state' | 'hidden' | 'needsHuman' | 'asks' | 'plan' | 'prNow' | 'queueOut'>, working: (id: string) => boolean = () => false) =>
+  !!c.yourTurn && !c.state?.done && !c.hidden && (!working(c.id) || needsPerson(c))
+// What needs a person whatever its agent does, so it still counts while the agent works: a *Needs you now*
+// item, an agent's question (asks) or a red CI.
+export const needsPerson = (c: Pick<Card, 'needsHuman' | 'asks' | 'plan' | 'state' | 'prNow' | 'queueOut'>) =>
+  !!c.needsHuman || !!c.asks || prState(c) === 'red CI'
+export const toHandle = (cards: Card[]): ToHandle[] => cards.filter(c => waitsOnYou(c)).map(taskRow)
 // Any task as that row (a `task <ID>` block in a chat, ChatTaskCard.vue): in
 // Your turn, what to do and its short action; else where it stands and its column.
 export function taskRow(c: Card): ToHandle {
   const turn = c.yourTurn?.split('\n')[0]
   const action = turn ?? (c.stopped ? `Stopped: ${c.stopped.why}` : c.held || c.sameFiles || (c.phase === 'done' ? 'Finished' : c.phase === 'todo' ? 'Not started yet' : c.holder === 'reviewer' ? 'Being reviewed' : 'Being worked on'))
-  return { id: c.id, shown: c.shown, project: c.project, ...(c.color ? { color: c.color } : {}), title: c.title, action, label: turn ? handleLabel(c) : c.column, ...(c.needsHuman ? { needsHuman: c.needsHuman } : {}), ...(asker(c) ? { terminal: asker(c) } : {}) }
+  return { id: c.id, shown: c.shown, project: c.project, ...(c.color ? { color: c.color } : {}), title: c.title, action, label: turn ? handleLabel(c) : c.column, ...(c.needsHuman ? { needsHuman: c.needsHuman } : {}), ...(needsPerson(c) ? { needsPerson: true as const } : {}), ...(asker(c) ? { terminal: asker(c) } : {}) }
 }
 // The agent a task waits on, when what it waits for is that agent's question or permission.
 export const asker = (c: Pick<Card, 'asks' | 'stopped' | 'terminal'>) => (c.asks && !c.stopped ? c.terminal : undefined)
