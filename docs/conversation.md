@@ -204,6 +204,11 @@ Claude Code, Codex, Devin, Command Code, Antigravity and Hermes Agent terminals 
   answers. wherdr reads the screen again right before answering and refuses the answer if the
   question changed meanwhile. A free answer selects its option, waits for the field, then types
   the text. Unrecognized blocking screens offer the real terminal.
+- **Recap**: when you come back to a Claude Code conversation, Claude Code writes a short summary
+  of the work in progress (its terminal's *※ recap: …*). It shows where it sits in the
+  conversation as a quiet italic line with a small *Recap* label, not a message: it is never an
+  agent reply (no notification, no read-aloud, not the latest reply). The latest recap is a shade
+  brighter than older ones.
 - **While the agent works**: the line under the conversation shows what it is doing, read from
   its screen: Claude Code's own verb with its spinning star (*✻ Orbiting…*, orange), omp's running
   step and the turn's time; other agents, or a Claude conversation that is not open, show
@@ -211,10 +216,13 @@ Claude Code, Codex, Devin, Command Code, Antigravity and Hermes Agent terminals 
 - **Background jobs**: when Claude Code's turn is over but jobs it started still run (its footer
   counts them, *· 1 shell*), the line says so with a still dot, *1 shell running in the
   background*, instead of *Claude is working…*; the composer is at rest, messages go at once.
+  With exactly one job, the line names it instead: a shell by the short description Claude gave
+  its command (*Wait for the preview deploy running in the background*, the name shortened with
+  an ellipsis on a phone), an agent or a monitor by its own; a shell without one keeps the count.
   Tap the line to open **Background jobs**: a sheet with each job Claude Code still runs (its
   shells started with `run_in_background`, a `!` command sent there with ctrl+b, its background
-  agents, its teammates (*@name · description*; the output of one in its own pane read from its own session) and monitors), all of them, newest first, each with its kind and running time, its command (an agent's
-  or monitor's description), its latest output (12 lines; an agent: its latest words and tool
+  agents, its teammates (*@name · description*; the output of one in its own pane read from its own session) and monitors), all of them, newest first, each with its kind and running time, its command (a shell's
+  description above it when Claude gave one, the command then smaller; an agent's or monitor's description), its latest output (12 lines; an agent: its latest words and tool
   calls) and **Stop**. wherdr reads the list from Claude's whole transcript: its last 8 MB first,
   so a long conversation answers at once (a job started earlier shows a moment later, once the
   rest is read in the background), then only what was added (a job's start, then its *task-notification*, or a teammate's shutdown, once it ends) and the output from the file Claude Code writes it to, on the

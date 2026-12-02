@@ -62,7 +62,7 @@ export function panes(now: number): Pane[] {
   return [
     pane({ id: ALFRED, workspace: 'w0', agent: 'claude', cwd: `${HOME}/.wherdr/alfred`, status: 'idle', model: MODELS.claude, stateSeq: 3, bornAt: now - 5400_000, coreAddress: 'demo/alfred', preview: 'Two things wait for you in Tasks to review.' }),
     pane({ id: COORD, workspace: 'w1', agent: 'claude', cwd: `${HOME}/.wherdr/coordinators/API`, status: 'idle', model: MODELS.claude, stateSeq: 4, bornAt: now - 3600_000, coreAddress: 'demo/coord-api', preview: 'API-12 and API-13 are under way. I will tell you when one is ready to review.' }),
-    pane({ id: WEB_COORD, workspace: 'w5', agent: 'claude', cwd: `${HOME}/.wherdr/coordinators/WEB`, status: 'idle', model: MODELS.claude, stateSeq: 5, bornAt: now - 3000_000, coreAddress: 'demo/coord-web', preview: 'WEB-7 is reviewed: look at its screenshots, then merge.' }),
+    pane({ id: WEB_COORD, workspace: 'w5', agent: 'claude', cwd: `${HOME}/.wherdr/coordinators/WEB`, status: 'idle', model: MODELS.claude, stateSeq: 5, bornAt: now - 3000_000, coreAddress: 'demo/coord-web', preview: 'WEB-7 is reviewed: look at its screenshots, then merge.', background: '1 shell' }),
     pane({ id: CODEX, workspace: 'w2', agent: 'codex', cwd: `${WT}/API-12`, status: 'working', model: MODELS.codex, stateSeq: 7, bornAt: now - 1800_000, coreAddress: 'demo/codex', task: 'API-12', role: 'worker', since: now - 8 * 60_000 }),
     pane({ id: OMP, workspace: 'w3', agent: 'omp', cwd: `${WT}/API-13`, status: 'blocked', model: MODELS.omp, stateSeq: 9, bornAt: now - 1500_000, coreAddress: 'demo/omp', task: 'API-13', role: 'worker', since: now - 2 * 60_000, prompt: approval('npm test -- export.spec.ts --repeat 20') }),
     pane({ id: CLAUDE_WEB, workspace: 'w4', agent: 'claude', cwd: WEB, status: 'done', model: MODELS.claude, stateSeq: 8, bornAt: now - 2400_000, coreAddress: 'demo/claude-web', task: 'WEB-7', role: 'worker', background: '1 shell, 1 agent, 1 teammate' }),
@@ -70,13 +70,16 @@ export function panes(now: number): Pane[] {
   ]
 }
 
-// Claude's background jobs on WEB-7 (GET /api/jobs, BackgroundJobsSheet.vue).
-export const jobs = (now: number): BackgroundJob[] => [
+// Claude's background jobs (GET /api/jobs, BackgroundJobsSheet.vue): the WEB coordinator's one
+// described shell (named on its status line), WEB-7's three.
+export const jobs = (now: number, pane: string): BackgroundJob[] => pane === WEB_COORD ? [
+  { id: 'b2', kind: 'shell', title: 'Wait for the WEB-7 preview deploy', command: 'until curl -fsS https://preview.example.com/health; do sleep 15; done', startedAt: now - 3 * 60_000, lines: ['curl: (7) Failed to connect to preview.example.com port 443'] },
+] : [
   { id: 'tester@web', kind: 'teammate', command: '@tester · Write the checkout e2e tests', startedAt: now - 40_000, lines: [
     'Write ~/code/acme-web/tests/checkout.spec.ts', 'Bash npx playwright test checkout.spec.ts', '3 passed. Telling the lead.'] },
   { id: 'a1', kind: 'agent', command: 'Check the checkout page at phone width', startedAt: now - 95_000, lines: [
     'Opening the checkout page at 390 × 844.', 'Bash npx playwright screenshot --viewport-size=390,844 http://localhost:5173/checkout', 'The pay button wraps under the total: a 2 px overflow.', 'Read ~/code/acme-web/src/pages/Checkout.vue'] },
-  { id: 'b1', kind: 'shell', command: 'npm run test:e2e -- --watch', startedAt: now - 7 * 60_000 - 12_000, lines: [
+  { id: 'b1', kind: 'shell', title: 'Run the e2e tests in watch mode', command: 'npm run test:e2e -- --watch', startedAt: now - 7 * 60_000 - 12_000, lines: [
     '  ✓ cart › adds an item (412 ms)', '  ✓ cart › removes an item (388 ms)', '  ✓ checkout › shows the total (501 ms)', '  ✓ checkout › pays with a test card (1.2 s)', '', ' Tests  4 passed (4)', ' Waiting for file changes…'] },
 ]
 
@@ -145,6 +148,7 @@ export function conversations(now: number): Record<string, ChatItem[]> {
       { role: 'tool', name: 'Bash', text: 'wherdr pm task add "Dark mode toggle on the settings page" --type visual --start', ts: at(95) },
       { role: 'tool', name: 'Bash', text: 'wherdr pm task add "Price table on the billing page" --type visual --start', ts: at(36) },
       { role: 'assistant', text: 'Both are on the board: **WEB-7** (dark mode) is reviewed and waits for your merge; **WEB-8** (price table) has a question for you about the yearly discount.', ts: at(4) },
+      { role: 'system', name: 'recap', text: 'WEB-7 (dark mode toggle) is reviewed and waits for your merge; **WEB-8** needs your answer on the yearly discount. Next: merge WEB-7 once its preview deploy is up.', ts: at(1) },
     ],
     [COORD]: [
       { role: 'user', text: 'Plan the 2.3 release: per-key rate limits on the public API, and the CSV export test that fails one run in ten.', ts: at(62) },

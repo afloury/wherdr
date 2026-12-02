@@ -762,6 +762,8 @@ type Block = ({ k: 'day', key: string, label: string }
   | { k: 'job', key: string, id: string, tool: string, out: string, ms: number | undefined, error: boolean }
   // `cmd`: a local '/' command the user ran.
   | { k: 'system', key: string, text: string, full?: string, cmd?: boolean, ms?: number }
+  // Claude Code's recap ("※ recap: …"): a quiet line, never a reply; `latest`: the last one stands out.
+  | { k: 'recap', key: string, text: string, html: string, latest?: boolean }
   | { k: 'notice', key: string, label: string, icon: string, html: string, long: boolean, scheduled?: boolean, ms?: number }
   // The agent's turn failed (omp: usage limit, credit balance, stalled stream…).
   | { k: 'error', key: string, text: string, long: boolean }
@@ -1008,6 +1010,8 @@ const blocks = computed<Block[]>(() => {
       const [label, icon] = NOTICE[it.name || ''] || [it.name || 'Note', 'i-lucide-info']
       // A scheduled prompt starts folded: it is not what the user wrote.
       out.push(lazyHtml({ k: 'notice' as const, key, label: t(label), icon, scheduled: it.name === 'scheduled', long: it.name === 'scheduled' || it.text.split('\n').length > SHELL_LINES || it.text.length > 1200, ...msOf(it) }, () => md(it.text)))
+    } else if (it.role === 'system' && it.name === 'recap') {
+      out.push(lazyHtml({ k: 'recap' as const, key, text: it.text }, () => md(it.text)))
     } else {
       const effort = it.role === 'system' ? it.text.match(/^Effort : (low|medium|high|xhigh|max|ultracode) \(cette session\)$/) : null
       // Local "/" command: one-line system separator ("/cost → …"); a tap
@@ -1027,6 +1031,8 @@ const blocks = computed<Block[]>(() => {
     const last = out[out.length - 1]
     if (last && last.k === 'tools' && (working.value || blocked.value)) last.live = true
   }
+  const recap = out.findLast(b => b.k === 'recap')
+  if (recap?.k === 'recap') recap.latest = true
   return foldWakes(out)
 })
 // Blocks inside a closed fold (a wake's turn, a run of routine wakes) stay
@@ -1735,7 +1741,7 @@ function statusNow() {
   }
   if (p.status === 'working') return { typing: true, text: `${kindLabel(p.agent)} ${tl('is working…', 'travaille…')}` }
   // Claude's turn is over, only its background jobs run ("1 shell"): a calm line, the composer at rest.
-  if (p.agent === 'claude' && p.background && !p.error) return { typing: false, calm: true, jobs: !readOnly.value, text: `${p.background} ${t('running in the background')}` }
+  if (p.agent === 'claude' && p.background && !p.error) return { typing: false, calm: true, jobs: !readOnly.value, background: p.background, text: `${p.background} ${t('running in the background')}` }
   if (p.error) return { typing: false, error: true, text: p.error }
   if (p.status === 'blocked' && !p.menu && !waiting.value && !(p.prompt && p.prompt.options) && !knownScreen(p)) return { typing: false, text: t('Waiting for your reply — details in the Terminal tab') }
   return null
@@ -2166,6 +2172,8 @@ defineExpose({ scrollToEnd, reload: () => setTimeout(loadChat, 400), focusSearch
                 <pre v-if="isOpen(b.key)" class="msg-shell-out">{{ b.full }}</pre>
               </div>
               <div v-else-if="b.k === 'system'" class="msg-system"><span>{{ b.text }}</span></div>
+              <!-- eslint-disable-next-line vue/no-v-html -- HTML sanitized by DOMPurify (utils/markdown.ts) -->
+              <div v-else-if="b.k === 'recap'" class="msg-recap" :class="{ latest: b.latest }"><span class="msg-recap-label">{{ t('Recap') }}</span><span class="msg-recap-text" v-html="b.html" /></div>
               <div v-else-if="b.k === 'error'" class="msg-notice msg-error" :class="{ long: b.long, open: isOpen(b.key) }">
                 <div class="msg-notice-head"><UIcon name="i-lucide-circle-alert" /><span>{{ t('Error') }}</span></div>
                 <div class="msg-notice-body msg-error-text">{{ b.text }}</div>
@@ -2322,7 +2330,7 @@ defineExpose({ scrollToEnd, reload: () => setTimeout(loadChat, 400), focusSearch
           <CodexRestartCard v-if="!readOnly && pane.stopped" :pane-id="pane.id" />
         </div>
 
-        <ChatStatusLine :get="readStatus" @jobs="jobsOpen = true" />
+        <ChatStatusLine :get="readStatus" :pane-id="paneId" @jobs="jobsOpen = true" />
       </UChatMessages>
     </div>
     <UDropdownMenu v-if="!sheetMenus" v-model:open="codeMenu.open" :items="codeMenuDropdown" :content="{ align: 'start', side: 'bottom', sideOffset: 4 }" :ui="{ content: 'hw-dropdown' }">

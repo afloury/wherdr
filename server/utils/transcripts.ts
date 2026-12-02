@@ -450,6 +450,12 @@ export function claudeParser(home = '') {
         injected(scheduledText(text) || stripImageTags(text), d.attachment.timestamp || ts, /^(scheduled|cron)/.test(kind) || Boolean(scheduledText(text)))
         continue
       }
+      // Claude Code's recap when the user comes back ("※ recap: …"): a quiet line, never a reply.
+      if (d.type === 'system' && d.subtype === 'away_summary') {
+        const text = typeof d.content === 'string' ? d.content.trim() : ''
+        if (text) items.push({ role: 'system', name: 'recap', text: clip(text), ts })
+        continue
+      }
       if (d.type === 'system' && d.subtype === 'compact_boundary') {
         items.push({ role: 'system', text: 'Conversation compacted', ts })
         continue

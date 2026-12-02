@@ -54,6 +54,14 @@ describe('Claude Code background jobs', () => {
     ])
   })
 
+  it('keeps a shell\'s description as its title, else only its command', () => {
+    const lines = [use('t1', 'Bash', { command: 'sleep 15; gh pr view 1', description: 'Wait for smoke on the PR', run_in_background: true }),
+      result('t1', `Command running in background with ID: b1. Output is being written to: ${DIR}/b1.output.`), ...shell('b2', 'npm test')]
+    const jobs = parseClaudeJobs(lines)
+    expect(jobs.map(j => [j.id, j.title, j.command])).toEqual([['b2', undefined, 'npm test'], ['b1', 'Wait for smoke on the PR', 'sleep 15; gh pr view 1']])
+    expect(publicJob({ ...jobs[1]!, lines: [] }).title).toBe('Wait for smoke on the PR')
+  })
+
   it('reads a shell\'s last lines (colors, carriage returns, a cut first line) and an agent\'s latest words and calls', () => {
     expect(shellTail('rtial\nstep 1\n\x1b[32mok\x1b[0m\n10%\r50%\r100%\n\n', true)).toEqual(['step 1', 'ok', '100%'])
     const agent = [

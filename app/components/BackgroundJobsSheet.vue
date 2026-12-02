@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // Claude Code's background jobs (WHR-625), opened from the conversation's
-// "1 shell running in the background" line: each job's command, its latest
+// "1 shell running in the background" line: each job's description and command, its latest
 // output and Stop, which goes through Claude's own Background dialog.
 import type { BackgroundJob } from '#shared/types'
 
@@ -78,7 +78,7 @@ function since(at: number | null) {
 }
 
 async function stop(j: BackgroundJob) {
-  if (!(await askConfirm(t('Stop this job? Claude Code stops it from its Background list.'), t('Stop'), 'error', j.command))) return
+  if (!(await askConfirm(t('Stop this job? Claude Code stops it from its Background list.'), t('Stop'), 'error', j.title || j.command))) return
   stopping.value = j.id
   try {
     await api('/api/jobs', { pane_id: props.paneId, id: j.id })
@@ -103,6 +103,7 @@ async function stop(j: BackgroundJob) {
           <span class="bg-job-kind">{{ t(KIND[j.kind]) }}<template v-if="j.startedAt"> · {{ since(j.startedAt) }}</template></span>
           <UButton icon="i-herdr-stop" color="error" variant="outline" size="sm" class="bg-job-stop" :loading="stopping === j.id" :disabled="!!stopping" @click="stop(j)">{{ t('Stop') }}</UButton>
         </div>
+        <p v-if="j.title" class="bg-job-title">{{ j.title }}</p>
         <code class="bg-job-cmd">{{ j.command || j.id }}</code>
         <pre v-if="j.lines.length" class="bg-job-out">{{ j.lines.join('\n') }}</pre>
         <p v-else class="bg-job-empty">{{ t('No output yet') }}</p>
