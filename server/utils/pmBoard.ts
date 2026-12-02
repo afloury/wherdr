@@ -67,8 +67,11 @@ async function cardsOf(store: PmStore, tasks: Task[], known: MachineInfo[]): Pro
 
 // The cards as every list shows them: with what the user snoozed or dismissed (Card.hidden).
 const listedCards = async (store: PmStore, tasks: Task[], known: MachineInfo[]) => hiddenCards(await cardsOf(store, tasks, known), readHidden((await readSettings()).reviewHidden))
-// The cards of every task, as the board has them, for the counts that must agree with Tasks to review (the coordinators' rows).
-export const countedCards = async (store: PmStore) => listedCards(store, await store.tasks(), [])
+// The cards of the live tasks (not done, not archived: only they can wait for the user), as the board has
+// them, for the counts that must agree with Tasks to review: the coordinators' workspace rows, so none
+// without a workspace.
+export const countedCards = async (store: PmStore, projects: Pick<Project, 'kind'>[], tasks: Task[]) =>
+  projects.some(isWorkspace) ? listedCards(store, tasks.filter(t => !t.archived && !t.step?.done), []) : []
 
 // known: the machines wherdr knows, to name those a project allows.
 // Archived tasks stay off it: only their count per project.

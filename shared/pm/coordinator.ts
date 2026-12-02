@@ -13,7 +13,7 @@ import pkg from '../../package.json'
 type AgentRole = Run['role']
 import type { WorkflowChanges } from './workflowChanges'
 import type { ProjectColor } from './projectKey'
-import { waitsOnYou, type Card } from './board'
+import { needsPerson, waitsOnYou, type Card } from './board'
 import { FIXES_PER_STEP, FIX_KINDS, FIX_TEXT, taskStatus, type Autopilot, type FixKind, type limitsLeft } from './autopilot'
 import type { Wake, WakeSkip } from './wakes'
 import type { PaceGauge } from './pace'
@@ -127,8 +127,9 @@ export interface CoordinatorView {
   // A workspace's coordinator (workspace.ts): its tab group, its members and their tasks at work or waiting for the user.
   workspace?: WorkspaceView
 }
-// Tasks at work (stalled ones too), and the ids of those waiting for the user.
-export interface WorkCounts { working: number, waiting: string[] }
+// Tasks at work (stalled ones too), and the ids of those waiting for the user; needsPerson: those of them
+// that keep waiting while their agent works (needsPerson in board.ts), when any.
+export interface WorkCounts { working: number, waiting: string[], needsPerson?: string[] }
 export interface WorkspaceView extends WorkCounts { group?: string, members: ({ key: string, name: string, label?: string, color?: ProjectColor } & WorkCounts)[] }
 
 // Waiting: the cards the board's Tasks to review lists (waitsOnYou: snoozed and dismissed ones are not counted).
@@ -136,13 +137,14 @@ export interface WorkspaceView extends WorkCounts { group?: string, members: ({ 
 const workCounts = (tasks: Task[], cards: Card[]): WorkCounts => {
   const waits = new Set(cards.filter(c => waitsOnYou(c)).map(c => c.id))
   const waiting = tasks.filter(t => waits.has(t.id)).map(t => t.id)
-  return { working: tasks.filter(t => !waits.has(t.id) && ['working', 'stalled'].includes(taskStatus(t))).length, waiting }
+  const person = new Set(cards.filter(c => waits.has(c.id) && needsPerson(c)).map(c => c.id)), urgent = waiting.filter(id => person.has(id))
+  return { working: tasks.filter(t => !waits.has(t.id) && ['working', 'stalled'].includes(taskStatus(t))).length, waiting, ...(urgent.length ? { needsPerson: urgent } : {}) }
 }
 
 // The counts as the client sees them: a waiting task whose agent works (`working`, from the live panes)
-// counts as working until it is idle again. Same rule as Tasks to review (waitsOnYou).
+// counts as working until it is idle again, unless it needs a person. Same rule as Tasks to review (waitsOnYou).
 export const liveCounts = (c: WorkCounts, working: (id: string) => boolean): WorkCounts => {
-  const waiting = c.waiting.filter(id => !working(id))
+  const waiting = c.waiting.filter(id => !working(id) || !!c.needsPerson?.includes(id))
   return { working: c.working + c.waiting.length - waiting.length, waiting }
 }
 

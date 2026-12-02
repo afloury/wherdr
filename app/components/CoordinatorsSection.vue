@@ -15,7 +15,7 @@
 // Their order is the user's (drag a row by its handle, or long press it on a
 // phone), and Move to hidden (or a drop on the group) puts one in the Hidden
 // group at the end, collapsed; one there that needs the user shows above.
-import { canResume, type CoordinatorView } from '#shared/pm/coordinator'
+import { canResume, liveCounts, type CoordinatorView } from '#shared/pm/coordinator'
 import type { Pane } from '#shared/types'
 import { HIDDEN_MARK, dropSlots, orderKeys } from '#shared/pm/coordinatorOrder'
 import { paneGroup } from '#shared/spaces'
@@ -227,7 +227,7 @@ onUnmounted(() => clearInterval(timer))
                 v-if="c.workspace.members.length" type="button" class="ws-members" :aria-expanded="membersOpen === c.project"
                 :aria-label="tl(`Members of ${coordinatorName(c)}`)" data-testid="workspace-members" @click="toggleMembers(c)"
               >
-                <span v-for="m in c.workspace.members" :key="m.key" class="ws-badge" :class="{ waits: m.waiting.some(id => !taskAgentWorking(id)) }"><ProjectBadge :text="m.label ?? m.key" :color="m.color" /></span>
+                <span v-for="m in c.workspace.members" :key="m.key" class="ws-badge" :class="{ waits: liveCounts(m, taskAgentWorking).waiting.length }"><ProjectBadge :text="m.label ?? m.key" :color="m.color" /></span>
                 <UIcon name="i-lucide-chevron-down" class="ws-chevron" :class="{ open: membersOpen === c.project }" />
               </button>
               <WorkspaceCounts :counts="c.workspace" class="ws-counts" @open="ids => openWaiting(ids, c.project, false)" />

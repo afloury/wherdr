@@ -10,9 +10,9 @@ const dir = vi.hoisted(() => {
   return d
 })
 const { createPmStore } = await import('../server/utils/pmStore')
-const { board, countedCards, reviewHide } = await import('../server/utils/pmBoard')
+const { board, countedCards, prSeen, reviewHide } = await import('../server/utils/pmBoard')
 import { company } from '../shared/pm/examples'
-import { toHandle, waitsOnYou } from '../shared/pm/board'
+import { taskRow, toHandle, waitsOnYou, type Card } from '../shared/pm/board'
 import { liveCounts, workspaceView } from '../shared/pm/coordinator'
 import type { Project } from '../shared/pm/project'
 
@@ -34,7 +34,7 @@ async function setup() {
   }
   return store
 }
-const rowOf = async (store: Awaited<ReturnType<typeof setup>>) => workspaceView({ key: 'WS' }, await store.projects() as Project[], await store.tasks(), await countedCards(store))
+const rowOf = async (store: Awaited<ReturnType<typeof setup>>) => workspaceView({ key: 'WS' }, await store.projects() as Project[], await store.tasks(), await countedCards(store, await store.projects(), await store.tasks()))
 
 it('the coordinator row, Home and the board count the same tasks, a dismissed or snoozed one in none', async () => {
   const store = await setup()
@@ -72,4 +72,36 @@ it('a done or hidden card never waits, whatever its agent does', () => {
   expect(waitsOnYou({ ...c, hidden: { kind: 'dismissed' } })).toBe(false)
   expect(waitsOnYou({ ...c, state: { done: true } as never })).toBe(false)
   expect(waitsOnYou({ id: 'A-1' })).toBe(false)
+})
+
+it('what needs a person still waits while its agent works: a Needs you now item, a question, a red CI', () => {
+  const working = () => true
+  const c = { id: 'A-1', yourTurn: 'Merge', plan: [], state: undefined }
+  expect(waitsOnYou(c, working)).toBe(false)
+  expect(waitsOnYou({ ...c, needsHuman: { kind: 'login', url: 'https://example.com', at: 1 } }, working)).toBe(true)
+  expect(waitsOnYou({ ...c, asks: { kind: 'question', text: 'Which one?' } }, working)).toBe(true)
+  expect(waitsOnYou({ ...c, prNow: 'checks failed: test' }, working)).toBe(true)
+  // Home's card reads the rows: the row says so.
+  const row = (more: Partial<Card>) => taskRow({ id: 'A-1', shown: 'A-1', project: 'A', title: 'T', column: 'work', yourTurn: 'Merge', plan: [], ...more } as Card)
+  expect(row({ asks: { kind: 'question', text: 'Which one?' } }).needsPerson).toBe(true)
+  expect(row({}).needsPerson).toBeUndefined()
+})
+
+it('the coordinators\' counts keep what needs a person waiting while its agent works', async () => {
+  const store = await setup()
+  prSeen.set('CO-2', 'checks failed: test') // what the mechanic last read of its PR
+  const row = await rowOf(store)
+  prSeen.delete('CO-2')
+  expect(row.needsPerson).toEqual(['CO-2'])
+  expect(liveCounts(row, () => true)).toEqual({ working: 2, waiting: ['CO-2'] })
+})
+
+it('builds the counted cards for live tasks only, and none without a workspace', async () => {
+  const store = await setup()
+  const done = await store.task('CO-2'), archived = await store.task('CO-3')
+  await store.saveTask({ ...done!, step: { ...turn, done: true } } as never)
+  await store.saveTask({ ...archived!, archived: 5 } as never)
+  const tasks = await store.tasks(), projects = await store.projects()
+  expect((await countedCards(store, projects, tasks)).map(c => c.id)).toEqual(['CO-1'])
+  expect(await countedCards(store, projects.filter(p => p.kind !== 'workspace'), tasks)).toEqual([])
 })
