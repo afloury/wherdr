@@ -27,6 +27,7 @@ import { carriesFiles, dragDepth } from '~/utils/fileDrop'
 import { interactionWindowFor } from '~/utils/interactionWindow'
 import { agentKeys, mergeKeys, replacementPane } from '~/utils/agentIdentity'
 import { uiOpenPanel } from '~/utils/settingsPanel'
+import { hasHeaderActions, registerHeaderActionsSlot } from '~/utils/headerActions'
 import type { UiOpenEvent } from '#shared/uiOpen'
 import type { UiShowEvent } from '#shared/uiShow'
 
@@ -159,11 +160,14 @@ const ctl = createTerminal(props.paneId, {
   input: () => live.value,
   // Claude Code accelerates wheel reports: see createWheelPacer.
   wheelAccel: () => pane.value?.agent === 'claude',
+  keepSavedLines: () => pane.value?.agent === 'agy',
 })
 const chatRef = ref<{ scrollToEnd: (force: boolean) => void, reload: () => void, focusSearch: () => void, gotoUnanswered: () => void } | null>(null)
 // Questions of the agent's last message the draft does not answer yet (ChatView): the composer's reminder.
 const unanswered = ref(0)
 const composer = ref<{ focus: () => void, focusEnd: () => void, focusAnswer: (at: number) => void, blur: () => void, addImages: (files: File[]) => Promise<void>, addFiles: (files: File[]) => Promise<number>, stop: () => boolean, sendText: (text: string) => Promise<void> } | null>(null)
+// A plugin's draft.focus() focuses this composer while this view is the live one of the open pane.
+useDraftFocus(() => props.paneId, () => live.value, () => composer.value?.focus())
 const searchOpen = ref(typeof route.query.q === 'string' && typeof route.query.hit === 'string')
 
 // Pane closed while being viewed. A pane just created may be missing
@@ -304,11 +308,11 @@ function syncInteraction() {
   clearTimeout(interactionTimer)
   interactionTimer = undefined
   const now = Date.now()
-  interactionOpen.value = interactionWindow.update(pane.value?.interaction || 'unknown', now)
+  interactionOpen.value = interactionWindow.update(pane.value?.interaction || 'unknown', now, mode.value === 'term')
   const due = interactionWindow.deadline()
   if (due !== null && pageVisible.value) interactionTimer = setTimeout(syncInteraction, Math.max(0, due - now))
 }
-watch([() => pane.value?.interaction, pageVisible], syncInteraction, { immediate: true })
+watch([() => pane.value?.interaction, pageVisible, mode], syncInteraction, { immediate: true })
 const unsubscribeInteraction = interactionWindow.subscribe(syncInteraction)
 onUnmounted(() => {
   clearTimeout(interactionTimer)
@@ -383,8 +387,12 @@ const dropHint = computed(() => pane.value?.agent === 'claude'
 
 // Agent menu: sheet on the phone, dropdown menu on a computer.
 useNotificationClock()
-// herdr-core: using the composer (tap or key, not its automatic focus) makes this screen's size the terminal's.
-function takeTerminalControl() { if (core) ctl.takeControl() }
+// herdr-core: using the composer (tap or key, not its automatic focus) makes
+// this screen's size the terminal's in the conversation, where the field is
+// what the user types in. Under the terminal it never does: that pane belongs
+// to whoever reads it at its own size until the user types in the terminal
+// itself ("Fit to this screen", typed text, a key-bar key).
+function takeTerminalControl() { if (core && mode.value === 'chat') ctl.takeControl() }
 // herdr-core: Esc in the empty composer stops the agent here as well, so that it also works
 // without the app shortcuts (phone layout); stopPropagation keeps the v2 shortcut from stopping twice.
 function onComposerKey(e: KeyboardEvent) {
@@ -426,18 +434,44 @@ function coreMenuItems(p: Pane | undefined): MenuItem[] {
 const NOTES_HEADER_MIN = 560
 const headerEl = ref<HTMLElement | null>(null)
 const headerWidth = ref(0)
+// The plugin slot of the header: its populated width counts against Notes in the header.
+const headerActionsEl = ref<HTMLElement | null>(null)
+const headerActionsWidth = ref(0)
 let headerObserver: ResizeObserver | null = null
+let headerActionsObserver: ResizeObserver | null = null
+let unregisterHeaderActions: (() => void) | null = null
 watch(headerEl, (el, old) => {
   if (old) headerObserver?.unobserve(old)
   if (!el) return
   headerObserver ??= new ResizeObserver(([e]) => { headerWidth.value = e?.contentRect.width ?? 0 })
   headerObserver.observe(el)
 })
-onBeforeUnmount(() => headerObserver?.disconnect())
-const notesInHeader = computed(() => !compactPhone.value && (!headerWidth.value || headerWidth.value >= NOTES_HEADER_MIN))
+watch(headerActionsEl, (el, old) => {
+  if (old) {
+    headerActionsObserver?.unobserve(old)
+    unregisterHeaderActions?.()
+    unregisterHeaderActions = null
+  }
+  if (!el) { headerActionsWidth.value = 0; return }
+  headerActionsObserver ??= new ResizeObserver(([e]) => {
+    headerActionsWidth.value = hasHeaderActions(headerActionsEl.value) ? (e?.contentRect.width ?? 0) : 0
+  })
+  headerActionsObserver.observe(el)
+  unregisterHeaderActions = registerHeaderActionsSlot(el)
+})
+onBeforeUnmount(() => {
+  headerObserver?.disconnect()
+  headerActionsObserver?.disconnect()
+  unregisterHeaderActions?.()
+})
+const notesInHeader = computed(() => !compactPhone.value && (!headerWidth.value || headerWidth.value - (headerActionsWidth.value > 0 ? headerActionsWidth.value + 6 : 0) >= NOTES_HEADER_MIN))
 const notesItem = computed<MenuItem>(() => ({ label: t('Notes'), icon: 'i-lucide-sticky-note', kbds: desk.value ? shortcutKbds('notes') : undefined, run: toggleNotes }))
 // A project's or workspace's coordinator: its board, settings and autopilot first, as on its sidebar row.
-const agentMenu = computed<MenuItem[]>(() => [...paneCoordinatorItems(pane.value), ...(notesInHeader.value ? [] : [notesItem.value]), ...coreMenuItems(pane.value)])
+// Phone conversation: the terminal keys also open from here (besides the floating toggle).
+const keysItem = computed<MenuItem[]>(() => (keybarToggleShown.value && mode.value === 'chat'
+  ? [{ label: t(phoneKeysOpen.value ? 'Hide terminal keys' : 'Terminal keys'), icon: 'i-lucide-keyboard', run: togglePhoneKeys }]
+  : []))
+const agentMenu = computed<MenuItem[]>(() => [...paneCoordinatorItems(pane.value), ...(notesInHeader.value ? [] : [notesItem.value]), ...keysItem.value, ...coreMenuItems(pane.value)])
 const dropdownItems = computed(() => toDropdown(agentMenu.value))
 function openAgentMenu() { openMenu(agentMenu.value) }
 
@@ -617,6 +651,7 @@ const viewStyle = computed(() => (kbOpen.value ? { height: `${vvHeight.value}px`
         </div>
         <ViewToggle v-if="controls.selector === 'cell'" :mode="mode" @toggle="toggleMode('term')" />
         <div class="agent-actions">
+          <span ref="headerActionsEl" data-wherdr="header-actions" class="header-actions" />
           <ViewToggle v-if="controls.selector === 'header'" :mode="mode" @toggle="toggleMode('term')" />
           <UButton
             v-if="headerAdd && pane && !compactPhone" icon="i-lucide-plus" color="neutral" variant="ghost" size="lg" class="icon-btn"

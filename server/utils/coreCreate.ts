@@ -43,6 +43,7 @@ const REQUEST_LABEL = 'wherdr-request'
 // "New" sheet lists can always be started, nvm installs included.
 export const PATH_SETUP = USER_PATH_SETUP
 const TARGET_RE = /^[A-Za-z0-9_][A-Za-z0-9_.@:%[\]-]{0,199}$/
+const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`
 const NAME_RE = /^[a-z0-9_][a-z0-9_.-]{0,31}$/
 
 // Machine of a request (key '' = this one): its `on` name, or undefined for the local core.
@@ -144,6 +145,9 @@ const MAX_FIRST = 64 * 1024
 const DIALOG_RE = /Enter to confirm|Esc to cancel|\(y\/n\)|\[y\/N\]|enter continue|esc back|trust (this|the) folder|^\s*[›>❯]\s*1\.\s/im
 // A program that reports no status at all is trusted once its screen has been still this long.
 const STILL_POLLS = 6
+// A terminal.get that fails (core or the machine briefly unreachable) proves nothing:
+// read again, up to this many times in a row, before giving up.
+const READ_MISSES = 5
 
 // Sends the first message once, when the program is ready: core says it is idle and its
 // screen is still, else (no status reported) the screen has been still for a few seconds.
@@ -156,11 +160,13 @@ const STILL_POLLS = 6
 export async function sendFirstMessage(deps: CoreAdminDeps, address: string, text: string): Promise<'sent' | 'skipped' | 'dialog' | 'installing' | 'uncertain'> {
   const step = deps.pollMs ?? 500
   const end = Date.now() + (deps.readyWatchMs ?? 15000)
-  let last = '', stable = 0, sawStatus = false
+  let last = '', stable = 0, sawStatus = false, misses = 0
   while (Date.now() < end) {
     const t = await deps.call<CoreFacts & { status?: string | { state?: string, msg?: string } | null }>('terminal.get', { terminal: address }, 3000).catch(() => null)
     const state = typeof t?.status === 'string' ? t.status : t?.status?.state
+    if (!t && ++misses < READ_MISSES) { await new Promise(r => setTimeout(r, step)); continue }
     if (!t || t.state === 'finished') return 'skipped'
+    misses = 0
     if (codexInstalling(t.title, typeof t.status === 'object' ? t.status?.msg : null)) return 'installing'
     if (state === 'blocked') return 'dialog'
     if (state) sawStatus = true
@@ -195,7 +201,7 @@ export async function sendAfterDialog(deps: CoreAdminDeps, address: string, text
 // Codex runs in a line that keeps its terminal when an update ends it (shared/codexLaunch.ts).
 const launchLine = (kind: string, args: string[]) => (kind === 'codex' ? codexLine(args) : `exec ${[kind, ...args].join(' ')}`)
 
-export interface CreateBody { kind?: unknown, machine?: unknown, cwd?: unknown, name?: unknown, workspace?: unknown, prompt?: unknown, resume?: unknown, beside?: unknown }
+export interface CreateBody { kind?: unknown, machine?: unknown, cwd?: unknown, name?: unknown, workspace?: unknown, prompt?: unknown, resume?: unknown, beside?: unknown, run?: unknown }
 
 const newId = (prefix: string) => prefix + crypto.randomBytes(16).toString('hex')
 // herdr-app placement: a new tab of the given space, else of the space holding the
@@ -237,11 +243,14 @@ export async function coreCreate(deps: CoreAdminDeps, body: CreateBody) {
   const typed = cleanLabel(body.name)
   const name = toAgentName(typed)
   if (name && !NAME_RE.test(name)) throw new HerdrError('bad_name', 'Invalid name')
+  // A shell that first runs a command (a split from a command's menu), then stays open.
+  const run = kind === 'shell' && typeof body.run === 'string' ? body.run.trim() : ''
+  if (run.length > 4096 || /[\0\n\r]/.test(run)) throw new HerdrError('bad_command', 'Invalid command')
   const request = crypto.randomBytes(8).toString('hex')
   const placement = body.beside ? await besideLabels(deps, m, String(body.beside)) : creationLabels(deps, m, cwd, body.workspace)
   const params = {
     cwd, ...(on ? { on } : {}), ...(name ? { name } : {}), no_parent: true, wait: false,
-    labels: { [REQUEST_LABEL]: request, ...placement }, ...(kind === 'shell' ? {} : { line: `${PATH_SETUP}; ${launchLine(kind, body.resume === true ? RESUME_ARGS[kind] || [] : [])}` }),
+    labels: { [REQUEST_LABEL]: request, ...placement }, ...(kind === 'shell' ? (run ? { line: `${PATH_SETUP}; "\${SHELL:-/bin/sh}" -lc ${shq(run)}; exec "\${SHELL:-/bin/sh}" -l` } : {}) : { line: `${PATH_SETUP}; ${launchLine(kind, body.resume === true ? RESUME_ARGS[kind] || [] : [])}` }),
   }
   let address: string
   try {

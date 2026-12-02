@@ -14,7 +14,11 @@ export default defineApi(async (_event, b) => {
   const p = deps.pane(String(b.pane_id))
   const text = typeof b.text === 'string' ? b.text : ''
   if (p?.stopped && text.trim()) throw new HerdrError('agent_stopped', 'Codex exited after updating itself: restart it, then send again.')
+  // Already typed (a Retry after a lost answer): answered as sent (delivered.ts).
+  if (typeof b.client_id === 'string' && deliveredMemory().has(b.client_id)) return { ok: true, started: null, delivered: true }
   if (p?.installing && p.coreAddress && text.trim()) {
+    // Checked here, not when typed: the held send goes with `force` (state.ts).
+    if (!(p.queued || []).some(q => q.id === b.client_id)) checkRepeat(deliveredMemory(), p.coreAddress, text, b.force, p.queued)
     keepPastes(text, b.pastes)
     const queued = heldMessages.hold(p, text, b.client_id)
     deps.refresh()
