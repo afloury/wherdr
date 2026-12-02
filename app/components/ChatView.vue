@@ -963,8 +963,8 @@ const blocks = computed<Block[]>(() => {
         needWho = true
         turn = { key: keys[i]!, start: it.ts, end: null, tools: 0, replies: 0 }
       }
-      if (turn && it.ts && it.role !== 'notice' && it.role !== 'job') {
-        // A note (background task finished afterwards…) does not extend the turn.
+      if (turn && it.ts && it.role !== 'notice' && it.role !== 'job' && it.name !== 'recap') {
+        // A note (background task finished afterwards…) or Claude's recap does not extend the turn.
         turn.end = it.ts
         if (it.role === 'tool') turn.tools++
         else if (it.role === 'assistant') turn.replies++
