@@ -1305,7 +1305,9 @@ for you while its agent is seen working (you replied to it, or it redoes somethi
 with its agent, not *waiting for you*, and leaves those counts and *Tasks to review* until the agent is
 idle again; then it comes back as waiting, read again with the agent's new words. Only the reading
 changes: its step, its guards and its agent are not touched, and you still press the step's button.
-Live, from the same events as the board, without a reload.
+What needs a person stays waiting even while its agent works: a *Needs you now* item, an agent's
+question and a red CI. The task's sheet always shows the whole card, with its actions and *Report a
+problem*. Live, from the same events as the board, without a reload.
 
 While the window is open, its list keeps its order and the task on screen never
 changes by itself: a task that becomes ready goes at the end (*2 of 6*), one
