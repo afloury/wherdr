@@ -33,7 +33,7 @@ import { nextRecheck } from '#shared/pm/steps'
 // reporting: opened from its Report a problem, the form shown (TaskReport).
 // projectBase: the project's working branch, where a task goes by default.
 // checking: opened from the card menu's Check on GitHub, the check run at once.
-const props = defineProps<{ card: Card, pane?: Pane, stopping?: boolean, reporting?: boolean, checking?: boolean, waitsFor?: string[], projectBase?: string }>()
+const props = defineProps<{ card: Card, pane?: Pane, stopping?: boolean, reporting?: boolean, checking?: boolean, waitsFor?: string[], projectBase?: string, cards?: Card[] }>()
 const emit = defineEmits<{ closed: [], changed: [] }>()
 const open = ref(true)
 const { busy, error, pressing, refused, run, press, start, resume, decide, sendBack, restartReview, startWorker, askCoordinator, askFix, markDone } = useTaskActions(() => props.card, () => emit('changed'))
@@ -111,7 +111,9 @@ const tab = computed(() => (picked.value && tabs.value.includes(picked.value) ? 
 const stepAbove = computed(() => !!todo.value && !!props.card.userLabel && !['decide', 'stopped', 'refused'].includes(todo.value))
 const confirmStop = ref(!!props.stopping)
 const confirmDone = ref(false)
-const finish = () => run(async () => { await markDone(); confirmDone.value = false })
+// Refused while its PR is open: the refusal stays said under the confirmation.
+const finish = async () => { await markDone(); if (!error.value) confirmDone.value = false }
+const doneWaiting = computed(() => (confirmDone.value ? markDoneWaiting(props.card.id, props.cards ?? []) : ''))
 const why = ref('')
 const stop = () => run(async () => { await stopTaskApi(props.card.id, why.value); confirmStop.value = false })
 // A problem reported to the coordinator: open on the card until it acts or the user withdraws it.
@@ -180,6 +182,7 @@ const remove = () => run(async () => { const yes = await removeTaskApi(props.car
         </form>
         <div v-if="canStop(card) && confirmDone" class="task-stop-confirm" data-testid="task-done-confirm">
           <p>{{ tl('Mark this task done? Nothing is merged or landed and no step runs; it moves to Done as it stands.') }}</p>
+          <p v-if="doneWaiting" data-testid="task-done-waiting">{{ doneWaiting }}</p>
           <div class="task-sheet-actions">
             <UButton color="primary" size="xl" :loading="busy" data-testid="task-done-yes" @click="finish">{{ tl('Mark done') }}</UButton>
             <UButton color="neutral" variant="outline" size="xl" :disabled="busy" @click="confirmDone = false">{{ t('Cancel') }}</UButton>

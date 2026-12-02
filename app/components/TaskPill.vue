@@ -10,6 +10,7 @@ import { DONE_MS, taskTodo } from '~/utils/taskTodo'
 
 const props = defineProps<{ task: string, text: string, color?: string }>()
 const card = useBoardCard(() => props.task)
+const cards = useBoardCards()
 const open = ref(false)
 const { busy, pressing, refused, error, press, markDone } = useTaskActions(() => card.value ?? undefined, taskChanged)
 
@@ -36,6 +37,7 @@ onBeforeUnmount(() => clearTimeout(timer))
 // Mark done asks once more: it moves the task to Done as it stands, whatever its step.
 const closing = ref(false)
 const finishes = computed(() => !!card.value && canStop(card.value))
+const doneWaiting = computed(() => (closing.value && card.value ? markDoneWaiting(card.value.id, cards.value) : ''))
 async function close() {
   if (busy.value) return
   await markDone()
@@ -63,6 +65,7 @@ const openSheet = () => { open.value = false; openTaskSheet(card.value!.id) }
         <p v-else-if="error" class="error" role="alert">{{ error }}</p>
         <template v-if="finishes">
           <p v-if="closing" class="muted">{{ tl('Mark this task done? Nothing is merged or landed and no step runs.') }}</p>
+          <p v-if="doneWaiting" class="muted" data-testid="task-pill-done-waiting">{{ doneWaiting }}</p>
           <div v-if="closing" class="task-pill-row">
             <UButton color="primary" size="lg" :loading="busy" data-testid="task-pill-done-yes" @click="close">{{ tl('Mark done') }}</UButton>
             <UButton color="neutral" variant="outline" size="lg" :disabled="busy" @click="closing = false">{{ t('Cancel') }}</UButton>
