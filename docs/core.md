@@ -409,7 +409,8 @@ app says when it was not sent. Worktrees are not offered with core.
 
 Claude and Codex quotas work as in v2 (home rows, Settings › Agents › Claude quotas): the server reads each
 machine's quota files, this machine's from disk and core machines' through `machine.exec` (the status line
-installer goes on its stdin), with a 30 s cache.
+installer goes on its stdin), with a 30 s cache. The [explicit Codex quota refresh](quotas.md#refresh-codex-quotas-on-demand)
+uses the selected machine's Codex app-server, through the same `machine.exec` path for remote machines.
 
 Settings › Machines lists core's machines with their state, reconnects one
 (`machine.connect`), renames (`machine.rename`) or forgets (`machine.rm`) one, and adds one over
