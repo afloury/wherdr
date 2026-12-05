@@ -390,7 +390,7 @@ a near miss still shows as a card, a long option wrapping inside its button.
 **Several questions in one card.** When an agent has several questions at once (a plan to
 settle, say), it asks them in one `questions` card instead of a numbered list or one message
 each: a `questions` line, then one numbered line per question (up to 8), the question (up to
-250 characters) then its 2 to 4 options (up to 120 characters each):
+200 characters) then its 2 to 4 options (up to 80 characters each):
 
 ````md
 A few things before I start:
