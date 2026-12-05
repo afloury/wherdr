@@ -81,13 +81,15 @@ function restartStopped(how: 'resume' | 'new') {
 
 // Its conversation is the one open: the same selected style as agent cards.
 const selected = (c: CoordinatorView) => { const id = coordinatorPane(c)?.id; return !!id && id === curPane.value }
-// Its machine offline: a muted dot and "Offline · mac-mini" in place of its last state.
+// Its machine offline: a muted dot and "Offline · mac-mini" in place of its last state,
+// before an undelivered first message (Send again cannot reach it until the machine is back).
 const sub = (c: CoordinatorView) => {
   const p = coordinatorPane(c)
   const program = kindLabel((c.ran ?? coordinatorAgent(c))?.program)
   if (!p && startError(c)) return `${tl('Did not start')}: ${startError(c)}`
+  if (p && paneOfflineLabel(p)) return paneOfflineLabel(p)
   if (c.undelivered) return tl('First message not delivered: Send again in its menu')
-  if (p) return paneOfflineLabel(p) || `${program} · ${statusLabel(p)}`
+  if (p) return `${program} · ${statusLabel(p)}`
   if (coordinatorStopped(c)) return `${program} · ${tl('Stopped')}`
   return `${program} · ${tl('Not started')}`
 }
