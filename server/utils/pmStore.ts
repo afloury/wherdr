@@ -16,7 +16,7 @@ import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import type { UiCard } from '../../shared/uiActions'
 import { cleanProjectInput, isBranch, isGitBranch, machinesOf, isTemplateId, KEY_RE, type PmOverview, type Project, type ProjectUpdate, type TemplateInfo } from '../../shared/pm/project'
-import { defaultColor, keyClash, projectOf, renamed, showIds, shownKey, storedTaskId } from '../../shared/pm/projectKey'
+import { defaultColor, keyClash, projectOf, renamed, showIds, shownKey, shownTaskId, storedTaskId } from '../../shared/pm/projectKey'
 import type { RepoVisibility } from '../../shared/pm/visibility'
 import { WEIGHTS, defaultWorkflow, isContextError, isWeight, readContext, startOverFrom, validateTemplate, type Template } from '../../shared/pm/workflow'
 import { checkTaskContext } from '../../shared/pm/context'
@@ -40,6 +40,7 @@ import { EXAMPLES } from '../../shared/pm/examples'
 import { afterRefusal, subTasks } from '../../shared/pm/feature'
 import { parseRefs } from '../../shared/pm/planRefs'
 import { eventOf, stateChanges, type TaskStateName } from '../../shared/pm/onState'
+import { folderIdentity, highestSeq, keepDecision, limitOf, readCursor, replayEvents, stampOf, taskEventDrafts, withEvents } from '../../shared/pm/taskEvents'
 import { SHARED_FIELDS, backToWorkspace, effectiveProject, followShared, isSharedField, cleanWorkspaceFields, effectiveProjects, liftShared, needsSink, sinkShared, isWorkspace, memberOverrides, ownWorkflow, workflowOverrides, effectiveWorkflow, sharedSetup, workspaceErrors, workspaceOf, workspaceTaskError, removeRefusal } from '../../shared/pm/workspace'
 import type { MapFile } from '../../shared/pm/workspaceMap'
 import { DATA_DIR } from './env'
@@ -113,14 +114,37 @@ export function createPmStore(dir = path.join(DATA_DIR, 'projects')) {
   let queue: Promise<unknown> = Promise.resolve()
   // Told each task's state changes once saved (pmOnState.ts runs the project's command).
   let onStates: ((t: Task, states: TaskStateName[]) => void) | undefined
+  // The highest event seq given out (taskEvents.ts stampOf), read from the tasks at the first event.
+  let lastSeq: number | undefined
   const serial = <T>(fn: () => Promise<T>): Promise<T> => {
     const run = queue.then(fn)
     queue = run.catch(() => {})
     return run
   }
 
-  const pm = async () => (await readJson<{ enabled?: boolean, install?: string, workflows?: number }>(files.pm)) ?? {}
+  const pm = async () => (await readJson<{ enabled?: boolean, install?: string, workflows?: number, eventsGen?: string, eventsDir?: string }>(files.pm)) ?? {}
   const enabled = async () => (await pm()).enabled === true
+  // The history the task events belong to (taskEvents.ts: it is in every cursor). A restore that puts an older copy of
+  // this folder in its place (the update's rollback moves the folder aside and copies the backup back) brings back the
+  // old pm.json too, so the id kept there is checked against the folder itself (taskEvents.ts folderIdentity: its inode and
+  // birth time, which a reboot or remount keeps). A folder that is not the one the id was made for starts a new history,
+  // and every cursor of the old one reads as reset.
+  // Called only within the write queue. '0' until the folder exists. A copy made into the same folder, file by file,
+  // keeps its identity and is not seen (the docs say so).
+  let generation: string | undefined
+  async function eventsGeneration() {
+    if (generation) return generation
+    const st = await fs.stat(dir).catch(() => null)
+    if (!st) return '0'
+    const id = folderIdentity(st)
+    const cur = await pm()
+    if (!cur.eventsGen || cur.eventsDir !== id) {
+      const gen = randomUUID().replace(/-/g, '').slice(0, 8)
+      await writeJson(files.pm, { v: 1, ...cur, eventsGen: gen, eventsDir: id })
+      return (generation = gen)
+    }
+    return (generation = cur.eventsGen)
+  }
   const readAll = async <T>(folder: string) => {
     const names = (await fs.readdir(folder).catch(() => [] as string[])).filter(n => n.endsWith('.json')).sort()
     return (await Promise.all(names.map(n => readJson<T>(path.join(folder, n)).catch(() => null)))).filter((x): x is Awaited<T> & {} => !!x)
@@ -258,8 +282,19 @@ export function createPmStore(dir = path.join(DATA_DIR, 'projects')) {
     // The events seen stay seen, even when a caller's copy is older.
     const ran = disk?.stateRan || t.stateRan ? { stateRan: { ...disk?.stateRan, ...t.stateRan } } : {}
     const now = Date.now(), m = withMark({ ...t, ...ran }, disk?.marks ?? t.marks, now), states = stateChanges(disk, m)
-    const out = states.length ? { ...m, stateRan: { ...m.stateRan, ...Object.fromEntries(states.map(x => [eventOf(x), now])) } } : m
-    await writeJson(path.join(files.tasks, `${t.id}.json`), out)
+    const marked0 = states.length ? { ...m, stateRan: { ...m.stateRan, ...Object.fromEntries(states.map(x => [eventOf(x), now])) } } : m
+    const marked = keepDecision(disk, marked0)
+    // The durable events of this transition go into the same file as the transition (taskEvents.ts):
+    // the ones on disk stay, even when a caller's copy is older.
+    const drafts = taskEventDrafts(disk, marked)
+    if (drafts.length) lastSeq ??= highestSeq(await tasks())
+    // prev: the last event committed. It moves on only once the file is saved: a save that fails
+    // (even one that failed after the rename) makes the next read it from disk again.
+    let seq = lastSeq ?? 0
+    const out = withEvents(marked, disk ?? t, drafts, now, () => { const prev = seq; seq = stampOf(seq, now); return { seq, prev } })
+    try { await writeJson(path.join(files.tasks, `${t.id}.json`), out) }
+    catch (e) { lastSeq = undefined; throw e }
+    if (drafts.length) lastSeq = seq
     if (states.length && onStates) setImmediate(() => onStates!(out, states))
     return out
   }
@@ -417,6 +452,18 @@ export function createPmStore(dir = path.join(DATA_DIR, 'projects')) {
     runs,
     saveTask: (t: Task) => write(() => writeTask(t)),
     onStateChanges: (fn: typeof onStates) => { onStates = fn },
+    // The durable task events after a cursor (taskEvents.ts). Read in the write queue: between two
+    // saves, so no event can be saved after a later one was read.
+    taskEvents: (q: { cursor?: unknown, limit?: unknown }) => serial(async () => {
+      const cursor = readCursor(q.cursor)
+      if (cursor === null) throw new HerdrError('bad_input', 'cursor: the one the last answer gave')
+      const list = await projects(), all = await tasks()
+      const shown = (id: string) => {
+        const p = list.find(x => x.key === id.slice(0, id.lastIndexOf('-')))
+        return { id: shownTaskId(list, id), project: p ? shownKey(p) : id.slice(0, id.lastIndexOf('-')) }
+      }
+      return replayEvents(all, { cursor, limit: limitOf(q.limit) }, { gen: await eventsGeneration(), now: Date.now(), shown })
+    }),
     // A screenshot of the task: `change` gives the task with it, from the task
     // read in the same write (refused: it throws, nothing is kept).
     addShot: (id: string, file: string, data: Buffer, change: (t: Task) => Task) => write(async () => {
