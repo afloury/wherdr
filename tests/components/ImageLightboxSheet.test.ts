@@ -13,9 +13,13 @@ const touch = (el: Element, type: string, x = 10, y = 10) =>
 it('closing the image viewer on a phone leaves the sheet under it open', async () => {
   vi.spyOn(window, 'matchMedia').mockImplementation(q => ({ matches: true, media: q, addEventListener() {}, removeEventListener() {} }) as unknown as MediaQueryList)
   const viewer = await mountSuspended(ImageLightbox, { attachTo: document.body })
+  const answer = vi.fn()
   const sheet = await mountSuspended(AppSheet, {
     props: { 'open': true, 'title': 'Tasks to review', 'onUpdate:open': (v: boolean) => sheet.setProps({ open: v }) },
-    slots: { default: () => h('button', { 'data-testid': 'shot', 'onClick': () => openLightbox(['/a.png', '/b.png']) }) },
+    slots: { default: () => [
+      h('button', { 'data-testid': 'shot', 'onClick': () => openLightbox(['/a.png', '/b.png']) }),
+      h('button', { 'data-testid': 'option', 'onClick': answer }),
+    ] },
     attachTo: document.body,
   })
   await vi.waitFor(() => expect(document.querySelector('[data-testid="shot"]')).toBeTruthy())
@@ -46,14 +50,19 @@ it('closing the image viewer on a phone leaves the sheet under it open', async (
   document.body.click()
   await closedAlone('button')
 
-  // A tap outside the image: closed on pointerup, then the click lands under it.
+  // A tap outside the image: the browser's click goes to the viewer if it is
+  // still there, otherwise to what is under the finger (a choices option). It
+  // must close the viewer without answering that option.
   await open()
   let stage = document.querySelector('.lightbox-stage')!
   touch(stage, 'pointerdown')
   touch(stage, 'pointerup')
   await nextTick()
+  ;((document.querySelector('.lightbox-stage') ?? document.querySelector('[data-testid="option"]')) as HTMLElement).click()
+  await nextTick()
   document.body.click()
   await closedAlone('outside')
+  expect(answer).not.toHaveBeenCalled()
 
   // A swipe down.
   await open()
