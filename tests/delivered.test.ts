@@ -26,11 +26,6 @@ describe('delivered: the server memory of what it typed', () => {
     expect(deliveryOutcome(d, 't1', 'w-a')).toEqual({ delivery: 'sent', reply: 'unknown', observed_at: T0 })
     expect(again.ids('m/t1')).toEqual(['w-a'])
     expect(again.ids('m/t2')).toEqual([])
-    // Pasted, unsure it was submitted: listed apart, never as delivered.
-    again.begin('m/t1', 'w-b', LONG)
-    expect(again.ids('m/t1')).toEqual(['w-a'])
-    expect(again.unconfirmed('m/t1')).toEqual(['w-b'])
-    expect(again.unconfirmed('m/t2')).toEqual([])
     expect(again.sentAt('m/t1', `  ${LONG}\n`)).toBe(T0)
     expect(again.sentAt('m/t2', LONG)).toBeUndefined()
     now = T0 + DELIVERED_TTL_MS

@@ -262,7 +262,7 @@ describe('outbox: a delivered message loses its "Not sent" record', () => {
     // No receipt: the same caption and count may be other photos (sent later).
     expect(dropLanded(restored, x => landedIn(x, [asImages(3, T0 + 3600_000)]))).toEqual(restored)
     expect(landedIn(q, [asImages(3)])).toBe(false)
-    // Pasted by the server: far back in a long conversation, not on the loaded page, kept.
+    // Confirmed typed by the server (Pane.delivered): far back in a long conversation, not on the loaded page, kept.
     const page = [user('later', T0 + 3600_000)]
     expect(dropLanded(restored, x => landedIn(x, page, true))).toHaveLength(1)
     // On a page read (older pages loaded): gone.

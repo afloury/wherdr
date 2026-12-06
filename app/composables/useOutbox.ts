@@ -134,11 +134,11 @@ export function outboxFor(paneId: string): OutboxItem[] { return boxes.get(paneI
 // goes, here and in storage (utils/outbox.ts dropLanded). A message that was
 // still sending when the page reloaded comes back into the field only if it
 // is not there.
-// A photo Claude turned into an image counts only for a send the server holds
-// a receipt for (pendingQueue.ts landedIn).
+// A photo Claude turned into an image counts only for a send the server
+// confirmed it typed (Pane.delivered, pendingQueue.ts landedIn).
 export function outboxLanded(paneId: string, items: ChatItem[]) {
   const p = herdrState.value.panes.find(x => x.id === paneId)
-  const receipts = new Set([...(p?.delivered || []), ...(p?.unconfirmed || [])])
+  const receipts = new Set(p?.delivered || [])
   const landed = (q: OutboxItem) => landedIn(q, items, receipts.has(q.id))
   const lost = unsure.get(paneId)
   if (lost) {

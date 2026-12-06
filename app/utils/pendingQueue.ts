@@ -80,8 +80,8 @@ export function rememberSent(paneId: string, list: OutboxItem[]): OutboxItem[] {
 // line it reads into an image: the transcript then has the text alone and
 // `images` (WHR-660). An image count does not tell photos apart (the same
 // caption with other photos would match): a photo counted as an image only
-// counts when the server holds a receipt for this very send (`receipt`: it
-// pasted it, Pane.delivered / Pane.unconfirmed), never for photos alone.
+// counts when the server confirmed it typed this very send (`receipt`:
+// Pane.delivered; a paste it is unsure of is not enough), never for photos alone.
 // Stricter than pendingQueue's display match, since the record is then
 // deleted (useOutbox.ts outboxLanded): a false match would lose a message that
 // truly failed.

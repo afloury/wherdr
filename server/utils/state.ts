@@ -190,8 +190,6 @@ export async function poll() {
   for (const p of state.panes) {
     const ids = p.coreAddress ? deliveredMemory().ids(p.coreAddress) : []
     if (ids.length) p.delivered = ids
-    const unsure = p.coreAddress ? deliveredMemory().unconfirmed(p.coreAddress) : []
-    if (unsure.length) p.unconfirmed = unsure
   }
   const coreStatus = new Map(state.panes.map(p => [p.id, p.status]))
   await coreScreens().enrich(state.panes).catch(() => {})
