@@ -61,6 +61,26 @@ it('the back gesture closes Tasks to review, the menu, then a confirmation on to
   menuState.open = false
   await vi.waitFor(() => expect(depth()).toBe(0))
   expect(router.currentRoute.value.fullPath).toBe(route)
+
+  // A window opened while that back is still under way gets its entry once it lands.
+  openMenu([{ label: 'Close' }])
+  await vi.waitFor(() => expect(depth()).toBe(1))
+  const go = history.go.bind(history)
+  let land = () => {}
+  const held = vi.spyOn(history, 'go').mockImplementation((n) => { land = () => go(n) })
+  menuState.open = false
+  await vi.waitFor(() => expect(held).toHaveBeenCalledWith(-1)) // asked for, not landed
+  held.mockRestore()
+  const late = askConfirm('Close it?', 'Close')
+  await settle()
+  land()
+  await vi.waitFor(() => expect(depth()).toBe(1))
+  await settle()
+  expect(depth()).toBe(1)
+  history.back()
+  expect(await late).toBe(false)
+  await settle()
+  expect([depth(), router.currentRoute.value.fullPath]).toEqual([0, route])
   review.unmount(); menu.unmount(); confirm.unmount()
 })
 

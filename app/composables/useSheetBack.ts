@@ -19,6 +19,8 @@ type Win = { close: () => void, pos?: number, depth?: number }
 const wins: Win[] = []
 let sync: { promise: Promise<void>, done: () => void } | null = null
 let backing = false
+// A window opened or closed while a back is under way: matched once it lands.
+let dirty = false
 let router: Router | null = null
 
 const depthOf = (state: unknown) => Number((state as Record<string, unknown> | null)?.[KEY] ?? 0)
@@ -26,6 +28,7 @@ const posOf = (state: unknown) => Number((state as { position?: number } | null)
 
 function finish() {
   backing = false
+  if (dirty) return void nextTick(reconcile)
   const s = sync
   sync = null
   s?.done()
@@ -34,6 +37,7 @@ function finish() {
 // The windows opened on this router entry take the depths just above those
 // still held here (a window opened before a navigation keeps its own entry).
 function reconcile() {
+  dirty = false
   const pos = posOf(history.state)
   const top = depthOf(history.state)
   const keep = Math.max(0, ...wins.filter(w => w.pos === pos).map(w => w.depth!))
@@ -50,7 +54,10 @@ function reconcile() {
 }
 
 function schedule() {
-  if (sync) return
+  if (sync) {
+    dirty = true
+    return
+  }
   let done = () => {}
   const promise = new Promise<void>((resolve) => { done = resolve })
   sync = { promise, done }
