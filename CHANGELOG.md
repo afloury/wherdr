@@ -23,6 +23,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **Refresh Codex quotas without a recent conversation that names the account.** [Details](docs/quotas.md#refresh-codex-quotas-on-demand).
 - **A Claude coordinator's first message arrives as a prompt.** On a new conversation, wherdr passed the message after `--add-dir <repo>`, which takes every following word as another folder, so a project coordinator on Claude started without its first instruction (the default workflow's first reply, a workspace's first prompt). The message now follows `--`, which ends Claude's options (#1131).
 
 ## [3.2.3] — 2026-11-28
