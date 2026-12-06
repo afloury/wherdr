@@ -50,7 +50,10 @@ describe('delivered: the server memory of what it typed', () => {
     expect(() => checkRepeat(mem, 'm/t1', LONG, true)).not.toThrow()
     const held = [{ id: 'w-h', text: `${LONG}!`, at: T0 + 5 }]
     expect(() => checkRepeat(mem, 'm/t2', `${LONG}!`, undefined, held)).toThrow(expect.objectContaining({ at: T0 + 5 }))
-    expect(() => checkRepeat(mem, 'm/t2', 'yes', undefined, [{ id: 'w-y', text: 'yes', at: T0 }])).not.toThrow()
+    // A short one waiting there too: resent because it did not show, it is not held twice.
+    expect(() => checkRepeat(mem, 'm/t2', 'yes ', undefined, [{ id: 'w-y', text: 'yes', at: T0 }])).toThrow(expect.objectContaining({ at: T0 }))
+    expect(() => checkRepeat(mem, 'm/t2', 'yes', true, [{ id: 'w-y', text: 'yes', at: T0 }])).not.toThrow()
+    expect(() => checkRepeat(mem, 'm/t2', 'yes', undefined)).not.toThrow()
   })
 
   it('checks only messages with uploads or a long text', () => {

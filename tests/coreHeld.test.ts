@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { createHeld, type HeldSaved } from '../server/utils/coreHeld'
+import { UNSEEN_MS, createHeld, type HeldSaved } from '../server/utils/coreHeld'
 import { codexLine } from '../shared/codexLaunch'
 import { addSending, prune, returnHeld, settle } from '../app/utils/outbox'
 import type { Pane } from '../shared/types'
@@ -70,6 +70,21 @@ describe('a message sent while Codex installs or updates itself', () => {
     await new Promise(r => setTimeout(r, 0))
     held.apply(ready())
     expect(tries).toBe(before)
+  })
+  it('a message that may have reached Codex stays listed a while, for its devices to give it back, then goes', async () => {
+    let t = 1000
+    const held = createHeld(async () => { throw Object.assign(new Error('timeout'), { code: 'timeout' }) }, () => t)
+    held.hold(pane(), 'Hi')
+    held.apply([pane({ installing: undefined })])
+    await new Promise(r => setTimeout(r, 0))
+    t += UNSEEN_MS - 1
+    const still = [pane({ installing: undefined })]
+    held.apply(still)
+    expect(still[0]!.queued).toMatchObject([{ reason: 'unseen' }])
+    t += 1
+    const later = [pane({ installing: undefined })]
+    held.apply(later)
+    expect(later[0]!.queued).toBeUndefined()
   })
   it('a send whose core connection dropped may have reached Codex: never typed again', async () => {
     let tries = 0
