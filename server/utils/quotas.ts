@@ -499,14 +499,14 @@ async function fetchCodexQuota(m: QuotaMachine, account: string, signal?: AbortS
   return { outcome: 'refreshed', observation }
 }
 
-async function refreshCodex(m: QuotaMachine, snapshot: CodexSnapshot, now: number, signal?: AbortSignal): Promise<RefreshResult> {
+async function refreshCodex(m: QuotaMachine, snapshot: CodexSnapshot, now: number, explicit = false, signal?: AbortSignal): Promise<RefreshResult> {
   const account = snapshot.account
   if (!available(m) || !account) return { outcome: 'unsupported' }
   const pending = refreshing.get(account)
   if (pending) return sameTarget(m, pending.machine) ? pending.result : { outcome: 'throttled' }
   const reading = snapshot.q?.account === account ? snapshot.q : null
   const best = fresher(reading, boundRefresh(m, snapshot))
-  if (!needsRefresh(best, now, Boolean(signal))) return { outcome: 'current' }
+  if (!needsRefresh(best, now, explicit)) return { outcome: 'current' }
   if (!mayRefresh(account, now)) return { outcome: 'throttled' }
   const result = fetchCodexQuota(m, account, signal)
     .catch((): RefreshResult => ({ outcome: 'failed' }))
@@ -531,7 +531,7 @@ export function refreshCodexQuota(key: string): Promise<RefreshResult> {
     const snapshot = await readCodexMachine(m.fs, m.home)
     signal.throwIfAborted()
     if (refreshed.has(key) && !boundRefresh(m, snapshot)) forgetQuotas()
-    return refreshCodex(m, snapshot, Date.now(), signal)
+    return refreshCodex(m, snapshot, Date.now(), true, signal)
   }
   return Promise.race([refresh(), deadline.promise])
     .catch((): RefreshResult => ({ outcome: 'failed' }))
