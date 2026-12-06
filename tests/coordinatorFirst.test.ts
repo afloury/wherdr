@@ -100,6 +100,31 @@ describe('first messages of coordinators', () => {
     expect(f.log.map(l => l[1])).toEqual(['first message queued (a dialog waits for an answer): waits until it is answered', 'first message given at its start, its session is up'])
   })
 
+  it('only a real question holds a start, and only up to dialogWatchMs; a screen that looks like a dialog holds nothing', async () => {
+    const dialog = readFileSync(new URL('./fixtures/core-screens/claude-add-dir.txt', import.meta.url), 'utf8')
+    const resumed = '❯ 1. an old reply listed options\n  Esc to cancel was quoted too\n\n> '
+    const run = async (text: string, status: string | null, inArgv: boolean) => {
+      const f = fake({ R: 0 })
+      Object.assign(f.deps, { queueWatchMs: 30, dialogWatchMs: 150 })
+      f.deps.call = (async (m: string) => m === 'terminal.get' ? { state: 'live', status } : m === 'terminal.read' ? { text } : {}) as never
+      const t0 = Date.now()
+      expect(await deliverFirst(f.deps, 'R', 'R', ['propose'], () => {}, inArgv)).toBe('failed')
+      expect(f.recs.get('R')!.undelivered).toMatchObject({ texts: ['propose'], why: expect.stringContaining('was not ready after') })
+      expect(f.recs.get('R')!.undelivered!.queued).toBeUndefined()
+      return { ms: Date.now() - t0, log: f.log.map(l => l[1]) }
+    }
+    // The live trust box: held past queueWatchMs, given up at the bound (Send again).
+    const real = await run(dialog, null, true)
+    expect(real.ms).toBeGreaterThanOrEqual(150)
+    expect(real.log[0]).toBe('first message queued (a dialog waits for an answer): waits until it is answered')
+    // A resumed conversation whose text matches a dialog: given up after queueWatchMs, at its start or typed.
+    for (const inArgv of [true, false]) {
+      const fake = await run(resumed, inArgv ? null : 'idle', inArgv)
+      expect(fake.ms).toBeLessThan(150)
+      expect(fake.log[0]).not.toContain('a dialog waits')
+    }
+  })
+
   it('queued messages stay on the record until typed; after a restart the rest is typed, or given up', async () => {
     // Its record says what is left once the first one is typed, then nothing.
     const f = fake({ C: 0 }), saved: unknown[] = []
