@@ -13,6 +13,8 @@
 // restart of wherdr resumes it: a message whose send the restart cut is 'unseen'
 // (it may have been typed), and so is one its holder had not handed over yet (the
 // holder may have typed it, and is gone): its device puts it back for the user to check.
+// An 'unseen' one stays listed while that Codex runs, never typed: a device that
+// showed it held, even offline meanwhile, puts it back when it next sees it.
 import fs from 'node:fs'
 import type { Pane, QueuedMessage } from '../../shared/types'
 import { writeJsonAtomicSync } from './atomicWrite'

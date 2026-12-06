@@ -433,7 +433,9 @@ receipt and reserves nothing. Leaving `client_id` out, or sending `null`, keeps
 the legacy send: no receipt and no retry protection, so two submissions are
 typed twice, and no repeat check against earlier sends, except that a message
 held while Codex installs or updates still refuses a repeated long or upload
-message (`already_sent`) as before. Key-only calls to
+message (`already_sent`) as before. With or without an ID, a message whose text
+already waits there for Codex, short ones included, is refused (`already_sent`,
+with the time it was held) unless sent with `force`. Key-only calls to
 `POST /api/input` ignore `client_id`. While wherdr knows an ID through a receipt, active request, or held entry,
 reusing it for another terminal or text returns `delivery_conflict`. A retry with
 the ID and text of a receipt is answered as sent before the pane is looked up,

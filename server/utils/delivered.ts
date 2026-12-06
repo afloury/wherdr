@@ -90,11 +90,14 @@ export function createDelivered(store?: DeliveredStore, now = Date.now) {
 }
 export type DeliveredMemory = ReturnType<typeof createDelivered>
 
-// A new message (uploads or long text) whose text was typed there, or waits
-// there to be typed (`held`, coreHeld.ts), is refused with that time, unless `force`.
+// A new message whose text waits there to be typed (`held`, coreHeld.ts), short
+// ones included, or one (uploads or long text) whose text was typed there or may
+// have been ('unseen'), is refused with that time, unless `force`: never held,
+// then typed, twice.
 export function checkRepeat(mem: DeliveredMemory, terminal: string, text: string, force: unknown, held: QueuedMessage[] = []) {
-  if (force === true || !repeatChecked(text)) return
-  const at = mem.sentAt(terminal, text) ?? held.find(q => q.text.trim() === text.trim())?.at
+  if (force === true) return
+  const waits = held.find(q => (q.state !== 'failed' || repeatChecked(text)) && q.text.trim() === text.trim())?.at
+  const at = repeatChecked(text) ? mem.sentAt(terminal, text) ?? waits : waits
   if (at) throw Object.assign(new HerdrError('already_sent', 'This message was already sent'), { at })
 }
 

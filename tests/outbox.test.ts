@@ -1,7 +1,7 @@
 // A message shows in the conversation from the tap on Send: one bubble, from
 // "sending" to the server's record to the transcript, never two, never lost.
 import { describe, expect, it } from 'vitest'
-import { GONE_MAX_MS, type OutboxItem, REPEAT_MS, SETTLED_MS, SendTimeout, addSending, chainSend, dropLanded, failLocal, fromSaved, isRepeat, mergeSaved, newOutboxId, prune, recentSends, removedElsewhere, resend, settle, toSave, withOutbox } from '../app/utils/outbox'
+import { GONE_MAX_MS, type OutboxItem, REPEAT_MS, SETTLED_MS, SendTimeout, addSending, adoptHeld, chainSend, dropLanded, failLocal, fromSaved, isRepeat, mergeSaved, newOutboxId, prune, recentSends, removedElsewhere, resend, returnHeld, settle, toSave, withOutbox } from '../app/utils/outbox'
 import { landedIn, pendingQueue } from '../app/utils/pendingQueue'
 import type { ChatItem, QueuedMessage } from '../shared/types'
 
@@ -189,6 +189,22 @@ describe('outbox: across a page reload', () => {
     expect(back.boxes).toEqual({ p1: [{ id: 'w-a', text: 'not sent', at: T0, state: 'failed', local: true }] })
     expect(back.back).toEqual({ p1: [{ id: 'w-b', text: 'was sending', at: T0 + 1, unsure: true }] })
     expect(fromSaved('garbage')).toEqual({ boxes: {}, back: {} })
+  })
+
+  it('shows the messages held for Codex after a reload and from any device, and gives them back once Codex is gone', () => {
+    const held = { id: 'w-h', text: 'Hi', at: T0, state: 'held' as const }
+    const mine = settle(addSending([], 'w-h', 'Hi', T0), 'w-h', held, T0 + 1)
+    const reloaded = fromSaved(JSON.parse(JSON.stringify({ p1: toSave(mine) }))).boxes.p1!
+    expect(reloaded).toEqual([held])
+    // Another device: the server's list, the oldest first; one that timed out is not taken.
+    const other = { id: 'w-o', text: 'Earlier', at: T0 - 5, state: 'held' as const }
+    const unseen = { id: 'w-u', text: 'Maybe typed', at: T0 - 9, state: 'failed' as const, reason: 'unseen' as const }
+    const box = adoptHeld(reloaded, [unseen, other, held])
+    expect(box.map(q => q.id)).toEqual(['w-o', 'w-h'])
+    expect(adoptHeld(box, [other, held])).toBe(box)
+    expect(prune(box, [other, held], T0 + 2)).toEqual(box)
+    // Codex exited while the page was away: both come back into the field.
+    expect(returnHeld(box, [], true)).toEqual({ kept: [], back: ['Earlier', 'Hi'] })
   })
 
   it('a tab saving a conversation keeps the records another tab saved there', () => {

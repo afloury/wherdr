@@ -169,10 +169,13 @@ yourself, in a terminal, when no conversation needs it.
 - **A message sent while Codex installs or updates itself** is never typed into it: it waits
   as **Queued · sent when Codex is ready** and is typed once Codex is ready. If Codex exits
   instead, it comes back into the message field. The first message of a new Codex agent waits
-  the same way, also behind its startup dialog. Waiting messages survive a restart of wherdr,
-  and sending one again (its answer lost) never queues it twice. If typing it times out, or
+  the same way, also behind its startup dialog. Waiting messages show on every device that
+  opens the conversation and after a reload, and survive a restart of wherdr. Sending one again
+  (its answer lost), or the same text while it waits, short or long, never queues it twice: the
+  second one reads **Already sent at HH:MM**. If Codex exits, every device that showed the
+  message puts it back into its field, even one reloaded meanwhile. If typing it times out, or
   wherdr restarts while typing it, it may have reached Codex: it is never typed again, and
-  comes back into the field for you to check.
+  comes back into the field for you to check, also on a device that was offline meanwhile.
 - **If Codex still updates itself and exits** (a new version once it has stopped), the space
   stays open: its terminal becomes a plain `sh`, and the conversation shows a **Your turn**
   card with **Resume conversation** (the same session; Codex's picker when wherdr cannot

@@ -3,7 +3,7 @@
 // the order they were typed, whatever each one takes on the server.
 import { reactive, watch } from 'vue'
 import type { ChatItem, Pane, QueuedMessage } from '#shared/types'
-import { type OutboxItem, type RecentSend, SendTimeout, TAB_BEAT_MS, addSending, beat, chainSend, dropLanded, failLocal, fromSaved, isRepeat, mergeSaved, newOutboxId, prune, recentSends, removedElsewhere, resend, returnHeld, settle, tabOwns, toSave } from '~/utils/outbox'
+import { type OutboxItem, type RecentSend, SendTimeout, TAB_BEAT_MS, addSending, adoptHeld, beat, chainSend, dropLanded, failLocal, fromSaved, isRepeat, mergeSaved, newOutboxId, prune, recentSends, removedElsewhere, resend, returnHeld, settle, tabOwns, toSave } from '~/utils/outbox'
 import { tl } from '~/utils/i18n'
 import { sendMessage } from './useActions'
 import { ApiError, herdrState, toast } from './useHerdr'
@@ -209,19 +209,28 @@ export function outboxPrune(paneId: string, server: QueuedMessage[], delivered?:
   if (boxes.has(paneId)) update(paneId, l => prune(l, server, Date.now(), reads.get(paneId) ?? 0, delivered))
 }
 
-// With each state, for every conversation with messages here (open or not):
-// Codex gone (exited, or stopped by its update) while messages waited for it on
-// the server: they come back into that conversation's message field, after what
-// is typed there. A held message whose sending timed out ('unseen': it may have
-// reached Codex) comes back too, for the user to check. Then the server's records
-// prune the rest. A failed or partial state (stateOk false) changes nothing.
+// With each state, for every conversation with messages here or held for it on
+// the server (open or not): the messages the server holds for its Codex show
+// here too, from any device and after a reload (adoptHeld). Codex gone (exited,
+// or stopped by its update) while messages waited for it on the server: they
+// come back into that conversation's message field, after what is typed there,
+// on each device that showed them, in one of its tabs (one that gave it back
+// removed it from storage). A held message whose sending timed out ('unseen':
+// it may have reached Codex) comes back too, for the user to check. Then the
+// server's records prune the rest. A failed or partial state (stateOk false)
+// changes nothing.
 export function outboxSync(paneId: string, p: Pane | undefined, stateOk: boolean) {
   if (!stateOk) return
   const server = p?.queued || []
   const gone = !p || Boolean(p.stopped)
-  const { kept, back } = returnHeld(outboxFor(paneId), server, gone)
+  const shown = outboxFor(paneId)
+  const adopted = adoptHeld(shown, server)
+  if (adopted !== shown) update(paneId, () => adopted)
+  const list = outboxFor(paneId)
+  const elsewhere = removedElsewhere(stored(paneId), seen.get(paneId) || new Set(), list.filter(q => q.state === 'held' && !q.local))
+  const { kept, back } = returnHeld(list.filter(q => !elsewhere.has(q.id)), server, gone)
+  if (back.length || elsewhere.size) update(paneId, () => kept)
   if (back.length) {
-    update(paneId, () => kept)
     for (const text of back) restoreDraft(useDraft(paneId), text, [], true)
     toast(gone
       ? tl('Codex stopped before your message reached it: it is back in the field')
@@ -230,5 +239,6 @@ export function outboxSync(paneId: string, p: Pane | undefined, stateOk: boolean
   outboxPrune(paneId, server, p?.delivered)
 }
 watch(herdrState, (s) => {
-  for (const id of new Set([...boxes.keys(), ...unsure.keys()])) outboxSync(id, s.panes.find(x => x.id === id), s.ok)
+  const held = s.ok ? s.panes.filter(p => p.queued?.some(q => q.state === 'held')).map(p => p.id) : []
+  for (const id of new Set([...boxes.keys(), ...unsure.keys(), ...held])) outboxSync(id, s.panes.find(x => x.id === id), s.ok)
 })
