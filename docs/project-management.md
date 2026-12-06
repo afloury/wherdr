@@ -1089,6 +1089,19 @@ delay starts again. `wherdr pm list` leaves archived tasks out; `wherdr pm list
 --archived` lists only them. Check on GitHub still works on an archived task
 with a PR.
 
+### The summary read: cards without their sheets
+
+A consumer that only needs to know where each task stands (an integration, a
+dashboard, the *Search and actions* palette) can read a lighter board on the
+same route, under the same guard:
+`GET /api/pm/board?view=summary&projects=WEB,API` (all projects when
+`projects` is left out). It lists the same cards as the full board, in board
+order, without what only a task's sheet shows (description, log, plan, step
+state, reports); read one card whole with `GET /api/pm/archived?id=<task>`.
+A bad `view`, an unknown parameter or project, or `projects` without
+`view=summary` is a 400 `bad_input`. With no query, the route answers with the
+full board, as before.
+
 ### Board order
 
 Each column lists its cards in board order: the tasks the coordinator put
