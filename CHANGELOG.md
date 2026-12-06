@@ -20,6 +20,10 @@ All notable changes to this project are documented here. The format follows
 
 - **A malformed delivery ID on a message send is refused, not ignored.** `POST /api/prompt` and text plus Enter in `POST /api/input` now answer 400 `bad_delivery` for a supplied `client_id` that is not `w-` and 1–32 lowercase letters or digits (as `GET /api/delivery` already did), before anything is noted, held or typed. Until now such an ID silently fell back to an unprotected send that two submissions typed twice. Leaving the ID out (or `null`) is unchanged, and so are key-only calls ([Delivery outcomes](docs/core.md#read-a-messages-delivery-outcome)).
 
+### Fixed
+
+- **A Claude coordinator's first message arrives as a prompt.** On a new conversation, wherdr passed the message after `--add-dir <repo>`, which takes every following word as another folder, so a project coordinator on Claude started without its first instruction (the default workflow's first reply, a workspace's first prompt). The message now follows `--`, which ends Claude's options (#1131).
+
 ## [3.2.3] — 2026-11-28
 
 wherdr 3.2.3 makes sending and answering dependable: messages are never sent twice or lost, an agent's prompt can be answered from the conversation while it is pending, and Tasks to review shows an agent's question or permission only when you are needed. It also brings tickable checklists, copy on select, snooze and dismiss in Tasks to review, named agents and per-program models, a ⌘K palette, Private notifications, plugin header actions and drafts, Command Code conversations, and many terminal and omp fixes. Release notes: [docs/release-notes-3.2.3.md](docs/release-notes-3.2.3.md).
