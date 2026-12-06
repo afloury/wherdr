@@ -352,9 +352,11 @@ A message reading **Not sent** survives a page reload, with its Retry; one still
 field to check, never sent again by itself, unless the conversation already shows it. Only
 the tab that was sending it takes it back after its own reload: another open tab (a duplicated one included) leaves it alone
 (a tab closed mid-send leaves it to the next tab opened after about 20 s). A
-**Not sent** or **Sending…** message found in the conversation (a user message at or after it,
-same text, same photos) was delivered: its record is deleted on the device, in every tab, so it
-never comes back as **Not sent** once the conversation has moved past it. A message typed whose Enter then failed (machine
+**Not sent** or **Sending…** message found in the conversation (a user message from about 10 s
+before it on, same text, same photos, as paths or as the images Claude made of them) was
+delivered: its record is deleted on the device, in every tab, so it never comes back as
+**Not sent** once the conversation has moved past it. A **Not sent** message still there a day
+after its send, no longer checkable against the conversation, goes. A message typed whose Enter then failed (machine
 unreachable) is never **Not sent** with Retry: the text is already in the terminal, a toast
 says to check it.
 The server remembers each message it typed (the app's id for it and text hashes, three

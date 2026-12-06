@@ -74,19 +74,29 @@ export function rememberSent(paneId: string, list: OutboxItem[]): OutboxItem[] {
 }
 
 // The record's message is in the loaded conversation, for sure: a user message
-// written at or after the record's time that is the whole message, the same
-// text (spacing aside, Claude's "[Image #N]" tags left out) and the same photo
-// lines. Stricter than pendingQueue's display match, since the record is then
+// written at or after the record's time (LANDED_SKEW_MS of clock margin, as
+// inChat) that is the whole message, the same text (spacing aside, Claude's
+// "[Image #N]" tags left out) and the same photos. Claude turns each photo
+// line it reads into an image: the transcript then has the text alone and
+// `images` (WHR-660), so each photo is there as its path line or as one image
+// (those of the message only, never more). Photos alone need their path
+// lines: with no text, an image count would match any photo message.
+// Stricter than pendingQueue's display match, since the record is then
 // deleted (useOutbox.ts outboxLanded): a false match would lose a message that
 // truly failed.
-const sorted = (l: string[]) => [...l].sort().join('\n')
+export const LANDED_SKEW_MS = 10000
 const bareText = (text: string) => normText(withoutImageTags(withoutUploads(text)))
+function samePhotos(names: string[], i: ChatItem, sent: string): boolean {
+  const found = uploadNames(i.text)
+  if (found.some(n => !names.includes(n))) return false
+  return found.length === names.length || (Boolean(sent) && found.length + (i.images || 0) === names.length)
+}
 export function landedIn(q: Pick<OutboxItem, 'text' | 'at'>, items: ChatItem[]): boolean {
-  const names = sorted(uploadNames(q.text))
+  const names = uploadNames(q.text)
   const sent = bareText(q.text)
-  if (!q.at || (!names && !sent)) return false
-  return items.some(i => i.role === 'user' && Boolean(i.ts) && Date.parse(i.ts!) >= q.at!
-    && sorted(uploadNames(i.text)) === names && bareText(i.text) === sent)
+  if (!q.at || (!names.length && !sent)) return false
+  return items.some(i => i.role === 'user' && Boolean(i.ts) && Date.parse(i.ts!) >= q.at! - LANDED_SKEW_MS
+    && bareText(i.text) === sent && samePhotos(names, i, sent))
 }
 
 type Entry = OutboxItem & { missing?: number }
