@@ -32,7 +32,7 @@ import { readDismissed } from './claudeSetup'
 import type { ExecResult, MachineFs } from './fsx'
 import { HerdrError } from './herdr'
 import type { Machine } from './machines'
-import { coreQuotaMachines } from './coreQuotaMachines'
+import { coreQuotaMachineKeys, coreQuotaMachines } from './coreQuotaMachines'
 import { coreFailureKind } from './coreTranscripts'
 import { fmt } from '../../shared/message'
 import { type KnownWeek, type WeekReading, codexWeekWindow } from '../../shared/codexStatus'
@@ -44,6 +44,7 @@ export type QuotaMachine = Pick<Machine, 'key' | 'label' | 'local' | 'status' | 
 
 // Lazy: coreAdminDeps reaches state.ts, which itself registers into this module.
 const coreMachines = async () => coreQuotaMachines((await import('./coreAdminDeps')).coreAdminDeps())
+const coreMachineKeys = async () => coreQuotaMachineKeys((await import('./coreAdminDeps')).coreAdminDeps())
 
 const TTL = 30000
 let cache: { at: number, q: Quotas } | null = null
@@ -521,7 +522,14 @@ const REFRESH_DEADLINE_MS = 60_000
 // through its background slots), so a polling client must not trigger one
 // per request.
 const explicitReads = new Map<string, { at: number, result: Promise<RefreshResult> }>()
-export function refreshCodexQuota(key: string): Promise<RefreshResult> {
+// A machine key is the hex of its name ('' for this machine), see shared/coreState.ts.
+const MACHINE_KEY = /^(?:[0-9a-f]{2}){0,255}$/
+export async function refreshCodexQuota(key: string): Promise<RefreshResult> {
+  // Refused before any machine read or cache entry, so the cache only ever
+  // holds known machines.
+  if (!MACHINE_KEY.test(key) || !(await coreMachineKeys()).includes(key)) {
+    throw new HerdrError('bad_machine', 'Unknown machine')
+  }
   const now = Date.now()
   for (const [k, r] of explicitReads) if (now - r.at >= TTL || r.at > now) explicitReads.delete(k)
   const recent = explicitReads.get(key)
