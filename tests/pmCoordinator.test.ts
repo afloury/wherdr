@@ -864,8 +864,9 @@ describe('role files', () => {
     await fs.writeFile(store.files.projects, JSON.stringify({ ...projects, projects: [...projects.projects, { key: 'NW', name: 'New', machine: '', path: '/src/nw', addedAt: 1 }] }))
     await startCoordinator(deps, 'NW', { program: 'claude' }, urls)
     const line = String(runs[0]!.line)
-    expect(line).toContain(`exec 'claude' '--add-dir' '/src/nw' '--' 'You were just started on a project`)
-    expect(line.endsWith(`why.'`)).toBe(true)
+    const quoted = `'${FIRST_REPLY.replace(/'/g, `'\\''`)}'`
+    expect(line).toContain(`exec 'claude' '--add-dir' '/src/nw' '--' ${quoted}`)
+    expect(line.endsWith(quoted)).toBe(true)
     // Its delivery logs in the background: wait for it, or afterEach removes the folder under it (ENOTEMPTY).
     await expect.poll(async () => (await store.projectLog('NW')).map(e => e.text)).toContain('first message given at its start, its session is up')
   })
