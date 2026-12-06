@@ -1,7 +1,11 @@
 // What the server typed into each agent (coreInput.ts coreSend): the app's id
 // for the message ("w-…", app/utils/outbox.ts) and a hash of its text, kept
 // DELIVERED_TTL_MS in DATA_DIR/delivered.json (a restart keeps it), at most
-// DELIVERED_MAX records. A receipt is recorded after the native send succeeds.
+// DELIVERED_MAX records. A record is written as `sending` just before the
+// paste, then becomes a receipt once the native send succeeds; dropped only
+// when the send is known to have typed nothing. One still `sending` after
+// its send ended (an error after the paste, a restart mid-send) is uncertain:
+// a retry of that id is refused ('delivery_unconfirmed'), never typed again.
 // - While retained, the same id, terminal and text sent again (Retry after
 //   a lost answer, from any device) is answered as sent without typing.
 // - The pane state lists the ids (Pane.delivered): the app drops their
@@ -17,7 +21,7 @@ import { DATA_DIR } from './env'
 import { HerdrError } from './herdr'
 import type { QueuedMessage } from '../../shared/types'
 
-export interface DeliveredRecord { id: string, terminal: string, hash: string, textHash?: string, at: number }
+export interface DeliveredRecord { id: string, terminal: string, hash: string, textHash?: string, at: number, state?: 'sending' }
 export interface DeliveredStore { load: () => unknown, save: (list: DeliveredRecord[]) => void }
 
 export const DELIVERED_TTL_MS = 3 * 24 * 3600_000
@@ -53,19 +57,29 @@ export function createDelivered(store?: DeliveredStore, now = Date.now) {
     list = list.filter(r => t - r.at < DELIVERED_TTL_MS).slice(-DELIVERED_MAX)
     return list
   }
+  const put = (terminal: string, id: string, text: string, sending: boolean) => {
+    const r: DeliveredRecord = { id, terminal, hash: hashOf(text.trim()), textHash: exactHashOf(text), at: now(), ...(sending ? { state: 'sending' as const } : {}) }
+    list = [...fresh().filter(x => x.id !== id), r].slice(-DELIVERED_MAX)
+    store?.save(list)
+  }
+  const sent = () => fresh().filter(r => r.state !== 'sending')
   return {
     find: (id: string) => fresh().findLast(r => r.id === id),
-    record(terminal: string, id: string, text: string) {
-      const receipt = { id, terminal, hash: hashOf(text.trim()), textHash: exactHashOf(text), at: now() }
-      list = [...fresh().filter(r => r.id !== id), receipt].slice(-DELIVERED_MAX)
-      store?.save(list)
+    // Just before the paste: on disk, so a restart mid-send leaves it uncertain.
+    begin: (terminal: string, id: string, text: string) => put(terminal, id, text, true),
+    record: (terminal: string, id: string, text: string) => put(terminal, id, text, false),
+    // The send typed nothing after all: its Retry types it.
+    drop(id: string) {
+      const before = fresh().length
+      list = list.filter(r => !(r.id === id && r.state === 'sending'))
+      if (list.length !== before) store?.save(list)
     },
     // All of them: a device back after many sends still drops its records.
-    ids: (terminal: string) => fresh().filter(r => r.terminal === terminal).map(r => r.id),
+    ids: (terminal: string) => sent().filter(r => r.terminal === terminal).map(r => r.id),
     // When the same text last went to this terminal, if it did.
     sentAt: (terminal: string, text: string) => {
       const h = hashOf(text.trim())
-      return fresh().findLast(r => r.terminal === terminal && r.hash === h)?.at
+      return sent().findLast(r => r.terminal === terminal && r.hash === h)?.at
     },
   }
 }

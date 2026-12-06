@@ -3,7 +3,7 @@
 // the order they were typed, whatever each one takes on the server.
 import { reactive, watch } from 'vue'
 import type { ChatItem, Pane, QueuedMessage } from '#shared/types'
-import { type OutboxItem, type RecentSend, SendTimeout, addSending, chainSend, dropLanded, failLocal, fromSaved, isRepeat, mergeSaved, newOutboxId, prune, recentSends, removedElsewhere, resend, returnHeld, settle, toSave } from '~/utils/outbox'
+import { type OutboxItem, type RecentSend, SendTimeout, TAB_BEAT_MS, addSending, beat, chainSend, dropLanded, failLocal, fromSaved, isRepeat, mergeSaved, newOutboxId, prune, recentSends, removedElsewhere, resend, returnHeld, settle, tabOwns, toSave } from '~/utils/outbox'
 import { tl } from '~/utils/i18n'
 import { sendMessage } from './useActions'
 import { ApiError, herdrState, toast } from './useHerdr'
@@ -33,7 +33,19 @@ const seen = new Map<string, Set<string>>()
 const stored = (paneId: string): unknown => {
   try { return JSON.parse(localStorage.getItem(KEY + paneId) || 'null') } catch { return null }
 }
+// This tab's id, kept across its reloads (sessionStorage), and when each open tab was last alive.
+const TABS = 'outbox-tabs'
+let tab = ''
+const tabs = (): unknown => {
+  try { return JSON.parse(localStorage.getItem(TABS) || 'null') } catch { return null }
+}
 if (import.meta.client) {
+  try {
+    tab = sessionStorage.getItem('outbox-tab') || newOutboxId()
+    sessionStorage.setItem('outbox-tab', tab)
+  } catch { tab = newOutboxId() }
+  const live = beat(tabs(), tab, Date.now())
+  const alive = () => { try { localStorage.setItem(TABS, JSON.stringify(beat(tabs(), tab, Date.now()))) } catch { /* not shared */ } }
   const raw: Record<string, unknown> = {}
   try {
     for (let i = 0; i < localStorage.length; i++) {
@@ -41,7 +53,10 @@ if (import.meta.client) {
       if (k?.startsWith(KEY)) raw[k.slice(KEY.length)] = stored(k.slice(KEY.length))
     }
   } catch { /* nothing restored */ }
-  const saved = fromSaved(raw)
+  // Read before this tab notes itself alive again: its own records stay its own.
+  const saved = fromSaved(raw, tabOwns(tab, live, Date.now()))
+  alive()
+  setInterval(alive, TAB_BEAT_MS)
   for (const [id, list] of Object.entries(saved.boxes)) { boxes.set(id, list); own(id, list) }
   for (const [id, list] of Object.entries(saved.back)) { unsure.set(id, list); own(id, list) }
   for (const id of new Set([...boxes.keys(), ...unsure.keys()])) seen.set(id, new Set([...outboxFor(id), ...(unsure.get(id) || [])].map(q => q.id)))
@@ -53,7 +68,7 @@ const setList = (map: Map<string, OutboxItem[]>, paneId: string, list: OutboxIte
 function save(paneId: string) {
   if (!import.meta.client) return
   const now = stored(paneId)
-  let mine = [...toSave(boxes.get(paneId) || []), ...(unsure.get(paneId) || [])]
+  let mine = [...toSave(boxes.get(paneId) || [], tab), ...(unsure.get(paneId) || []).map(q => ({ ...q, tab }))]
   const gone = removedElsewhere(now, seen.get(paneId) || new Set(), mine)
   if (gone.size) {
     setList(boxes, paneId, outboxFor(paneId).filter(q => !gone.has(q.id)))
@@ -139,7 +154,9 @@ function deliver(p: Pane | undefined, paneId: string, id: string, text: string, 
       // Retry that would type it again; it stays as sent, the toast says to check.
       if (err instanceof ApiError && (err.unconfirmed || err.code === 'timeout')) update(paneId, l => settle(l, id, null, Date.now()))
       else if (err instanceof ApiError && err.code === 'already_sent' && err.at) update(paneId, l => failLocal(l, id, { repeatAt: err.at }))
-      else update(paneId, l => failLocal(l, id, { lost: !(err instanceof ApiError) }))
+      // No answer from wherdr itself (network, deadline, a proxy's 502, a body
+      // that is not JSON): maybe sent, "Not confirmed"; its Retry never types it twice.
+      else update(paneId, l => failLocal(l, id, { lost: !(err instanceof ApiError) || err.unanswered }))
       throw err instanceof SendTimeout
         ? new Error(tl('No answer from the server: check the conversation before sending it again.', 'Pas de réponse du serveur : vérifie la conversation avant de le renvoyer.'))
         : err

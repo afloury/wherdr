@@ -349,7 +349,9 @@ Claude's `[Pasted text #N]` stand-in, also once the send is over and the message
 conversation at once, without leaving it.
 A message reading **Not sent** survives a page reload, with its Retry; one still reading
 **Sending…** when the page reloaded may have been typed, so it comes back into the message
-field to check, never sent again by itself, unless the conversation already shows it. A
+field to check, never sent again by itself, unless the conversation already shows it. Only
+the tab that was sending it takes it back after its own reload: another open tab leaves it alone
+(a tab closed mid-send leaves it to the next tab opened after about 20 s). A
 **Not sent** or **Sending…** message found in the conversation (a user message at or after it,
 same text, same photos) was delivered: its record is deleted on the device, in every tab, so it
 never comes back as **Not sent** once the conversation has moved past it. A message typed whose Enter then failed (machine
@@ -360,9 +362,12 @@ days, at most 500, kept across a wherdr restart in `delivered.json` of its data 
 state lists those ids, so a **Not sent** record of a message that did go is dropped on every
 device, also in a conversation never opened again. A retry with the same id, terminal and text
 is answered as sent while its receipt is kept. While the send is in progress, a matching retry
-gets that send's own answer. The server records successful sends. When
-only the answer was lost (the network, no answer in 120 s), the bubble reads **Not confirmed**
-with Retry instead of **Not sent**. A new message with uploads or 200 characters or more whose
+gets that send's own answer. The server notes each send on disk just before its paste and
+records it as sent once it succeeds. One that fails after the paste, or that a wherdr restart
+interrupts, may be in the terminal: its retry is refused with "check the terminal before sending
+again", never typed a second time. When
+only the answer was lost (the network, no answer in 120 s, a proxy's 502/503/504 or an answer
+that is not JSON while wherdr restarts), the bubble reads **Not confirmed** with Retry instead of **Not sent**. A new message with uploads or 200 characters or more whose
 text matches one typed there in the last three days is refused: its bubble reads **Already sent
 at HH:MM** with **Send anyway** and **Cancel** (Cancel puts it back in the field). Short repeats
 (*yes*, *continue*) always go.

@@ -14,7 +14,7 @@ const load = async () => {
 const storedIds = () => (JSON.parse(localStorage.getItem(KEY) || '[]') as { id: string }[]).map(q => q.id)
 
 describe('outboxLanded', () => {
-  beforeEach(() => localStorage.clear())
+  beforeEach(() => { localStorage.clear(); sessionStorage.clear(); vi.doUnmock('~/composables/useActions') })
 
   it('deletes a delivered record from memory and storage, keeps one that is not there', async () => {
     localStorage.setItem(KEY, JSON.stringify([record('w-a', 'delivered'), record('w-b', 'not delivered')]))
@@ -50,5 +50,30 @@ describe('outboxLanded', () => {
     o.outboxAdd('p1', { id: 'w-c', text: 'run', at: T0 + 5000 } as never)
     expect(storedIds()).toEqual([])
     expect(o.outboxFor('p1').map(q => q.id)).toEqual(['w-c'])
+  })
+
+  it('a second tab never restores nor removes a message another live tab is sending; that tab does after its reload', async () => {
+    localStorage.setItem('outbox-tabs', JSON.stringify({ 'w-taba': Date.now() }))
+    localStorage.setItem(KEY, JSON.stringify([record('w-a', 'sending in tab A', { unsure: true, tab: 'w-taba' })]))
+    const o = await load()
+    o.outboxLanded('p1', [])
+    o.outboxAdd('p1', { id: 'w-c', text: 'run', at: T0 + 5000 } as never)
+    expect(useDraft('p1').text).toBe('')
+    expect(storedIds()).toEqual(['w-a'])
+    // Tab A reloads: same tab id, it takes its record back (into its field).
+    sessionStorage.setItem('outbox-tab', 'w-taba')
+    const a = await load()
+    a.outboxLanded('p1', [])
+    expect(localStorage.getItem(KEY)).toBeNull()
+  })
+
+  it('a send answered by a proxy 502 is Not confirmed, not Not sent', async () => {
+    vi.doMock('~/composables/useActions', async () => {
+      const { ApiError } = await import('~/composables/useHerdr')
+      return { sendMessage: async () => { throw new ApiError('HTTP 502', 502) } }
+    })
+    const o = await load()
+    await expect(o.outboxSend(undefined, 'p1', 'hi')).rejects.toBeTruthy()
+    expect(o.outboxFor('p1')).toMatchObject([{ text: 'hi', state: 'failed', local: true, lost: true }])
   })
 })
