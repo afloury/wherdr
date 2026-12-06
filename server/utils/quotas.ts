@@ -560,8 +560,9 @@ export async function readCodexMachine(fs: MachineFs, home: string, memo?: Codex
   const recent = files.map((f, i) => ({ f, s: st[i] })).filter(x => x.s && x.s.isFile)
     .sort((a, b) => b.s!.mtimeMs - a.s!.mtimeMs).slice(0, 6)
   // End of each file: 64 KiB is usually enough (one token_count per
-  // reply), 512 KiB at most if nothing is there.
-  let incomplete = st.some(s => !s)
+  // reply), 512 KiB at most if nothing is there. A file gone between `ls`
+  // and `stat` is no longer a session: skip it rather than drop the binding.
+  let incomplete = false
   const readings = await Promise.all(recent.map(async ({ f, s }) => {
     const head = await readHead(fs, f, s!.size).catch((e) => {
       incomplete = true
