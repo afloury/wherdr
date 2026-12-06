@@ -15,6 +15,8 @@ export interface OutboxItem extends Omit<QueuedMessage, 'state'> {
   goneAt?: number
   // Saved while sending (see toSave): it may have reached the agent.
   unsure?: boolean
+  // The tab that saved it while sending (see tabOwns).
+  tab?: string
   // Only the answer was lost (network, deadline): "Not confirmed". Its Retry
   // is never typed twice (the server knows the id, server/utils/delivered.ts).
   lost?: boolean
@@ -97,25 +99,43 @@ export function prune(list: OutboxItem[], server: QueuedMessage[], now: number, 
 // comes back as it is, with Retry / Cancel; "Sending…" whose answer the reload
 // lost may have been typed, so it is marked `unsure`: it comes back into the
 // message field for the user to check, never sent again by itself or by Retry.
-// A confirmed message (the server answered) is not kept.
+// A confirmed message (the server answered) is not kept. Each one sending is
+// saved with its tab's id (`tab`): only that tab, after its own reload, takes
+// it back, never another tab while that one is still sending it (tabOwns).
 export type SavedOutbox = Record<string, OutboxItem[]>
-export function toSave(list: OutboxItem[]): OutboxItem[] {
+export function toSave(list: OutboxItem[], tab?: string): OutboxItem[] {
   return list.filter(q => q.local || q.state === 'sending')
-    .map(q => ({ id: q.id, text: q.text, at: q.at, state: 'failed' as const, local: true, ...kept(q), ...(q.unsure || q.state === 'sending' ? { unsure: true } : {}) }))
+    .map(q => ({ id: q.id, text: q.text, at: q.at, state: 'failed' as const, local: true, ...kept(q), ...(q.unsure || q.state === 'sending' ? { unsure: true, ...(tab ? { tab } : {}) } : {}) }))
 }
-export function fromSaved(raw: unknown): { boxes: SavedOutbox, back: SavedOutbox } {
+export function fromSaved(raw: unknown, mine: (q: OutboxItem) => boolean = () => true): { boxes: SavedOutbox, back: SavedOutbox } {
   const boxes: SavedOutbox = {}, back: SavedOutbox = {}
   if (!raw || typeof raw !== 'object') return { boxes, back }
   for (const [paneId, list] of Object.entries(raw as Record<string, unknown>)) {
     const ok = savedItems(list)
     const failed = ok.filter(q => !q.unsure).map(q => ({ id: q.id, text: q.text, at: q.at, state: 'failed' as const, local: true, ...kept(q) }))
-    const lost = ok.filter(q => q.unsure).map(q => ({ id: q.id, text: q.text, at: q.at, unsure: true }))
+    // Another live tab's: left alone, neither restored nor removed here.
+    const lost = ok.filter(q => q.unsure && mine(q)).map(q => ({ id: q.id, text: q.text, at: q.at, unsure: true }))
     if (failed.length) boxes[paneId] = failed
     if (lost.length) back[paneId] = lost
   }
   return { boxes, back }
 }
 const savedItems = (list: unknown): OutboxItem[] => (Array.isArray(list) ? list.filter((q): q is OutboxItem => Boolean(q) && typeof q.id === 'string' && typeof q.text === 'string') : [])
+// Each open tab notes in storage when it was last alive (`tabs`, its id ->
+// time, every TAB_BEAT_MS). A record sending in a tab is this tab's after its
+// own reload (same id, kept in sessionStorage), or one left by a tab gone for
+// TAB_GONE_MS (closed mid-send), or an older record with no tab.
+export const TAB_BEAT_MS = 5000
+export const TAB_GONE_MS = 20_000
+export function beat(raw: unknown, tab: string, now: number): Record<string, number> {
+  const tabs: Record<string, number> = { [tab]: now }
+  for (const [k, at] of Object.entries(raw && typeof raw === 'object' ? raw : {})) {
+    if (k !== tab && typeof at === 'number' && now - at < TAB_GONE_MS) tabs[k] = at
+  }
+  return tabs
+}
+export const tabOwns = (tab: string, tabs: Record<string, number>, now: number) => (q: OutboxItem) =>
+  !q.tab || q.tab === tab || !(now - (tabs[q.tab] ?? -Infinity) < TAB_GONE_MS)
 // Several tabs share the stored list of a conversation: a tab replaces only the
 // records it owns (made or loaded there, `owned`), another tab's stay as they are.
 export function mergeSaved(stored: unknown, owned: Set<string>, mine: OutboxItem[]): OutboxItem[] {

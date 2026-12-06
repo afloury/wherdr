@@ -171,21 +171,22 @@ export async function coreSend(deps: CoreInputDeps, b: { pane_id?: unknown, text
   // A retry of a message already typed (same ID and text) is answered as sent
   // before the pane is looked up: the pane may have closed, or its terminal
   // moved, since the answer was lost.
-  if (recorded && matchesDeliveryText(recorded, text)) return { ok: true, started: null, delivered: true }
+  if (recorded && !recorded.state && matchesDeliveryText(recorded, text)) return { ok: true, started: null, delivered: true }
+  const running = id && sending.get(id)
+  // Pasted, its send over with no receipt (an error after the paste, a
+  // restart mid-send): it may be in the terminal, never typed again.
+  if (recorded && !running && matchesDeliveryText(recorded, text)) throw unconfirmedDelivery()
   const p = target(deps, b.pane_id)
   const terminal = p.coreAddress!
-  const running = id && sending.get(id)
   const waiting = id && deps.held?.find(id)
-  if (recorded ||
+  if ((recorded && !running) ||
       (running && (running.terminal !== terminal || running.text !== text)) ||
       (waiting && (waiting.terminal !== terminal || waiting.queued.text !== text))) {
     throw new HerdrError('delivery_conflict', 'This delivery ID belongs to a different terminal or message')
   }
   if (running) return running.run
   if (waiting && waiting.queued !== options.held) {
-    if (waiting.queued.state === 'failed') {
-      throw Object.assign(new HerdrError('delivery_unconfirmed', 'Delivery was not confirmed: check the terminal before sending again'), { unconfirmed: true })
-    }
+    if (waiting.queued.state === 'failed') throw unconfirmedDelivery()
     return { ok: true, queued: waiting.queued }
   }
   if (!text.trim() || isBareBang(text)) throw new HerdrError('empty', 'Empty message')
@@ -201,10 +202,16 @@ export async function coreSend(deps: CoreInputDeps, b: { pane_id?: unknown, text
   const check = () => checkRepeat(mem, terminal, text, b.force)
   check()
   const at = Date.now()
-  const run = sendOnce(deps, p, text, b.pastes, options.beforeSend, { check, done: () => mem.record(terminal, id, text) }).finally(() => sending.delete(id))
+  const run = sendOnce(deps, p, text, b.pastes, options.beforeSend, {
+    check,
+    paste: () => mem.begin(terminal, id, text),
+    none: () => mem.drop(id),
+    done: () => mem.record(terminal, id, text),
+  }).finally(() => sending.delete(id))
   sending.set(id, { terminal, text, at, run })
   return run
 }
+const unconfirmedDelivery = () => Object.assign(new HerdrError('delivery_unconfirmed', 'Delivery was not confirmed: check the terminal before sending again'), { unconfirmed: true })
 const sending = new Map<string, { terminal: string, text: string, at: number, run: ReturnType<typeof sendOnce> }>()
 
 // Read only the evidence tied to this ID and terminal. The pane's current
@@ -218,7 +225,7 @@ export function deliveryOutcome(deps: Pick<CoreInputDeps, 'pane' | 'delivered' |
   const terminal = deps.pane(paneId)?.coreAddress
   if (!terminal) return unknown
   const recorded = deps.delivered?.find(id)
-  if (recorded) return recorded.terminal === terminal ? { delivery: 'sent', reply, observed_at: recorded.at } : unknown
+  if (recorded && !recorded.state) return recorded.terminal === terminal ? { delivery: 'sent', reply, observed_at: recorded.at } : unknown
   const running = sending.get(id)
   if (running) return running.terminal === terminal ? { delivery: 'pending', reply, observed_at: running.at } : unknown
   const waiting = deps.held?.find(id, terminal)
@@ -228,8 +235,10 @@ export function deliveryOutcome(deps: Pick<CoreInputDeps, 'pane' | 'delivered' |
   return unknown
 }
 
-// `turn`: run in the terminal's turn, before typing (`check`) and once typed (`done`).
-async function sendOnce(deps: CoreInputDeps, p: Pane, text: string, pastes: unknown, beforeSend?: () => Promise<void>, turn?: { check: () => void, done: () => void }) {
+// `turn`: run in the terminal's turn, before typing (`check`), just before
+// the paste (`paste`), when that paste typed nothing (`none`) and once typed (`done`).
+type Turn = { check: () => void, paste: () => void, none: () => void, done: () => void }
+async function sendOnce(deps: CoreInputDeps, p: Pane, text: string, pastes: unknown, beforeSend?: () => Promise<void>, turn?: Turn) {
   if (beforeSend) await beforeSend()
   const waited = typingInto(p.coreAddress!)
   const queuedAt = Date.now()
@@ -248,7 +257,7 @@ async function sendOnce(deps: CoreInputDeps, p: Pane, text: string, pastes: unkn
     clearTimeout(timer)
     if (expired || Date.now() >= startBy) throw late()
     turn?.check()
-    return typeIn(deps, p, text, pastes, waited, startBy, queuedAt + SEND_BUDGET_MS).then((r) => { turn?.done(); return r })
+    return typeIn(deps, p, text, pastes, waited, startBy, queuedAt + SEND_BUDGET_MS, turn).then((r) => { turn?.done(); return r })
   }, deps.turnSettleMs)
   const deadline = new Promise<never>((_, reject) => {
     timer = setTimeout(() => { expired = true; reject(late()) }, Math.max(0, startBy - Date.now()))
@@ -292,7 +301,7 @@ const unread = new Map<string, string>()
 // Plain screen, undefined when not read.
 const screenOf = async (deps: CoreInputDeps, p: Pane) => deps.screen?.(p).catch(() => undefined)
 
-async function typeIn(deps: CoreInputDeps, p: Pane, text: string, pastes: unknown, waited: boolean, startBy = Infinity, until = Infinity) {
+async function typeIn(deps: CoreInputDeps, p: Pane, text: string, pastes: unknown, waited: boolean, startBy = Infinity, until = Infinity, turn?: Pick<Turn, 'paste' | 'none'>) {
   const field = p.agent === 'claude' ? deps.field : undefined
   for (let left = unread.get(p.coreAddress!); field && left !== undefined; left = unread.get(p.coreAddress!)) {
     const now = await screenOf(deps, p)
@@ -326,9 +335,11 @@ async function typeIn(deps: CoreInputDeps, p: Pane, text: string, pastes: unknow
     const send = (hold = true) => deps.call<{ started?: boolean | null, status?: string | null }>('terminal.send', { terminal: p.coreAddress, text: field && hold ? holdEnter(text) : text }, 30000)
     // The photo wait counts from here: before core's send returns (WHR-472).
     const pastedAt = Date.now()
+    turn?.paste()
     // A send with no answer may have been typed too.
     const r = await send().catch((e: unknown) => {
       if (e instanceof CoreError && (e.kind === 'timeout' || e.kind === 'disconnected')) sent()
+      else turn?.none()
       throw e
     })
     sent()

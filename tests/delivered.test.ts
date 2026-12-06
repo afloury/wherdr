@@ -291,6 +291,32 @@ describe('delivered: coreSend with the app id', () => {
     expect(t.d.delivered!.ids('m/t1')).toEqual([])
   })
 
+  it('never types again a pasted message whose answer was lost, also after a restart', async () => {
+    const store = memoryStore()
+    const t = deps(() => new CoreError('timeout', 'timed out'))
+    t.d.delivered = createDelivered(store)
+    const request = { pane_id: 't1', text: 'hi', client_id: 'w-lost' }
+    await expect(coreSend(t.d, request)).rejects.toMatchObject({ code: 'timeout' })
+    await expect(coreSend(t.d, request)).rejects.toMatchObject({ code: 'delivery_unconfirmed', unconfirmed: true })
+    // A restart mid-send: the record written before the paste is all that is left.
+    createDelivered(store).begin('m/t1', 'w-mid', 'yo')
+    t.d.delivered = createDelivered(store)
+    t.d.pane = () => undefined
+    for (const client_id of ['w-lost', 'w-mid']) {
+      await expect(coreSend(t.d, { ...request, text: client_id === 'w-mid' ? 'yo' : 'hi', client_id })).rejects.toMatchObject({ code: 'delivery_unconfirmed' })
+    }
+    expect(t.d.delivered.ids('m/t1')).toEqual([])
+    expect(t.sends).toEqual(['hi'])
+  })
+
+  it('types nothing when the note before the paste cannot be written', async () => {
+    const t = deps()
+    t.d.delivered = createDelivered({ load: () => null, save: (_l, required) => { if (required) throw new Error('disk full') } })
+    await expect(coreSend(t.d, { pane_id: 't1', text: 'hi', client_id: 'w-disk' })).rejects.toMatchObject({ code: 'io' })
+    expect(t.d.delivered.find('w-disk')).toBeUndefined()
+    expect(t.sends).toEqual([])
+  })
+
   it('records nothing for a refused send: its Retry types it', async () => {
     let fail = true
     const t = deps(() => (fail ? new Error('boom') : { started: true }))
