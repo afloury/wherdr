@@ -7,7 +7,9 @@ Claude Code, Codex, Devin, Command Code, Antigravity and Hermes Agent terminals 
 [herdr-core › Conversations](core.md#conversations).
 
 - **Conversation view**: the agent's real transcript (Claude Code, Codex, Devin, Command Code, Antigravity and Hermes Agent), rendered as
-  Markdown, with grouped tool calls, images (full-screen viewer with pinch / wheel zoom and pan),
+  Markdown, with grouped tool calls, images (full-screen viewer with pinch / wheel zoom and pan; it closes
+  with its cross, Escape, a tap outside the image and, on a phone, a swipe down or the back gesture,
+  and closing it leaves the sheet it was opened from open, such as Tasks to review or a task's sheet),
   timestamps, search and infinite scroll back to the first message (Command Code follows the bounded
   reads described under [herdr-core › Conversations](core.md#conversations)). Every message shows its time,
   muted and always on the right: under your messages, at the end of the agent reply's action
