@@ -3,7 +3,7 @@
 // core reports nothing, the card preview, and the choices offered (with the keys sent).
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { createCoreScreens, readCoreScreen } from '../server/utils/coreScreen'
+import { asksTrust, createCoreScreens, readCoreScreen } from '../server/utils/coreScreen'
 import { createCorePreviews } from '../server/utils/corePreview'
 import { coreChoose } from '../server/utils/coreChoose'
 import type { Pane } from '../shared/types'
@@ -129,6 +129,29 @@ describe('readCoreScreen on recorded screens (no core status)', () => {
     expect(r).toMatchObject({ status: 'blocked', interaction: 'native' })
     expect(r.choices?.question).toBe("This session hasn't worked here before. Is this a directory you created or one you trust?")
     expect(r.choices?.options.map(o => o.label)).toEqual(['No, exit', 'Yes, add it'])
+  })
+
+  it('a reply quoting the trust box above Claude\'s prompt is no trust box, the live one is (wrapped too)', () => {
+    const live = screen('claude-add-dir')
+    expect(asksTrust(live)).toBe(true)
+    expect(asksTrust(live.replace('Enter to confirm · Esc to cancel', 'Enter to confirm · Esc to\n cancel'))).toBe(true)
+    const quoted = [
+      '● The dialog read: "Is this a directory you created or one you trust?"',
+      '',
+      ' ❯ No, exit',
+      '   Yes, add it',
+      '',
+      ' Enter to confirm · Esc to cancel',
+      '',
+      '  Answer it in the terminal.',
+      '',
+      '─'.repeat(40),
+      '❯ ',
+      '─'.repeat(40),
+      '  ? for shortcuts',
+    ].join('\n')
+    expect(asksTrust(quoted)).toBe(false)
+    expect(readCoreScreen(quoted, 'claude', 'idle').status).not.toBe('blocked')
   })
 
   it('reads Claude\'s usage-limit footer as a native wait once core reports the agent idle', () => {
