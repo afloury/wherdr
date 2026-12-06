@@ -309,6 +309,14 @@ describe('delivered: coreSend with the app id', () => {
     expect(t.sends).toEqual(['hi'])
   })
 
+  it('types nothing when the note before the paste cannot be written', async () => {
+    const t = deps()
+    t.d.delivered = createDelivered({ load: () => null, save: (_l, required) => { if (required) throw new Error('disk full') } })
+    await expect(coreSend(t.d, { pane_id: 't1', text: 'hi', client_id: 'w-disk' })).rejects.toMatchObject({ code: 'io' })
+    expect(t.d.delivered.find('w-disk')).toBeUndefined()
+    expect(t.sends).toEqual([])
+  })
+
   it('records nothing for a refused send: its Retry types it', async () => {
     let fail = true
     const t = deps(() => (fail ? new Error('boom') : { started: true }))

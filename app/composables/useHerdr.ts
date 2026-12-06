@@ -399,7 +399,8 @@ export class ApiError extends Error {
   }
 }
 
-export async function api<T = Record<string, unknown>>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+// `json`: an answer that is not JSON fails even with a 2xx status (a send: it may have gone through).
+export async function api<T = Record<string, unknown>>(path: string, body?: unknown, signal?: AbortSignal, json = false): Promise<T> {
   if (useRuntimeConfig().public.core && !coreRouteAllowed(path, body === undefined ? 'GET' : 'POST')) throw new Error('Unavailable with herdr-core')
   const opts: RequestInit = body === undefined
     ? { signal }
@@ -417,7 +418,7 @@ export async function api<T = Record<string, unknown>>(path: string, body?: unkn
   // herdr-projects' own refusal (a wait in a circle, an unknown task…): its words as they are,
   // never pieced together from the dictionary's templates.
   if (!r.ok && data.code === 'projects_failed' && data.error) throw new ApiError(String(data.error), r.status, data.code)
-  if (!r.ok) throw Object.assign(new ApiError(t(known || data.error || `HTTP ${r.status}`), r.status, data.code, data.unconfirmed === true, data.at), raw ? { raw } : {})
+  if (!r.ok || (raw && json)) throw Object.assign(new ApiError(t(known || data.error || `HTTP ${r.status}`), r.status, data.code, data.unconfirmed === true, data.at), raw ? { raw } : {})
   return data as T
 }
 

@@ -33,19 +33,31 @@ const seen = new Map<string, Set<string>>()
 const stored = (paneId: string): unknown => {
   try { return JSON.parse(localStorage.getItem(KEY + paneId) || 'null') } catch { return null }
 }
-// This tab's id, kept across its reloads (sessionStorage), and when each open tab was last alive.
+// This tab's id, kept across its reloads (sessionStorage), and when each open
+// tab was last alive. A page going away releases its id (pagehide): one still
+// alive at load belongs to another live page (sessionStorage copied by
+// window.open or a duplicated tab), so this page takes a new one.
 const TABS = 'outbox-tabs'
 let tab = ''
 const tabs = (): unknown => {
   try { return JSON.parse(localStorage.getItem(TABS) || 'null') } catch { return null }
 }
 if (import.meta.client) {
+  const before = beat(tabs(), '', Date.now())
   try {
-    tab = sessionStorage.getItem('outbox-tab') || newOutboxId()
+    tab = sessionStorage.getItem('outbox-tab') || ''
+    if (!tab || tab in before) tab = newOutboxId()
     sessionStorage.setItem('outbox-tab', tab)
   } catch { tab = newOutboxId() }
-  const live = beat(tabs(), tab, Date.now())
+  const live = beat(before, tab, Date.now())
   const alive = () => { try { localStorage.setItem(TABS, JSON.stringify(beat(tabs(), tab, Date.now()))) } catch { /* not shared */ } }
+  addEventListener('pagehide', () => {
+    try {
+      const rest = beat(tabs(), tab, Date.now())
+      delete rest[tab]
+      localStorage.setItem(TABS, JSON.stringify(rest))
+    } catch { /* not shared */ }
+  })
   const raw: Record<string, unknown> = {}
   try {
     for (let i = 0; i < localStorage.length; i++) {

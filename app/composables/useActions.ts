@@ -56,8 +56,8 @@ export async function sendMessage(p: Pane | undefined, paneId: string, text: str
   const pastes = pasteRanges(text, splitPasted(text, [], sentPastes.value).pastes)
   const sent = { ...(clientId ? { client_id: clientId } : {}), ...(force ? { force: true } : {}) }
   const r = viaPrompt(p)
-    ? await api<{ queued?: QueuedMessage }>('/api/prompt', { pane_id: paneId, text, tab: notesTab.value ?? 'all', ...sent, ...(pastes.length ? { pastes } : {}) }, signal)
-    : await api<{ queued?: QueuedMessage }>('/api/input', { pane_id: paneId, text, keys: ['enter'], ...sent, ...(p?.prompt ? { native: true, identity: p.prompt.identity } : {}) }, signal)
+    ? await api<{ queued?: QueuedMessage }>('/api/prompt', { pane_id: paneId, text, tab: notesTab.value ?? 'all', ...sent, ...(pastes.length ? { pastes } : {}) }, signal, true)
+    : await api<{ queued?: QueuedMessage }>('/api/input', { pane_id: paneId, text, keys: ['enter'], ...sent, ...(p?.prompt ? { native: true, identity: p.prompt.identity } : {}) }, signal, true)
   return r.queued || null
 }
 

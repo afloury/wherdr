@@ -22,7 +22,8 @@ import { HerdrError } from './herdr'
 import type { QueuedMessage } from '../../shared/types'
 
 export interface DeliveredRecord { id: string, terminal: string, hash: string, textHash?: string, at: number, state?: 'sending' }
-export interface DeliveredStore { load: () => unknown, save: (list: DeliveredRecord[]) => void }
+// `required`: a failed write throws (the note before a paste), else it is only lost after a restart.
+export interface DeliveredStore { load: () => unknown, save: (list: DeliveredRecord[], required?: boolean) => void }
 
 export const DELIVERED_TTL_MS = 3 * 24 * 3600_000
 export const DELIVERED_MAX = 500
@@ -45,7 +46,7 @@ const valid = (r: unknown): r is DeliveredRecord => {
 export function deliveredFile(file: string): DeliveredStore {
   return {
     load: () => { try { return JSON.parse(fs.readFileSync(file, 'utf8')) } catch { return null } },
-    save: (list) => { try { writeJsonAtomicSync(file, list) } catch { /* only lost after a restart */ } },
+    save: (list, required) => { try { writeJsonAtomicSync(file, list) } catch (e) { if (required) throw e } },
   }
 }
 
@@ -59,8 +60,12 @@ export function createDelivered(store?: DeliveredStore, now = Date.now) {
   }
   const put = (terminal: string, id: string, text: string, sending: boolean) => {
     const r: DeliveredRecord = { id, terminal, hash: hashOf(text.trim()), textHash: exactHashOf(text), at: now(), ...(sending ? { state: 'sending' as const } : {}) }
-    list = [...fresh().filter(x => x.id !== id), r].slice(-DELIVERED_MAX)
-    store?.save(list)
+    const next = [...fresh().filter(x => x.id !== id), r].slice(-DELIVERED_MAX)
+    // Not on disk, a restart would forget it was pasted: nothing is typed.
+    if (sending) {
+      try { store?.save(next, true) } catch { throw new HerdrError('io', 'wherdr could not note the send on disk: nothing was typed, check its data folder') }
+    } else store?.save(next)
+    list = next
   }
   const sent = () => fresh().filter(r => r.state !== 'sending')
   return {
