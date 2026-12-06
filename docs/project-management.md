@@ -242,7 +242,24 @@ its message under the field and keeps what you typed.
 - **On state change**: a shell command run on the project's home machine, in
   its clone, when one of its tasks **starts**, **waits for you**, is **done**,
   or **fails or is stopped** (tick the events you want), to keep an external
-  tracker in sync. Each event runs at most once per task. The facts come as
+  tracker in sync. Each event runs at most once per task, **waits for you**
+  included, unless you tick *Run at every new wait, not once per task* (shown
+  with **waits for you**; off by default, so for a setting saved without it,
+  and a workspace shares it with the command). With it ticked, **waits for
+  you** runs each time a started task begins a wait for you: after a working
+  state, or at another step (the next gate, a replaced gate). The same wait
+  saved again, a restart, a workflow edit that only renumbers the steps, an
+  older copy of the task saved over your decision, a stop (told as **stopped**)
+  and a failed action (told as **failed**) never run it, and a task that never
+  started (held for memory or a machine) is told its first wait only, ticked or
+  not. Turning it on changes no task already waiting: the next new wait is the
+  first one told. Limits: a wait is told apart by the step it is in, from the
+  saved state alone, so a wait whose cause changes while the task stays at the
+  same step is one wait, and two gates entered in the same millisecond count as
+  one; an older copy of the task is recognised by its time marks, so one that
+  saves over your decision is not told, but it still takes the task back to that
+  gate (as any older copy does), and the next write from a current copy then
+  tells that wait again. The facts come as
   environment variables, never written into the command line:
   `WHERDR_TASK_ID` (as shown on the card), `WHERDR_TASK_TAG` (the card's ticket
   key, else its first tag), `WHERDR_TASK_TITLE`, `WHERDR_TASK_STATE` (`started`,
