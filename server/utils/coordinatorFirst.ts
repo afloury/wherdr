@@ -9,10 +9,11 @@
 // (its first message typed or failed), at most startGapMs, so that several Claude
 // sessions starting at once (the v2 import card) do not slow each other past the bound.
 import { HerdrError } from './herdr'
-import { isDialog, sendFirstMessage, type CoreAdminDeps } from './coreCreate'
+import { sendFirstMessage, type CoreAdminDeps } from './coreCreate'
+import { asksTrust } from './coreScreen'
 import type { PmStore } from './pmStore'
 
-export type FirstDeps = CoreAdminDeps & { store: FirstStore, startGapMs?: number }
+export type FirstDeps = CoreAdminDeps & { store: FirstStore, startGapMs?: number, dialogWatchMs?: number }
 export interface Undelivered { texts: string[], why: string, at: number, queued?: true }
 export type FirstStore = Pick<PmStore, 'coordinator' | 'saveCoordinator' | 'logProject'>
 
@@ -45,11 +46,14 @@ const statusOf = (t: { status?: string | { state?: string } | null }) => (typeof
 // inArgv: the messages went on its command line (a fresh Claude, Codex or omp): only watched
 // until its session is up (idle or working), so that a start that never comes up says so.
 // A terminal.get that fails (a timeout, the machine briefly unreachable) is retried.
-// A dialog on its screen (Claude's trust box for the repository added with --add-dir,
-// WHR-648) is the user's to answer: never given up while it waits, its log says so once.
+// A question on its screen (core says blocked, or Claude's live trust box for the repository
+// added with --add-dir, WHR-648) is the user's to answer: held past queueWatchMs while it
+// waits, its log says so once, up to dialogWatchMs (WHR-659), then given up as any start.
+// A screen that only looks like a dialog (a resumed conversation's text) holds nothing.
 export async function deliverFirst(deps: FirstDeps, key: string, address: string, texts: string[], up: () => void = () => {}, inArgv = false): Promise<'sent' | 'failed'> {
   const limit = deps.queueWatchMs ?? 600_000
-  let end = Date.now() + limit
+  const start = Date.now(), cap = start + (deps.dialogWatchMs ?? 30 * 60_000)
+  let end = start + limit
   let i = 0, why = '', queued = false, toldDialog = false
   while (inArgv || i < texts.length) {
     let r: keyof typeof WHY | 'sent' = 'unreachable'
@@ -60,17 +64,18 @@ export async function deliverFirst(deps: FirstDeps, key: string, address: string
         const s = statusOf(t)
         if (s === 'idle' || s === 'working') break
         const screen = s === 'blocked' ? '' : String((await deps.call<{ text?: string }>('terminal.read', { terminal: address, lines: 40 }, 3000).catch(() => null))?.text || '')
-        r = s === 'blocked' || isDialog(screen) ? 'dialog' : 'skipped'
+        r = s === 'blocked' || asksTrust(screen) ? 'dialog' : 'skipped'
       } else {
-        const sent = await sendFirstMessage(deps, address, texts[i]!).catch(() => 'skipped' as const)
+        const seen: { held?: boolean } = {}
+        const sent = await sendFirstMessage(deps, address, texts[i]!, seen).catch(() => 'skipped' as const)
         if (sent === 'sent') { i++; up(); if (i < texts.length) await left(deps, key, address, texts.slice(i)); continue }
         // Maybe typed (core did not answer in time): never typed again here, left to Send again.
         if (sent === 'uncertain') { why = UNSURE; break }
-        r = sent
+        r = sent === 'dialog' && !seen.held ? 'skipped' : sent
       }
     }
-    if (r === 'dialog') end = Date.now() + limit
-    if (Date.now() >= end) { why = `it was not ready after ${Math.round(limit / 60_000)} min`; break }
+    if (r === 'dialog') end = Math.max(end, Math.min(Date.now() + limit, cap))
+    if (Date.now() >= end) { why = `it was not ready after ${Math.round((Date.now() - start) / 60_000)} min`; break }
     if (texts.length && (!queued || (r === 'dialog' && !toldDialog))) {
       const then = r === 'dialog' ? 'waits until it is answered' : inArgv ? 'given at its start, watched until its session is up' : 'typed once it is ready'
       await log(deps, key, `first message ${queued ? 'still queued' : 'queued'} (${WHY[r as keyof typeof WHY]}): ${then}`)
