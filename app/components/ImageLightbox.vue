@@ -85,6 +85,15 @@ let gesture: {
   onImage: boolean
 } | null = null
 let lastTap: { x: number, y: number, t: number } | null = null
+// A tap outside the image closes on its click, not on pointerup: closed on
+// pointerup, the viewer is gone when the browser fires the click, which would
+// land on what is under it (a choice, a link) and activate it.
+let closeOnClick = false
+function onStageClick() {
+  if (!closeOnClick) return
+  closeOnClick = false
+  close()
+}
 
 function local(x: number, y: number) {
   const r = stage.value?.getBoundingClientRect()
@@ -96,6 +105,7 @@ function pinchOf() {
   return { mid: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, dist: Math.hypot(a.x - b.x, a.y - b.y) }
 }
 function onDown(e: PointerEvent) {
+  closeOnClick = false
   if (pointers.size >= 2) return
   pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
   ;(e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId)
@@ -150,7 +160,7 @@ function onUp(e: PointerEvent) {
     else if (axis === 'y' && e.pointerType !== 'mouse' && swipeStep(dy, Date.now() - g.start.t, window.innerHeight) === -1) close()
     return
   }
-  if (!g.onImage) { close(); return }
+  if (!g.onImage) { closeOnClick = true; return }
   const at = local(e.clientX, e.clientY)
   if (e.pointerType === 'mouse') { view.value = toggleZoom(view.value, at.x, at.y, img.value, box.value); return }
   // Touch: double tap.
@@ -186,7 +196,7 @@ function onResize() {
 // iOS: Safari's own pinch (page zoom) must not start on top of ours.
 function stopGesture(e: Event) { if (lightboxSrc.value) e.preventDefault() }
 
-watch(lightboxSrc, () => { img.value = null; pointers.clear(); gesture = null; lastTap = null })
+watch(lightboxSrc, () => { img.value = null; pointers.clear(); gesture = null; lastTap = null; closeOnClick = false })
 
 // Phone: the viewer has its own history entry (same URL), so the back gesture
 // closes it and not the sheet or the screen under it. Vue Router does not see
@@ -227,7 +237,7 @@ onUnmounted(() => {
     <div v-if="lightboxSrc" class="lightbox" role="dialog" aria-modal="true" :aria-label="t('Image')" @click.self="close" @pointerdown.stop>
       <div
         ref="stage" class="lightbox-stage" :class="{ pannable, zoomed }"
-        @pointerdown="onDown" @pointermove="onMove" @pointerup="onUp" @pointercancel="onUp" @wheel.prevent="onWheel"
+        @pointerdown="onDown" @pointermove="onMove" @pointerup="onUp" @pointercancel="onUp" @click="onStageClick" @wheel.prevent="onWheel"
       >
         <img :key="lightboxSrc" :src="lightboxSrc" alt="" draggable="false" :style="imgStyle" @load="onLoad">
       </div>
