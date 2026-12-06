@@ -54,6 +54,7 @@ describe('delivered: the server memory of what it typed', () => {
     expect(() => checkRepeat(mem, 'm/t2', 'yes ', undefined, [{ id: 'w-y', text: 'yes', at: T0 }])).toThrow(expect.objectContaining({ at: T0 }))
     expect(() => checkRepeat(mem, 'm/t2', 'yes', true, [{ id: 'w-y', text: 'yes', at: T0 }])).not.toThrow()
     expect(() => checkRepeat(mem, 'm/t2', 'yes', undefined)).not.toThrow()
+    expect(() => checkRepeat(mem, 'm/t2', 'yes', undefined, [{ id: 'w-y', text: 'yes', at: T0, state: 'failed', reason: 'unseen' }])).not.toThrow()
   })
 
   it('checks only messages with uploads or a long text', () => {

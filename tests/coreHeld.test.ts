@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { UNSEEN_MS, createHeld, type HeldSaved } from '../server/utils/coreHeld'
+import { createHeld, type HeldSaved } from '../server/utils/coreHeld'
 import { codexLine } from '../shared/codexLaunch'
-import { addSending, prune, returnHeld, settle } from '../app/utils/outbox'
+import { addSending, fromSaved, prune, returnHeld, settle, toSave } from '../app/utils/outbox'
 import type { Pane } from '../shared/types'
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
@@ -71,20 +71,21 @@ describe('a message sent while Codex installs or updates itself', () => {
     held.apply(ready())
     expect(tries).toBe(before)
   })
-  it('a message that may have reached Codex stays listed a while, for its devices to give it back, then goes', async () => {
+  it('a message that may have reached Codex comes back on a device that was offline meanwhile', async () => {
     let t = 1000
     const held = createHeld(async () => { throw Object.assign(new Error('timeout'), { code: 'timeout' }) }, () => t)
-    held.hold(pane(), 'Hi')
+    const q = held.hold(pane(), 'Hi', 'w-abc')
+    // The device saved it as held, then went offline.
+    const saved = JSON.parse(JSON.stringify({ p1: toSave(settle(addSending([], 'w-abc', 'Hi', t), 'w-abc', q, t)) }))
     held.apply([pane({ installing: undefined })])
     await new Promise(r => setTimeout(r, 0))
-    t += UNSEEN_MS - 1
-    const still = [pane({ installing: undefined })]
-    held.apply(still)
-    expect(still[0]!.queued).toMatchObject([{ reason: 'unseen' }])
-    t += 1
+    t += 24 * 3600_000
     const later = [pane({ installing: undefined })]
     held.apply(later)
-    expect(later[0]!.queued).toBeUndefined()
+    expect(later[0]!.queued).toMatchObject([{ id: 'w-abc', reason: 'unseen' }])
+    // Reloaded against the same Codex: back into the field, never lost.
+    const box = fromSaved(saved).boxes.p1!
+    expect(returnHeld(box, later[0]!.queued!, false)).toEqual({ kept: [], back: ['Hi'] })
   })
   it('a send whose core connection dropped may have reached Codex: never typed again', async () => {
     let tries = 0

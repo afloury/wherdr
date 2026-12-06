@@ -13,8 +13,8 @@
 // restart of wherdr resumes it: a message whose send the restart cut is 'unseen'
 // (it may have been typed), and so is one its holder had not handed over yet (the
 // holder may have typed it, and is gone): its device puts it back for the user to check.
-// An 'unseen' one stays listed UNSEEN_MS, time for the devices showing it to put it
-// back, then goes: it is never typed, and never refuses the same text again.
+// An 'unseen' one stays listed while that Codex runs, never typed: a device that
+// showed it held, even offline meanwhile, puts it back when it next sees it.
 import fs from 'node:fs'
 import type { Pane, QueuedMessage } from '../../shared/types'
 import { writeJsonAtomicSync } from './atomicWrite'
@@ -23,8 +23,6 @@ import { CLIENT_ID } from './delivered'
 const ready = (p: Pane) => p.agent === 'codex' && !p.installing && !p.stopped && p.status !== 'working' && p.status !== 'blocked'
 // Timed out, or the connection lost during the send (failure() in coreInput.ts): it may have been typed.
 const mayHaveReached = (e: unknown) => (e as { code?: string })?.code === 'timeout' || (e as { unconfirmed?: boolean })?.unconfirmed === true
-
-export const UNSEEN_MS = 10 * 60_000
 
 // On disk: the lists by core address, and the ids being typed (here or by their holder).
 export interface HeldSaved { held: Record<string, QueuedMessage[]>, typing: string[] }
@@ -57,19 +55,16 @@ export function createHeld(send: (p: Pane, q: QueuedMessage) => Promise<unknown>
   const held = new Map<string, QueuedMessage[]>() // by core address
   const sending = new Map<string, string>() // address → id being typed
   const manual = new Set<string>() // ids typed by their holder, not here
-  const unseenAt = new Map<string, number>() // id → when it became 'unseen'
   let seq = 0
   const save = () => store?.save({ held: Object.fromEntries(held), typing: [...sending.values(), ...manual] })
   const unsure = (address: string, id: string) => {
     const list = held.get(address)
     if (list) held.set(address, list.map(q => (q.id === id ? { ...q, state: 'failed' as const, reason: 'unseen' as const } : q)))
-    if (list?.some(q => q.id === id)) unseenAt.set(id, now())
   }
   const restored = store?.load()
   for (const [address, list] of Object.entries(restored?.held || {})) {
     if (!Array.isArray(list) || !list.length) continue
     held.set(address, list)
-    for (const q of list) if (q.state === 'failed') unseenAt.set(q.id, now())
     for (const id of restored!.typing) unsure(address, id)
   }
   const remove = (address: string, id: string) => {
@@ -113,17 +108,9 @@ export function createHeld(send: (p: Pane, q: QueuedMessage) => Promise<unknown>
     // oldest one into a Codex that is ready, drops those of a Codex that is gone.
     apply(panes: Pane[]) {
       const before = held.size
-      let expired = false
-      for (const [address, all] of held) {
+      for (const [address, list] of held) {
         const p = panes.find(x => x.coreAddress === address)
         if (!p || p.agent !== 'codex' || p.stopped) { held.delete(address); continue }
-        for (const q of all) {
-          if (q.state !== 'failed' || now() - (unseenAt.get(q.id) ?? now()) < UNSEEN_MS) continue
-          remove(address, q.id)
-          unseenAt.delete(q.id)
-          expired = true
-        }
-        const list = held.get(address) || []
         const next = list.find(q => q.state === 'held' && !manual.has(q.id))
         if (next && ready(p) && !sending.has(address)) {
           sending.set(address, next.id)
@@ -134,7 +121,7 @@ export function createHeld(send: (p: Pane, q: QueuedMessage) => Promise<unknown>
         }
         p.queued = held.get(address)
       }
-      if (expired || held.size !== before) save()
+      if (held.size !== before) save()
     },
   }
 }

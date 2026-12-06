@@ -175,7 +175,7 @@ yourself, in a terminal, when no conversation needs it.
   second one reads **Already sent at HH:MM**. If Codex exits, every device that showed the
   message puts it back into its field, even one reloaded meanwhile. If typing it times out, or
   wherdr restarts while typing it, it may have reached Codex: it is never typed again, and
-  comes back into the field for you to check; wherdr stops listing it 10 minutes later.
+  comes back into the field for you to check, also on a device that was offline meanwhile.
 - **If Codex still updates itself and exits** (a new version once it has stopped), the space
   stays open: its terminal becomes a plain `sh`, and the conversation shows a **Your turn**
   card with **Resume conversation** (the same session; Codex's picker when wherdr cannot
