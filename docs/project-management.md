@@ -50,7 +50,13 @@ another project's workflow, ask Alfred: it reads that one and proposes it.
    follow a minimal default: one task type, `task`, *to do → work → done*.
    Its folder is new at its
    first start: wherdr answers the agent's "trust this folder?" question for
-   it (that folder only, never yours), as for Alfred's. While the agent is
+   it (that folder only, never yours), as for Alfred's. Its question about
+   your repository (Claude's "Adding a new directory… Is this a directory
+   you created or one you trust?") is yours: it shows in the coordinator's
+   conversation with its options as buttons, the coordinator is under
+   *Your turn* with a notification, and its first message waits until you
+   answer (a task's agent asking the same puts its task in Tasks to review).
+   While the agent is
    still starting, the step says so; if it asks something (a login, say),
    *Answer its question* opens its conversation. Next (*Finish*) waits until
    it runs.

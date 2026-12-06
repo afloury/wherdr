@@ -745,6 +745,8 @@ describe('role files', () => {
     expect(trustKeys((await fixture('claude-trust')).replace('/home/user/code/example', folder), folder)).toEqual(['enter'])
     expect(trustKeys((await fixture('codex-trust-folder')).replace('/home/user/code/example', folder), folder)).toEqual(['enter'])
     expect(trustKeys(await fixture('claude-trust-folder'), folder)).toBeUndefined()
+    // The user's repository added with --add-dir (WHR-648): theirs to answer, even named exactly.
+    expect(trustKeys(await fixture('core-screens/claude-add-dir'), '~/project')).toBeUndefined()
     expect(trustKeys(`${folder}\n❯ 1. Yes\n  2. No`, folder)).toBeUndefined()
     expect(trustKeys((await fixture('claude-trust-folder')).replace('/home/user/projects/new-folder', `${folder}-other`), folder)).toBeUndefined()
     expect(trustKeys((await fixture('codex-trust')).replace('/home/user/code/example', folder), folder)).toEqual(['enter'])
