@@ -81,6 +81,10 @@ export function createDelivered(store?: DeliveredStore, now = Date.now) {
     },
     // All of them: a device back after many sends still drops its records.
     ids: (terminal: string) => sent().filter(r => r.terminal === terminal).map(r => r.id),
+    // Pasted there, the send then unsure whether it was submitted (still
+    // `sending` after it ended): the app may drop the record once the
+    // conversation shows the message (pendingQueue.ts landedIn, WHR-660).
+    unconfirmed: (terminal: string) => fresh().filter(r => r.terminal === terminal && r.state === 'sending').map(r => r.id),
     // When the same text last went to this terminal, if it did.
     sentAt: (terminal: string, text: string) => {
       const h = hashOf(text.trim())

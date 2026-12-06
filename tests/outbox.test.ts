@@ -254,25 +254,30 @@ describe('outbox: a delivered message loses its "Not sent" record', () => {
 
   // WHR-660: Claude reads each photo line as an image, so its transcript has
   // the text alone with `images`, no path line.
-  it('a photo message Claude received as images lands, the device clock a little ahead', () => {
+  it('a photo message Claude received as images lands only with a receipt for that send', () => {
     const text = `look at these\n${photo('a.jpg')}\n${photo('b.jpg')}\n${photo('c.jpg')}`
-    const box = toSave(failLocal(addSending([], 'w-a', text, T0), 'w-a', { lost: true }))
-    const restored = fromSaved({ p1: box }).boxes.p1!
+    const restored = fromSaved({ p1: toSave(failLocal(addSending([], 'w-a', text, T0), 'w-a', { lost: true })) }).boxes.p1!
+    const q = restored[0]!
     const asImages = (n: number, at = T0 + 1000): ChatItem => ({ ...user('look at these', at), images: n })
-    // Far back in a long conversation: not on the loaded page, kept.
+    // No receipt: the same caption and count may be other photos (sent later).
+    expect(dropLanded(restored, x => landedIn(x, [asImages(3, T0 + 3600_000)]))).toEqual(restored)
+    expect(landedIn(q, [asImages(3)])).toBe(false)
+    // Pasted by the server: far back in a long conversation, not on the loaded page, kept.
     const page = [user('later', T0 + 3600_000)]
-    expect(dropLanded(restored, q => landedIn(q, page))).toHaveLength(1)
+    expect(dropLanded(restored, x => landedIn(x, page, true))).toHaveLength(1)
     // On a page read (older pages loaded): gone.
-    expect(dropLanded(restored, q => landedIn(q, [asImages(3), ...page]))).toEqual([])
+    expect(dropLanded(restored, x => landedIn(x, [asImages(3), ...page], true))).toEqual([])
     // Transcript time 5 s before the tap's (clocks apart): still it; a minute before: not.
-    expect(landedIn(restored[0]!, [asImages(3, T0 - 5000)])).toBe(true)
-    expect(landedIn(restored[0]!, [asImages(3, T0 - 60_000)])).toBe(false)
+    expect(landedIn(q, [asImages(3, T0 - 5000)], true)).toBe(true)
+    expect(landedIn(q, [asImages(3, T0 - 60_000)], true)).toBe(false)
     // Some as paths, the rest as images.
-    expect(landedIn(restored[0]!, [{ ...user(`look at these\n${photo('a.jpg')}`, T0 + 1000), images: 2 }])).toBe(true)
+    expect(landedIn(q, [{ ...user(`look at these\n${photo('a.jpg')}`, T0 + 1000), images: 2 }], true)).toBe(true)
     // Not the same photos.
-    expect(landedIn(restored[0]!, [asImages(2)])).toBe(false)
-    expect(landedIn(restored[0]!, [asImages(4)])).toBe(false)
-    expect(landedIn(restored[0]!, [{ ...user(`look at these\n${photo('z.jpg')}`, T0 + 1000), images: 2 }])).toBe(false)
+    expect(landedIn(q, [asImages(2)], true)).toBe(false)
+    expect(landedIn(q, [asImages(4)], true)).toBe(false)
+    expect(landedIn(q, [{ ...user(`look at these\n${photo('z.jpg')}`, T0 + 1000), images: 2 }], true)).toBe(false)
+    // Photos alone: their paths only, receipt or not.
+    expect(landedIn(failed(photo('c.jpg'))[0]!, [{ ...user('', T0 + 1000), images: 1 }], true)).toBe(false)
   })
 
   it('a "Not sent" record that cannot be checked goes a day after its send', () => {

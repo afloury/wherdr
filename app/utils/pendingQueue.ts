@@ -78,25 +78,26 @@ export function rememberSent(paneId: string, list: OutboxItem[]): OutboxItem[] {
 // inChat) that is the whole message, the same text (spacing aside, Claude's
 // "[Image #N]" tags left out) and the same photos. Claude turns each photo
 // line it reads into an image: the transcript then has the text alone and
-// `images` (WHR-660), so each photo is there as its path line or as one image
-// (those of the message only, never more). Photos alone need their path
-// lines: with no text, an image count would match any photo message.
+// `images` (WHR-660). An image count does not tell photos apart (the same
+// caption with other photos would match): a photo counted as an image only
+// counts when the server holds a receipt for this very send (`receipt`: it
+// pasted it, Pane.delivered / Pane.unconfirmed), never for photos alone.
 // Stricter than pendingQueue's display match, since the record is then
 // deleted (useOutbox.ts outboxLanded): a false match would lose a message that
 // truly failed.
 export const LANDED_SKEW_MS = 10000
 const bareText = (text: string) => normText(withoutImageTags(withoutUploads(text)))
-function samePhotos(names: string[], i: ChatItem, sent: string): boolean {
+function samePhotos(names: string[], i: ChatItem, sent: string, receipt: boolean): boolean {
   const found = uploadNames(i.text)
   if (found.some(n => !names.includes(n))) return false
-  return found.length === names.length || (Boolean(sent) && found.length + (i.images || 0) === names.length)
+  return found.length === names.length || (receipt && Boolean(sent) && found.length + (i.images || 0) === names.length)
 }
-export function landedIn(q: Pick<OutboxItem, 'text' | 'at'>, items: ChatItem[]): boolean {
+export function landedIn(q: Pick<OutboxItem, 'text' | 'at'>, items: ChatItem[], receipt = false): boolean {
   const names = uploadNames(q.text)
   const sent = bareText(q.text)
   if (!q.at || (!names.length && !sent)) return false
   return items.some(i => i.role === 'user' && Boolean(i.ts) && Date.parse(i.ts!) >= q.at! - LANDED_SKEW_MS
-    && bareText(i.text) === sent && samePhotos(names, i, sent))
+    && bareText(i.text) === sent && samePhotos(names, i, sent, receipt))
 }
 
 type Entry = OutboxItem & { missing?: number }
