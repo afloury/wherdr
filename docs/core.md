@@ -350,7 +350,7 @@ conversation at once, without leaving it.
 A message reading **Not sent** survives a page reload, with its Retry; one still reading
 **Sending…** when the page reloaded may have been typed, so it comes back into the message
 field to check, never sent again by itself, unless the conversation already shows it. Only
-the tab that was sending it takes it back after its own reload: another open tab leaves it alone
+the tab that was sending it takes it back after its own reload: another open tab (a duplicated one included) leaves it alone
 (a tab closed mid-send leaves it to the next tab opened after about 20 s). A
 **Not sent** or **Sending…** message found in the conversation (a user message at or after it,
 same text, same photos) was delivered: its record is deleted on the device, in every tab, so it
