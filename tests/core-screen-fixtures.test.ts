@@ -123,6 +123,14 @@ describe('readCoreScreen on recorded screens (no core status)', () => {
     expect(r.choices?.options.map(o => o.label)).toEqual(c.options)
   })
 
+  it('reads Claude\'s trust question wrapped over two lines (a narrow terminal) as the same card', () => {
+    const text = screen('claude-add-dir').replace('directory you created or one you trust?', 'directory you created\n or one you trust?')
+    const r = readCoreScreen(text, 'claude', null)
+    expect(r).toMatchObject({ status: 'blocked', interaction: 'native' })
+    expect(r.choices?.question).toBe("This session hasn't worked here before. Is this a directory you created or one you trust?")
+    expect(r.choices?.options.map(o => o.label)).toEqual(['No, exit', 'Yes, add it'])
+  })
+
   it('reads Claude\'s usage-limit footer as a native wait once core reports the agent idle', () => {
     expect(readCoreScreen(screen('claude-usage-limit'), 'claude', 'idle')).toMatchObject({ status: null, choices: null, interaction: 'native' })
   })

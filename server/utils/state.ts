@@ -310,7 +310,7 @@ const screenAsked = new Map<string, { asked: string, at: number, sent?: true }>(
 function notifyScreenQuestions(coreStatus: Map<string, string | null | undefined>, now = Date.now()) {
   for (const p of state.panes) {
     const core = coreStatus.get(p.id)
-    const asked = (!core || core === 'unknown') && p.status === 'blocked' && p.coreAddress && /\bone you trust\?/.test(p.prompt?.question || '') ? p.prompt!.identity || p.prompt!.question! : null
+    const asked = (!core || core === 'unknown') && p.status === 'blocked' && p.coreAddress && /\bone\s+you\s+trust\?/.test(p.prompt?.question || '') ? p.prompt!.identity || p.prompt!.question! : null
     let seen = screenAsked.get(p.id)
     if (asked === null) { screenAsked.delete(p.id); continue }
     if (seen?.asked !== asked) screenAsked.set(p.id, seen = { asked, at: now })

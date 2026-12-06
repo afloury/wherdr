@@ -27,7 +27,7 @@ const NUMBERED_OPTION = /^\s*[❯›>]?\s*\d{1,2}\.\s+\S/m
 // Claude's trust boxes (its own folder; a folder added with --add-dir, WHR-648):
 // unnumbered options ("❯ No, exit / Yes, add it"), so they need the non-strict
 // reading even while core reports no status. Wraps to more lines on a narrow screen.
-const TRUST_DIALOG = /Is this a (?:project|directory|folder) you created or one you trust\?[\s\S]*^\s*(?:❯\s*)?(?:\d+\.\s+)?Yes,/m
+const TRUST_DIALOG = /Is\s+this\s+a\s+(?:project|directory|folder)\s+you\s+created\s+or\s+one\s+you\s+trust\?[\s\S]*^\s*(?:❯\s*)?(?:\d+\.\s+)?Yes,/m
 export const asksTrust = (text: string) => TRUST_DIALOG.test(text.trimEnd().split('\n').slice(-40).join('\n'))
 // Antigravity's unnumbered `>` picker (workspace trust, permissions): its
 // navigation legend is what distinguishes it from the plain `>` input prompt.
