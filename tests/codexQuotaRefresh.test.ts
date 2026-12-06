@@ -156,8 +156,42 @@ it.each([
   expect(exec.mock.calls[0]?.[2]?.input?.toString()).toContain(
     '"method":"account/rateLimits/read","id":2,"params":{"excludeResetCreditDetails":true}',
   )
+  vi.setSystemTime(now + 30_000)
   expect(await refresh()).toEqual({ outcome: 'current' })
   expect(exec).toHaveBeenCalledTimes(1)
+})
+
+it('replays the last answer within 30 seconds without reading the machine again', async () => {
+  rollout()
+  expect(await refresh()).toMatchObject({ outcome: 'refreshed' })
+  const scans = vi.spyOn(localFs, 'statMany')
+  try {
+    vi.setSystemTime(now + 30_000 - 1)
+    expect(await refresh()).toMatchObject({ outcome: 'refreshed' })
+    expect(scans).not.toHaveBeenCalled()
+    vi.setSystemTime(now + 30_000)
+    expect(await refresh()).toEqual({ outcome: 'current' })
+    expect(scans).toHaveBeenCalled()
+    expect(exec).toHaveBeenCalledTimes(1)
+  } finally {
+    scans.mockRestore()
+  }
+})
+
+it('keeps the account binding when a rollout vanishes before its stat', async () => {
+  rollout()
+  rollout({ name: 'vanished' })
+  const vanished = path.join(home, '.codex/sessions/2026/12/02/rollout-vanished.jsonl')
+  const statMany = localFs.statMany
+  const scans = vi.spyOn(localFs, 'statMany').mockImplementation(async (ps) => {
+    fs.rmSync(vanished, { force: true })
+    return statMany(ps)
+  })
+  try {
+    expect(await refresh()).toMatchObject({ outcome: 'refreshed' })
+  } finally {
+    scans.mockRestore()
+  }
 })
 
 it('preserves the old event time after a failed read and throttles retries for the account', async () => {
@@ -165,7 +199,8 @@ it('preserves the old event time after a failed read and throttles retries for t
   exec.mockResolvedValueOnce({ code: 1, stdout: Buffer.alloc(0) })
   expect(await refresh()).toEqual({ outcome: 'failed' })
   expect((await readQuotas()).codex).toMatchObject({ at: observed, five: { used: 77 } })
-  vi.setSystemTime(now + 15 * 60_000 - 1)
+  // An explicit answer is replayed for 30 seconds, so ask just before that.
+  vi.setSystemTime(now + 15 * 60_000 - 30_000)
   expect(await refresh()).toEqual({ outcome: 'throttled' })
   expect(exec).toHaveBeenCalledTimes(1)
   vi.setSystemTime(now + 15 * 60_000)
@@ -221,15 +256,14 @@ it('coalesces concurrent explicit requests for the same machine and account', as
     const first = refresh()
     await pending.startedRead
     const second = refresh()
-    // Each request reads the rollout head and tail before entering the gate.
-    await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(4))
-    await read.mock.results[3]?.value
-    await new Promise<void>(resolve => setImmediate(resolve))
     pending.finish()
     const results = await Promise.all([first, second])
     expect(results[0]).toMatchObject({ outcome: 'refreshed' })
     expect(results[1]).toEqual(results[0])
     expect(exec).toHaveBeenCalledTimes(1)
+    // The second request joins the first without scanning the machine:
+    // one head and one tail read of the rollout, then the post-reply check.
+    expect(read).toHaveBeenCalledTimes(4)
   } finally {
     read.mockRestore()
   }

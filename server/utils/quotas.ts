@@ -516,7 +516,22 @@ async function refreshCodex(m: QuotaMachine, snapshot: CodexSnapshot, now: numbe
 }
 
 const REFRESH_DEADLINE_MS = 60_000
+// The last explicit answer of each machine, replayed for TTL: the account
+// throttle needs a scan of the machine's sessions (about 15 remote commands
+// through its background slots), so a polling client must not trigger one
+// per request.
+const explicitReads = new Map<string, { at: number, result: Promise<RefreshResult> }>()
 export function refreshCodexQuota(key: string): Promise<RefreshResult> {
+  const now = Date.now()
+  for (const [k, r] of explicitReads) if (now - r.at >= TTL || r.at > now) explicitReads.delete(k)
+  const recent = explicitReads.get(key)
+  if (recent) return recent.result
+  const result = readAndRefresh(key)
+  explicitReads.set(key, { at: now, result })
+  return result
+}
+
+function readAndRefresh(key: string): Promise<RefreshResult> {
   const controller = new AbortController()
   const deadline = Promise.withResolvers<RefreshResult>()
   const timer = setTimeout(() => {
