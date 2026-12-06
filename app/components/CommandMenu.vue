@@ -14,6 +14,7 @@ import { SETTINGS_SECTIONS } from '#shared/appLinks'
 import { UI_TARGETS, projectTarget, uiTargetLink, uiTargetName, type UiTargetId } from '#shared/uiTargets'
 import { settingsSectionIcons, settingsSectionLabels } from '~/utils/settingsNav'
 import { shortcutKbds, shortcutsOpen } from '~/composables/useShortcuts'
+import { PHONE_QUERY } from '~/utils/layoutMode'
 
 type Item = CommandPaletteItem & { id: string, pane?: Pane, hit?: ConversationHit, badge?: { text: string, color?: string } | null }
 
@@ -123,6 +124,9 @@ watch(open, (v) => {
 }, { immediate: true })
 onUnmounted(() => { clearTimeout(timer); controller?.abort() })
 function close() { open.value = false }
+// Phone (mounted at open): the back gesture closes the palette (useSheetBack.ts).
+const phone = matchMedia(PHONE_QUERY).matches
+useSheetBack(() => open.value && phone, close)
 async function go(path: string) { close(); await navigateTo(path) }
 async function choose(hit: ConversationHit) {
   const q = query.value
