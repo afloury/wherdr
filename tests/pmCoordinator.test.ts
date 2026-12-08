@@ -165,6 +165,12 @@ describe('workspaces (WHR-314)', () => {
     await noteTurn(store, 'WS', 'user', 'go')
   })
 
+  it('autopilot show gives each member its own idle release limit', async () => {
+    await store.updateProject('PA', { releaseIdleMinutes: 'never' })
+    await store.updateProject('QA', { releaseIdleMinutes: 90 })
+    expect((await cli(['autopilot', 'show'])).releaseIdle).toEqual({ WS: '10 minutes', PA: 'never', QA: '90 minutes' })
+  })
+
   it('reads and acts on its members only, no setting needed', async () => {
     const pa = await store.addTask({ project: 'PA', title: 'Pay', type: 'feature' })
     const st = await store.addTask({ project: 'ST', title: 'Study', type: 'study' })
@@ -1384,6 +1390,10 @@ describe('commands of lot 10', () => {
     await store.saveCoordinator({ ...(await store.coordinator('CO'))!, autopilot: { on: true, goal: 'Ship', events: [], perDay: 4, atOnce: 2 } })
     await store.saveTask({ ...(await store.addTask({ project: 'CO', title: 'Fix', type: 'feature' })), state: 'working' })
     expect(await cli(['autopilot', 'show'])).toMatchObject({ autopilot: { goal: 'Ship' }, today: { started: 0, perDay: 4, working: 1, atOnce: 2, startLeft: 1 } })
+    expect((await cli(['autopilot', 'show'])).releaseIdle).toBe('10 minutes')
+    await store.updateProject('CO', { releaseIdleMinutes: 'never' })
+    expect((await cli(['autopilot', 'show'])).releaseIdle).toBe('never')
+    await store.updateProject('CO', { releaseIdleMinutes: 10 })
  
     // A machine whose account is ahead of its pace takes nothing, as placement skips it.
     const now = Date.now()

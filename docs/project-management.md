@@ -264,6 +264,11 @@ its message under the field and keeps what you typed.
   *Never*. A done task stays in the Done column that long, then the engine
   archives it (see [Archived tasks](#archived-tasks)). A shorter delay archives
   at once the done tasks it now covers.
+- **Release idle agents after**: 10 minutes by default, or a time from 1 minute
+  to 7 days (the list offers 5 minutes to 24 hours), or *Never*. A task waiting for you or in the merge queue ends its
+  idle agents after this time to free memory, never less than 30 minutes after
+  your last message to one; they start again when it needs them. A workspace
+  member's value is its own (see [Agents of a task that waits for you](#agents-of-a-task-that-waits-for-you)).
 - **Delete the task's branch after its merge**: on by default. Once a task's
   PR is merged, by its merge step or by you on the Git host (*I merged it*,
   *Check on GitHub*), wherdr deletes the task's remote branch and says so in
@@ -1584,7 +1589,7 @@ is tried again twice, a few minutes apart. Checks that fail go back to the
 agent as red CI, not to you.
 
 A task waiting in the queue with no work handed to its agent lets its agents
-go once they are idle for 10 minutes, as for [a task that waits for
+go once they are idle for the project's [release delay](#agents-of-a-task-that-waits-for-you) (10 minutes unless set), as for [a task that waits for
 you](#agents-of-a-task-that-waits-for-you); wherdr starts the worker again
 only if the queue hands it work.
 
@@ -1932,8 +1937,9 @@ they report done.
 Needs: [A task waiting for you](#a-task-waiting-for-you).
 
 A task under *Your turn* (a step you end, a merge only you may do, a failure)
-keeps its agents only for a while: once they have been idle for 10 minutes,
-wherdr ends them to free the machine's memory. The worktree, the branch and
+keeps its agents only for a while: once they have been idle for 10 minutes
+(or the time set in the project's *Release idle agents after*, General tab:
+from 1 minute to 7 days, or *Never*), wherdr ends them to free the machine's memory. The worktree, the branch and
 the files stay, and the card shows the task as before. When the task needs an
 agent again (you send it back, a merge finds a conflict, CI goes red, new
 commits need a review), wherdr starts the worker or the reviewer again in the
@@ -1941,10 +1947,13 @@ same worktree, with a note on where the work stands. The task's log says when
 its agents were ended and started again.
 
 An agent you talk to stays: your last message to one of the task's agents
-(from its chat or its terminal) keeps them for 30 minutes after it instead of
-10, and while you have that conversation open in wherdr they are not ended at
+(from its chat or its terminal) keeps them for 30 minutes after it (or for the release delay, if that is longer: the agents
+are ended only once both have passed), and while you have that conversation open in wherdr they are not ended at
 all. Only a machine short of memory for a task waiting to start cuts that
-grace (the plain 10 minutes then apply), and the log says so. Once the worker
+grace (the project's release delay then applies), and the log says so. With *Never*
+nothing is released for idleness, so a task waiting for room does not get memory from
+this project's agents: it waits until room frees up otherwise. `wherdr pm autopilot show`
+lists the setting as `releaseIdle`; only you change it, in the project's settings. Once the worker
 is released, *Open the agent* stays on the task (and in Tasks to review): it
 first asks, in a small dialog, saying the agent was closed at 12:43 to free
 memory on its machine and that its conversation comes back as it was.
