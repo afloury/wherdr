@@ -37,7 +37,7 @@ export const PI_ENVIRON_SH = `case "$1" in ''|*[!0-9]*) exit 0 ;; esac
 head -c 262144 "/proc/$1/environ" 2>/dev/null | tr '\\n\\0' ' \\n' | grep -E '^PI_CODING_AGENT_(DIR|SESSION_DIR)=' || true`
 
 const baseOf = (s: string) => s.split(/[/\\]/).pop() || '', isPiBin = (s: string) => /^(?:pi(?:\.js|-rpc)?)$/.test(baseOf(s))
-const isPiArgv = (a: readonly string[] | undefined) => Boolean(a?.length && (isPiBin(a[0]!) || (/^(?:node(?:js)?|bun|tsx|npx)$/.test(baseOf(a[0]!)) && a[1] && isPiBin(a[1]))))
+export const isPiArgv = (a: readonly string[] | undefined) => Boolean(a?.length && (isPiBin(a[0]!) || (/^(?:node(?:js)?|bun|tsx|npx)$/.test(baseOf(a[0]!)) && a[1] && isPiBin(a[1]))))
 const hasFlags = (a: readonly string[] | undefined) => Boolean(a?.some(x => /^(?:--no-session|-c|--continue|-r|--resume|(?:--agent-dir|--session-dir|--session|--session-id)(?:=|$))/.test(x)))
 const isJsonl = (f: string) => Boolean(f) && !f.includes('\0') && f.endsWith('.jsonl')
 const isMissing = (e: unknown) => { const x = e as { code?: string, message?: string } | null; return Boolean(x && (x.code === 'ENOENT' || x.code === 'ENOTDIR' || (x.code === 'remote' && /no such file|not a directory|introuvable/i.test(x.message || '')))) }
