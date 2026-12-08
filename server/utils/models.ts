@@ -61,22 +61,23 @@ export function cleanModelName(s: string): string {
 // "Set model to `Opus 5 (1M context) (default)` and saved as…", "Kept model as `Opus 5.5`".
 const SET_RE = /(?:Set model to|Kept model as)\s+`([^`]+)`/
 
-// omp transcript (~/.omp/agent/sessions/…jsonl): the model in effect comes
+// omp transcript (~/.omp/agent/sessions/…jsonl) and pi transcript
+// (~/.pi/agent/sessions/…jsonl when `pi` is true): the model in effect comes
 // from "model_change" entries ("role": "temporary" = session-only switch,
-// "default" = the picker's role choice), else the "model" of the last
-// assistant message (with provider, without thinking level). The thinking
-// level comes from "thinking_level_change" entries, written on every change
-// (⇧⇥ cycle, model switch): "configured" is the level chosen ("auto",
-// "off", "high"…), "thinkingLevel" the one in effect ("auto" resolves it per
-// turn). A model line leaves `effort` undefined: it says nothing about it.
-export function ompModelFromLine(line: string): ModelInfo | null {
-  if (!line.includes('"model"') && !line.includes('"modelId"') && !line.includes('"thinkingLevel"')) return null
+// "default" = the picker's role choice; pi uses "modelId"), else the "model"
+// of the last assistant message (omp leaves `effort` undefined there; pi also
+// stamps "thinkingLevel"). The thinking level comes from "thinking_level_change"
+// entries, written on every change (⇧⇥ cycle, model switch): "configured" is
+// the level chosen ("auto", "off", "high"…), "thinkingLevel" the one in effect
+// ("auto" resolves it per turn).
+export function ompModelFromLine(line: string, pi = false): ModelInfo | null {
+  if (!line.includes('"model"') && !(pi && line.includes('"modelId"')) && !line.includes('"thinkingLevel"')) return null
   let d: Json
   try { d = JSON.parse(line) }
   catch { return null }
   if (d.type === 'model_change') {
     const id = typeof d.model === 'string' && d.model ? d.model
-      : typeof d.modelId === 'string' && d.modelId ? d.modelId : null
+      : pi && typeof d.modelId === 'string' && d.modelId ? d.modelId : null
     if (id) return { id, label: ompModelLabel(id), at: d.timestamp || null }
   }
   if (d.type === 'thinking_level_change') {
@@ -88,7 +89,7 @@ export function ompModelFromLine(line: string): ModelInfo | null {
   if (d.type === 'message' && d.message && d.message.role === 'assistant') {
     const id = d.message.model
     if (typeof id !== 'string' || !id) return null
-    const effort = typeof d.message.thinkingLevel === 'string' && d.message.thinkingLevel ? d.message.thinkingLevel : undefined
+    const effort = pi && typeof d.message.thinkingLevel === 'string' && d.message.thinkingLevel ? d.message.thinkingLevel : undefined
     return { id, label: ompModelLabel(id), ...(effort !== undefined ? { effort } : {}), at: d.timestamp || null }
   }
   return null
@@ -114,10 +115,10 @@ export function mergeOmpModel(newer: ModelInfo | null, older: ModelInfo | null):
 export const ompModelComplete = (m: ModelInfo | null) => Boolean(m && m.label && m.effort !== undefined)
 
 // Latest model and latest thinking level of a block of omp lines (partial).
-export function ompLastModel(lines: string[]): ModelInfo | null {
+export function ompLastModel(lines: string[], pi = false): ModelInfo | null {
   let acc: ModelInfo | null = null
   for (let i = lines.length - 1; i >= 0 && !ompModelComplete(acc); i--) {
-    acc = mergeOmpModel(acc, ompModelFromLine(lines[i]!))
+    acc = mergeOmpModel(acc, ompModelFromLine(lines[i]!, pi))
   }
   return acc
 }
@@ -128,7 +129,7 @@ export const ompModelResult = (m: ModelInfo | null): ModelInfo | null => (m && m
 // Model carried by a transcript line (null if it says nothing about it).
 export function modelFromLine(line: string, kind: string | null): ModelInfo | null {
   if (!line) return null
-  if (kind === 'omp' || kind === 'pi') return ompModelFromLine(line)
+  if (kind === 'omp' || kind === 'pi') return ompModelFromLine(line, kind === 'pi')
   if (kind === 'cmd') {
     // Command Code: "model_change" records, else the model stamped on the
     // latest assistant message. Malformed entries say nothing; the most
@@ -176,7 +177,7 @@ export function modelFromLine(line: string, kind: string | null): ModelInfo | nu
 
 // Last known model of a block of lines (the most recent wins).
 export function lastModel(lines: string[], kind: string | null): ModelInfo | null {
-  if (kind === 'omp' || kind === 'pi') return ompModelResult(ompLastModel(lines))
+  if (kind === 'omp' || kind === 'pi') return ompModelResult(ompLastModel(lines, kind === 'pi'))
   for (let i = lines.length - 1; i >= 0; i--) {
     const r = modelFromLine(lines[i]!, kind)
     if (r) return r
