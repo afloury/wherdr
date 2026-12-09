@@ -44,12 +44,16 @@ const open = ref<string | null>(typeof route.query.task === 'string' ? route.que
 // Also when the board is already open (the sidebar's Tasks to handle).
 watch(() => route.query.task, (id) => { if (typeof id === 'string') open.value = id })
 
+let reading = 0 // board reads in flight
 async function load() {
+  reading++
   try { data.value = await api<Board>('/api/pm/board'); error.value = ''; loadCoordinators()}
   catch (e) { error.value = (e as Error).message }
+  finally { reading-- }
 }
 let timer: ReturnType<typeof setInterval> | undefined
-onMounted(() => { load(); timer = setInterval(load, 10_000) })
+// A poll tick skips while a read is still in flight: a slow link never runs two at once.
+onMounted(() => { load(); timer = setInterval(() => { if (!reading) load() }, 10_000) })
 onBeforeUnmount(() => clearInterval(timer))
 watch(taskSheetTick, load) // an action in a task's sheet, also read by Tasks to handle
 
