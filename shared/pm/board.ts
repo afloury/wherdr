@@ -307,9 +307,9 @@ export const boardTags = (cards: Pick<Card, 'tags'>[]) => [...new Set(cards.flat
 // Working / Done for all projects). A card in Your turn is in no other column.
 // An accepted merge is the engine's (its column: Merging), back in Your turn
 // only when the engine cannot go on alone (mergeStuck).
-// mine: a card of Your turn (yourTurnLane for a whole card; the board's summary cards say it from their fields).
+// mine: a card of Your turn (by default yourTurnLane, for whole cards; the board's summary cards say it from their fields).
 export const yourTurnLane = (c: Card) => (!!turnText(c) || mergeStuck(c) !== undefined) && !prUpdating(c)
-export function boardLanes<C extends Pick<Card, 'column' | 'phase'>>(cards: C[], columns: string[] | null, mine: (c: C) => boolean): { id: string, cards: C[] }[] {
+export function boardLanes<C extends Pick<Card, 'column' | 'phase'>>(cards: C[], columns: string[] | null, mine = yourTurnLane as unknown as (c: C) => boolean): { id: string, cards: C[] }[] {
   const lane = (c: C) => (columns ? c.column : c.phase)
   return [
     { id: 'your-turn', cards: cards.filter(mine) },
