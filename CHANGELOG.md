@@ -19,6 +19,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- **The board paints its active work first, and reads much less.** Its columns read the summary (`GET /api/pm/board?view=summary&cards=active`), every column but Done, then Done in a second read once they show; a task's sheet reads its whole card when it opens. Before, the board read every card whole (description, log, plan, reviews, reports) on each load and each 10 s poll: about 475 KB compressed on a real install, mostly done cards, against a few KB now. The sheet opened outside the board and a chat's screenshots block read one card instead of the board too. [Details](docs/project-management.md#the-summary-read-cards-without-their-sheets).
 - **A malformed delivery ID on a message send is refused, not ignored.** `POST /api/prompt` and text plus Enter in `POST /api/input` now answer 400 `bad_delivery` for a supplied `client_id` that is not `w-` and 1–32 lowercase letters or digits (as `GET /api/delivery` already did), before anything is noted, held or typed. Until now such an ID silently fell back to an unprotected send that two submissions typed twice. Leaving the ID out (or `null`) is unchanged, and so are key-only calls ([Delivery outcomes](docs/core.md#read-a-messages-delivery-outcome)).
 
 ### Fixed

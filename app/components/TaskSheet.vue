@@ -20,7 +20,7 @@
 // and History (the whole log as one timeline, the hand-offs as entries; TaskHistory).
 // The PR's badge sits on the branch line; scrolled out of sight, it shows in the
 // sheet's header, so the PR is always one tap away.
-import { agentRuns, branchLine, canStart, canStop, cardStatus, linkLabel, mergeWaits, prLink, prState, statusText, type Card } from '#shared/pm/board'
+import { agentRuns, branchLine, canStart, canStop, cardStatus, linkLabel, mergeWaits, prLink, prState, statusText, type Card, type Waiter } from '#shared/pm/board'
 import { canCheckGithub, type GhCheck } from '#shared/pm/ghCheck'
 import type { Pane } from '#shared/types'
 import type { MenuItem } from '~/composables/useUi'
@@ -33,7 +33,7 @@ import { nextRecheck } from '#shared/pm/steps'
 // reporting: opened from its Report a problem, the form shown (TaskReport).
 // projectBase: the project's working branch, where a task goes by default.
 // checking: opened from the card menu's Check on GitHub, the check run at once.
-const props = defineProps<{ card: Card, pane?: Pane, stopping?: boolean, reporting?: boolean, checking?: boolean, waitsFor?: string[], projectBase?: string, cards?: Card[] }>()
+const props = defineProps<{ card: Card, pane?: Pane, stopping?: boolean, reporting?: boolean, checking?: boolean, waitsFor?: string[], projectBase?: string, cards?: Waiter[] }>() // cards: the board's, whole or summary
 const emit = defineEmits<{ closed: [], changed: [] }>()
 const open = ref(true)
 const { busy, error, pressing, refused, run, press, start, resume, decide, sendBack, restartReview, startWorker, askCoordinator, askFix, markDone } = useTaskActions(() => props.card, () => emit('changed'))
