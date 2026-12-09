@@ -12,6 +12,7 @@ import { cardTime } from '#shared/pm/times'
 import { shownTaskId, storedTaskId } from '#shared/pm/projectKey'
 import type { Pane } from '#shared/types'
 import { projectOption } from '~/utils/projectOption'
+import type { FunctionalComponent } from 'vue'
 
 // Two summary reads: the active cards first (every lane but Done), so they paint at once, then the
 // done ones, in a read of their own once those painted. Archived tasks are only counted.
@@ -178,6 +179,24 @@ const doneLane = computed(() => (columns.value ? columns.value.at(-1) : 'done'))
 const shownKeys = computed(() => (data.value?.projects ?? []).map(p => p.key).filter(shownProject))
 const archivedCount = computed(() => shownKeys.value.reduce((n, k) => n + (data.value?.archived?.[k] ?? 0), 0))
 const archiveOpen = ref(false)
+// Done draws its 20 newest cards (the server sends them newest first); its N more button the rest.
+const DONE_SHOWN = 20
+const doneAll = ref(false)
+const laneCards = (l: { id: string, cards: SummaryCard[] }) => (l.id === doneLane.value && !doneAll.value ? l.cards.slice(0, DONE_SHOWN) : l.cards)
+// A card's menus (UContextMenu, UDropdownMenu) mount only on the card the pointer or focus is on:
+// none for every card up front. On a touch screen the long press opens the sheet (useRowMenu): none at all.
+const armed = ref<string | null>(null)
+const UContextMenu = resolveComponent('UContextMenu')
+const Plain: FunctionalComponent = (_, { slots }) => slots.default?.()
+Plain.inheritAttrs = false
+const menuShell = (id: string) => (!sheetMenus.value && armed.value === id ? UContextMenu : Plain)
+// Arming redraws the card inside its menu: a keyboard focus moves to the redrawn button.
+function arm(id: string, e?: FocusEvent) {
+  if (armed.value === id) return
+  armed.value = id
+  const wrap = e?.currentTarget as HTMLElement | undefined, testid = (e?.target as HTMLElement | undefined)?.dataset?.testid
+  if (wrap && testid && !sheetMenus.value) nextTick(() => wrap.querySelector<HTMLElement>(`[data-testid="${testid}"]`)?.focus())
+}
 const openArchived = (c: Card) => { keepArchivedCard(c); show(c.id) }
 // To review: what Tasks to review lists under its own filter (useReview.ts); the button opens it.
 const reviewKnown = (v: string) => (v.startsWith('p:') ? known(v.slice(2)) : machineGroups.value.some(g => g.id === v))
@@ -214,9 +233,9 @@ const toReview = computed(() => { const pick = reviewPick(reviewKnown); return (
     <div v-else-if="data" class="board-lanes">
       <section v-for="l in lanes" :key="l.id" class="board-lane" :class="{ mine: l.id === 'your-turn' }" :data-lane="l.id" data-testid="board-lane">
         <h2 class="mono-label">{{ laneLabel(l.id) }} <span>{{ l.cards.length }}</span></h2>
-        <div v-for="c in l.cards" :key="c.id" class="board-card-wrap" :class="{ 'has-menu': menuOf(c).length > 1 }">
+        <div v-for="c in laneCards(l)" :key="c.id" class="board-card-wrap" :class="{ 'has-menu': menuOf(c).length > 1 }" @pointerenter="arm(c.id)" @focusin="arm(c.id, $event)">
         <FeatureCard v-if="c.kind === 'feature'" :card="c" :view="featureOf(c)" @open="show" />
-        <UContextMenu v-else :disabled="sheetMenus" :items="cardMenu.dropdown(() => menuOf(c))" :press-open-delay="700" :ui="{ content: 'hw-dropdown' }" @update:open="cardMenu.opened">
+        <component :is="menuShell(c.id)" v-else :disabled="sheetMenus" :items="cardMenu.dropdown(() => menuOf(c))" :press-open-delay="700" :ui="{ content: 'hw-dropdown' }" @update:open="cardMenu.opened">
         <button type="button" class="board-card" data-testid="board-card" :data-task="c.id" v-on="cardMenu.on(() => menuOf(c), c.title)" @click="tap(c)">
           <span class="board-card-head">
             <span v-if="hasAgent(c)" class="card-state" :class="live(c).key" role="img" :aria-label="live(c).label" :title="live(c).label" data-testid="holder-state"><i /></span>
@@ -242,14 +261,18 @@ const toReview = computed(() => { const pick = reviewPick(reviewKnown); return (
             <a v-if="mainLink(c)" :href="mainLink(c)!.url" target="_blank" rel="noopener" class="board-chip" data-testid="board-link" @click.stop>{{ linkLabel(mainLink(c)!) }}</a>
           </span>
         </button>
-        </UContextMenu>
+        </component>
         <template v-if="menuOf(c).length > 1">
-        <UDropdownMenu v-if="!sheetMenus" :items="toDropdown(menuOf(c))" :content="{ align: 'end', sideOffset: 4 }" :ui="{ content: 'hw-dropdown' }">
+        <UDropdownMenu v-if="!sheetMenus && armed === c.id" :items="toDropdown(menuOf(c))" :content="{ align: 'end', sideOffset: 4 }" :ui="{ content: 'hw-dropdown' }">
           <UButton icon="i-lucide-ellipsis" color="neutral" variant="ghost" size="lg" class="icon-btn board-card-menu" :aria-label="tl('Task menu', 'Menu de la tâche')" data-testid="card-menu" />
         </UDropdownMenu>
-        <UButton v-else icon="i-lucide-ellipsis" color="neutral" variant="ghost" size="lg" class="icon-btn board-card-menu" :aria-label="tl('Task menu', 'Menu de la tâche')" data-testid="card-menu" @click="openMenu(menuOf(c), c.title)" />
+        <UButton v-else-if="sheetMenus" icon="i-lucide-ellipsis" color="neutral" variant="ghost" size="lg" class="icon-btn board-card-menu" :aria-label="tl('Task menu', 'Menu de la tâche')" data-testid="card-menu" @click="openMenu(menuOf(c), c.title)" />
+        <UButton v-else icon="i-lucide-ellipsis" color="neutral" variant="ghost" size="lg" class="icon-btn board-card-menu" :aria-label="tl('Task menu', 'Menu de la tâche')" data-testid="card-menu" />
         </template>
         </div>
+        <button v-if="l.id === doneLane && !doneAll && l.cards.length > DONE_SHOWN" type="button" class="board-archived muted" data-testid="board-done-more" @click="doneAll = true">
+          {{ l.cards.length - DONE_SHOWN }} {{ tl('more') }} · <span>{{ tl('show') }}</span>
+        </button>
         <button v-if="l.id === doneLane && archivedCount" type="button" class="board-archived muted" data-testid="board-archived" @click="archiveOpen = true">
           {{ archivedCount }} {{ tl('archived') }} · <span>{{ tl('show') }}</span>
         </button>
