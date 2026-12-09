@@ -248,14 +248,14 @@ export const asker = (c: Pick<Card, 'asks' | 'stopped' | 'terminal'>) => (c.asks
 
 // The card's one-tap link: its PR when it has one, else its first link.
 // A task the user may stop: started, not done, not stopped already.
-export const canStop = (c: Pick<Card, 'state' | 'stopped'>) => !!c.state?.started && !c.state.done && !c.stopped
+export const canStop = (c: Pick<Card, 'stopped'> & { state?: Pick<StepState, 'started'> & Partial<Pick<StepState, 'done'>> }) => !!c.state?.started && !c.state.done && !c.stopped
 // The agent holding the task's step runs: only then is Stop of use on its sheet
 // (at a merge step no agent holds it, even while the worker's conversation stays open).
 export const agentRuns = (c: Pick<Card, 'terminal'>) => !!c.terminal
 
 // A task the user may start by hand: to do, not stopped (its sheet resumes it).
 // One that waits for others shows them instead (waitsFor).
-export const canStart = (c: Pick<Card, 'phase' | 'stopped' | 'state'>) => c.phase === 'todo' && !c.state?.started && !c.stopped
+export const canStart = (c: Pick<Card, 'phase' | 'stopped'> & { state?: Pick<StepState, 'started'> }) => c.phase === 'todo' && !c.state?.started && !c.stopped
 
 // The tasks a card still waits for: its 'after' ones not done yet (a removed one is not waited for).
 export const waitsFor = (c: Pick<Card, 'after'>, cards: Pick<Card, 'id' | 'phase'>[]) =>
@@ -265,7 +265,7 @@ export const waitsFor = (c: Pick<Card, 'after'>, cards: Pick<Card, 'id' | 'phase
 // (an 'after' of theirs, the last one still waited for) and those whose PR may then
 // merge (a 'mergeAfter' of theirs, likewise). An abandoned one is still waited for
 // (advance.ts, mergeQueue.ts); a stopped task does not start.
-type Waiter = Pick<Card, 'id' | 'phase' | 'after' | 'mergeAfter' | 'state' | 'stopped'>
+export type Waiter = Pick<Card, 'id' | 'phase' | 'after' | 'mergeAfter' | 'stopped'> & { state?: Pick<StepState, 'started'> & Partial<Pick<StepState, 'abandoned'>> }
 export function goesWhenDone(id: string, cards: Waiter[]) {
   const waited = (x: string) => x !== id && cards.some(c => c.id === x && (c.phase !== 'done' || !!c.state?.abandoned))
   const last = (ids: string[] | undefined) => !!ids?.includes(id) && !ids.some(waited)
@@ -307,9 +307,10 @@ export const boardTags = (cards: Pick<Card, 'tags'>[]) => [...new Set(cards.flat
 // Working / Done for all projects). A card in Your turn is in no other column.
 // An accepted merge is the engine's (its column: Merging), back in Your turn
 // only when the engine cannot go on alone (mergeStuck).
-export function boardLanes(cards: Card[], columns: string[] | null): { id: string, cards: Card[] }[] {
-  const mine = (c: Card) => (!!turnText(c) || mergeStuck(c) !== undefined) && !prUpdating(c)
-  const lane = (c: Card) => (columns ? c.column : c.phase)
+// mine: a card of Your turn (yourTurnLane for a whole card; the board's summary cards say it from their fields).
+export const yourTurnLane = (c: Card) => (!!turnText(c) || mergeStuck(c) !== undefined) && !prUpdating(c)
+export function boardLanes<C extends Pick<Card, 'column' | 'phase'>>(cards: C[], columns: string[] | null, mine: (c: C) => boolean): { id: string, cards: C[] }[] {
+  const lane = (c: C) => (columns ? c.column : c.phase)
   return [
     { id: 'your-turn', cards: cards.filter(mine) },
     ...(columns ?? PHASES).map(id => ({ id, cards: cards.filter(c => !mine(c) && lane(c) === id) })),

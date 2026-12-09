@@ -1097,8 +1097,13 @@ same route, under the same guard:
 `GET /api/pm/board?view=summary&projects=WEB,API` (all projects when
 `projects` is left out). It lists the same cards as the full board, in board
 order, without what only a task's sheet shows (description, log, plan, step
-state, reports); read one card whole with `GET /api/pm/archived?id=<task>`.
-A bad `view`, an unknown parameter or project, or `projects` without
+state, reports), with what the board's card shows worked out from them;
+read one card whole with `GET /api/pm/archived?id=<task>`. Add `cards=active`
+for the active cards only (every column but Done) or `cards=done` for the done
+ones still on the board; archived tasks are only counted. The board itself
+reads it this way: its active columns first, so they show at once, then Done
+in a second read, and a task's sheet reads its card whole when it opens.
+A bad `view` or `cards`, an unknown parameter or project, or `projects` without
 `view=summary` is a 400 `bad_input`. With no query, the route answers with the
 full board, as before.
 
