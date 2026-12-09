@@ -732,6 +732,7 @@ export function showLock() {
   cachedAt.value = null
   setOfflineAccess(null)
   clearOffline()
+  forgetBoard()
   paneReuse.clear()
   // Nothing must talk to the server any more until it is unlocked.
   eventProbe.cancel()
