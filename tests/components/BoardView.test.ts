@@ -5,7 +5,7 @@ import BoardView from '~/components/BoardView.vue'
 import { herdrState } from '~/composables/useHerdr'
 import { answerConfirm, confirmState, menuState } from '~/composables/useUi'
 import { boardColumns, cardOf, type Board } from '#shared/pm/board'
-import { summaryOf } from '#shared/pm/boardSummary'
+import { boardTagPart, summaryOf } from '#shared/pm/boardSummary'
 import { archivedMatch } from '#shared/pm/archive'
 import { initialState, planSteps, type StepState } from '#shared/pm/steps'
 import { company, vibe, wherdr } from '#shared/pm/examples'
@@ -59,7 +59,8 @@ registerEndpoint('/api/pm/board', (e) => {
   boardAsks.push(`${q.view}:${part}`)
   if (part !== 'done') boardReads++
   if (hang || (part === 'done' && doneHang)) return new Promise(() => {})
-  const out = summaryOf(board, 0, true, part), tag = `W/"${JSON.stringify(out).length}"`
+  // A new read time on every read, as on the server: the tag leaves it out (boardTagPart).
+  const out = summaryOf(board, Date.now(), true, part), tag = `W/"${[...JSON.stringify(boardTagPart(out))].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) | 0, 0)}"`
   setResponseHeader(e, 'etag', tag)
   if (getRequestHeader(e, 'if-none-match') === tag) { unchanged++; return sendNoContent(e, 304) }
   return out

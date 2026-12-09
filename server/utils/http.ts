@@ -86,8 +86,9 @@ interface ApiOptions {
   // check (the route checks the key; server/api/pm/shot.post.ts).
   agentKey?: boolean
   // A read the app polls (the board): its answer carries an ETag, and a GET whose
-  // If-None-Match names it gets a 304 with no body.
-  etag?: boolean
+  // If-None-Match names it gets a 304 with no body. A function: the part of the answer
+  // the tag hashes (not a per-read time, which would change it on every read).
+  etag?: boolean | ((out: Json) => unknown)
 }
 
 // An API route: write checks, JSON body, known errors -> { error, code }.
@@ -131,7 +132,7 @@ export function defineApi<T>(
         setResponseHeader(event, 'set-cookie', String(o.__cookie))
         delete o.__cookie
       }
-      if (opts.etag && event.method === 'GET') return tagged(event, out)
+      if (opts.etag && event.method === 'GET') return tagged(event, out, opts.etag === true ? undefined : opts.etag)
       return gzipJson(event, out)
     } catch (e) {
       const err = e as Error & { code?: string, unconfirmed?: boolean, at?: unknown }
@@ -148,9 +149,9 @@ export function defineApi<T>(
 
 // The answer's tag is a hash of its JSON (weak: the same whether gzipped or not);
 // the app sends it back on its next poll, and an unchanged answer is a 304.
-function tagged<T>(event: H3Event, out: T) {
+function tagged<T>(event: H3Event, out: T, part?: (out: T) => unknown) {
   const json = JSON.stringify(out) ?? ''
-  const tag = `W/"${createHash('sha1').update(json).digest('base64url')}"`
+  const tag = `W/"${createHash('sha1').update(part ? JSON.stringify(part(out)) ?? '' : json).digest('base64url')}"`
   setResponseHeader(event, 'etag', tag)
   const asked = String(getRequestHeader(event, 'if-none-match') || '').split(',').map(s => s.trim())
   if (asked.includes(tag) || asked.includes(tag.slice(2))) return sendNoContent(event, 304)

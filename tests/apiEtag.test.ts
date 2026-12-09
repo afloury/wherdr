@@ -15,8 +15,10 @@ let base = ''
 let value = 1
 beforeAll(async () => {
   const { defineApi } = await import('../server/utils/http')
+  const { boardTagPart } = await import('../shared/pm/boardSummary')
   const app = createApp()
-  app.use('/board', defineApi(() => ({ cards: Array.from({ length: 500 }, (_, i) => ({ id: `T-${i}`, value })) }), { etag: true }))
+  let readAt = 1000 // the board's per-read time: a new one on every read, left out of the tag
+  app.use('/board', defineApi(() => ({ readAt: readAt += 10_000, cards: Array.from({ length: 500 }, (_, i) => ({ id: `T-${i}`, value })) }), { etag: boardTagPart }))
   server = http.createServer(toNodeListener(app))
   await new Promise<void>(r => server.listen(0, '127.0.0.1', r))
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/board`
