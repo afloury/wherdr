@@ -109,6 +109,9 @@ export function summaryCard(c: Card, enabled = true): SummaryCard {
   }
 }
 
+// What the board's ETag hashes (server/utils/http.ts): the answer without its read time, so an
+// unchanged board polled again is a 304.
+export const boardTagPart = <T extends object>(out: T): T => ('readAt' in out ? { ...out, readAt: 0 } : out)
 // A whole board as its summary (the demo, tests): the server builds it from the projects it picks (pmBoard.ts).
 export const summaryOf = (b: Board, readAt: number, enabled = true, part?: string | null): BoardSummary =>
   ({ v: SUMMARY_VERSION, readAt, projects: b.projects.map(summaryProject), archived: b.archived ?? {},

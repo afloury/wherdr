@@ -1081,7 +1081,8 @@ and writes *archived after 7 days done* in the task's log. A sub-task of a
 feature's card keeps counting it. An archived task keeps
 everything: its description, history, log, PR link, number and `wherdr pm show`;
 its branch and PR are left alone. The Done column shows only done tasks not
-archived, newest done first; at its bottom, a muted line, **142 archived · show**, opens the list
+archived, newest done first: the 20 newest, then a muted line, **35 more · show**,
+that shows the rest; at its bottom, a muted line, **142 archived · show**, opens the list
 of the shown projects' archived tasks, newest first, with a search on title, id
 or tag and *Show more* for the next page. A tap opens the task's sheet, which says
 *Archived* with the date and has **Unarchive**: the task is back in Done, and its
@@ -1105,7 +1106,9 @@ reads it this way: its active columns first, so they show at once, then Done
 in a second read, and a task's sheet reads its card whole when it opens.
 A bad `view` or `cards`, an unknown parameter or project, or `projects` without
 `view=summary` is a 400 `bad_input`. With no query, the route answers with the
-full board, as before.
+full board, as before. Every answer carries an `ETag`: send it back in
+`If-None-Match` and an unchanged board is a `304` with no body (the board polls
+this way every 10 s and redraws nothing when nothing changed).
 
 ### Board order
 

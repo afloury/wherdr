@@ -1,11 +1,11 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { mockNuxtImport, mountSuspended, registerEndpoint } from '@nuxt/test-utils/runtime'
-import { getQuery, readBody } from 'h3'
+import { getQuery, getRequestHeader, readBody, sendNoContent, setResponseHeader } from 'h3'
 import BoardView from '~/components/BoardView.vue'
 import { herdrState } from '~/composables/useHerdr'
 import { answerConfirm, confirmState, menuState } from '~/composables/useUi'
 import { boardColumns, cardOf, type Board } from '#shared/pm/board'
-import { summaryOf } from '#shared/pm/boardSummary'
+import { boardTagPart, summaryOf } from '#shared/pm/boardSummary'
 import { archivedMatch } from '#shared/pm/archive'
 import { initialState, planSteps, type StepState } from '#shared/pm/steps'
 import { company, vibe, wherdr } from '#shared/pm/examples'
@@ -17,6 +17,7 @@ import { pick, select, selectLabels, selectValue } from '../helpers/select'
 import { boardProject } from '~/composables/useBoardProject'
 import { machineBarSaved, machineGroups } from '~/composables/useMachineBar'
 import { reviewOpen } from '~/composables/useReview'
+import { taskSheetTick } from '~/composables/useTaskSheet'
 
 const { navigate } = vi.hoisted(() => ({ navigate: vi.fn() }))
 mockNuxtImport('navigateTo', () => navigate)
@@ -52,11 +53,17 @@ let hang = false // the board read never answers (a slow link)
 // The board reads its summary (active cards, then done ones); a sheet reads its card by id.
 const boardAsks: string[] = []
 let doneHang = false // the done cards' read never answers
+let unchanged = 0 // reads answered 304: the board tags its answers (ETag), as the server does
 registerEndpoint('/api/pm/board', (e) => {
   const q = getQuery(e), part = q.cards ? String(q.cards) : undefined
   boardAsks.push(`${q.view}:${part}`)
   if (part !== 'done') boardReads++
-  return hang || (part === 'done' && doneHang) ? new Promise(() => {}) : summaryOf(board, 0, true, part)
+  if (hang || (part === 'done' && doneHang)) return new Promise(() => {})
+  // A new read time on every read, as on the server: the tag leaves it out (boardTagPart).
+  const out = summaryOf(board, Date.now(), true, part), tag = `W/"${[...JSON.stringify(boardTagPart(out))].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) | 0, 0)}"`
+  setResponseHeader(e, 'etag', tag)
+  if (getRequestHeader(e, 'if-none-match') === tag) { unchanged++; return sendNoContent(e, 304) }
+  return out
 })
 // Alfred has no autopilot: only a project's coordinator gets the header button.
 // Vibe works on host-a, Company on host-b: the home tabs that show each (projectOnBar).
@@ -515,4 +522,29 @@ it('reads the active lanes first, the done cards after, and a card\'s whole data
   await card(w, 'CO-1').trigger('click')
   await vi.waitFor(() => expect((w.findComponent({ name: 'TaskSheet' }).props('card') as { log: unknown[] }).log).toHaveLength(1))
   expect(cardReads).toEqual(['CO-1'])
+})
+
+it('Done draws its 20 newest cards, then N more shows the rest', async () => {
+  for (let i = 1; i <= 50; i++) board.cards.push(cardOf(task(`VIB-${100 + i}`, { ...initialState(), started: true, done: true }, { type: 'simple', state: 'done' }), planSteps(vibe, { type: 'simple' }), runs))
+  const w = mounted = await mountSuspended(BoardView)
+  const done = () => w.findAll('[data-lane="done"] [data-testid="board-card"]')
+  await vi.waitFor(() => expect(done()).toHaveLength(20))
+  expect(done()[0]!.attributes('data-task')).toBe('VIB-101') // the server's order: newest first
+  expect(w.find('[data-lane="done"] h2').text()).toBe('Done 50')
+  const more = w.find('[data-testid="board-done-more"]')
+  expect(more.text()).toBe('30 more · show')
+  await more.trigger('click')
+  expect(done()).toHaveLength(50)
+  expect(w.find('[data-testid="board-done-more"]').exists()).toBe(false)
+})
+
+it('a poll answered 304 keeps the board\'s data object as it is', async () => {
+  const w = await mount()
+  await vi.waitFor(() => expect(boardAsks).toContain('summary:done'))
+  const vm = w.vm as unknown as { data: object }, before = vm.data
+  unchanged = 0
+  taskSheetTick.value++ // a read again, as the 10 s poll does
+  await vi.waitFor(() => expect(unchanged).toBe(2)) // active, then done
+  await nextTick()
+  expect(vm.data).toBe(before)
 })
