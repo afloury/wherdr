@@ -18,6 +18,7 @@ import { boardProject } from '~/composables/useBoardProject'
 import { machineBarSaved, machineGroups } from '~/composables/useMachineBar'
 import { reviewOpen } from '~/composables/useReview'
 import { taskSheetTick } from '~/composables/useTaskSheet'
+import { forgetBoard } from '~/composables/useBoard'
 
 const { navigate } = vi.hoisted(() => ({ navigate: vi.fn() }))
 mockNuxtImport('navigateTo', () => navigate)
@@ -85,7 +86,7 @@ const pane = (coreAddress: string, status: Pane['status']) => ({ id: coreAddress
 herdrState.value = { ok: true, workspaces: [], panes: [pane('host-a/t1', 'working'), pane('host-a/t2', 'idle'), pane('host-a/t3', 'working')] }
 
 let mounted: { unmount: () => void } | null = null
-afterEach(() => { mounted?.unmount(); mounted = null; reset(); doneHang = false; boardAsks.length = 0; refuse = ''; posts.length = 0; boardProject.value = null; machineGroups.value = []; machineBarSaved.value = null })
+afterEach(() => { mounted?.unmount(); mounted = null; forgetBoard(); reset(); doneHang = false; boardAsks.length = 0; refuse = ''; posts.length = 0; boardProject.value = null; machineGroups.value = []; machineBarSaved.value = null })
 const mount = async () => {
   const w = await mountSuspended(BoardView)
   mounted = w
@@ -95,6 +96,18 @@ const mount = async () => {
 const lanes = (w: Awaited<ReturnType<typeof mount>>) => w.findAll('[data-testid="board-lane"]').map(l => l.attributes('data-lane'))
 const card = (w: Awaited<ReturnType<typeof mount>>, id: string) => w.find(`[data-task="${id}"]`)
 const laneOf = (w: Awaited<ReturnType<typeof mount>>, id: string) => card(w, id).element.closest('[data-lane]')!.getAttribute('data-lane')
+
+it('going back to the board paints its last cards before the read answers', async () => {
+  (await mount()).unmount()
+  hang = true
+  try {
+    const w = await mountSuspended(BoardView)
+    mounted = w
+    expect(w.findAll('[data-testid="board-card"]')).toHaveLength(3)
+    expect(w.find('[data-testid="board-skeleton"]').exists()).toBe(false)
+  }
+  finally { hang = false }
+})
 
 it('a poll tick skips while the board read is in flight', async () => {
   hang = true; boardReads = 0
@@ -213,7 +226,7 @@ it('a waiting task whose agent works leaves Your turn and To review, its sheet s
     document.querySelector<HTMLElement>('[data-testid="task-more"] button')!.click()
     await vi.waitFor(() => expect(menuState.items.map(i => ('label' in i ? i.label : ''))).toContain('Report a problem'))
     menuState.open = false
-    w.unmount()
+    w.unmount(); forgetBoard() // a fresh read, not the last cards
     // An agent's question needs a person: it stays in Your turn and counts.
     board.cards[2] = { ...board.cards[2]!, asks: { kind: 'question', text: 'Which one?' } }
     const asked = mounted = await mountSuspended(BoardView)
@@ -446,7 +459,7 @@ it('an accepted merge leaves Your turn, Merging loading with its queue place, un
   expect(laneOf(w, 'CO-2')).not.toBe('your-turn')
   expect(card(w, 'CO-2').get('[data-testid="board-merging"]').text()).toBe('Merging')
   expect(card(w, 'CO-2').get('[data-testid="board-status"]').text()).toBe('Approved, merges by itself · 2nd in merge queue')
-  w.unmount()
+  w.unmount(); forgetBoard() // a fresh read, not the last cards
   board.cards[2] = merge({ done: true })
   w = await mount()
   expect(laneOf(w, 'CO-2')).not.toBe('your-turn')

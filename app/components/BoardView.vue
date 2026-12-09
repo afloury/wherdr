@@ -16,8 +16,8 @@ import type { FunctionalComponent } from 'vue'
 
 // Two summary reads: the active cards first (every lane but Done), so they paint at once, then the
 // done ones, in a read of their own once those painted. Archived tasks are only counted.
-const active = ref<BoardSummary | null>(null)
-const done = ref<SummaryCard[]>([])
+// The last summary is kept (useBoard): going back to the board paints it at once, then reads again.
+const { active, done } = useBoard()
 const data = computed(() => {
   const a = active.value, ids = new Set(a?.cards.map(c => c.id))
   return a && { ...a, cards: [...a.cards, ...done.value.filter(c => !ids.has(c.id))] } // a card that just left Done once
@@ -53,13 +53,17 @@ const open = ref<string | null>(typeof route.query.task === 'string' ? route.que
 watch(() => route.query.task, (id) => { if (typeof id === 'string') open.value = id })
 
 let reading = 0 // board reads in flight
+let stored: { active?: BoardSummary, done?: SummaryCard[] } = {} // what this view stored last
 async function load() {
   reading++
   if (open.value) readCard(open.value) // its sheet's card, read again with the lanes
   try {
     active.value = await api<BoardSummary>('/api/pm/board?view=summary&cards=active'); error.value = ''; loadCoordinators()
     await nextTick()
-    done.value = (await api<BoardSummary>('/api/pm/board?view=summary&cards=done')).cards
+    const d = (await api<BoardSummary>('/api/pm/board?view=summary&cards=done')).cards
+    // An unchanged read (304) returns the same objects: nothing to store again.
+    if (active.value !== stored.active || d !== stored.done) storeBoard(stored = { active: active.value!, done: d })
+    done.value = d
   }
   catch (e) { error.value = (e as Error).message }
   finally { reading-- }
