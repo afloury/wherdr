@@ -11,20 +11,25 @@ import { mayReadOffline, readOfflineAccess } from '../utils/offlineAccess'
 const active = ref<BoardSummary | null>(null)
 const done = ref<SummaryCard[]>([])
 let asked = false // the stored summary is read once per app session
+let session = 0 // bumped by forgetBoard: a stored read begun before it is dropped
 
 // Stored only while this device may read offline, and read back only then.
 export function storeBoard(b: SavedBoard) {
   if (mayReadOffline(readOfflineAccess())) saveBoardSummary(b)
 }
+// The lease is checked again once read: it may have ended, or been revoked, meanwhile.
 export async function storedBoard(): Promise<SavedBoard | null> {
-  return mayReadOffline(readOfflineAccess()) ? readBoardSummary() : null
+  if (!mayReadOffline(readOfflineAccess())) return null
+  const b = await readBoardSummary()
+  return mayReadOffline(readOfflineAccess()) ? b : null
 }
 
 export function useBoard() {
   if (!asked && !active.value) {
     asked = true
+    const from = session
     // A live read that answered first wins.
-    storedBoard().then((b) => { if (b && !active.value) { active.value = b.active; done.value = b.done } })
+    storedBoard().then((b) => { if (b && from === session && !active.value) { active.value = b.active; done.value = b.done } })
   }
   return { active, done }
 }
@@ -34,4 +39,5 @@ export function forgetBoard() {
   active.value = null
   done.value = []
   asked = false
+  session++
 }
