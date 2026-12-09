@@ -23,6 +23,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **The board opens much faster on a big install.** `GET /api/pm/overview` sent every task ever made, archived ones included (megabytes on a large install, read twice per board opening); it now carries only the switch, the projects and the templates. The board's 10-second refresh also skips a tick while its previous read is still on the way, so a slow link never runs two board reads at once.
 - **A Claude coordinator's first message arrives as a prompt.** On a new conversation, wherdr passed the message after `--add-dir <repo>`, which takes every following word as another folder, so a project coordinator on Claude started without its first instruction (the default workflow's first reply, a workspace's first prompt). The message now follows `--`, which ends Claude's options (#1131).
 
 ## [3.2.3] — 2026-11-28

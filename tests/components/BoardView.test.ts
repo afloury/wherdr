@@ -46,7 +46,9 @@ const reset = (co1: Partial<StepState> = {}) => {
   }
 }
 reset()
-registerEndpoint('/api/pm/board', () => board)
+let boardReads = 0
+let hang = false // the board read never answers (a slow link)
+registerEndpoint('/api/pm/board', () => { boardReads++; return hang ? new Promise(() => {}) : board })
 // Alfred has no autopilot: only a project's coordinator gets the header button.
 // Vibe works on host-a, Company on host-b: the home tabs that show each (projectOnBar).
 registerEndpoint('/api/pm/coordinators', () => [{ project: '_main', name: 'Alfred', main: true }, { project: 'VIB', name: 'Vibe', machines: ['host-a'], autopilot: { on: true, goal: '', events: [], perDay: 1, atOnce: 1 } }, { project: 'CO', name: 'Company', machines: ['host-b'] }])
@@ -77,6 +79,19 @@ const mount = async () => {
 const lanes = (w: Awaited<ReturnType<typeof mount>>) => w.findAll('[data-testid="board-lane"]').map(l => l.attributes('data-lane'))
 const card = (w: Awaited<ReturnType<typeof mount>>, id: string) => w.find(`[data-task="${id}"]`)
 const laneOf = (w: Awaited<ReturnType<typeof mount>>, id: string) => card(w, id).element.closest('[data-lane]')!.getAttribute('data-lane')
+
+it('a poll tick skips while the board read is in flight', async () => {
+  hang = true; boardReads = 0
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+  try {
+    mounted = await mountSuspended(BoardView)
+    await vi.waitFor(() => expect(boardReads).toBe(1))
+    vi.advanceTimersByTime(30_000)
+    await new Promise(r => setTimeout(r, 50))
+    expect(boardReads).toBe(1)
+  }
+  finally { vi.useRealTimers(); hang = false }
+})
 
 it('shows the columns of a template without review, and of all projects', async () => {
   const w = await mount()
