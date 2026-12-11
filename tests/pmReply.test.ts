@@ -130,7 +130,7 @@ it('creates no wake; the next ordinary wake of the coordinator and of Alfred say
 it('keeps every reply made at once, for the coordinator and for Alfred', async () => {
   await working()
   await Promise.all(['a', 'b', 'c'].map((said, i) => userRepliedTo(store, 'host/t1', said, NOW + i)))
-  for (const key of ['CO', MAIN]) expect((await store.coordinator(key))!.elsewhere?.map(e => e.said).sort()).toEqual(['a', 'b', 'c'])
+  for (const key of ['CO', MAIN]) expect((await store.replies(key)).map(e => e.said).sort()).toEqual(['a', 'b', 'c'])
 })
 
 it('tells at the next wake a reply made while a wake is typed, even at the same millisecond', async () => {
@@ -170,4 +170,18 @@ it('ends the mark at the next report once the kept reports are full', async () =
 
 it('gives the time in UTC, whatever the server\'s zone', () => {
   expect(hhmm(Date.UTC(2026, 0, 2, 14, 32))).toBe('14:32')
+})
+
+it('keeps a reply recorded while another save writes the coordinator\'s record from an older copy', async () => {
+  const id = await working()
+  const save = store.saveCoordinator
+  let once = true
+  store.saveCoordinator = async (c) => {
+    if (once && c.project === 'CO') { once = false; await userRepliedTo(store, 'host/t1', 'during gather', NOW) }
+    return save(c)
+  }
+  const { wake } = wakes()
+  const said = [await wake('CO'), await wake('CO')].join('\n')
+  expect(once).toBe(false)
+  expect(said).toContain(`${id}'s worker at ${hhmm(NOW)} UTC: during gather`)
 })

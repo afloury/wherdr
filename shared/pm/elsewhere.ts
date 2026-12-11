@@ -1,5 +1,6 @@
 // The user answered a task's agent directly, from its conversation (server/utils/pmReply.ts).
-// Kept per coordinator (and Alfred) until a wake has said it: each entry has its own id, and a
+// Kept per coordinator (and Alfred), in its own file apart from its record (pmStore.ts updateReplies),
+// until a wake has said it: each entry has its own id, and a
 // wake removes only the ids it sent (pmWakes.ts), so one recorded during a wake, or cut by the
 // wake's cap, waits for the next one.
 export interface Elsewhere { id: string, task: string, shown: string, at: number, role: 'worker' | 'reviewer', said: string }

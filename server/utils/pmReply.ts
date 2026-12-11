@@ -3,7 +3,8 @@
 // - the task's log line and `Task.replied` (its sheet: "You replied to the agent at 14:05"),
 // - an `Elsewhere` entry on the task's coordinator and on Alfred (shared/pm/elsewhere.ts), said in
 //   their next ordinary wake (noticeLines, pmWakes.ts). It never wakes them by itself.
-//   Added in the store's queue (updateCoordinator): replies at once all stay.
+//   Kept apart from the coordinator's record, in the store's queue (updateReplies): replies at once all
+//   stay, and no save of the record from an older copy drops one.
 // Nothing here moves a task's step, guards or state, or its agent's labels.
 import { randomUUID } from 'node:crypto'
 import { MAIN } from '../../shared/pm/coordinator'
@@ -45,7 +46,7 @@ export async function userRepliedTo(store: PmStore, terminal: string | undefined
   const projects = await store.projects()
   const entry: Elsewhere = { id: randomUUID(), task: task.id, shown: showIds(projects, task.id), at: now, role, said }
   for (const key of new Set([coordinatorKey(task.project, projects), MAIN]))
-    await store.updateCoordinator(key, c => ({ ...c, elsewhere: recordElsewhere(c.elsewhere ?? [], entry, now) }))
+    await store.updateReplies(key, list => recordElsewhere(list, entry, now))
   return true
 }
 

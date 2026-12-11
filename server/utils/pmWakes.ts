@@ -189,12 +189,13 @@ export async function wakeTick(deps: WakeDeps, now = Date.now()) {
       // Other coordinators' actions on this project since its last wake (reach.ts), said once.
       const visits = c?.visits ?? [], last = visits.at(-1)?.at ?? 0
       // The user's direct replies to its tasks' agents not said yet (pmReply.ts): up to ten, each once.
-      const { lines: user, ids } = noticeLines(c?.elsewhere), said = new Set(ids)
+      const { lines: user, ids } = noticeLines(await store.replies(key)), said = new Set(ids)
       const told = visits.length || user.length ? { ...r.deliver, reasons: [...r.deliver.reasons, ...user, ...(visits.length ? [`Other coordinators acted on your project since your last wake (each action is in its task's or the project's log): ${visits.map(v => `${v.by}: ${v.what}`).join('; ')}.`] : [])] } : r.deliver
       try {
         await deps.call('terminal.send', { terminal: c!.terminal, text: showIds(projects, wakeText(told, key !== MAIN && !!c?.autopilot?.on)) }, 30000)
-        // Sent: drops what it said, on the record as it is now (a reply recorded meanwhile stays).
-        if (last || said.size) await store.updateCoordinator(key, f => ({ ...f, ...(last ? { visits: f.visits?.filter(v => v.at > last) } : {}), ...(said.size ? { elsewhere: f.elsewhere?.filter(e => !said.has(e.id)) } : {}) }))
+        // Sent: drops what it said, as it is now (a reply recorded meanwhile stays).
+        if (last) await store.updateCoordinator(key, f => ({ ...f, visits: f.visits?.filter(v => v.at > last) }))
+        if (said.size) await store.updateReplies(key, list => list.filter(e => !said.has(e.id)))
       }
       catch { r.changed.splice(r.changed.indexOf(r.deliver), 1, { ...r.deliver, deliveredAt: undefined, tries: r.deliver.tries - 1 }) }
     }

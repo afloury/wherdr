@@ -72,7 +72,6 @@ export interface CoordinatorRecord {
   version?: string, told?: string
   cards?: UiCard[] // the action buttons it put in its replies (shared/uiActions.ts), newest first
   cardNotes?: string[] // what the user did with its cards while it did not run, said at its next start (cardOutcome.ts)
-  elsewhere?: Elsewhere[] // the user's direct replies to its tasks' agents not said yet: its next ordinary wake says them, then drops those (pmReply.ts)
   visits?: { at: number, by: string, what: string }[] // what other coordinators did on its project since its last wake (reach.ts)
   undelivered?: { texts: string[], why: string, at: number, queued?: true } // first messages its session never got; queued: still being typed (coordinatorFirst.ts)
   openTab?: string // Alfred's: the home tab the user had open at their last message (a note scope: all, *group:…, machine:…)
@@ -110,7 +109,7 @@ export function createPmStore(dir = path.join(DATA_DIR, 'projects')) {
     pm: path.join(dir, 'pm.json'), projects: path.join(dir, 'projects.json'), templates: path.join(dir, 'templates'), templateLog: path.join(dir, 'template-log'), projectLog: path.join(dir, 'project-log'),
     tasks: path.join(dir, 'tasks'), runs: path.join(dir, 'runs'), receipts: path.join(dir, 'receipts'), shots: path.join(dir, 'shots'),
     workflows: path.join(dir, 'workflows'), workflowLog: path.join(dir, 'workflow-log'),
-    coordinators: path.join(dir, 'coordinators'), wakes: path.join(dir, 'wakes.jsonl'), automations: path.join(dir, 'automations'),
+    coordinators: path.join(dir, 'coordinators'), replies: path.join(dir, 'replies'), wakes: path.join(dir, 'wakes.jsonl'), automations: path.join(dir, 'automations'),
     incidents: path.join(dir, 'incidents.json'), maps: path.join(dir, 'maps'),
   }
   let queue: Promise<unknown> = Promise.resolve()
@@ -487,6 +486,15 @@ export function createPmStore(dir = path.join(DATA_DIR, 'projects')) {
       const next = c && change(c)
       if (next) await writeJson(file, next)
       return next || null
+    }),
+    // The user's direct replies to a coordinator's tasks' agents not said yet (pmReply.ts), in their own
+    // file: a whole-record save of the coordinator from an older copy (saveCoordinator) cannot drop them.
+    replies: async (key: string) => (await readJson<Elsewhere[]>(path.join(files.replies, `${key}.json`))) ?? [],
+    // A change of that list as it is on disk, in the store's queue: replies added and said at once all stay.
+    updateReplies: (key: string, change: (list: Elsewhere[]) => Elsewhere[]) => (key === MAIN ? serial : write)(async () => {
+      const file = path.join(files.replies, `${key}.json`), next = change((await readJson<Elsewhere[]>(file)) ?? [])
+      await writeJson(file, next)
+      return next
     }),
     // keepMs: ended wakes as old as this (default a day; the file keeps two).
     wakes: async (keepMs?: number) => readQueue((await fs.readFile(files.wakes, 'utf8').catch(() => '')).split('\n'), Date.now(), keepMs),
