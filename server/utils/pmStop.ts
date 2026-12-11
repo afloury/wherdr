@@ -5,7 +5,7 @@ import { HerdrError } from './herdr'
 import { startTask, type PmLaunchDeps } from './pmLaunch'
 import { cleanTask } from './pmCleanup'
 import { onEvent } from '../../shared/pm/steps'
-import { archivedStep, doneTurnRepair, handoverText, removeRefusal, resumeRefusal, stopRefusal, stoppedTask, type Resume, type Stopper } from '../../shared/pm/stop'
+import { archivedStep, doneTurnRepair, stepShapeRepair, handoverText, removeRefusal, resumeRefusal, stopRefusal, stoppedTask, type Resume, type Stopper } from '../../shared/pm/stop'
 import { taskPlan, type Run, type Task } from '../../shared/pm/run'
 import { killTerminal } from './pmProcs'
 import { roomParked, roomPauseRefusal, roomResumeText } from '../../shared/pm/park'
@@ -60,11 +60,12 @@ export async function endAgents(deps: Pick<PmLaunchDeps, 'store' | 'call'>, task
   return saved
 }
 
-// Once at start: done tasks archived while their step waited for the user
-// leave Your turn.
+// Once at start: a stored step missing its proofs or rounds gets them empty,
+// and done tasks archived while their step waited for the user leave Your turn.
 export async function repairDoneTasks(store: Pick<PmLaunchDeps['store'], 'tasks' | 'saveTask'>) {
   for (const task of await store.tasks()) {
-    const fixed = doneTurnRepair(task)
+    const shaped = stepShapeRepair(task)
+    const fixed = doneTurnRepair(shaped ?? task) ?? shaped
     if (fixed) await store.saveTask(fixed)
   }
 }
