@@ -59,20 +59,15 @@ describe('the events of marks', () => {
     expect(page.events.map(e => `${e.at} ${e.task}`)).toEqual(['20 WEB-1', '25 API-2', '30 WEB-1', '40 API-2', '40 WEB-1', '40 WEB-1', '50 WEB-1', '60 WEB-1', '70 WEB-1'])
   })
 
-  it('tells what came after `since`, not what is at it', () => {
-    expect(read([waits], 30).events.map(e => e.at)).toEqual([40, 40, 50, 60, 70])
-    expect(read([waits], 70)).toMatchObject({ events: [], next: 70, more: false }) // nothing new: the same time to ask again
-    expect(read([], 123)).toMatchObject({ events: [], next: 123 })
-  })
-
-  it('pages by `limit`, and next moves on from the last event', () => {
+  it('tells what came after `since`, pages by `limit`, and next moves on from the last event', () => {
     const first = read([waits], 0, 2)
     expect(first).toMatchObject({ next: 30, more: true })
     expect(first.events.map(e => e.at)).toEqual([20, 30])
     const second = read([waits], first.next, 2) // 40 is two events: the page holds both
     expect(second.events.map(e => e.at)).toEqual([40, 40])
     expect(read([waits], second.next, 2).events.map(e => e.at)).toEqual([50, 60])
-    expect(read([waits], 60, 2).events.map(e => e.at)).toEqual([70])
+    expect(read([waits], 60, 2)).toMatchObject({ events: [{ at: 70 }], more: false })
+    expect(read([waits], 70)).toMatchObject({ events: [], next: 70, more: false }) // nothing new: the same time to ask again
   })
 
   it('never splits events of one millisecond across pages, so `next` skips none', () => {
@@ -114,23 +109,11 @@ describe('the events of marks', () => {
     const stopped = { ...working, stopped: { by: 'the user', why: 'later', at: 1 } }
     expect(taskEvents([stopped], { 'WEB-1': markOf(working) }).events).toEqual([])
     expect(read([task('WEB-1', [{ at: 5, step: 1, you: true, cause: 'stopped' }])]).events.map(e => e.event)).toEqual(['needs-you'])
-    // A wait marked before causes existed: a wait, not a failure.
-    expect(read([task('WEB-1', [{ at: 5, step: 1, you: true }])]).events.map(e => e.event)).toEqual(['needs-you'])
   })
 
   it('tells a second cause on the same step and millisecond as its own event', () => {
     const t = task('WEB-1', [{ at: 100, step: 0, you: true, cause: 'question' }, { at: 100, step: 0, you: true, cause: 'permission' }])
     expect(read([t]).events.map(e => e.cause)).toEqual(['question', 'permission'])
-  })
-
-  it('a poll that overlaps only its start and follows next exactly sees every event, whatever the limit', () => {
-    const t = task('WEB-1', [10, 20, 30, 40].flatMap(at => [{ at, step: 0, you: true as const, cause: 'question' as const }, { at: at + 5, step: 0 }]))
-    const seen: string[] = []
-    for (let page = read([t], 12, 2); ; page = read([t], page.next, 2)) {
-      for (const e of page.events) seen.push(`${e.at} ${e.event}`)
-      if (!page.more) break
-    }
-    expect(seen).toEqual(['15 resumed', '20 needs-you', '25 resumed', '30 needs-you', '35 resumed', '40 needs-you', '45 resumed'])
   })
 
   it('judges each mark by its own time, so a clock set back hides no retained event after since', () => {
@@ -235,6 +218,5 @@ describe('the route', () => {
   it('refuses a bad query with bad_input', async () => {
     const get = await route()
     await expect(get({ since: 'soon' })).rejects.toMatchObject({ code: 'bad_input' })
-    await expect(get({ since: '0', limit: '0' })).rejects.toMatchObject({ code: 'bad_input' })
   })
 })

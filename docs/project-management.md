@@ -1126,11 +1126,11 @@ question followed by a permission is two `needs-you`.
 The answer is `{ events, next, more, now, gap? }`. `since` is required: a time in
 milliseconds (0 for all that is kept), and only events saved after it come back. Ask again
 with `since=<next>`; `more` says that events after `next` are kept. `limit`
-is 1 to 200 (50 by default); a page can be longer by the events saved in the
+is 50 by default, and one above 200 is read as 200; a page can be longer by the events saved in the
 same millisecond as its last, so `next` never skips one. With nothing new,
 `next` is the `since` you sent. To start from now, use `now`. `gap` means a
 task may have dropped marks after `since` (it keeps its last 200): reconcile
-with the board. A missing or bad `since`, or a bad `limit`, is a 400 `bad_input`.
+with the board. A missing or bad `since`, or a `limit` that is not a whole number or is 0, is a 400 `bad_input`.
 
 Limits to know:
 

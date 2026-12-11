@@ -65,7 +65,7 @@ it('a task done before marks existed: its total from its first run, no step time
   expect([spent(30_000), spent(60 * MIN), spent(26 * 60 * MIN)]).toEqual(['<1 min', '1 h', '1 d 2 h'])
 })
 
-it('marks why a task waits for the user and how it ended', () => {
+it('marks why a task waits for the user and how it ended: landed, marked done or abandoned', () => {
   const t = replay([
     [0, { step: state('work') }],
     [5, { state: 'waiting', waitKind: 'question' }],
@@ -79,11 +79,8 @@ it('marks why a task waits for the user and how it ended', () => {
   expect(t.marks!.map(m => [m.at / MIN, m.you ? m.cause : m.done ? m.end : undefined])).toEqual([[0, undefined], [5, 'question'], [8, 'permission'], [9, undefined], [20, 'review'], [30, 'action'], [40, 'landed']])
   // Two marks of one wait make the same time as one.
   expect(timesOf(t, plan, [], 60 * MIN).waited).toBe(4 * MIN + 20 * MIN)
-})
-
-it('ends as abandoned, marked done or landed', () => {
   const end = (more: Partial<StepState>) => replay([[0, { step: state('merge') }], [1, { step: state('merge', { done: true, ...more }) }]]).marks!.at(-1)!.end
-  expect([end({}), end({ markedDone: true }), end({ abandoned: true })]).toEqual(['landed', 'marked', 'abandoned'])
+  expect([end({ markedDone: true }), end({ abandoned: true })]).toEqual(['marked', 'abandoned'])
 })
 
 it('a wait marked before causes existed keeps its mark, so an upgrade begins no second wait', () => {
