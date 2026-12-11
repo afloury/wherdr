@@ -18,6 +18,7 @@ Questions and feedback: [Discord](https://discord.gg/ky36WYmtVE); bugs: [GitHub 
 - [Installation and updates](installation.md) — Requirements, running as a service, updating.
 - [Install with an agent](install-with-an-agent.md) — Ready-to-paste agent prompts: new install, v3 beside v2 with import, update.
 - [Update with an agent](update-with-an-agent.md) — The steps Alfred (or any agent) follows to update v3: plan and your yes, backup, update, health check, rollback; the release's Upgrade notes.
+- [Release notes 3.2.3](release-notes-3.2.3.md) — Messages never sent twice or lost, prompts answered while pending, Tasks to review only when you are needed, tickable checklists, copy on select, named agents, the ⌘K palette and Private notifications.
 - [Release notes 3.2.2](release-notes-3.2.2.md) — Open in editor back on v3 (Mod+Alt+O), omp conversations and status fixed, omp coordinators that keep coordinating, and a default workflow on the coordinator's agent.
 - [Release notes 3.2.1](release-notes-3.2.1.md) — The split terminal back on v3, Terminal view scrolling fixed and smooth fast scrolling of Claude's fullscreen view, a clearer Autopilot window, cards that stay answerable, 12 project colors, and minor fixes.
 - [Release notes 3.2.0](release-notes-3.2.0.md) — Community plugins (full access, behind a switch) and install from GitHub, omp, Antigravity conversations, workspace context folders, skills and plan files, Hermes conversations, Tasks to review in place of Decisions, update rollback, security fixes, plus the never-released 3.1.1 work.
@@ -38,7 +39,7 @@ Questions and feedback: [Discord](https://discord.gg/ky36WYmtVE); bugs: [GitHub 
 - [Settings and configuration](configuration.md) — Environment variables and in-app settings.
 - [Phone access and private networks](networks.md) — Set up Tailscale or another private network with HTTPS.
 - [Install as an app](phone.md) — Add wherdr to your home screen on a phone or install it in a desktop browser.
-- [Plugins](plugins.md) — [wherdr plugins](plugins.md#wherdr-plugins): optional page plugins and `data-wherdr` markers. Example: [hello-mic](examples/plugins/hello-mic/README.md), a microphone button.
+- [Plugins](plugins.md) — [wherdr plugins](plugins.md#wherdr-plugins): optional page plugins and `data-wherdr` markers. Examples: [hello-header](examples/plugins/hello-header/README.md), a header prompt button, [hello-mic](examples/plugins/hello-mic/README.md), a microphone button, and [backlot-header](examples/plugins/backlot-header/README.md), a read-only header count from a core document.
 - [Security](security.md) — Remote-shell access, passkeys and network restrictions. Read this before enabling remote access.
 - [Read aloud: the voice of wherdr](read-aloud.md) — The on-device neural voices, their licences and attributions, the espeak-ng note, and their measured (for now estimated) phone figures.
 - [Dictation design](dictation.md) — For contributors: the engine interface, capture pipeline, OpenRouter relay, on-device models and how to add one.

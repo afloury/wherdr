@@ -12,9 +12,11 @@ import { planSteps } from '../shared/pm/steps'
 import { dueText } from '../shared/pm/advance'
 import { startFileWaits } from '../server/utils/pmFiles'
 import { startHeld } from '../server/utils/pmMechanic'
-import { resumeInterrupted } from '../server/utils/pmRecovery'
+import { interruptTask, resumeInterrupted } from '../server/utils/pmRecovery'
 import { loginRestartText } from '../shared/pm/recovery'
 import { CoreError } from '../server/utils/core'
+import { PROBE_SCRIPT } from '../server/utils/pmFolder'
+import { REMOTE_SCRIPT } from '../server/utils/pmVisibility'
 
 const template: Template = {
   id: 'vibe', instructions: 'Small commits.', prefs: { agent: 'claude', model: 'opus' },
@@ -122,6 +124,44 @@ async function setup(opts: { installed?: string[], exits?: (number | null)[], te
   return { store, deps, runs, files, machine, execs }
 }
 
+describe('a project added without git', () => {
+  const plain = async (probe: (script: string) => string | undefined, fails?: (script: string) => number | undefined, over: Record<string, unknown> = {}) => {
+    const s = await setup({ exec: x => (x === PROBE_SCRIPT ? probe(x) : undefined), fails })
+    const raw = JSON.parse(await fs.readFile(s.store.files.projects, 'utf8'))
+    raw.projects[0] = { ...raw.projects[0], git: false, ...over }
+    await fs.writeFile(s.store.files.projects, JSON.stringify(raw))
+    return s
+  }
+  const flag = async (s: { store: PmStore }) => (await s.store.project('WEB'))!.git
+
+  it('starts once its folder is a repository, and checks its visibility again', async () => {
+    const s = await plain(() => 'dir\ngit\nremote', undefined, { visibility: { value: 'unknown', at: 1, by: 'check' } })
+    expect(await startTask(s.deps, 'WEB-1')).toMatchObject({ state: 'working' })
+    expect(await flag(s)).toBeUndefined()
+    expect(s.execs.some(e => e.script === REMOTE_SCRIPT)).toBe(true)
+  })
+
+  it('keeps the same refusal while the folder has no git', async () => {
+    const s = await plain(() => 'dir')
+    expect((await startTask(s.deps, 'WEB-1')).waiting).toMatch(/^The project folder is not a git repository/)
+    expect(await flag(s)).toBe(false)
+  })
+
+  it('leaves the flag on a failed probe and says the check could not run', async () => {
+    const s = await plain(() => 'dir\ngit', x => (x === PROBE_SCRIPT ? 5 : undefined))
+    const t = await startTask(s.deps, 'WEB-1', { by: 'user' })
+    expect(t.waiting).toMatch(/^Could not check whether/)
+    expect(await flag(s)).toBe(false)
+  })
+
+  it('never converts a workspace root', async () => {
+    const s = await plain(() => 'dir\ngit', undefined, { kind: 'workspace' })
+    await startTask(s.deps, 'WEB-1').catch(() => {})
+    expect(await flag(s)).toBe(false)
+    expect(s.execs.some(e => e.script === PROBE_SCRIPT)).toBe(false)
+  })
+})
+
 describe('startTask', () => {
   it('starts a labelled agent in a worktree, model pinned, autoupdate off, instructions in a file', async () => {
     const { store, deps, runs, files } = await setup()
@@ -187,7 +227,7 @@ describe('startTask', () => {
     // What the command sends is taken; the browser never sees the key.
     const png = Buffer.from([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2])
     await expect(uploadShot(store, 'WEB-1', 'before', png, 'image/png', token)).resolves.toMatchObject({ phase: 'before' })
-    expect(JSON.stringify((await store.overview()).tasks)).not.toContain(token)
+    expect(await store.overview()).not.toHaveProperty('tasks') // the board reads the tasks, never the overview
     expect(JSON.stringify(publicTask((await store.task('WEB-1'))!))).not.toContain(token)
   })
 
@@ -324,6 +364,35 @@ describe('startTask', () => {
     expect(t.log!.at(-1)!.text).toBe(`started after incident ${i!.id}: ${machine} is back`)
     expect(runs).toHaveLength(1)
     expect(runs[0]!.line).not.toContain('Your login was renewed')
+  })
+
+  it('on a core that resumes (OSC 7577), a Claude worker reports its resume command; herdr-core resuming it means no second start', async () => {
+    const { store, deps, runs, machine } = await setup()
+    const call = deps.call
+    let list: unknown[] = []
+    deps.call = (async (m: string, p: Record<string, unknown>) => m === 'rpc.discover'
+      ? { methods: [{ name: 'terminal.run', params: [{ name: 'keep', description: 'Recover a lost terminal in place using its OSC 7577 resume command, if available, or a shell.' }] }] }
+      : m === 'terminal.list' ? { terminals: list } : call(m, p)) as never
+    await startTask(deps, 'WEB-1')
+    const worker = (await store.runs())[0]!
+    const env = runs[0]!.env as Record<string, string>
+    expect(runs[0]!.line).toContain('OSC7577_TOKEN')
+    expect(runs[0]!.line).toMatch(new RegExp(`'--session-id' '${worker.session}' '[^']+'$`))
+    expect(env.WHERDR_RESUME).toContain(`'--model' 'opus' '--resume' "$1" 'You were interrupted (herdr-core or wherdr restarted`)
+    expect([runs[0]!.line, env.WHERDR_RESUME].map(l => (l as string).includes("exec claude '--settings' '{\"hooks\""))).toEqual([true, true])
+    expect(runs[0]!.line).toContain(`printf %s '${worker.session}' > "$WHERDR_SESSION_FILE"`)
+    expect(env.DISABLE_AUTOUPDATER).toBe('1')
+    // A reboot: the engine saw the agent gone, then its core brought the kept terminal back.
+    const [i] = await store.addIncidents([{ at: Date.now(), machine, label: machine, cause: 'restart', evidence: [], tasks: ['WEB-1'], runs: [worker.id] }])
+    await store.saveRun({ ...worker, state: 'ended', endedBy: 'lost' })
+    await interruptTask(deps, (await store.task('WEB-1'))!, i!)
+    list = [{ address: worker.terminal, labels: { 'wherdr.install': await store.install(), 'wherdr.run': worker.id } }]
+    expect((await resumeInterrupted(deps)).resumed).toEqual(['WEB-1'])
+    expect(runs).toHaveLength(1)
+    const back = (await store.task('WEB-1'))!
+    expect([back.state, back.run, back.waiting]).toEqual(['working', worker.id, undefined])
+    expect((await store.runs())[0]).toMatchObject({ state: 'running', terminal: worker.terminal })
+    expect((await resumeInterrupted(deps)).resumed).toEqual([])
   })
 
   it('agents on the login prompt: one login incident, not a permission; restarted one by one once the credentials file changes', async () => {

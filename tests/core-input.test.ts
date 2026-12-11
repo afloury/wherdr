@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 // The send notes itself in DATA_DIR/submitting.json: a folder of this test's own.
 vi.hoisted(async () => { const { mkdtempSync } = await import('node:fs'); const { tmpdir } = await import('node:os'); process.env.DATA_DIR = mkdtempSync(`${tmpdir()}/wherdr-core-input-`) })
 import { CoreError } from '../server/utils/core'
-import { coreInput, coreInterrupt, coreKeepGet, coreKeepSet, coreKill, coreSend, holdEnter, resumeSubmitting, type CoreInputDeps } from '../server/utils/coreInput'
+import { coreInput, coreInterrupt, failure, coreKeepGet, coreKeepSet, coreKill, coreSend, holdEnter, resumeSubmitting, type CoreInputDeps } from '../server/utils/coreInput'
 import { fieldHolds, isBareBang } from '../shared/queuedMatch'
 import { takingTurns } from '../server/utils/terminalTurns'
 import { noteSubmitting, onSubmittingChange, sendingText, sendingTo } from '../server/utils/submitting'
@@ -53,11 +53,57 @@ describe('core input routes', () => {
     expect(w.calls.filter(c => c[0] === 'terminal.keys')).toHaveLength(0)
   })
 
+  it('a failed extra Enter is unconfirmed: the text is typed, never typed again', async () => {
+    const t = deps((m) => m === 'terminal.send' ? { started: false } : m === 'terminal.get' ? { status: 'idle' } : new CoreError('unreachable', 'machine unreachable'))
+    t.d.settleMs = 1
+    await expect(coreSend(t.d, { pane_id: 't1', text: 'a\nb' })).rejects.toMatchObject({ code: 'not_submitted', unconfirmed: true })
+  })
+
   it('Claude\'s input already holds text: nothing typed, the send is refused', async () => {
     const t = deps(() => ({ started: true }))
     t.d.field = async () => '[Image #120] what is wrong here?'
     await expect(coreSend(t.d, { pane_id: 't1', text: 'and this?' })).rejects.toMatchObject({ code: 'input_busy' })
     expect(t.calls).toEqual([])
+  })
+
+  it('Claude not reading (screen unchanged, field empty): the next message waits, never typed behind it (WHR-619)', async () => {
+    let screen = 'idle'
+    const t = deps(() => ({ started: false }))
+    t.d.screen = async () => screen
+    t.d.settleMs = 1
+    t.d.photoWaitMs = 20
+    t.d.startByMs = 200
+    t.d.field = async () => null
+    const send = (text: string) => coreSend(t.d, { pane_id: 't1', text })
+    const typed = () => t.calls.filter(c => c[0] === 'terminal.send').map(c => c[1].text)
+    expect(await send('one')).toEqual({ ok: true, started: null })
+    await expect(send('two')).rejects.toMatchObject({ code: 'input_busy' })
+    expect(typed()).toEqual(['one'])
+    // Claude reads again: its screen is drawn anew, the next message goes.
+    screen = '❯ one'
+    t.d.call = async (method, params, timeout) => {
+      t.calls.push([method, params, timeout])
+      screen += `\n❯ ${(params as { text: string }).text}`
+      return { started: true } as never
+    }
+    expect(await send('two')).toEqual({ ok: true, started: true })
+    expect(typed()).toEqual(['one', 'two'])
+  })
+
+  it('Claude\'s screen not read before the send: nothing typed; a send with no answer still holds the next one (WHR-619)', async () => {
+    let reads = 0
+    const t = deps(m => (m === 'terminal.send' ? new CoreError('timeout', 'no answer') : {}))
+    t.d.settleMs = 1
+    t.d.startByMs = 200
+    t.d.field = async () => null
+    t.d.screen = async () => { if (!reads++) throw new CoreError('timeout', 'no answer'); return 'idle' }
+    const send = (pane_id: string, text: string) => coreSend(t.d, { pane_id, text })
+    // One failed read is read again.
+    await expect(send('t2', 'one')).rejects.toMatchObject({ code: 'timeout' })
+    await expect(send('t2', 'two')).rejects.toMatchObject({ code: 'input_busy' })
+    t.d.screen = async () => { throw new CoreError('timeout', 'no answer') }
+    await expect(send('t1', 'three')).rejects.toMatchObject({ code: 'input_busy' })
+    expect(t.calls.map(c => c[1].text)).toEqual(['one'])
   })
 
   it('Claude\'s input cannot be read (still pasting, core lost): looked at again, never typed over', async () => {
@@ -677,5 +723,18 @@ describe('core interrupt: prompt put back by Claude', () => {
     ;(u.d.pane('t2') as Pane).agent = 'codex'
     await coreInterrupt(u.d, { pane_id: 't2', restore: true })
     expect(n).toBe(0)
+  })
+})
+
+describe('failure (WHR-570)', () => {
+  const said = (e: unknown) => { try { failure(e) } catch (x) { return x as HerdrError } throw new Error('no throw') }
+  it('keeps the kind, message and hint of a refusal it has no sentence for', () => {
+    const e = said(new CoreError('brand_new', 'the disk is full', 'free some space'))
+    expect([e.code, e.message]).toEqual(['brand_new', 'herdr-core refused (brand_new): the disk is full (free some space)'])
+  })
+  it('never gives an empty reason, nor the kind twice', () => {
+    expect(said(new CoreError('brand_new', '')).message).toBe('herdr-core refused (brand_new): it gave no reason')
+    expect(said(new CoreError('config', 'config')).message).toBe('herdr-core refused (config): its configuration has a problem')
+    expect(said(new Error('')).message).not.toBe('')
   })
 })

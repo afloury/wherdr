@@ -18,6 +18,7 @@
 import type { Project } from '#shared/pm/project'
 import { PROJECT_COLORS, shownKey } from '#shared/pm/projectKey'
 import { ARCHIVE_DAYS, archiveDays } from '#shared/pm/archive'
+import { DEFAULT_RELEASE_IDLE_MIN, minutesText, isReleaseIdle } from '#shared/pm/releaseIdle'
 import { liftShared, type SharedField } from '#shared/pm/workspace'
 import type { LogEntry } from '#shared/pm/templateText'
 import { SETUP_TIMEOUT, checkSetup, isRelPath, type Prefs, type Template, type WorkflowError, type WorktreeSetup } from '#shared/pm/workflow'
@@ -47,7 +48,7 @@ const ready = ref<Record<string, string>>({}) // each other machine's last readi
 const loaded = ref(false)
 const error = ref('')
 const busy = ref('')
-const form = reactive({ name: '', coordinatorName: '', key: '', color: '', base: '', branchName: '', commitMessage: '', onStateCommand: '', onStateEvents: ['done'] as string[], archiveAfter: '', deleteBranch: true, agent: '', model: '', reviewAgent: '', reviewModel: '', reviewFallbackAgent: '', reviewFallbackModel: '', reach: {} as Record<string, string> })
+const form = reactive({ name: '', coordinatorName: '', key: '', color: '', base: '', branchName: '', commitMessage: '', onStateCommand: '', onStateEvents: ['done'] as string[], onStateRepeat: false, archiveAfter: '', releaseIdle: String(DEFAULT_RELEASE_IDLE_MIN), deleteBranch: true, agent: '', model: '', reviewAgent: '', reviewModel: '', reviewFallbackAgent: '', reviewFallbackModel: '', reach: {} as Record<string, string> })
 const others = computed(() => (props.projects ?? []).filter(x => x.key !== p.value.key))
 // The sheet's latest copy of the project (a save answers before the prop follows).
 const last = shallowRef(props.project)
@@ -71,10 +72,10 @@ async function load(x = p.value) {
   loaded.value = true
 }
 // A workspace's base, branch name, archive delay and delete-branch are in its shared settings (liftShared).
-const fill = (raw: Project, prefs: Prefs, x = liftShared(raw)) => Object.assign(form, { name: x.name, coordinatorName: x.coordinatorName ?? '', key: shownKey(x), color: x.color ?? '', base: x.base ?? '', branchName: x.branchName ?? '', commitMessage: (x.kind === 'workspace' ? x.shared?.commitMessage : x.commitMessage) ?? '', ...onStateForm(x.kind === 'workspace' ? x.shared?.onStateChange : x.onStateChange), archiveAfter: String(archiveDays(x)), deleteBranch: x.deleteBranch !== false, agent: prefs.agent ?? '', model: prefs.model ?? '', reviewAgent: prefs.reviewAgent ?? '', reviewModel: prefs.reviewModel ?? '', reviewFallbackAgent: prefs.reviewFallbackAgent ?? '', reviewFallbackModel: prefs.reviewFallbackModel ?? '', reach: Object.fromEntries((x.reach ?? []).map(r => [r.project, r.level])) })
+const fill = (raw: Project, prefs: Prefs, x = liftShared(raw)) => Object.assign(form, { name: x.name, coordinatorName: x.coordinatorName ?? '', key: shownKey(x), color: x.color ?? '', base: x.base ?? '', branchName: x.branchName ?? '', commitMessage: (x.kind === 'workspace' ? x.shared?.commitMessage : x.commitMessage) ?? '', ...onStateForm(x.kind === 'workspace' ? x.shared?.onStateChange : x.onStateChange), archiveAfter: String(archiveDays(x)), releaseIdle: String(x.releaseIdleMinutes ?? DEFAULT_RELEASE_IDLE_MIN), deleteBranch: x.deleteBranch !== false, agent: prefs.agent ?? '', model: prefs.model ?? '', reviewAgent: prefs.reviewAgent ?? '', reviewModel: prefs.reviewModel ?? '', reviewFallbackAgent: prefs.reviewFallbackAgent ?? '', reviewFallbackModel: prefs.reviewFallbackModel ?? '', reach: Object.fromEntries((x.reach ?? []).map(r => [r.project, r.level])) })
 // The On state change command and its events (none set: done ticked, for a first command).
-const onStateForm = (o?: OnStateChange) => ({ onStateCommand: o?.command ?? '', onStateEvents: o ? [...o.events] : ['done'] })
-const onStateBody = () => ({ command: form.onStateCommand, events: form.onStateEvents })
+const onStateForm = (o?: OnStateChange) => ({ onStateCommand: o?.command ?? '', onStateEvents: o ? [...o.events] : ['done'], onStateRepeat: o?.repeatWaits === true })
+const onStateBody = () => ({ command: form.onStateCommand, events: form.onStateEvents, ...(form.onStateRepeat ? { repeatWaits: true } : {}) })
 const STATE_LABEL: Record<StateEvent, string> = { started: 'Starts', waits: 'Waits for you', done: 'Done', failed: 'Fails or is stopped' }
 const toggleEvent = (e: StateEvent, on: boolean) => { form.onStateEvents = STATE_EVENTS.filter(x => (x === e ? on : form.onStateEvents.includes(x))) }
 // The worktree setup: paths one per line (or comma separated). Folders to
@@ -126,8 +127,8 @@ const followed = (x: Project) => {
 // following its workspace (its working branch, agents, worktree setup...),
 // and an unchanged agent never writes a workflow.
 const fields = () => {
-  const { name, coordinatorName, key: _k, color: _c, base, branchName, commitMessage, onStateCommand: _oc, onStateEvents: _oe, archiveAfter, deleteBranch, reach, ...prefs } = form
-  return { name, coordinatorName, base, branchName, commitMessage, onStateChange: onStateBody(), archiveAfter: Number(archiveAfter), deleteBranch, reach: Object.entries(reach).map(([project, level]) => ({ project, level })), ...(workflow.value ? { prefs, worktree: setupBody() } : {}), ...(wsKind.value ? { instructionsFiles: instrBody() } : {}), ...(wsKind.value === 'workspace' ? { rootSkills: instr.rootSkills !== 'off' } : {}) } as Record<string, unknown>
+  const { name, coordinatorName, key: _k, color: _c, base, branchName, commitMessage, onStateCommand: _oc, onStateEvents: _oe, onStateRepeat: _or, archiveAfter, releaseIdle, deleteBranch, reach, ...prefs } = form
+  return { name, coordinatorName, base, branchName, commitMessage, onStateChange: onStateBody(), archiveAfter: Number(archiveAfter), releaseIdleMinutes: releaseIdle === 'never' ? 'never' : Number(releaseIdle), deleteBranch, reach: Object.entries(reach).map(([project, level]) => ({ project, level })), ...(workflow.value ? { prefs, worktree: setupBody() } : {}), ...(wsKind.value ? { instructionsFiles: instrBody() } : {}), ...(wsKind.value === 'workspace' ? { rootSkills: instr.rootSkills !== 'off' } : {}) } as Record<string, unknown>
 }
 const snap = (o: Record<string, unknown>) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, JSON.stringify(v)]))
 let sentWas: Record<string, string> = {}
@@ -145,7 +146,7 @@ const send = async () => {
   loadTaskAgents()
 }
 const auto = useAutosave(send, invalid)
-const GROUP: Record<string, string> = { instrFiles: 'instrMode', color: 'key', agent: 'worker', model: 'worker', reviewAgent: 'reviewer', reviewModel: 'reviewer', reviewFallbackAgent: 'fallback', reviewFallbackModel: 'fallback', noShare: 'share', onStateCommand: 'onState', onStateEvents: 'onState' }
+const GROUP: Record<string, string> = { instrFiles: 'instrMode', color: 'key', agent: 'worker', model: 'worker', reviewAgent: 'reviewer', reviewModel: 'reviewer', reviewFallbackAgent: 'fallback', reviewFallbackModel: 'fallback', noShare: 'share', onStateCommand: 'onState', onStateEvents: 'onState', onStateRepeat: 'onState' }
 // The key is typed in keyInput and saved only on blur or Enter (commitKey): a
 // pause mid-rename would make a partial key a real rename and a former key for good.
 const keyInput = ref('')
@@ -166,6 +167,13 @@ async function run(what: string, fn: () => Promise<unknown>) {
 }
 // How long a done task stays in Done before it is archived.
 const archiveItems = ARCHIVE_DAYS.map(d => ({ label: d ? tl(`${d} day${d > 1 ? 's' : ''}`) : tl('Never'), value: String(d) }))
+// How long idle agents are kept while a task waits for you: presets, plus a stored value that is none of them.
+const RELEASE_PRESETS = [5, 10, 15, 30, 60, 120, 240, 480, 1440]
+const releaseItems = computed(() => [
+  ...[...new Set([...RELEASE_PRESETS, ...(isReleaseIdle(last.value.releaseIdleMinutes) && last.value.releaseIdleMinutes !== 'never' ? [last.value.releaseIdleMinutes] : [])])].sort((a, b) => a - b)
+    .map(m => ({ label: m % 60 === 0 ? tl(`${m / 60} hour${m === 60 ? '' : 's'}`) : tl(minutesText(m)), value: String(m) })),
+  { label: tl('Never'), value: 'never' },
+])
 
 // The working branch: a remote branch of the repo, or a name typed in.
 const branches = ref<string[] | null>(null)
@@ -193,10 +201,10 @@ const setVisibility = (body: { value: string } | { check: true }) => run('vis', 
 const visibilityNote = (v?: RepoVisibility) => !v ? tl('Not checked yet', 'Pas encore vérifié')
   : v.by === 'user' ? tl('Set by you', 'Choisi par vous')
   : `${v.value === 'unknown' ? tl('Not found', 'Introuvable') : tl('Checked', 'Vérifié')} ${new Date(v.at).toLocaleDateString()}`
-const visibilityItems = (v?: RepoVisibility) => [
-  ...((v?.value ?? 'unknown') === 'unknown' ? [{ label: tl('Repository: unknown', 'Dépôt : inconnu'), value: 'unknown', disabled: true }] : []),
-  { label: tl('Public repository', 'Dépôt public'), value: 'public' },
-  { label: tl('Private repository', 'Dépôt privé'), value: 'private' },
+// Unknown selects neither: the note beside it says so.
+const visibilityItems = [
+  { label: tl('Public repository', 'Dépôt public'), value: 'public', icon: 'i-lucide-globe' },
+  { label: tl('Private repository', 'Dépôt privé'), value: 'private', icon: 'i-lucide-lock' },
 ]
 
 // The agents its tasks start with: the offered programs, or the workflow's default.
@@ -248,12 +256,12 @@ async function remove() {
 </script>
 
 <template>
-  <AppSheet v-model:open="open" :title="p.name" tall wide hide-close @closed="emit('close')">
+  <AppSheet v-model:open="open" :title="p.name" tall wide @closed="emit('close')">
+    <template #actions>
+      <SpaceMenu :items="menu" :title="p.name" :label="tl(`Options of ${p.name}`)" />
+    </template>
     <div ref="sheet" class="project-sheet" data-testid="project-sheet">
-      <div class="project-head">
-        <span class="pm-id"><small class="mono-label">{{ shownKey(p) }}</small><small class="pm-path">{{ ltr(shortPath(p.path)) }}</small></span>
-        <SpaceMenu :items="menu" :title="p.name" :label="tl(`Options of ${p.name}`)" />
-      </div>
+      <span class="pm-id"><small class="mono-label">{{ shownKey(p) }}</small><small class="pm-path">{{ ltr(shortPath(p.path)) }}</small></span>
       <div class="segmented project-tabs" role="tablist" :style="{ '--segment-count': PROJECT_TABS.length }">
         <button v-for="k in PROJECT_TABS" :id="`project-tab-${k}`" :key="k" type="button" role="tab" :class="{ on: tab === k }" :aria-selected="tab === k" :data-tab="k" @click="pickTab(k)">
           <span>{{ tl(TAB_LABEL[k]) }}</span>
@@ -342,8 +350,9 @@ async function remove() {
             <span class="pm-on-state-events">
               <UCheckbox v-for="e in STATE_EVENTS" :key="e" :model-value="form.onStateEvents.includes(e)" :label="tl(STATE_LABEL[e])" size="lg" :data-testid="`pm-on-state-${e}`" @update:model-value="v => toggleEvent(e, v === true)" />
             </span>
+            <UCheckbox v-if="form.onStateEvents.includes('waits')" v-model="form.onStateRepeat" :label="tl('Run at every new wait, not once per task')" size="lg" data-testid="pm-on-state-repeat" />
             <small v-if="auto.errors.onState" class="form-error pm-field-error" role="alert">{{ t(auto.errors.onState) }}</small>
-            <small class="muted">{{ tl('A shell command run in the project\'s clone on its home machine when a task changes state, once per task and event, 30 s at most; its result goes to the task\'s log. The facts come as WHERDR_TASK_ID, WHERDR_TASK_TAG, WHERDR_TASK_TITLE, WHERDR_TASK_STATE, WHERDR_TASK_PR and WHERDR_PROJECT.') }}</small>
+            <small class="muted">{{ tl('A shell command run in the project\'s clone on its home machine when a task changes state, once per task and event (Waits for you can run again at each new wait), 30 s at most; its result goes to the task\'s log. The facts come as WHERDR_TASK_ID, WHERDR_TASK_TAG, WHERDR_TASK_TITLE, WHERDR_TASK_STATE, WHERDR_TASK_PR and WHERDR_PROJECT.') }}</small>
             <small class="pm-on-state-warn">{{ tl('It runs with your rights on that machine.') }}</small>
           </span>
 
@@ -355,11 +364,18 @@ async function remove() {
             <small class="muted">{{ tl('A done task leaves the Done column after this time; the column\'s footer lists archived tasks. Its branch, PR and log stay.') }}</small>
           </span>
 
+          <span class="field-label">{{ tl('Release idle agents after') }}<SavedMark :s="auto.state.releaseIdle" /></span>
+          <span class="pm-field">
+            <USelect v-model="form.releaseIdle" :items="releaseItems" size="lg" class="pm-base-pick" :aria-label="tl('Release idle agents after')" data-testid="pm-release-idle" />
+            <small v-if="auto.errors.releaseIdle" class="form-error pm-field-error" role="alert">{{ t(auto.errors.releaseIdle) }}</small>
+            <small class="muted">{{ tl('A task waiting for you or in the merge queue ends its idle agents after this time to free memory, and never less than 30 minutes after your last message to one; they start again when it needs them. Never: they stay.') }}</small>
+          </span>
+
           <template v-if="wsKind">
             <span class="field-label" data-ui-target="project.instructions">{{ tl('Workspace instructions files') }}<SavedMark :s="auto.state.instrMode" /></span>
             <span class="pm-field">
               <ProjectFollow :project="last" field="instructionsFiles" :workspace="wsName" @followed="followed" />
-              <USelect v-model="instr.instrMode" :items="instrItems" size="lg" class="pm-base-pick" :aria-label="tl('Workspace instructions files')" data-testid="pm-ws-files-mode" />
+              <SettingsChoice v-model="instr.instrMode" :items="instrItems" :label="tl('Workspace instructions files')" data-testid="pm-ws-files-mode" />
               <UTextarea v-if="instr.instrMode === 'files'" v-model="instr.instrFiles" :rows="2" autoresize size="lg" class="w-full mono" placeholder="AGENTS.md" :aria-label="tl('Paths under the workspace\'s root, one per line')" maxlength="2000" data-testid="pm-ws-files" />
               <small v-if="auto.errors.instrFiles" class="form-error pm-field-error" role="alert">{{ t(auto.errors.instrFiles) }}</small>
               <small class="muted">{{ wsKind === 'workspace' ? tl('Files at the workspace\'s root that the worker and the reviewer of every member\'s task get after the workflow\'s instructions, read again at each step.') : tl('Files at the workspace\'s root that this project\'s workers and reviewers get after the workflow\'s instructions.') }}</small>
@@ -367,7 +383,7 @@ async function remove() {
             <template v-if="wsKind === 'workspace'">
               <span class="field-label">{{ tl('Workspace skills') }}<SavedMark :s="auto.state.rootSkills" /></span>
               <span class="pm-field">
-                <USelect v-model="instr.rootSkills" :items="skillItems" size="lg" class="pm-base-pick" :aria-label="tl('Workspace skills')" data-testid="pm-ws-skills" />
+                <SettingsChoice v-model="instr.rootSkills" :items="skillItems" :label="tl('Workspace skills')" data-testid="pm-ws-skills" />
                 <small class="muted">{{ tl('Skills of the root that the worker and the reviewer of every member\'s task find, linked in its worktree and never committed; a member\'s own skill of the same name wins.') }}</small>
               </span>
             </template>
@@ -451,9 +467,9 @@ async function remove() {
 
           <span class="field-label pm-later">{{ tl('Repository') }}</span>
           <span class="pm-vis">
-            <USelect
-              :model-value="p.visibility?.value ?? 'unknown'" :items="visibilityItems(p.visibility)" size="lg" :disabled="busy !== ''" :aria-label="tl(`Repository of ${p.name}`, `Dépôt de ${p.name}`)"
-              data-testid="pm-visibility" @update:model-value="v => setVisibility({ value: String(v) })"
+            <SettingsChoice
+              :model-value="p.visibility?.value === 'unknown' ? undefined : p.visibility?.value" :items="visibilityItems" :disabled="busy !== ''" :label="tl(`Repository of ${p.name}`, `Dépôt de ${p.name}`)"
+              data-testid="pm-visibility" @update:model-value="v => v && setVisibility({ value: v })"
             />
             <small class="mono-label">{{ visibilityNote(p.visibility) }}</small>
             <UButton color="neutral" variant="ghost" size="sm" icon="i-lucide-refresh-cw" :loading="busy === 'vis'" :disabled="busy !== ''" data-testid="pm-visibility-check" @click="setVisibility({ check: true })">{{ tl('Check again', 'Revérifier') }}</UButton>
@@ -512,7 +528,6 @@ async function remove() {
 /* The global hint pulls itself up under a settings group's heading (-20px):
    under the tab bar, and in the tabs' own content, it flows like the rest. */
 .project-panel :deep(.settings-hint) { margin: 0 2px 12px; }
-.project-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .pm-id { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
 .pm-field { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
 .pm-base-pick { width: min(100%, 320px); }
@@ -555,4 +570,5 @@ async function remove() {
 .pm-proposal-gap { flex: 1 1 0; }
 @media (max-width: 599px) { .pm-proposal-actions > :not(.pm-proposal-gap) { flex: 1 1 auto; } .pm-proposal-gap { display: none; } }
 .pm-vis { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.pm-vis > .hw-seg-wrap { flex: 1 1 100%; min-width: 0; }
 </style>

@@ -1,6 +1,6 @@
 {
   "name": "wherdr",
-  "version": "3.2.3-dev",
+  "version": "3.2.4-dev",
   "private": true,
   "license": "MIT",
   "type": "module",
@@ -41,7 +41,7 @@
     "check:leaks": "node scripts/check-leaks.mjs",
     "hooks:install": "git config core.hooksPath .githooks",
     "test:affected": "node scripts/test-affected.mjs",
-    "build:example-plugin": "esbuild docs/examples/plugins/hello-mic/src/index.ts --bundle --format=esm --target=es2020 --outfile=docs/examples/plugins/hello-mic/index.js"
+    "build:example-plugin": "esbuild docs/examples/plugins/hello-mic/src/index.ts --bundle --format=esm --target=es2020 --outfile=docs/examples/plugins/hello-mic/index.js && esbuild docs/examples/plugins/hello-header/src/index.ts --bundle --format=esm --target=es2020 --outfile=docs/examples/plugins/hello-header/index.js && esbuild docs/examples/plugins/backlot-header/src/index.ts --bundle --format=esm --target=es2020 --outfile=docs/examples/plugins/backlot-header/index.js"
   },
   "dependencies": {
     "qrcode-terminal": "^0.12.0",
@@ -54,10 +54,11 @@
     "@fontsource-variable/jetbrains-mono": "^5.3.0",
     "@iconify-json/lucide": "^1.2.136",
     "@nuxt/test-utils": "^4.3.3",
-    "@nuxt/ui": "^4.11.2",
+    "@nuxt/ui": "^4.13.0",
     "@playwright/test": "^1.63.0",
     "@simplewebauthn/browser": "^13.3.0",
     "@simplewebauthn/server": "^13.3.3",
+    "@tanstack/charts": "^1.5.0",
     "@types/node": "^22.0.0",
     "@types/web-push": "^3.6.4",
     "@vite-pwa/nuxt": "^1.1.1",
@@ -65,8 +66,10 @@
     "@vue/test-utils": "^2.5.1",
     "@xterm/addon-fit": "^0.10.0",
     "@xterm/addon-webgl": "^0.18.0",
+    "@xterm/headless": "^5.5.0",
     "@xterm/xterm": "^5.5.0",
     "dompurify": "^3.4.16",
+    "esbuild": "0.28.2",
     "happy-dom": "^20.14.5",
     "marked": "^15.0.12",
     "nuxt": "^4.5.2",
@@ -75,7 +78,7 @@
     "typescript": "~5.9.3",
     "vitest": "^4.1.11",
     "vue": "^3.5.0",
-    "vue-router": "^4.5.0",
+    "vue-router": "^5.2.0",
     "vue-tsc": "^3.0.0",
     "web-push": "^3.6.7"
   }

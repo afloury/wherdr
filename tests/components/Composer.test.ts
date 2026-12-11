@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import postcss from 'postcss'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { type DOMWrapper, flushPromises } from '@vue/test-utils'
 import { mountSuspended, registerEndpoint } from '@nuxt/test-utils/runtime'
@@ -5,7 +7,8 @@ import { createError, readBody } from 'h3'
 import { defineComponent, h, nextTick, ref } from 'vue'
 import { UApp } from '#components'
 import Composer from '~/components/Composer.vue'
-import { eventsOpen } from '~/composables/useHerdr'
+import { coarse, eventsOpen } from '~/composables/useHerdr'
+import { kbOpen } from '~/composables/useViewport'
 import { outboxFor } from '~/composables/useOutbox'
 import type { Pane } from '#shared/types'
 
@@ -164,6 +167,44 @@ describe('Composer send', () => {
   })
 })
 
+// The field sized by CSS where the browser can (field-sizing: content): no JS
+// resize pass to truncate the conversation above; elsewhere the autoresize stays.
+// happy-dom's CSS.supports always says yes and cannot be spied on, so the whole
+// CSS global is stubbed.
+describe('Composer field sizing', () => {
+  afterEach(() => { vi.unstubAllGlobals() })
+
+  it('marks the prompt sized-content where field-sizing is supported', async () => {
+    vi.stubGlobal('CSS', { supports: () => true })
+    const w = await mountSuspended(Composer, { props: { pane: pane('w1:f1'), paneId: 'w1:f1', sendKeys: async () => {} } })
+    expect(w.find('.prompt').classes()).toContain('sized-content')
+    w.unmount()
+  })
+
+  it('keeps the JS resize where field-sizing is not supported (iOS Safari)', async () => {
+    vi.stubGlobal('CSS', { supports: () => false })
+    const u = await mountSuspended(Composer, { props: { pane: pane('w1:f2'), paneId: 'w1:f2', sendKeys: async () => {} } })
+    expect(u.find('.prompt').classes()).not.toContain('sized-content')
+    u.unmount()
+  })
+
+  it('caps sized-content at 7 rows on desktop and keeps the touch cap on coarse pointers', () => {
+    const css = readFileSync('app/assets/css/main.css', 'utf8')
+    let baseMaxHeight = ''
+    let coarseMaxHeight = ''
+    postcss.parse(css).walkRules((rule) => {
+      const media = rule.parent?.type === 'atrule' ? (rule.parent as postcss.AtRule).params : ''
+      if (!rule.selectors.includes('.prompt.sized-content .prompt-input')) return
+      rule.walkDecls('max-height', (d) => {
+        if (!media) baseMaxHeight = d.value
+        else if (media.includes('pointer: coarse')) coarseMaxHeight = d.value
+      })
+    })
+    expect(baseMaxHeight).toBe('min(40vh, calc(7lh + 12px))')
+    expect(coarseMaxHeight).toBe('min(176px, calc(var(--vv-h, 100dvh) * .3))')
+  })
+})
+
 // A dictation app pastes the text and presses Enter; while the page lags it
 // can do it again before the first send is answered: one message, not two.
 describe('Composer: no duplicate sends', () => {
@@ -277,6 +318,32 @@ describe('Composer: Escape stops on the second press', () => {
   })
 })
 
+// A double tap on Send must not stop the agent the message just reached.
+describe('Composer: Send does not turn into Stop under the finger', () => {
+  beforeEach(() => { eventsOpen.value = true; interrupts.length = 0 })
+  afterEach(() => { eventsOpen.value = false; vi.useRealTimers() })
+
+  it('stays Send for a moment after a send while the agent works', async () => {
+    const id = 'w1:g1'
+    const w = await mountSuspended(Composer, { props: { pane: pane(id, 'working'), paneId: id, sendKeys: async () => {} } })
+    await w.find('textarea').setValue('One more thing')
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const btn = () => w.find('button.prompt-send')
+    await btn().trigger('click')
+    await nextTick()
+    expect(btn().classes()).not.toContain('stop')
+    await btn().trigger('click')
+    await flushPromises()
+    expect(interrupts).toEqual([])
+    vi.advanceTimersByTime(1500)
+    await nextTick()
+    expect(btn().classes()).toContain('stop')
+    vi.useRealTimers()
+    releaseNext()
+    w.unmount()
+  })
+})
+
 // References in the field (shared/reference.ts): the text is the only state.
 describe('Composer references', () => {
   beforeEach(() => { eventsOpen.value = true })
@@ -383,6 +450,70 @@ describe('Composer paste event handling', () => {
     expect(el.value).toBe('Input words')
     el.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertFromPaste', data: 'Native edit', bubbles: true, cancelable: false }))
     expect(el.value).toBe('Input words') // The browser owns non-cancellable edits.
+    w.unmount()
+  })
+})
+
+// Upload in the test's hands: each call waits for its resolve() or reject().
+const uploads: { resolve: (r: { path: string, name: string }) => void, reject: (e: Error) => void }[] = []
+vi.mock('~/utils/photoUpload', () => ({
+  uploadPhoto: () => new Promise((resolve, reject) => uploads.push({ resolve, reject })),
+}))
+
+describe('Composer attachments (AttachTile)', () => {
+  it('a photo shows uploading, then idle; a failed one shows its reason; remove takes it away', async () => {
+    const id = 'att-1'
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:demo')
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    const w = await mountSuspended(Composer, { props: { pane: pane(id), paneId: id, sendKeys: async () => {} } })
+    const vm = w.vm as unknown as { addImages: (f: File[]) => Promise<void> }
+    const photo = () => new File([new Uint8Array([1])], 'shot.png', { type: 'image/png' })
+    vm.addImages([photo()])
+    await vi.waitFor(() => expect(uploads).toHaveLength(1))
+    await nextTick()
+    const att = () => w.findAll('.att-tile')
+    expect(att()[0]!.attributes('data-status')).toBe('uploading')
+    expect(att()[0]!.find('[data-slot="image"]').attributes('src')).toBe('blob:demo')
+    expect(att()[0]!.find('.att-tile-badge').text()).toBe('PNG')
+    expect(att()[0]!.find('[data-slot="name"]').text()).toBe('shot.png')
+    uploads.shift()!.resolve({ path: '/tmp/shot.jpg', name: 'shot.jpg' })
+    await flushPromises()
+    expect(att()[0]!.attributes('data-status')).toBe('idle')
+
+    vm.addImages([photo()])
+    await vi.waitFor(() => expect(uploads).toHaveLength(1))
+    uploads.shift()!.reject(new Error('Disk full'))
+    await flushPromises()
+    expect(att()[1]!.attributes('data-status')).toBe('error')
+    expect(att()[1]!.find('[data-slot="description"]').text()).toContain('Disk full')
+
+    await att()[0]!.find('[data-slot="remove"]').trigger('click')
+    await att()[0]!.find('[data-slot="remove"]').trigger('click')
+    expect(att()).toHaveLength(0)
+    vi.restoreAllMocks()
+  })
+})
+
+describe('Composer iOS resume', () => {
+  afterEach(() => { coarse.value = false; kbOpen.value = false; vi.restoreAllMocks() })
+
+  it('drops a focus left without a keyboard when the page comes back, keeps it while the keyboard is open', async () => {
+    coarse.value = true
+    const scroll = vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
+    const w = await mountSuspended(Composer, { props: { pane: pane('w1:p9'), paneId: 'w1:p9', sendKeys: async () => {} }, attachTo: document.body })
+    const el = w.find('textarea').element as HTMLTextAreaElement
+    const resume = () => document.dispatchEvent(new Event('visibilitychange'))
+
+    kbOpen.value = true
+    el.focus()
+    resume()
+    expect(document.activeElement).toBe(el)
+
+    kbOpen.value = false
+    el.focus()
+    resume()
+    expect(document.activeElement).not.toBe(el)
+    expect(scroll).toHaveBeenCalledWith(0, 0)
     w.unmount()
   })
 })

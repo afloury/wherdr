@@ -5,23 +5,24 @@
 // "unchanged" as long as the file has not grown).
 // Shown = older pages loaded on demand (`older`, up to
 // byte `olderCursor`) + bottom re-read continuously from byte `tailStart`.
-import type { ChatItem, ChatResponse, ClaudeQueueEntry, ClaudeScreen, OmpToolView, Pane, QueuedMessage } from '#shared/types'
+import type { ChatItem, ChatResponse, ClaudeQueueEntry, ClaudeScreen, OmpToolView, Pane, QueuedMessage, ToolUpdate } from '#shared/types'
 import { readChat, saveChat, touchChat } from '~/utils/offlineCache'
 import { mayReadOffline, readOfflineAccess } from '~/utils/offlineAccess'
 import { restoreDraft } from '~/utils/queuedCancel'
+import { sentSplit } from '~/utils/attachTiles'
 import { folderGuesses } from '~/utils/pathFallback'
 import { uploadNames, uploadSrc } from '#shared/queuedMatch'
 import { userMessageParts } from '~/utils/userMessage'
 import { type PendingMessage, type WaitingOn, inputShown, pendingLabel, pendingQueue, rememberSent } from '~/utils/pendingQueue'
 import { clampRange, createSelectionSettler, lastLineRect, selectionReplyPos } from '~/utils/selectionReply'
 import { addAnswer, addQuote, answerEnd, answerOf, forgetReply, isQuoted, replyTargets, rowOf, rowRef, rowSettled, tableRank, tableRef, tappedAnswer, toggleOkAll, unansweredCount, withQuestions, type Answer } from '~/utils/questionReply'
-import { CHAT_READ_MS, createFlipGuard, createTailLoader, itemKeys, nextTail, restartsTail, swapTail, tailQuery } from '~/utils/chatTail'
+import { applyToolUpdates, chatReadTimeoutMs, createFlipGuard, createTailLoader, itemKeys, mergeToolUpdates, nextTail, restartsTail, retainToolUpdates, swapTail, tailQuery } from '~/utils/chatTail'
 import { missedReply, replyId, sortNewReplies } from '~/utils/typewriter'
 import { newestThought } from '~/utils/reasoningReveal'
 import { restoredScrollTop, saveReadingPosition } from '~/utils/readingPosition'
 import { isStale, noMisses, onError, onUnavailable, type ChatMisses } from '~/utils/chatMiss'
 import { findReplyOrigin, parseReply, type ReplyTarget } from '#shared/replyQuote'
-import { messageId, messageOf, messageRef, pointRef, refLine, refsIn, sameRef, type Reference } from '#shared/reference'
+import { messageId, messageOf, messageRef, pointRef, refLine, type Reference } from '#shared/reference'
 import { WAKE_LABEL, splitWakes, wakeKindOf, type WakeKind } from '#shared/pm/wakes'
 import { cardNoteOf } from '#shared/uiActions'
 import { isStartPrompt } from '#shared/pm/alfred'
@@ -40,6 +41,7 @@ import { foldableReply } from '~/utils/wakeReply'
 import { TONE_ICON, firstSentence, quietStreaks, runSum, wakeSum, type RunSum, type WakeSum } from '~/utils/wakeSummary'
 import { openTaskSheet } from '~/composables/useTaskSheet'
 import { QUESTIONS_HOST, type QuestionsHost } from '~/utils/questionsCard'
+import { answerTo, givenAnswer, tappedChoice } from '~/utils/choiceTap'
 
 const props = defineProps<{ pane: Pane, localQueued: OutboxItem[] }>()
 // A version of a reply replaced while the agent writes takes its question marks with it.
@@ -82,6 +84,64 @@ const readOnly = computed(() => offlineView.value || paneStale(props.pane))
 const cachedTag = useDelayedFlag(computed(() => savedAt.value !== null && !readOnly.value && !netDown.value), 600, 0)
 // Nothing kept and the end still loading: its shapes, after 300 ms (ChatSkeleton).
 const skeleton = useDelayedFlag(computed(() => !rendered.value && !unavailable.value && !loadError.value))
+// The conversation belongs to one process identity: the same id showing
+// another agent — or another core address, Herdr session, machine, agent
+// session or process start — is another conversation. A new pane object,
+// title, status, preview or working directory alone changes none of it
+// (a `cd` in the pane keeps its transcript), so the identity is compared
+// by value (like the status/preview watcher below).
+const identityOf = (p: Pane) => JSON.stringify([
+  herdrState.value.session, p.id, p.agent, p.coreAddress, p.agentSession, p.machine, p.bornAt,
+])
+// Everything shown and every request in flight belongs to this generation.
+// A reset turns the old work's success, error and cleanup into no-ops, even
+// when file, start and cursor happen to coincide with the new conversation's.
+let resetGen = 0
+const staleGen = (gen: number) => gen !== resetGen
+// The old generation's requests are dropped, and the flags only they were
+// holding are released. A reload (a /clear, a compaction, a read from another
+// byte) is not a reset: the reader keeps its scroll position, its search and
+// what it already knew of the replies.
+function invalidate() {
+  resetGen++
+  olderBusy.value = false
+  search.loading = false
+  jumping = false
+}
+// Late Command Code tool outcomes waiting for their call page to load.
+const pendingUpdates = new Map<string, ToolUpdate>()
+function resetChat(reason: ChatResponse['reason'] | null = null) {
+  invalidate()
+  pendingUpdates.clear()
+  chat.value = fresh()
+  unavailable.value = reason
+  integration.value = null
+  loadError.value = null
+  misses.value = noMisses()
+  savedAt.value = null
+  rendered.value = false
+  typing.value = null
+  activeThought.value = null
+  knownReplies.clear()
+  knownThoughts.clear()
+  // An interrupted jump or search was the old conversation's: its marks stop
+  // with it. The typed query itself is kept.
+  search.hits = []
+  search.cur = -1
+  clearMarks()
+  synced = false
+  // The scroll state was the old conversation's: the new one opens at its
+  // saved place (restoring re-arms the one-time restore) or at the bottom —
+  // never held mid-scroll by the previous one.
+  stick = true
+  held = false
+  // A jump (search, quote) leaves the bottom for its own conversation only.
+  jumpedAt = 0
+  lastTop = 0
+  anchor = null
+  shown.value = Infinity
+  restoring = typeof route.query.hit !== 'string'
+}
 // Commands in the agent's replies can be run in its shell mode (Run buttons,
 // utils/shellCommand.ts); the replies carry `can-run` then.
 const canRun = computed(() => canRunIn(props.pane))
@@ -89,9 +149,14 @@ const canRun = computed(() => canRunIn(props.pane))
 // shown only if it comes first.
 async function restoreChat() {
   if (!mayReadOffline(readOfflineAccess())) return
+  // Online, a kept tail cannot prove it came from the live Command Code
+  // process. The explicit offline / stale-pane read-only policy still applies.
+  if (props.pane.agent === 'cmd' && !readOnly.value) return
   const id = props.pane.id
+  const gen = resetGen
   const saved = await readChat(id)
-  if (!saved || unavailable.value || id !== props.pane.id) return
+  if (!saved || unavailable.value || staleGen(gen) || id !== props.pane.id) return
+  if (props.pane.agent === 'cmd' && !readOnly.value) return
   // The server answered first: the kept end still tells what this device missed.
   if (synced || rendered.value) { markMissed(saved.items); return }
   // Its replies are known: one the server's answer adds is new to this
@@ -102,9 +167,11 @@ async function restoreChat() {
   }
   synced = true
   await apply(() => {
-    chat.value = { ...fresh(), file: saved.file || null, tail: saved.items, held: true }
+    // With what the agent still holds: a message sent while it works is in no item yet.
+    chat.value = { ...fresh(), file: saved.file || null, tail: saved.items, queue: readOnly.value ? [] : saved.queue ?? [], held: true }
     savedAt.value = saved.at
   })
+  if (staleGen(gen) || id !== props.pane.id || (props.pane.agent === 'cmd' && !readOnly.value)) return
   touchChat(props.pane.id)
 }
 
@@ -121,12 +188,13 @@ function scrollToEnd(force: boolean) {
     held = false
     // At once (no frame of a conversation opened at its top), and again once laid out.
     pin(b)
-    requestAnimationFrame(() => { if (stick) pin(b) })
+    requestAnimationFrame(() => { if (!unmounted && stick && !held && box.value === b) pin(b) })
   }
 }
 // Updates the conversation while keeping the current reading position: stuck to the bottom if
 // we were there (or on first display), otherwise at the same place.
 async function apply(update: () => void, keepScroll = false) {
+  const gen = resetGen
   const wasNear = !held && stick
   const first = !rendered.value
   const before = blocks.value.length
@@ -135,6 +203,8 @@ async function apply(update: () => void, keepScroll = false) {
   if (first) shown.value = FIRST_BLOCKS
   else if (shown.value !== Infinity) shown.value += Math.max(0, blocks.value.length - before)
   await nextTick()
+  // A reset crossed the tick: the new conversation owns the bookkeeping.
+  if (staleGen(gen)) return
   rendered.value = true
   if (hiddenBlocks.value) revealLater()
   // Back to a conversation already read: same position (see readingPosition.ts),
@@ -143,6 +213,8 @@ async function apply(update: () => void, keepScroll = false) {
   if (restoring && chat.value.file && box.value) {
     restoring = false
     if (hiddenBlocks.value && restoredScrollTop(props.pane.id, chat.value.file, box.value.scrollHeight) === 0) await revealAll()
+    // The reveal may have crossed a reset: the new conversation positions itself.
+    if (staleGen(gen) || !box.value) return
     restoreTop = restoredScrollTop(props.pane.id, chat.value.file, box.value.scrollHeight)
   }
   if (!jumping && searchOpen.value && search.q.length >= 2) applySearchMarks(false)
@@ -164,7 +236,49 @@ let lastTop = 0
 // scroll events that follow nor a status change, until the reader scrolls
 // or the draft is sent or emptied.
 let held = false
+// The last scroll gesture (wheel, touch drag, pointer on the box, or scroll
+// keys on the document outside editable fields): a scroll away from the bottom
+// is the reader's intent only right after one (or while the pointer stays held
+// down on the box, e.g. dragging the scrollbar). The composer's autoresize pass
+// collapses the field to one row and back on every keystroke, which truncates
+// the box's scrollTop without moving the reader — a scroll event with no
+// gesture behind it, undone below before it paints.
+let gestureUntil = 0
+let pointerHeld = false
+const GESTURE_MS = 400
+const SCROLL_KEYS = new Set(['PageUp', 'PageDown', 'ArrowUp', 'ArrowDown', 'Home', 'End', ' '])
+function onGesture() { gestureUntil = Date.now() + GESTURE_MS }
+function hasGesture(now = Date.now()) { return pointerHeld || now <= gestureUntil }
+function onPointerDown() {
+  pointerHeld = true
+  onGesture()
+}
+function onPointerEnd() { pointerHeld = false }
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false
+  if ((target as HTMLElement).isContentEditable) return true
+  return Boolean(target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), .composer, .xterm'))
+}
+function onDocumentKey(e: KeyboardEvent) {
+  if (e.defaultPrevented || e.altKey || !SCROLL_KEYS.has(e.key)) return
+  if (isEditableTarget(e.target) || isEditableTarget(document.activeElement)) return
+  onGesture()
+}
+// A jump of the app's own (a quote's original, a search hit, an unanswered
+// question) leaves the bottom on purpose: its smooth scroll starts at the end,
+// so the animation's first frames still read "at the end" — re-arming the
+// following there would make the next frame a scroll away to undo, and the
+// jump would never leave the bottom. For a moment after a jump its own scroll
+// events are bookkeeping only.
+let jumpedAt = 0
+const JUMP_MS = 1000
+// A jump leaves the end, and its scroll belongs to it.
+function leaveEnd() {
+  stick = false
+  jumpedAt = Date.now()
+}
 function onUserScroll(e: Event) {
+  onGesture()
   held = false
   if (e instanceof WheelEvent && e.deltaY < 0) stick = false
   interruptThought()
@@ -180,21 +294,38 @@ onMounted(() => {
   if (box.value) ro.observe(box.value)
   // Content that grows afterwards (images loaded, blocks expanded).
   if (listEl.value) ro.observe(listEl.value)
+  document.addEventListener('keydown', onDocumentKey)
+  window.addEventListener('pointerup', onPointerEnd, true)
+  window.addEventListener('pointercancel', onPointerEnd, true)
+  window.addEventListener('blur', onPointerEnd)
 })
 onBeforeUnmount(() => {
   if (box.value && rendered.value) saveReadingPosition(props.pane.id, chat.value.file, box.value)
   // Leaving the pane stops the reply it was reading aloud.
   stopSpeaking(`${props.pane.id}:`)
 })
-onUnmounted(() => ro?.disconnect())
+onUnmounted(() => {
+  ro?.disconnect()
+  pointerHeld = false
+  document.removeEventListener('keydown', onDocumentKey)
+  window.removeEventListener('pointerup', onPointerEnd, true)
+  window.removeEventListener('pointercancel', onPointerEnd, true)
+  window.removeEventListener('blur', onPointerEnd)
+})
 function onScroll() {
   const b = box.value
   if (!b) return
   lastScroll = Date.now()
   codeMenu.open = false
-  if (!held) {
+  if (!held && Date.now() - jumpedAt >= JUMP_MS) {
     if (atEnd(b)) stick = true
-    else if (b.scrollTop < lastTop - 1) stick = false
+    else if (b.scrollTop < lastTop - 1) {
+      if (hasGesture()) stick = false
+      // Not a gesture (the composer's collapse, an anchor correction): put the
+      // view back. The scroll event dispatches before paint, so the undo is
+      // never seen.
+      else if (stick) { pin(b); return }
+    }
   }
   lastTop = b.scrollTop
   if (!stick) findAnchor()
@@ -277,10 +408,13 @@ onUnmounted(() => { unmounted = true })
 // More blocks above, the reading position kept.
 async function revealMore(n: number) {
   if (!hiddenBlocks.value) return
+  const gen = resetGen
   const b = box.value
   const fromBottom = b ? b.scrollHeight - b.scrollTop : 0
   shown.value = n === Infinity ? Infinity : blocks.value.length - hiddenBlocks.value + n
   await nextTick()
+  // An old reveal must not reposition the new conversation.
+  if (staleGen(gen)) return
   if (b) b.scrollTop = b.scrollHeight - fromBottom
 }
 const revealAll = () => revealMore(Infinity)
@@ -377,21 +511,30 @@ async function copyIntegration() {
 const chatIntent = useChatIntent()
 async function loadStep(current: () => boolean): Promise<boolean> {
   const pane = props.pane.id
-  const stale = () => !current() || pane !== props.pane.id
+  const gen = resetGen
+  const stale = () => !current() || pane !== props.pane.id || staleGen(gen)
   try {
-    const ready = chat.value.tailStart === null ? await chatIntent.take(props.pane) : undefined
+    const firstRead = chat.value.tailStart === null
+    const openedAt = performance.now()
+    const ready = firstRead ? await chatIntent.take(props.pane) : undefined
     if (stale()) return false
     const startedAt = Date.now()
-    const r = ready || await api<ChatResponse>(`/api/chat?${tailQuery(pane, chat.value)}`, undefined, AbortSignal.timeout(CHAT_READ_MS))
+    const r = ready || await api<ChatResponse>(`/api/chat?${tailQuery(pane, chat.value)}`, undefined, AbortSignal.timeout(chatReadTimeoutMs(props.pane.agent, firstRead)))
+    // From the open to the answer, a preloaded read included (its own time: useChatIntent).
+    if (import.meta.dev && firstRead) console.debug(`[chat] first read (${ready ? 'preloaded' : 'direct'}, ${props.pane.machine ? 'remote' : 'local'}): ${Math.round(performance.now() - openedAt)} ms`)
     if (stale()) return false
     if (!r.available) {
       // Any list on screen counts, the end kept on this device too: a server
       // that just restarted answers "not found" for a while (no blank list).
-      const m = onUnavailable(misses.value, items.value.length > 0)
-      misses.value = m.next
-      if (!m.clear) return false
-      chat.value = fresh()
-      unavailable.value = r.reason || 'unsupported'
+      // Command Code's selection server is authoritative, so no missed-poll grace applies.
+      if (props.pane.agent !== 'cmd') {
+        const m = onUnavailable(misses.value, items.value.length > 0)
+        misses.value = m.next
+        if (!m.clear) return false
+      }
+      resetChat(r.reason || 'unsupported')
+      // No conversation to check: a message sending at the reload goes back to its field.
+      outboxLanded(pane, [])
       integration.value = r.reason === 'no_integration' ? r.integration || null : null
       // Conversation opened before its first reply: that reply is new.
       synced = true
@@ -408,8 +551,12 @@ async function loadStep(current: () => boolean): Promise<boolean> {
     savedAt.value = null
     // New session (/clear, new agent), or a bottom read from another byte:
     // we start again from the bottom (utils/chatTail.ts), keeping what is
-    // shown until that read replaces it.
+    // shown until that read replaces it. Only the old generation's requests
+    // are dropped: the reader's scroll, search and known replies stay. The
+    // older request still in flight belongs to the old generation — its
+    // finally will not free our busy flag, so invalidate() releases it.
     if (r.reload || restartsTail(chat.value, r)) {
+      invalidate()
       chat.value = { ...fresh(), tail: items.value, queue: chat.value.queue, held: true }
       synced = false
       return true
@@ -420,6 +567,9 @@ async function loadStep(current: () => boolean): Promise<boolean> {
       chat.value = { ...chat.value, token: '' }
       return true
     }
+    // Late Command Code outcomes: pending + this reply once, newest revision
+    // per id, applied immutably to the tail AND retained older pages.
+    const updates = mergeToolUpdates(pendingUpdates, r.toolUpdates)
     await apply(() => {
       const c = { ...chat.value }
       if (c.tailStart === null) {
@@ -428,13 +578,20 @@ async function loadStep(current: () => boolean): Promise<boolean> {
       }
       c.file = r.file || null
       c.token = r.token || ''
-      c.tail = c.held ? swapTail(c.tail, tail) : tail
+      c.tail = applyToolUpdates(c.held ? swapTail(c.tail, tail) : tail, updates)
       c.held = false
+      c.older = applyToolUpdates(c.older, updates)
       c.queue = r.queue || []
       chat.value = c
       noteReplies(c.tail)
     })
-    saveChat(pane, items.value, chat.value.file)
+    // The tick inside apply may have crossed a reset: the items now held
+    // belong to the new conversation and must not be saved under `pane`.
+    if (stale()) return false
+    retainToolUpdates(pendingUpdates, [chat.value.tail, chat.value.older], updates)
+    saveChat(pane, items.value, chat.value.file, chat.value.queue)
+    // Delivered messages lose their "Not sent" record (see composables/useOutbox.ts).
+    outboxLanded(pane, items.value)
     // Paint the prepared tail first, then revalidate using its token and cursor.
     if (ready) return true
   } catch (err) {
@@ -447,21 +604,60 @@ async function loadStep(current: () => boolean): Promise<boolean> {
 }
 const tailLoader = createTailLoader(loadStep)
 const loadChat = tailLoader.load
-watch(() => props.pane.id, () => tailLoader.invalidate())
+// Another conversation in the same spot: its end kept on this device is not a
+// copy of the one now shown, and what scroll position was saved belongs to the
+// one we are leaving. Everything reloads — including what the pane-id watcher
+// only invalidated before (a state push itself lands here, as a pane object).
+let openPaneId = props.pane.id
+watch(() => identityOf(props.pane), () => {
+  if (box.value && rendered.value) saveReadingPosition(openPaneId, chat.value.file, box.value)
+  openPaneId = props.pane.id
+  resetChat()
+  tailLoader.invalidate()
+  if (!offlineView.value) loadChat()
+})
+// A Command Code transcript is only shown from a kept copy while read-only:
+// once live again, drop the offline copy and load the live selection.
+watch(readOnly, (ro, was) => {
+  if (ro || !was || props.pane.agent !== 'cmd' || savedAt.value === null) return
+  resetChat()
+  tailLoader.invalidate()
+  loadChat()
+})
 
 // Older slice, keeping on screen what we were reading.
 async function loadOlder() {
   if (olderBusy.value || !(chat.value.olderCursor > 0)) return
   olderBusy.value = true
+  const gen = resetGen
   const pane = props.pane.id
   const file = chat.value.file
   const before = chat.value.olderCursor
   try {
-    const r = await api<ChatResponse>(`/api/chat?pane=${encodeURIComponent(pane)}&before=${before}`, undefined, AbortSignal.timeout(CHAT_READ_MS))
-    if (pane !== props.pane.id || r.file !== file || chat.value.olderCursor !== before) return
+    const r = await api<ChatResponse>(`/api/chat?pane=${encodeURIComponent(pane)}&before=${before}${props.pane.agent === 'cmd' ? `&since=${encodeURIComponent(chat.value.token)}` : ''}`, undefined, AbortSignal.timeout(chatReadTimeoutMs(props.pane.agent, true)))
+    if (pane !== props.pane.id || r.file !== file || chat.value.olderCursor !== before || staleGen(gen)) return
     if (r.stale) return
+    if (!r.available) {
+      if (props.pane.agent === 'cmd') {
+        toast(t('Conversation not found'), true)
+        resetChat('not_found')
+      }
+      return
+    }
     if (r.reload) {
       // An expired daemon cursor: read a fresh tail, keeping what is shown until then.
+      // Not a reset: the reader keeps its scroll position, search and known replies.
+      invalidate()
+      chat.value = { ...fresh(), tail: items.value, queue: chat.value.queue, held: true }
+      synced = false
+      await loadChat()
+      return
+    }
+    // Command Code paging is stateless by byte offset: a page below `before`
+    // is not an older page, so reload cleanly from the bottom instead of splicing.
+    // Like any reload, it drops the old requests and keeps the reader where it was.
+    if (props.pane.agent === 'cmd' && !r.older) {
+      invalidate()
       chat.value = { ...fresh(), tail: items.value, queue: chat.value.queue, held: true }
       synced = false
       await loadChat()
@@ -469,21 +665,29 @@ async function loadOlder() {
     }
     const b = box.value
     const fromBottom = b ? b.scrollHeight - b.scrollTop : 0
+    const updates = mergeToolUpdates(pendingUpdates, r.toolUpdates)
     await apply(() => {
       shown.value = Infinity
       chat.value = {
         ...chat.value,
-        older: (r.items || []).concat(chat.value.older),
+        older: applyToolUpdates((r.items || []).concat(chat.value.older), updates),
+        tail: applyToolUpdates(chat.value.tail, updates),
         // Rewritten JSONL may return a later byte offset: stop, as before.
         olderCursor: (r.cursorKind === 'opaque' ? (r.start ?? 0) !== before : (r.start ?? 0) < before) ? (r.start ?? 0) : 0,
       }
     }, true)
-    saveChat(pane, items.value, chat.value.file)
+    // A reset crossed the tick inside apply: the new conversation owns scroll,
+    // busy flag and the copy kept on this device.
+    if (staleGen(gen)) return
+    retainToolUpdates(pendingUpdates, [chat.value.tail, chat.value.older], updates)
+    saveChat(pane, items.value, chat.value.file, chat.value.queue)
+    outboxLanded(pane, items.value)
     if (b) b.scrollTop = b.scrollHeight - fromBottom
   } catch (err) {
+    if (staleGen(gen)) return
     toast((err as Error).message, true)
   } finally {
-    olderBusy.value = false
+    if (!staleGen(gen)) olderBusy.value = false
   }
 }
 
@@ -559,6 +763,8 @@ type Block = ({ k: 'day', key: string, label: string }
   | { k: 'job', key: string, id: string, tool: string, out: string, ms: number | undefined, error: boolean }
   // `cmd`: a local '/' command the user ran.
   | { k: 'system', key: string, text: string, full?: string, cmd?: boolean, ms?: number }
+  // Claude Code's recap ("※ recap: …"): a quiet line, never a reply; `latest`: the last one stands out.
+  | { k: 'recap', key: string, text: string, html: string, latest?: boolean }
   | { k: 'notice', key: string, label: string, icon: string, html: string, long: boolean, scheduled?: boolean, ms?: number }
   // The agent's turn failed (omp: usage limit, credit balance, stalled stream…).
   | { k: 'error', key: string, text: string, long: boolean }
@@ -618,6 +824,8 @@ const openTools = reactive(new Set<string>())
 // (new preview, new screen…) changes the pane object, but rebuilds the blocks
 // only when one of these flips.
 const paneId = computed(() => props.pane.id)
+// A reply whose rendered HTML holds a task list: its checkboxes can be ticked (ChatMarkdown.vue `check`).
+const hasTaskList = (b: { text: string, html: string }) => /\[[ xX]\]/.test(b.text) && /<input\b[^>]*type="checkbox"/.test(b.html)
 const working = computed(() => !readOnly.value && props.pane.status === 'working')
 const blocked = computed(() => !readOnly.value && props.pane.status === 'blocked')
 const pendingPrompt = computed(() => Boolean(props.pane.pendingPrompt))
@@ -632,11 +840,11 @@ const unsentPane = computed<Pane>(old => (old && old.id === props.pane.id && old
   && old.inputText === props.pane.inputText && JSON.stringify(old.draft) === JSON.stringify(props.pane.draft) ? old : props.pane))
 const waitFor = computed(() => waitingOn(props.pane))
 // Same props objects for the messages on each render (none built inline).
-// A user message is one framed bubble: its images first, then its text, so a
-// message of images only still reads as the user's (right side, frame, time).
+// A user message: its attachments on their own row above the bubble
+// (MsgAttachments), the bubble holds only its text (none: no bubble).
 const userParts = weakMemo((b: Block & { k: 'user' }) => [{ type: 'text' as const, text: b.text || ' ' }])
 const userUi = keyedMemo((root: string) => ({ root, container: 'msg-c', content: 'msg-bubble' }))
-const userRoot = (b: Block & { k: 'user' }) => (b.text.trim() || b.files.length ? 'msg msg-user' : 'msg msg-user msg-no-text')
+const userRoot = (b: Block & { k: 'user' }) => (sentSplit(b.text, b.pasted).text.trim() ? 'msg msg-user' : 'msg msg-user msg-no-text')
 const textParts = weakMemo((b: { text: string }) => [{ type: 'text' as const, text: b.text }])
 const aiUi = keyedMemo((root: string) => ({ root, container: 'msg-c', content: 'md' }))
 const pendingUi = keyedMemo((root: string) => ({ root, container: 'msg-c', content: root.includes(' queued') ? 'msg-bubble queued' : 'msg-bubble' }))
@@ -756,8 +964,8 @@ const blocks = computed<Block[]>(() => {
         needWho = true
         turn = { key: keys[i]!, start: it.ts, end: null, tools: 0, replies: 0 }
       }
-      if (turn && it.ts && it.role !== 'notice' && it.role !== 'job') {
-        // A note (background task finished afterwards…) does not extend the turn.
+      if (turn && it.ts && it.role !== 'notice' && it.role !== 'job' && it.name !== 'recap') {
+        // A note (background task finished afterwards…) or Claude's recap does not extend the turn.
         turn.end = it.ts
         if (it.role === 'tool') turn.tools++
         else if (it.role === 'assistant') turn.replies++
@@ -803,6 +1011,8 @@ const blocks = computed<Block[]>(() => {
       const [label, icon] = NOTICE[it.name || ''] || [it.name || 'Note', 'i-lucide-info']
       // A scheduled prompt starts folded: it is not what the user wrote.
       out.push(lazyHtml({ k: 'notice' as const, key, label: t(label), icon, scheduled: it.name === 'scheduled', long: it.name === 'scheduled' || it.text.split('\n').length > SHELL_LINES || it.text.length > 1200, ...msOf(it) }, () => md(it.text)))
+    } else if (it.role === 'system' && it.name === 'recap') {
+      out.push(lazyHtml({ k: 'recap' as const, key, text: it.text }, () => md(it.text, { inline: true })))
     } else {
       const effort = it.role === 'system' ? it.text.match(/^Effort : (low|medium|high|xhigh|max|ultracode) \(cette session\)$/) : null
       // Local "/" command: one-line system separator ("/cost → …"); a tap
@@ -822,6 +1032,8 @@ const blocks = computed<Block[]>(() => {
     const last = out[out.length - 1]
     if (last && last.k === 'tools' && (working.value || blocked.value)) last.live = true
   }
+  const recap = out.findLast(b => b.k === 'recap')
+  if (recap?.k === 'recap') recap.latest = true
   return foldWakes(out)
 })
 // Blocks inside a closed fold (a wake's turn, a run of routine wakes) stay
@@ -1020,8 +1232,9 @@ function syncQuoted() {
 }
 // `choices` buttons (utils/markdown.ts): a tap sends the option as the user's
 // reply, quoted to the question before them (or to the message). They stay
-// live until a sent message answers them, even under a later agent message
-// (a wake, a report); then greyed, the answer given pressed.
+// live until a message answers them, even under a later agent message
+// (a wake, a report); then greyed, the answer given pressed. One still on its
+// way counts (no second answer); cancelled, the card is live again.
 function choiceRef(btn: HTMLElement): Reference | null {
   const key = btn.closest<HTMLElement>('[data-hit-key]')?.dataset.hitKey
   const b = key ? blocks.value.find(x => x.key === key) : null
@@ -1031,10 +1244,8 @@ function choiceRef(btn: HTMLElement): Reference | null {
 function sentAnswer(key: string, ref: Reference): string | null {
   const at = blocks.value.findIndex(b => b.key === key)
   for (const b of blocks.value.slice(at + 1)) {
-    if (b.k !== 'user') continue
-    const refs = refsIn(b.text)
-    const i = refs.findIndex(r => sameRef(r, ref))
-    if (i >= 0) return b.text.slice(refs[i]!.end, refs[i + 1]?.start ?? b.text.length).trim()
+    const a = b.k === 'user' ? answerTo(b.text, ref) : null
+    if (a !== null) return a
   }
   return null
 }
@@ -1043,7 +1254,7 @@ function syncChoices() {
     const key = group.closest<HTMLElement>('[data-hit-key]')?.dataset.hitKey || ''
     const buttons = [...group.querySelectorAll<HTMLButtonElement>('.q-choice')]
     const ref = buttons[0] ? choiceRef(buttons[0]) : null
-    const given = ref ? sentAnswer(key, ref)?.toLowerCase() ?? null : null
+    const given = ref ? (sentAnswer(key, ref) ?? givenAnswer(queuedBubbles.value.map(q => q.raw), ref))?.toLowerCase() ?? null : null
     const live = given === null && !readOnly.value
     group.classList.toggle('done', !live)
     for (const b of buttons) {
@@ -1055,8 +1266,20 @@ function syncChoices() {
 function choose(btn: HTMLButtonElement) {
   const ref = choiceRef(btn)
   if (!ref || btn.disabled || !btn.dataset.a) return
+  // Locked at once, before the bubble of the answer shows (syncChoices then keeps it so).
+  for (const b of btn.parentElement?.querySelectorAll<HTMLButtonElement>('.q-choice') || []) {
+    b.disabled = true
+    b.setAttribute('aria-pressed', String(b === btn))
+  }
+  // A send refused or failed leaves no bubble: the card is live again.
+  setTimeout(syncChoices, 5000)
   haptic()
   emit('choose', `${refLine(ref)}\n${btn.dataset.a}`)
+}
+// The option a finger went down on (null: elsewhere in the list), for its click (utils/choiceTap.ts).
+let pressed: { el: HTMLButtonElement | null, at: number } | null = null
+function onListPress(e: PointerEvent) {
+  pressed = { el: (e.target as Element | null)?.closest?.<HTMLButtonElement>('.q-choice') ?? null, at: Date.now() }
 }
 // A `questions` card (QuestionsCard.vue): live and answered as `choices` are;
 // its Send sends all its answers as one reply, quoted to the message.
@@ -1139,6 +1362,7 @@ async function gotoOrigin(key: string | null) {
   if (key && !msgEl(key)) await openFolds(key)
   const el = key ? msgEl(key) : null
   if (!el) return toast(t('Original message not found (further up the conversation?)'), true)
+  leaveEnd()
   el.scrollIntoView({ block: 'center', behavior: 'smooth' })
   el.classList.remove('msg-flash')
   void el.offsetWidth
@@ -1151,11 +1375,13 @@ const copyText = copyCode
 // their menu (event delegation, the HTML comes from v-html).
 function onListClick(e: MouseEvent) {
   const target = e.target as HTMLElement
-  const choice = target.closest?.('.q-choice') as HTMLButtonElement | null
-  if (choice) { e.preventDefault(); choose(choice); return }
-  const ans = target.closest?.('.q-ans') as HTMLElement | null
   // `detail` counts the clicks of a pointer; 0 for a button pressed with the keyboard.
   const click = e.detail > 0
+  const onChoice = target.closest?.('.q-choice') as HTMLButtonElement | null
+  const choice = tappedChoice(pressed, onChoice, Date.now(), click)
+  pressed = null
+  if (choice || onChoice) { e.preventDefault(); if (choice) choose(choice); return }
+  const ans = target.closest?.('.q-ans') as HTMLElement | null
   if (ans?.dataset.q) { e.preventDefault(); answer(refOf(ans), ans.dataset.a === 'no' ? 'no' : 'yes', click); return }
   const rowAns = target.closest?.('.q-tans') as HTMLElement | null
   if (rowAns?.dataset.n) { e.preventDefault(); answer(refOf(rowAns), rowAns.dataset.a === 'no' ? 'no' : 'yes', click); return }
@@ -1226,9 +1452,33 @@ const liveRunAt = computed(() => {
   const timeOf = (b: Block) => (b.k === 'tools' ? (b.list[0]?.ts ? Date.parse(b.list[0].ts) : undefined) : blockTime(b))
   return liveRunSpot(shownBlocks.value, Date.parse(run.ts), timeOf)
 })
+// A command outside the agent: in a new shell pane beside this conversation, or in the
+// computer's own terminal app. Either runs it in the agent's folder (the server refuses
+// the terminal app when that folder is outside the allowed ones), after the user has
+// seen it in full and confirmed; the window or pane stays open after it ends.
+const splitPaneItems = computed(() => Boolean(props.pane.cwd) && !offlineView.value && !paneStale(props.pane))
+async function runOutside(cmd: string, where: 'terminal' | 'right' | 'down') {
+  const target = where === 'terminal' ? tl('your terminal app') : tl('a new pane beside this conversation')
+  const folder = props.pane.cwd ? shortPath(props.pane.cwd) : tl('its folder')
+  const ok = await askConfirm(tl(`Run this command in ${target}, in ${folder}? The window stays open when it ends.`), tl('Run'), 'primary', cmd)
+  if (!ok) return
+  if (where === 'terminal') {
+    try {
+      await api('/api/open-terminal', { pane_id: props.pane.id, command: cmd })
+      toast(tl('Opened in your terminal'))
+    } catch (err) { toast((err as Error).message, true) }
+  } else splitPane(props.pane, where, undefined, cmd)
+}
 function cmdMenuItems(cmd: string, runnable: boolean): MenuItem[] {
   const items: MenuItem[] = []
   if (runnable) items.push({ label: tl('Run…', 'Lancer…'), icon: 'i-lucide-play', run: () => runCommand(cmd) })
+  if (runnable && !props.pane.machine && canOpenTerminal.value) items.push({ label: tl('Run in my terminal'), icon: 'i-lucide-square-terminal', run: () => runOutside(cmd, 'terminal') })
+  if (runnable && splitPaneItems.value) {
+    items.push(
+      { label: tl('Run in split right'), icon: 'i-lucide-columns-2', run: () => runOutside(cmd, 'right') },
+      { label: tl('Run in split down'), icon: 'i-lucide-rows-2', run: () => runOutside(cmd, 'down') },
+    )
+  }
   items.push({ label: t('Copy command'), icon: 'i-lucide-copy', desc: cmd, mono: true, run: () => copyText(cmd) })
   return items
 }
@@ -1256,6 +1506,22 @@ function openCodeMenu(el: HTMLElement, items: MenuItem[], title: string) {
   codeMenuDropdown.value = toDropdown(items)
   codeMenu.open = true
 }
+// A folder the agent wrote (`~/project/`) opens in the default terminal app of
+// this computer: only for an agent on it, from a browser on it (the server
+// says which, also behind `tailscale serve`, and checks again; a phone or a remote browser has no terminal of that computer).
+const onThisComputer = ref(false)
+if (import.meta.client) api<{ available: boolean }>('/api/open-terminal').then(r => { onThisComputer.value = r.available }, () => {})
+const canOpenTerminal = computed(() => onThisComputer.value && !props.pane.machine && !offlineView.value && !paneStale(props.pane))
+async function openFolderOn(route: string, path: string, done: string) {
+  try {
+    await api(route, { pane_id: props.pane.id, path })
+    toast(done)
+  } catch (err) {
+    toast((err as Error).message, true)
+  }
+}
+const openInTerminal = (path: string) => openFolderOn('/api/open-terminal', path, tl('Opened in your terminal'))
+const openInFileManager = (path: string) => openFolderOn('/api/open-folder', path, tl('Opened in your file manager'))
 const fileName = (p: string) => p.replace(/\/+$/, '').split('/').pop() || p
 // Where the server found it (useWrittenPaths.ts): its absolute path, one set
 // of actions per folder when it is in several; found nowhere, muted.
@@ -1265,10 +1531,25 @@ function placeItems(p: string, f: PathFound | undefined, several: boolean): Menu
   const items: MenuItem[] = []
   // A folder (`src/`) has nothing to show or save; a notes file opens in the Notes panel.
   if (f?.notes) items.push({ label: `${t('Preview')}${place}`, icon: 'i-lucide-eye', run: () => openNotesFile(f.notes!) })
-  else if (!offlineView.value && !p.endsWith('/')) {
+  else if (!offlineView.value && !p.endsWith('/') && !f?.dir) {
     items.push(
       { label: `${t('Preview')}${place}`, icon: 'i-lucide-eye', run: () => previewFile(shown) },
       { label: `${t('Download')}${place}`, icon: 'i-lucide-download', run: () => downloadFile(shown) },
+    )
+  }
+  // A folder the server found (with or without its closing slash): a shell in it beside
+  // this conversation (anywhere), or outside wherdr (this computer only), at its found path.
+  const dir = f?.dir ? f.abs : ''
+  if (dir && !offlineView.value && !paneStale(props.pane)) {
+    items.push(
+      { label: tl('Open in split right'), icon: 'i-lucide-columns-2', run: () => { splitPane(props.pane, 'right', dir) } },
+      { label: tl('Open in split down'), icon: 'i-lucide-rows-2', run: () => { splitPane(props.pane, 'down', dir) } },
+    )
+  }
+  if (dir && canOpenTerminal.value) {
+    items.push(
+      { label: tl('Open in my terminal'), icon: 'i-lucide-square-terminal', run: () => openInTerminal(dir) },
+      { label: tl('Open in file manager'), icon: 'i-lucide-folder-open', run: () => openInFileManager(dir) },
     )
   }
   items.push({ label: `${t('Copy path')}${place}`, icon: 'i-lucide-copy', desc: shown, mono: true, run: () => copyText(shown) })
@@ -1311,7 +1592,7 @@ async function markPaths() {
   if (offlineView.value) return
   paintPaths()
   const chips = pathChips()
-  if (await resolveWritten(props.pane.id, chips.map(c => c.p).filter(p => p && !p.endsWith('/')))) paintPaths()
+  if (await resolveWritten(props.pane.id, chips.map(c => c.p).filter(Boolean))) paintPaths()
   // Then, for the bare names found nowhere, the folders quoted before them.
   const guesses = chips.filter(c => writtenFound(props.pane.id, c.p)?.length === 0).flatMap(c => c.guesses)
   if (await resolveWritten(props.pane.id, guesses)) paintPaths()
@@ -1321,9 +1602,11 @@ function openPathMenu(el: HTMLElement, path?: string) {
   const p = path || el.dataset.path || (el.textContent || '').trim()
   if (p) openCodeMenu(el, pathMenuItems(p), fileName(p))
 }
-const filePeek = reactive({ open: false, path: '' })
+const filePeek = reactive({ open: false, path: '', name: '' })
+// Where the file's folder · size and controls go: under the window's title.
+const filePeekHead = `file-head-${useId()}`
 function previewFile(p: string) {
-  Object.assign(filePeek, { open: true, path: p })
+  Object.assign(filePeek, { open: true, path: p, name: '' })
 }
 async function downloadFile(p: string) {
   try { await saveFile(`/api/files/download?pane=${encodeURIComponent(props.pane.id)}&path=${encodeURIComponent(p)}&from=chat`, fileName(stripPosition(p))) }
@@ -1384,11 +1667,13 @@ function queuedNow() {
   })
 }
 const queuedBubbles = computed(() => queuedList.value.filter(q => !q.note))
+// An answer of a `choices` card on its way, or cancelled: the card follows (syncChoices).
+watch(() => queuedBubbles.value.map(q => q.raw).join('\0'), () => nextTick(syncChoices), { flush: 'post' })
 // wherdr's own notes in Claude's queue (a card's outcome, a wake), tagged like
 // their row in the conversation: Claude's Send now has the message it sends (WHR-550).
 const queuedNotes = computed(() => queuedList.value.filter(q => q.note))
-// Same bubble as a message in the conversation (thumbnails inside, above the
-// text), so nothing moves when it lands.
+// Same bubble as a message in the conversation (attachments above it), so
+// nothing moves when it lands.
 const pendingParts = (q: { body: string }) => [{ type: 'text' as const, text: q.body || ' ' }]
 // A message the server never got: "Cancel" puts the app's copy back into the
 // field, "Retry" sends it again.
@@ -1397,18 +1682,21 @@ function cancelQueued(q: { id: string, raw: string }) {
   emit('restored')
 }
 const retrying = ref<string | null>(null)
-async function retryQueued(q: { id: string }) {
+// "Send anyway" for a message refused as already sent (its `repeatAt`).
+async function retryQueued(q: { id: string, repeatAt?: number }) {
   if (retrying.value) return
   retrying.value = q.id
   haptic()
   try {
-    await outboxRetry(props.pane, props.pane.id, q.id)
+    await outboxRetry(props.pane, props.pane.id, q.id, Boolean(q.repeatAt))
   } catch (err) {
     toast((err as Error).message, true)
   } finally {
     retrying.value = null
   }
 }
+// Refused or failed: an answer lost on the way may hide a delivered message.
+const failedLabel = (q: { lost?: boolean, repeatAt?: number }) => (q.repeatAt ? tl(`Already sent at ${fmtTime(q.repeatAt)}`) : q.lost ? tl('Not confirmed') : t('Not sent'))
 function queuedLabel(q: Pick<PendingMessage, 'phase' | 'state' | 'inAgentQueue' | 'inInput' | 'raw'>) {
   const l = pendingLabel(q, waitFor.value, props.pane.agent, props.pane.sending)
   switch (l.kind) {
@@ -1428,6 +1716,9 @@ function queuedLabel(q: Pick<PendingMessage, 'phase' | 'state' | 'inAgentQueue' 
 }
 // Sending: a small turning loader instead of a fixed icon.
 const queuedSending = (q: Pick<PendingMessage, 'phase' | 'state' | 'inAgentQueue' | 'inInput'>) => pendingLabel(q, waitFor.value, props.pane.agent, props.pane.sending).kind === 'sending'
+// The queued bubbles, the live run, the unsent draft and the status line sit
+// outside the list: the list's ResizeObserver does not see them grow, so each
+// keeps its own pin to the end while stick holds.
 watch(() => queuedList.value.map(q => `${q.id}:${q.phase}`).join(','), () => nextTick(() => scrollToEnd(false)))
 watch(() => liveRun.value && `${liveRun.value.text}\n${liveRun.value.omp.out || ''}`, () => nextTick(() => scrollToEnd(false)))
 watch(() => props.pane.draft?.text, () => nextTick(() => scrollToEnd(false)))
@@ -1466,11 +1757,14 @@ function statusNow() {
   }
   if (p.status === 'working') return { typing: true, text: `${kindLabel(p.agent)} ${tl('is working…', 'travaille…')}` }
   // Claude's turn is over, only its background jobs run ("1 shell"): a calm line, the composer at rest.
-  if (p.agent === 'claude' && p.background && !p.error) return { typing: false, calm: true, text: `${p.background} ${t('running in the background')}` }
+  if (p.agent === 'claude' && p.background && !p.error) return { typing: false, calm: true, jobs: !readOnly.value, background: p.background, text: `${p.background} ${t('running in the background')}` }
   if (p.error) return { typing: false, error: true, text: p.error }
   if (p.status === 'blocked' && !p.menu && !waiting.value && !(p.prompt && p.prompt.options) && !knownScreen(p)) return { typing: false, text: t('Waiting for your reply — details in the Terminal tab') }
   return null
 }
+// Claude's background jobs' sheet, opened from the status line (WHR-625).
+const jobsOpen = ref(false)
+// The status line sits outside the list too: no ResizeObserver on its growth.
 watch(() => props.pane.status, () => nextTick(() => scrollToEnd(false)))
 
 // ------------------------------------------------------------ search
@@ -1525,6 +1819,7 @@ function focusHit() {
   const r = search.hits[search.cur]
   const b = box.value
   if (r && b) {
+    leaveEnd()
     const rect = r.getBoundingClientRect()
     const br = b.getBoundingClientRect()
     b.scrollTo({ top: b.scrollTop + rect.top - br.top - b.clientHeight / 2, behavior: 'smooth' })
@@ -1539,7 +1834,8 @@ function stepSearch(d: number) {
   focusHit()
 }
 async function loadAllOlder() {
-  while (chat.value.olderCursor > 0) {
+  const gen = resetGen
+  while (!staleGen(gen) && chat.value.olderCursor > 0) {
     const before = chat.value.olderCursor
     await loadOlder()
     if (chat.value.olderCursor === before) break
@@ -1557,12 +1853,16 @@ async function runSearch() {
     search.cur = -1
     return
   }
+  const gen = resetGen
   if (chat.value.olderCursor > 0 && !readOnly.value) {
     search.loading = true
     await loadAllOlder()
+    // A reset crossed the load: the new conversation owns marks and loading.
+    if (staleGen(gen)) return
     search.loading = false
   }
   await revealAll()
+  if (staleGen(gen)) return
   applySearchMarks(true)
 }
 async function jumpToResult() {
@@ -1570,18 +1870,22 @@ async function jumpToResult() {
   const q = route.query.q
   if (typeof raw !== 'string' || typeof q !== 'string' || !/^\d+$/.test(raw)) return
   const offset = Number(raw)
+  const gen = resetGen
   searchOpen.value = true
   search.q = q
   search.loading = true
   jumping = true
   try {
     // Each load goes up one slice until the one of the target message.
-    while (chat.value.olderCursor > offset && !readOnly.value) {
+    while (!staleGen(gen) && chat.value.olderCursor > offset && !readOnly.value) {
       const before = chat.value.olderCursor
       await loadOlder()
       if (chat.value.olderCursor >= before) break
     }
+    if (staleGen(gen)) return
     await revealAll()
+    // The reveal may have crossed a reset: marks and scroll target the new one.
+    if (staleGen(gen)) return
     const role = String(route.query.role || '')
     const ts = String(route.query.ts || '')
     const prefix = String(route.query.prefix || '')
@@ -1591,8 +1895,15 @@ async function jumpToResult() {
     await nextTick()
     const target = [...(listEl.value?.querySelectorAll<HTMLElement>('[data-hit-key]') || [])].find(el => el.dataset.hitKey === key)
     applySearchMarks(false, target)
-    if (target && !search.hits.length) target.scrollIntoView({ block: 'center' })
-  } finally { jumping = false; search.loading = false }
+    if (target && !search.hits.length) {
+      // The jump to the result leaves the bottom on purpose.
+      leaveEnd()
+      target.scrollIntoView({ block: 'center' })
+    }
+  } finally {
+    // A newer generation may have started its own jump: not ours to clear.
+    if (!staleGen(gen)) { jumping = false; search.loading = false }
+  }
 }
 watch(() => route.query.hit, () => { if (route.params.pane === props.pane.id) jumpToResult() })
 function closeSearch() {
@@ -1662,6 +1973,7 @@ function gotoUnanswered() {
     : !isQuoted(text, refOf(x)!))
   if (!el) return
   const lit = el.classList.contains('q-trow') ? [el] : [...wordsOf(el)]
+  leaveEnd()
   ;(lit[0] || el).scrollIntoView({ block: 'center', behavior: reducedMotion.value ? 'auto' : 'smooth' })
   for (const x of lit) {
     x.classList.remove('q-flash')
@@ -1671,6 +1983,11 @@ function gotoUnanswered() {
   }
   haptic()
 }
+// Ticks on task lists: polled while one of the last agent replies holds a list (useChecklist.ts).
+const RECENT_REPLIES = 5
+const recentTaskList = computed(() => blocks.value.filter(b => b.k === 'assistant').slice(-RECENT_REPLIES).some(b => hasTaskList(b as Block & { k: 'assistant' })))
+useChecklistSync(() => paneId.value, () => recentTaskList.value)
+
 defineExpose({ scrollToEnd, reload: () => setTimeout(loadChat, 400), focusSearch, gotoUnanswered })
 </script>
 
@@ -1692,15 +2009,16 @@ defineExpose({ scrollToEnd, reload: () => setTimeout(loadChat, 400), focusSearch
     <OfflineNote v-else-if="isStale(misses)" :label="t('Conversation not up to date — reconnecting…')" />
     <!-- The end kept on this device while the network is slow to answer: said, over the list (nothing moves). -->
     <span v-if="cachedTag && savedAt" class="cached-tag chat-cached" role="status">{{ tl(`Read at ${fmtTime(savedAt)}`, `Lu à ${fmtTime(savedAt)}`) }}</span>
-    <div ref="box" class="chat" @scroll.passive="onScroll" @wheel.passive="onUserScroll" @touchmove.passive="onUserScroll" @click.capture="onJump">
+    <div ref="box" class="chat" @scroll.passive="onScroll" @wheel.passive="onUserScroll" @touchmove.passive="onUserScroll" @pointerdown="onPointerDown" @click.capture="onJump">
       <UChatMessages
         :status="working ? 'streaming' : 'ready'" :should-auto-scroll="false"
         :auto-scroll="{ color: 'neutral', variant: 'outline' }"
         auto-scroll-icon="i-lucide-arrow-down"
         :ui="MSGS_UI"
       >
-        <div ref="listEl" class="chat-list" :class="[readOnly ? 'no-reply' : 'can-reply', { asking: asked, skeleton }]" @click="onListClick" @keydown="onListKey">
+        <div ref="listEl" class="chat-list" :class="[readOnly ? 'no-reply' : 'can-reply', { asking: asked, skeleton }]" @pointerdown="onListPress" @click="onListClick" @keydown="onListKey">
           <div v-if="shownUnavailable === 'not_found' && firstPrompt" class="msg-user-wrap" data-testid="first-prompt">
+            <MsgAttachments :srcs="[]" :files="[]" :text="firstPrompt" />
             <UChatMessage
               id="first-prompt" role="user" side="right" variant="soft" :parts="firstParts(firstPrompt)"
               :ui="FIRST_UI"
@@ -1808,15 +2126,14 @@ defineExpose({ scrollToEnd, reload: () => setTimeout(loadChat, 400), focusSearch
                 <button v-if="b.reply" type="button" class="msg-quote" :aria-label="t('Show original message')" @click="gotoOrigin(b.origin)">
                   <UIcon name="i-lucide-corner-left-up" class="msg-quote-time" /><span class="msg-quote-time">{{ b.reply.time }}</span><span class="msg-quote-text">{{ b.reply.excerpt }}</span>
                 </button>
+                <MsgAttachments :srcs="b.srcs" :files="b.files" :text="b.text" :pasted="b.pasted" :offline="readOnly" @file="openPathMenu" />
                 <UChatMessage
                   :id="b.key" role="user" side="right" variant="soft"
                   :parts="userParts(b)"
                   :ui="userUi(userRoot(b))"
                 >
                   <template #content>
-                    <span v-if="b.srcs.length" class="msg-media"><MsgThumbs :srcs="b.srcs" :offline="readOnly" /></span><span v-if="b.files.length" class="msg-file-chips">
-                      <FileChip v-for="f in b.files" :key="f.path" :name="f.name" clickable @open="el => openPathMenu(el, f.path)" />
-                    </span><UserText :text="b.text" :pasted="b.pasted" />
+                    <UserText :text="b.text" :pasted="b.pasted" />
                   </template>
                 </UChatMessage>
                 <MsgStamp v-if="b.ts" :ts="b.ts" />
@@ -1830,7 +2147,7 @@ defineExpose({ scrollToEnd, reload: () => setTimeout(loadChat, 400), focusSearch
                   :ui="aiUi(`msg msg-ai tw-${agent || 'agent'}${canRun ? ' can-run' : ''}`)"
                 >
                   <template #content>
-                    <ChatMarkdown :html="b.html" :typing="typingAt(b.id)" :runs="runButtons" @done="typingDone(b.id)" />
+                    <ChatMarkdown :html="b.html" :typing="typingAt(b.id)" :runs="runButtons" :check="hasTaskList(b) ? { pane: paneId, key: b.rid, at: b.ms ?? 0 } : undefined" @done="typingDone(b.id)" />
                   </template>
                 </UChatMessage>
                 <div v-if="!b.endsTurn && (b.ts || !readOnly || readAloudEngine !== 'off')" class="msg-actions">
@@ -1871,6 +2188,8 @@ defineExpose({ scrollToEnd, reload: () => setTimeout(loadChat, 400), focusSearch
                 <pre v-if="isOpen(b.key)" class="msg-shell-out">{{ b.full }}</pre>
               </div>
               <div v-else-if="b.k === 'system'" class="msg-system"><span>{{ b.text }}</span></div>
+              <!-- eslint-disable-next-line vue/no-v-html -- HTML sanitized by DOMPurify (utils/markdown.ts) -->
+              <div v-else-if="b.k === 'recap'" class="msg-recap" :class="{ latest: b.latest }"><span class="msg-recap-label">{{ t('Recap') }}</span><span class="msg-recap-text" v-html="b.html" /></div>
               <div v-else-if="b.k === 'error'" class="msg-notice msg-error" :class="{ long: b.long, open: isOpen(b.key) }">
                 <div class="msg-notice-head"><UIcon name="i-lucide-circle-alert" /><span>{{ t('Error') }}</span></div>
                 <div class="msg-notice-body msg-error-text">{{ b.text }}</div>
@@ -1974,15 +2293,14 @@ defineExpose({ scrollToEnd, reload: () => setTimeout(loadChat, 400), focusSearch
             <button v-if="q.reply" type="button" class="msg-quote" :aria-label="t('Show original message')" @click="gotoOrigin(q.origin)">
               <UIcon name="i-lucide-corner-left-up" class="msg-quote-time" /><span class="msg-quote-time">{{ q.reply.time }}</span><span class="msg-quote-text">{{ q.reply.excerpt }}</span>
             </button>
+            <MsgAttachments :srcs="q.srcs" :files="q.files" :text="q.body" :pasted="q.pasted" :missing="q.missing" @file="openPathMenu" />
             <UChatMessage
               :id="`q:${q.id}`" role="user" side="right" variant="soft"
               :parts="pendingParts(q)"
-              :ui="pendingUi(`msg msg-user msg-pending sent${q.body || q.files.length ? '' : ' msg-no-text'}`)"
+              :ui="pendingUi(`msg msg-user msg-pending sent${sentSplit(q.body, q.pasted).text ? '' : ' msg-no-text'}`)"
             >
               <template #content>
-                <span v-if="q.srcs.length || q.missing" class="msg-media"><MsgThumbs v-if="q.srcs.length" :srcs="q.srcs" /><span v-for="k in q.missing" :key="k" class="thumb-missing" :title="t('Image')"><UIcon name="i-lucide-image" /></span></span><span v-if="q.files.length" class="msg-file-chips">
-                  <FileChip v-for="f in q.files" :key="f.path" :name="f.name" clickable @open="el => openPathMenu(el, f.path)" />
-                </span><UserText :text="q.body" :pasted="q.pasted" />
+                <UserText :text="q.body" :pasted="q.pasted" />
               </template>
             </UChatMessage>
             <div class="queued-tag sent" :role="queuedSending(q) ? 'status' : undefined">
@@ -1993,21 +2311,20 @@ defineExpose({ scrollToEnd, reload: () => setTimeout(loadChat, 400), focusSearch
             <button v-if="q.reply" type="button" class="msg-quote" :aria-label="t('Show original message')" @click="gotoOrigin(q.origin)">
               <UIcon name="i-lucide-corner-left-up" class="msg-quote-time" /><span class="msg-quote-time">{{ q.reply.time }}</span><span class="msg-quote-text">{{ q.reply.excerpt }}</span>
             </button>
+            <MsgAttachments :srcs="q.srcs" :files="q.files" :text="q.body" :pasted="q.pasted" :missing="q.missing" @file="openPathMenu" />
             <UChatMessage
               :id="`q:${q.id}`" role="user" side="right" variant="soft"
               :parts="pendingParts(q)"
-              :ui="pendingUi(`msg msg-user msg-pending queued${q.body || q.files.length ? '' : ' msg-no-text'}`)"
+              :ui="pendingUi(`msg msg-user msg-pending queued${sentSplit(q.body, q.pasted).text ? '' : ' msg-no-text'}`)"
             >
               <template #content>
-                <span v-if="q.srcs.length || q.missing" class="msg-media"><MsgThumbs v-if="q.srcs.length" :srcs="q.srcs" /><span v-for="k in q.missing" :key="k" class="thumb-missing" :title="t('Image')"><UIcon name="i-lucide-image" /></span></span><span v-if="q.files.length" class="msg-file-chips">
-                  <FileChip v-for="f in q.files" :key="f.path" :name="f.name" clickable @open="el => openPathMenu(el, f.path)" />
-                </span><UserText :text="q.body" :pasted="q.pasted" />
+                <UserText :text="q.body" :pasted="q.pasted" />
               </template>
             </UChatMessage>
             <div v-if="q.state === 'failed' && !q.inInput" class="queued-tag failed" role="alert">
-              <UIcon name="i-lucide-circle-alert" /><span>{{ t('Not sent') }}</span>
+              <UIcon name="i-lucide-circle-alert" /><span>{{ failedLabel(q) }}</span>
               <button type="button" class="queued-cancel" :disabled="Boolean(retrying)" @click="retryQueued(q)">
-                <UIcon :name="retrying === q.id ? 'i-lucide-loader-circle' : 'i-lucide-rotate-cw'" :class="{ spin: retrying === q.id }" />{{ t('Retry') }}
+                <UIcon :name="retrying === q.id ? 'i-lucide-loader-circle' : q.repeatAt ? 'i-lucide-send' : 'i-lucide-rotate-cw'" :class="{ spin: retrying === q.id }" />{{ q.repeatAt ? tl('Send anyway') : t('Retry') }}
               </button>
               <button type="button" class="queued-cancel" @click="cancelQueued(q)">
                 <UIcon name="i-lucide-undo-2" />{{ t('Cancel') }}
@@ -2029,14 +2346,16 @@ defineExpose({ scrollToEnd, reload: () => setTimeout(loadChat, 400), focusSearch
           <CodexRestartCard v-if="!readOnly && pane.stopped" :pane-id="pane.id" />
         </div>
 
-        <ChatStatusLine :get="readStatus" />
+        <ChatStatusLine :get="readStatus" :pane-id="paneId" @jobs="jobsOpen = true" />
       </UChatMessages>
     </div>
     <UDropdownMenu v-if="!sheetMenus" v-model:open="codeMenu.open" :items="codeMenuDropdown" :content="{ align: 'start', side: 'bottom', sideOffset: 4 }" :ui="{ content: 'hw-dropdown' }">
       <span class="path-anchor" :style="{ left: `${codeMenu.x}px`, top: `${codeMenu.y}px`, width: `${codeMenu.w}px`, height: `${codeMenu.h}px` }" aria-hidden="true" />
     </UDropdownMenu>
-    <AppSheet v-model:open="filePeek.open" :title="fileName(stripPosition(filePeek.path))" wide full screen>
-      <FilesView v-if="filePeek.open" :key="filePeek.path" :pane-id="paneId" :file="filePeek.path" />
+    <BackgroundJobsSheet v-if="pane.agent === 'claude'" v-model:open="jobsOpen" :pane-id="pane.id" />
+    <AppSheet v-model:open="filePeek.open" :title="filePeek.name || fileName(stripPosition(filePeek.path))" wide full screen>
+      <template #sub><div :id="filePeekHead" /></template>
+      <FilesView v-if="filePeek.open" :key="filePeek.path" :pane-id="paneId" :file="filePeek.path" :head="filePeekHead" @name="filePeek.name = $event" />
     </AppSheet>
   </div>
 </template>

@@ -50,7 +50,13 @@ another project's workflow, ask Alfred: it reads that one and proposes it.
    follow a minimal default: one task type, `task`, *to do → work → done*.
    Its folder is new at its
    first start: wherdr answers the agent's "trust this folder?" question for
-   it (that folder only, never yours), as for Alfred's. While the agent is
+   it (that folder only, never yours), as for Alfred's. Its question about
+   your repository (Claude's "Adding a new directory… Is this a directory
+   you created or one you trust?") is yours: it shows in the coordinator's
+   conversation with its options as buttons, the coordinator is under
+   *Your turn* with a notification, and its first message waits until you
+   answer, up to 30 minutes (a task's agent asking the same puts its task in Tasks to review).
+   While the agent is
    still starting, the step says so; if it asks something (a login, say),
    *Answer its question* opens its conversation. Next (*Finish*) waits until
    it runs.
@@ -77,7 +83,9 @@ with the agent you chose (*Start with Claude*, *Codex*…), and its first
 message proposes a workflow ([its first
 conversation](#the-coordinators-first-conversation)). A folder without git
 needs no workflow: it has no tasks (a task needs git for its own worktree),
-and its coordinator does the work in it directly. Below, *Restart a
+and its coordinator does the work in it directly. Once that folder becomes a
+git repository, wherdr treats the project as one at its next task or
+coordinator start, or at *Check again* in the project sheet. Below, *Restart a
 coordinator* (with their number, collapsed until you open it) lists the
 projects whose coordinator does not run, to start it again; those running are
 in the sidebar, and with none stopped the section is hidden. The agent
@@ -147,7 +155,7 @@ board* goes to the board. Until the list is read, the switch and the rows show
 as grey blocks and both buttons wait; a failed read says why, with *Try again*. A row opens the
 project's sheet, with five tabs: General, Workflow, Guards, Automations and
 Autopilot; on a computer it is a wide window, and its General fields pair up
-side by side (name and key, worker and reviewer). Its ⋯ menu removes the project from wherdr, after a confirmation:
+side by side (name and key, worker and reviewer). Its header has a close cross, and beside it a ⋯ menu that removes the project from wherdr, after a confirmation:
 its folder, branches and task worktrees stay on the machine. Removing is refused,
 with why, while the project has open tasks (finish, abandon or close them first)
 and, for a workspace, while it still has member projects (remove them first). A
@@ -188,6 +196,9 @@ its message under the field and keeps what you typed.
   The color, picked from a small palette, is the project's key badge everywhere:
   its coordinator row and conversation header, board cards, the task sheet, its
   task agents' headers and *Tasks to review*.
+
+  <img src="screenshots/home-phone.png" width="260" alt="Home on a phone: the acme-api coordinator with its blue API badge and the acme-web coordinator with its violet WEB badge; task badges WEB-7, WEB-8 and API-13 take their project's color. Fictional demo data.">
+
 - **Coordinator name**: what the project's coordinator is called after its key badge,
   in its sidebar row, its conversation header and what names it (notifications,
   decisions, proposals). Empty: the project's name, which follows a rename.
@@ -231,7 +242,24 @@ its message under the field and keeps what you typed.
 - **On state change**: a shell command run on the project's home machine, in
   its clone, when one of its tasks **starts**, **waits for you**, is **done**,
   or **fails or is stopped** (tick the events you want), to keep an external
-  tracker in sync. Each event runs at most once per task. The facts come as
+  tracker in sync. Each event runs at most once per task, **waits for you**
+  included, unless you tick *Run at every new wait, not once per task* (shown
+  with **waits for you**; off by default, so for a setting saved without it,
+  and a workspace shares it with the command). With it ticked, **waits for
+  you** runs each time a started task begins a wait for you: after a working
+  state, or at another step (the next gate, a replaced gate). The same wait
+  saved again, a restart, a workflow edit that only renumbers the steps, an
+  older copy of the task saved over your decision, a stop (told as **stopped**)
+  and a failed action (told as **failed**) never run it, and a task that never
+  started (held for memory or a machine) is told its first wait only, ticked or
+  not. Turning it on changes no task already waiting: the next new wait is the
+  first one told. Limits: a wait is told apart by the step it is in, from the
+  saved state alone, so a wait whose cause changes while the task stays at the
+  same step is one wait, and two gates entered in the same millisecond count as
+  one; an older copy of the task is recognised by its time marks, so one that
+  saves over your decision is not told, but it still takes the task back to that
+  gate (as any older copy does), and the next write from a current copy then
+  tells that wait again. The facts come as
   environment variables, never written into the command line:
   `WHERDR_TASK_ID` (as shown on the card), `WHERDR_TASK_TAG` (the card's ticket
   key, else its first tag), `WHERDR_TASK_TITLE`, `WHERDR_TASK_STATE` (`started`,
@@ -253,6 +281,11 @@ its message under the field and keeps what you typed.
   *Never*. A done task stays in the Done column that long, then the engine
   archives it (see [Archived tasks](#archived-tasks)). A shorter delay archives
   at once the done tasks it now covers.
+- **Release idle agents after**: 10 minutes by default, or a time from 1 minute
+  to 7 days (the list offers 5 minutes to 24 hours), or *Never*. A task waiting for you or in the merge queue ends its
+  idle agents after this time to free memory, never less than 30 minutes after
+  your last message to one; they start again when it needs them. A workspace
+  member's value is its own (see [Agents of a task that waits for you](#agents-of-a-task-that-waits-for-you)).
 - **Delete the task's branch after its merge**: on by default. Once a task's
   PR is merged, by its merge step or by you on the Git host (*I merged it*,
   *Check on GitHub*), wherdr deletes the task's remote branch and says so in
@@ -431,6 +464,11 @@ project's, the step's, the task type's `start`) nor the repository's default bra
 and the task's log says why (*kept the remote branch task/WHR-12: commit
 1a2b3c4 was pushed after its merge*). A PR closed without a merge, or an
 archived task, keeps its branch.
+A task sent back after its PR was merged (from a later step, say) goes on with
+a new branch: at its PR step, the commits after the merged PR go on
+`task/WHR-12-2` (then `-3`…), rebased onto the base, with a new PR. The task
+follows that branch and PR from then on. When the PR's head already holds
+the task's commit, that merged PR is the step's PR, as before.
 In JSON, a task type may set `weight` (`light`, `standard` or `heavy`, see
 *Add task* under [Board](#board)).
 In a workspace's member project, a task type may also set `context` (`"all"` or
@@ -503,7 +541,15 @@ the Workflow tab, one changed task type at a time, with the steps added (green),
 removed (red, dashed, back where they stood) and changed (cyan: each changed
 field before → after, such as holder, agent or model, how it ends, action, rounds
 or timeout) framed and named, a legend, and one line on what changes for that
-type's tasks (*For feature tasks: review changes its model; a new step shots*).
+type's tasks (*For feature tasks: review changes its model; a new step shots*),
+left out when it would only repeat the one-line change above. A per-program
+model (`prefs.models`) reads in plain words (*If the task runs Codex: gpt-6.1-sol
+(was: the workflow's model)*), marks the worker's step, which shows it under its
+default agent and model (*Claude · opus (default)*, then *If the task runs Codex:
+gpt-6.1-sol*, one line per program). A removed task type's steps show the
+agents it had (its own prefs, then the workflow's as they were), and a proposal
+that removes or adds types and changes a workflow-wide setting names each in its
+one-line change (*Type study-codex removed · If the task runs Codex: gpt-6.1-sol*).
 *List* shows the same change as a list (merge rule, guards; instructions as a
 text diff), *JSON* the raw diff. A proposal made before the workflow changed again is refused, and the
 review says so: ask the coordinator to propose again. The proposal's card in the coordinator's chat links to this review. [Alfred](alfred.md) can propose
@@ -547,13 +593,36 @@ whose worker or reviewer uses one starts only on a machine that has it; on the
 others it waits (*no named agent omp-sub (Settings › Agents)*). A name that is
 neither a program nor a named agent is refused when the workflow is saved.
 
+A model belongs to its program: `prefs.models` (template or task type) gives
+the worker's model per program, taken when the task's agent is another program
+than the one `model` was set for. With the workflow below, a task whose agent
+is `codex` runs `gpt-5`, the others `sonnet`:
+
+```json
+{ "agent": "claude", "model": "sonnet", "models": { "codex": "gpt-5" } }
+```
+
+A model of another program's family is refused, at `task add`, at `task edit`
+and at the start (*model sonnet is a Claude model; codex needs a Codex model:
+set --model or prefs.models.codex*): Claude's are `claude-*`, `sonnet`, `opus`,
+`haiku`, Codex's `gpt-*` and `o3`-style names. omp takes any provider's model,
+and a name of no known family is allowed. The reviewer follows the same rule:
+a Codex reviewer needs a Codex `reviewModel`.
+
 One task may use another agent than its workflow says: its coordinator adds it
 with `wherdr pm task add "<title>" --type <type> --agent omp-api
-[--review-agent codex]`, or changes it with `wherdr pm task edit <task>
---agent omp-api --reason "<why>"` before its first start (`--agent ""` puts
-back the workflow's). The task's own agent wins over its task type's and the
-project's; its model stays the workflow's. A name that is neither a program nor
-a named agent is refused. The sheet's History names the agent of each run on
+[--model <model>] [--review-agent codex] [--review-model <model>]`, or changes
+it with `wherdr pm task edit <task> --agent codex --model gpt-5 --reason
+"<why>"` (`--agent ""` puts back the workflow's). The task's own agent and
+model win over its task type's and the project's. A name that is neither a
+program nor a named agent is refused.
+
+`task edit --agent`/`--model` works before the task's first start, and on a
+task stopped at its worker's step (out of quota, the wrong model); it is
+refused while the task works. Its next start (Continue, or `task start`) runs
+the new agent in the same worktree, in a new conversation (a Claude session
+cannot be taken up by Codex), with a handover note naming the earlier agent and
+saying that its work is in the worktree. The sheet's History names the agent of each run on
 the line where it starts (*started the task · Worker omp-api*, *review: started
 the reviewer · Reviewer codex*). `autopilot show` gives each machine's agents at
 work by name (*agents omp-api, 2 claude*).
@@ -578,6 +647,12 @@ or a Claude reviewer with a Codex fallback:
 `"reviewModel": "claude-sonnet-5-5", "reviewFallbackAgent": "codex", "reviewFallbackModel": "gpt-6.1-sol"`.
 The fallback follows the reviewer's rules; saving refuses one that breaks them,
 or one of the two prefs without the other.
+
+A task that drives the omp browser relay (the user's own Chrome) sets
+`"browser": "relay"` the same way. Before it starts, the machine check also
+verifies that the relay's native host is registered in Chrome (any channel), Chromium or Brave; when it is not
+(an omp update can unregister it), the start is refused as a machine problem,
+"browser relay: …", not asked as a question to the agent.
 
 Before it starts a reviewer, wherdr reads the review agent's account (the
 reading of the home screen and pacing): at its limit and not yet reset, its
@@ -963,7 +1038,10 @@ projects*. The first column is **Your turn**, then the
 project's columns, or *To do*, *Working* and *Done* for all projects. A done
 or archived task is never under Your turn.
 Until the board is first read, its columns show the shapes of cards, never
-empty columns counting 0.
+empty columns counting 0. Going back to the board paints its last cards at once,
+then reads them again; after a reload, the last cards stored on this device show as
+soon as the app opens, only while it may show its saved state offline (its sign-in
+lease has not ended).
 
 A card shows the task's title, its id (a badge in the project's color: a tap
 copies it, *Copied*, without opening the task), the machine it runs on when its
@@ -1000,8 +1078,10 @@ click, long press, or ••• when it has more than *Open*) offers:
 - **Continue**, **Take it as it is** or **Archive**, on a stopped task;
 - **Check on GitHub**, on a task at its merge step or archived with a PR: its
   sheet opens with what wherdr found (see [Task sheet](#task-sheet));
-- **Delete…**, on a task never started (no agent, worktree or branch). A task
-  other tasks wait for cannot be deleted; its number is never given again.
+- **Delete…**, on a task never started (no agent, worktree or branch), also one
+  whose start failed before its worktree was made (its error stays on the card
+  until you delete it or start it again). A task other tasks wait for cannot be
+  deleted; its number is never given again.
 
 **Add task** opens a sheet: the project, a title, the task type (with its steps
 in one line), its weight, a Markdown description, the tasks it waits for, and
@@ -1026,13 +1106,85 @@ and writes *archived after 7 days done* in the task's log. A sub-task of a
 feature's card keeps counting it. An archived task keeps
 everything: its description, history, log, PR link, number and `wherdr pm show`;
 its branch and PR are left alone. The Done column shows only done tasks not
-archived, newest done first; at its bottom, a muted line, **142 archived · show**, opens the list
+archived, newest done first: the 20 newest, then a muted line, **35 more · show**,
+that shows the rest; at its bottom, a muted line, **142 archived · show**, opens the list
 of the shown projects' archived tasks, newest first, with a search on title, id
 or tag and *Show more* for the next page. A tap opens the task's sheet, which says
 *Archived* with the date and has **Unarchive**: the task is back in Done, and its
 delay starts again. `wherdr pm list` leaves archived tasks out; `wherdr pm list
 --archived` lists only them. Check on GitHub still works on an archived task
 with a PR.
+
+### The summary read: cards without their sheets
+
+A consumer that only needs to know where each task stands (an integration, a
+dashboard, the *Search and actions* palette) can read a lighter board on the
+same route, under the same guard:
+`GET /api/pm/board?view=summary&projects=WEB,API` (all projects when
+`projects` is left out). It lists the same cards as the full board, in board
+order, without what only a task's sheet shows (description, log, plan, step
+state, reports), with what the board's card shows worked out from them;
+read one card whole with `GET /api/pm/archived?id=<task>`. Add `cards=active`
+for the active cards only (every column but Done) or `cards=done` for the done
+ones still on the board; archived tasks are only counted. The board itself
+reads it this way: its active columns first, so they show at once, then Done
+in a second read, and a task's sheet reads its card whole when it opens.
+A bad `view` or `cards`, an unknown parameter or project, or `projects` without
+`view=summary` is a 400 `bad_input`. With no query, the route answers with the
+full board, as before. Every answer carries an `ETag`: send it back in
+`If-None-Match` and an unchanged board is a `304` with no body (the board polls
+this way every 10 s and redraws nothing when nothing changed).
+
+### The events read: what happened while you were away
+
+A consumer that was not connected (a notifier, a dashboard) can read what the
+tasks did since a time: `GET /api/pm/events?since=<ms>&limit=<n>`. It reads
+the marks every task already keeps (the times of its steps and waits), so
+nothing else is stored, and it only reads: it never waits for a save. Events
+come oldest first, each `{ at, task, project, event, step, cause?, end? }`,
+with no title, question or log line:
+
+| `event` | When | `cause` or `end` |
+| --- | --- | --- |
+| `needs-you` | the task waits for you | `stopped`, `question`, `permission`, `auth` (its agent waits), `review` (a step ends with you), `timeout`, `rounds`, `action`, `waiting` |
+| `failed` | it waits because an action failed, or for no reason it knows (also sent as a `needs-you`) | `action`, `waiting` |
+| `resumed` | it goes on after a wait | none |
+| `done` | it ended | `end`: `landed` (what it was for), `marked` (done where it stood), `abandoned` |
+
+Waits are classified by the code of the automations' events (*needs-you*,
+*failed*), with one difference: a stop is a `needs-you` here, where automations
+leave out what you chose yourself. A change of cause is a new wait, so a
+question followed by a permission is two `needs-you`.
+
+The answer is `{ events, next, more, now, gap? }`. `since` is required: a time in
+milliseconds (0 for all that is kept), and only events saved after it come back. Ask again
+with `since=<next>`; `more` says that events after `next` are kept. `limit`
+is 50 by default, and one above 200 is read as 200; a page can be longer by the events saved in the
+same millisecond as its last, so `next` never skips one. With nothing new,
+`next` is the `since` you sent. To start from now, use `now`. `gap` means a
+task may have dropped marks after `since` (it keeps its last 200): reconcile
+with the board. A missing or bad `since`, or a `limit` that is not a whole number or is 0, is a 400 `bad_input`.
+
+Limits to know:
+
+- Times are the server's clock when the change was saved. A save that
+  lands while a read is under way can share the millisecond of the last event
+  read, or a slightly earlier one. To catch it, overlap the start of each poll
+  only: begin from a few seconds before the last `next`, then follow each
+  `next` exactly within that poll (an overlap on every page would return the
+  same page again). Drop what you have already seen: an event is told apart
+  by `task`, `at`, `event`, `step`, `cause` and `end`. Two events equal in all
+  of these (the same wait begun twice in one millisecond) cannot be told apart.
+- A clock set back gives later marks earlier times: each mark is judged by its
+  own time, so none after `since` is hidden, but events can come with times
+  lower than ones already read, which the overlap covers only for a few seconds.
+- A removed task's events go with it, and nothing says so; the board is the
+  state to reconcile with. A task that started before this read has no `cause`
+  or `end` on its older marks.
+- With a passkey on, only the browser session passes the lock (`/api/pm/cli`
+  alone takes a token, for the coordinators' own commands): a headless consumer
+  cannot call this route. Without one, it is open to this computer and the
+  tailnet like the other reads.
 
 ### Board order
 
@@ -1109,7 +1261,7 @@ them too.
 A card opens the task's sheet. Tasks to review and a task
 link in the chat (`#/board?task=ID`) open it over the page you are on (a bottom
 sheet on a phone), with `?task=ID` added to that page's address, so it survives a
-reload and can be shared; closing it leaves the page as it was. The sheet's header holds only what matters first. Its id badge sits by the title (a tap copies it; a long title takes two lines at most, cut with an ellipsis, a tap shows it whole, the Description keeping it in full; on a phone one line once the sheet is scrolled or you type). Then which branch merges into
+reload and can be shared; closing it (the close cross at the header's top right, Escape, a tap outside or, on a phone, a swipe down) leaves the page as it was. The sheet's header holds only what matters first. Its id badge sits by the title (a tap copies it; a long title takes two lines at most, cut with an ellipsis, a tap shows it whole, the Description keeping it in full; on a phone one line once the sheet is scrolled or you type). Then which branch merges into
 which once it has one (*task/WHR-12 → develop · 3 commits*, or *task/WHR-12 will
 open a PR to v3* before its PR, with a button to copy the branch name), the
 task's PR as a badge on that line with its state (*PR #646 · open ↗*: *open*, *merged*, *closed*, *conflict* or *red CI*; opens it in a new tab; on a phone
@@ -1135,9 +1287,15 @@ its program and model; its text is Markdown, folded past a few lines with
 *Show more*. A task from before this version kept only its worker's last
 report, so its earlier *Done* says just that.
 
-**History** is the task's whole log in one timeline, oldest first: the same
-hand-offs, wherdr's catch-ups and CI fixes, the coordinator's and your
-actions, and wherdr's routine lines, lighter.
+**History** is the task's whole log as a timeline, oldest first, under the
+time per step: the same hand-offs, wherdr's catch-ups and CI fixes, the
+coordinator's and your actions, and wherdr's routine lines, lighter. Each
+event says when, who (*You*, *wherdr*, the coordinator, the worker or the
+reviewer with its program and model) and what; its square mark on the
+timeline's rule shows its kind: a run started (play, purple), a report or a
+passing verdict (check, green), a send-back (undo, orange), a merge (filled
+green), a failure (filled red), your own action (accent), a routine line (a
+small grey square). **Comments** uses the same timeline.
 
 <a id="tldr"></a>**TL;DR.** On a task waiting for you, **To do** starts with at
 most five lines in plain words, with no code names: **What changes for you**
@@ -1214,10 +1372,45 @@ An agent's question shows its [summary](#tldr), the options of the agent's
 `choices` line as buttons and *Another answer* with *Send*: either goes to the
 agent as if you had typed it in its conversation, and the next task slides in.
 Under them, *Full question*, folded: the agent's whole last message, drawn as in
-its conversation (Markdown, its `wherdr` blocks), scrolling inside the window
+its conversation (Markdown, its `wherdr` blocks; its `choices`, already the
+buttons above, are not drawn again), scrolling inside the window
 when it is long (open when there is no summary). *Open the task* stays. A question answered anywhere (here, in the agent's conversation, a
 coordinator's `tell`) leaves *Tasks to review* and *Tasks to handle* at once,
-without waiting for the engine's next pass.
+without waiting for the engine's next pass; so does a question or permission
+prompt that goes from the agent's terminal by itself, within seconds.
+
+An agent's wait shows here (and in its notification) only once it needs you. A
+permission prompt shows after about 20 seconds, so one that goes by itself never
+alerts. A question its coordinator is woken for (its autopilot on) shows only if
+the coordinator has not answered it after about 3 minutes; with no coordinator,
+or its autopilot off, it shows at once. The coordinator sees every wait at once.
+
+Each item has a clock (**Snooze**: 1 hour, 4 hours, until tomorrow at 8:00) and an eye
+(**Dismiss**). Both act on the entry only, never on the task, its step or its agent. A
+snoozed item comes back when its time ends, if it still waits for you, or sooner when
+something new happens on the task. A dismissed one stays away until something new
+happens on the task: a new step, a new block or question, a new timeout. A pause that
+only moves the step's deadline is nothing new. They are kept on the server, so every device and every count
+(Home's card, the board's *To review*) follows. *N hidden* under the filter
+has **Show**, which brings them all back.
+
+Each item has a clock (**Snooze**: 1 hour, 4 hours, until tomorrow at 8:00) and an eye
+(**Dismiss**). Both act on the entry only, never on the task, its step or its agent. A
+snoozed item comes back when its time ends, if it still waits for you. A dismissed one
+stays away until something new happens on the task: a new step, a new block or
+question, a new timeout. They are kept on the server, so every device and every count
+(Home's card, the board's *To review*, the coordinators' *n waiting for you*) follows. *N hidden* under the filter
+has **Show**, which brings them all back.
+
+One rule counts what waits for you, everywhere: *Tasks to review*, Home's card, the board's *To review*
+and the coordinators' *n waiting for you* list the same tasks. A task whose step waits
+for you while its agent is seen working (you replied to it, or it redoes something) shows as *working*
+with its agent, not *waiting for you*, and leaves those counts and *Tasks to review* until the agent is
+idle again; then it comes back as waiting, read again with the agent's new words. Only the reading
+changes: its step, its guards and its agent are not touched, and you still press the step's button.
+What needs a person stays waiting even while its agent works: a *Needs you now* item, an agent's
+question and a red CI. The task's sheet always shows the whole card, with its actions and *Report a
+problem*. Live, from the same events as the board, without a reload.
 
 While the window is open, its list keeps its order and the task on screen never
 changes by itself: a task that becomes ready goes at the end (*2 of 6*), one
@@ -1264,6 +1457,7 @@ it follows you across devices like the Board's picker.
   the screenshots follow the same rules as *Send back*, and the task leaves
   Tasks to review at once, back when its next review is done; the log keeps
   your words.
+  Every other step that waits for you (*It works*, *Approve design*…) has the same note field and *Send back* under its button, in the sheet's To do and in Tasks to review, with the same effect.
   With no TL;DR yet, the **Worker's note** (its closing report: what
   was done, why it is done, what was tested) and the **Reviewer's note** (the
   verdict, what it sent back and was fixed during the rounds, what it left as
@@ -1325,7 +1519,11 @@ it follows you across devices like the Board's picker.
   writes its result in the task's History each time, even when it fails the
   same way. PR details that come back unreadable are read again (1, 2, 4 and
   8 minutes later), then the error ends with the last lines of the output,
-  private parts masked.
+  private parts masked. An action herdr-core refuses because 16 commands
+  already run on the machine (*16 execs are running already*) is tried again
+  in the same way, and a pipeline watch polls again later. wherdr's own
+  background reads run at most 8 at a time on each machine; a read that waits
+  longer than its own time limit for its turn is skipped.
 - **Ask the agent to fix it**: on a block the task's worker could fix (a
   failed step action such as a conflict, red checks, a refused push or new
   commits to review, a stalled or ended worker, a step past its time limit),
@@ -1470,7 +1668,7 @@ is tried again twice, a few minutes apart. Checks that fail go back to the
 agent as red CI, not to you.
 
 A task waiting in the queue with no work handed to its agent lets its agents
-go once they are idle for 10 minutes, as for [a task that waits for
+go once they are idle for the project's [release delay](#agents-of-a-task-that-waits-for-you) (10 minutes unless set), as for [a task that waits for
 you](#agents-of-a-task-that-waits-for-you); wherdr starts the worker again
 only if the queue hands it work.
 
@@ -1573,6 +1771,21 @@ its clock stops: such a task never shows *over 3h*, it shows what it waits
 for, and the limit goes on from where it stopped once the agent can work
 again. The time in step shown on the card stays the real time.
 
+### A task that needs a person
+
+A worker that cannot go on without you (a login, a passkey, 2FA, a payment, an
+admin's approval) says so: `hc label "$HC_TERMINAL_ID" "wherdr.report=needs-human: login https://example.com/sign-in"`
+(`needs-human: <kind> <url>`; its instructions say how). Unlike `blocked:on`,
+the task is not parked: its worker stays where it is.
+
+- You get a push straight away, whatever conversation is on screen, with a link
+  to the task (subject to the *Needs you* notification rule), and again 5 and 15
+  minutes later if it is still open;
+- the task shows in **Needs you now**, its own card on Home above *Tasks to
+  review*, and first in Tasks to review, with the kind and the link;
+- the worker ends it with `wherdr.report=needs-human: clear` once you are through
+  and it works again; the task being done or stopped ends it too.
+
 ### A task waiting for another task
 
 A worker that finds halfway that it needs something from another task or
@@ -1595,6 +1808,13 @@ worker is told, and the coordinator gets one wake with a decision: pull the
 shared contract (proto, API, schema) into its own task both wait for, or merge
 the two tasks into one. If it cannot decide, it tells you both options and leaves the wake unanswered:
 you also get the *coordinator is not answering* notification.
+
+A coordinator can park a started task **stopped at its worker's step** the same
+way: `wherdr pm task edit <task> --after <task> --reason "…"`. Use it to defer
+work ("do X after Y") instead of `task stop`, which lands the task in your Tasks
+to review. Refused for a working task, one waiting on an agent's question or a
+permission (that stays yours), one stopped at another step (the review), and,
+in a wake, one you stopped yourself.
 
 ### A task paused for room
 
@@ -1679,6 +1899,10 @@ Once the cause is gone, the engine resumes it by itself, every minute:
 - **in order**: the tasks before it (`after`) first. A task that starts after
   one being resumed stays to do and *Waits for WEB-1 to resume*, never
   *stopped*; it starts once that one is done;
+- **herdr-core first**: a worker herdr-core resumed itself ([herdr-core](core.md#agent-actions))
+  is live again in its terminal: the engine finds it by its labels, takes it back (*herdr-core
+  resumed its worker after incident …: not started again*) and starts none. While wherdr runs or
+  at its start, a kept terminal herdr-core is bringing back counts as running: no incident;
 - **within the rules**: on its own machine when that machine has room and its
   account's pace lets it ([Machines](machines.md#manage-machines)), one start per machine and
   minute, never a second worker on the task;
@@ -1792,8 +2016,9 @@ they report done.
 Needs: [A task waiting for you](#a-task-waiting-for-you).
 
 A task under *Your turn* (a step you end, a merge only you may do, a failure)
-keeps its agents only for a while: once they have been idle for 10 minutes,
-wherdr ends them to free the machine's memory. The worktree, the branch and
+keeps its agents only for a while: once they have been idle for 10 minutes
+(or the time set in the project's *Release idle agents after*, General tab:
+from 1 minute to 7 days, or *Never*), wherdr ends them to free the machine's memory. The worktree, the branch and
 the files stay, and the card shows the task as before. When the task needs an
 agent again (you send it back, a merge finds a conflict, CI goes red, new
 commits need a review), wherdr starts the worker or the reviewer again in the
@@ -1801,10 +2026,13 @@ same worktree, with a note on where the work stands. The task's log says when
 its agents were ended and started again.
 
 An agent you talk to stays: your last message to one of the task's agents
-(from its chat or its terminal) keeps them for 30 minutes after it instead of
-10, and while you have that conversation open in wherdr they are not ended at
+(from its chat or its terminal) keeps them for 30 minutes after it (or for the release delay, if that is longer: the agents
+are ended only once both have passed), and while you have that conversation open in wherdr they are not ended at
 all. Only a machine short of memory for a task waiting to start cuts that
-grace (the plain 10 minutes then apply), and the log says so. Once the worker
+grace (the project's release delay then applies), and the log says so. With *Never*
+nothing is released for idleness, so a task waiting for room does not get memory from
+this project's agents: it waits until room frees up otherwise. `wherdr pm autopilot show`
+lists the setting as `releaseIdle`; only you change it, in the project's settings. Once the worker
 is released, *Open the agent* stays on the task (and in Tasks to review): it
 first asks, in a small dialog, saying the agent was closed at 12:43 to free
 memory on its machine and that its conversation comes back as it was.
@@ -1831,6 +2059,12 @@ A start wherdr refuses (the agent's program missing, say) puts the task in
 *Your turn* with the reason. An agent stopped on its login prompt is not
 waiting for you: it waits for the login, as an
 [incident](#why-agents-are-gone), and wherdr starts it again once the login is renewed.
+An agent that refuses its model in its first minutes and stays at its prompt
+(Codex's *The 'sonnet' model is not supported*, Claude's *There's an issue
+with the selected model*, omp's *Model "…" not found*) puts the task in *Your
+turn* with *The agent refused model sonnet (codex)*, and its coordinator is
+woken once with that reason (its autopilot on). wherdr does not start it again
+with the same model: give the task another one.
 
 When wherdr hands the worker work of its own (a catch-up with the base branch,
 a CI fix), the task leaves *Your turn* and its card says *the agent is

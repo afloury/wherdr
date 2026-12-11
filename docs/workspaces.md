@@ -36,7 +36,8 @@ sidebar's *New* sheet › *Project* with its *Project | Workspace* switch on
 *Create* adds it and starts its coordinator, whose first reply runs
 `wherdr pm map list` and offers to build the [map](#the-workspace-map) from
 the repositories it found. A coordinator that does not start is said in the
-window; the workspace stays added. From the New sheet, the sheet then closes
+window, with herdr-core's reason; the workspace stays added, and its row in the
+sidebar offers *Start again* ([Coordinators](home.md#coordinators)). From the New sheet, the sheet then closes
 and the coordinator's conversation opens. Alfred adds one too:
 `wherdr alfred workspace add` ([Alfred's command](alfred.md)).
 
@@ -106,7 +107,7 @@ A workspace holds the settings its members take:
 - *Archive done tasks after* and *Delete the task's branch after its merge*.
 
 A member stores only its key, name, color, machine, folder, workspace and
-repository visibility. Each setting comes from the workspace unless the member **overrides**
+repository visibility, plus its own *Release idle agents after* (never taken from the workspace). Each setting comes from the workspace unless the member **overrides**
 it: a field the member sets itself is its own from then on (the list is kept
 in its `overrides`). Clearing the member's base branch, branch name template,
 commit message template or On state change command gives the workspace's back.
@@ -318,6 +319,10 @@ projects instead. A feature has no agent and no step of its own; its
 sub-tasks are ordinary tasks of the members, one per repository. Each
 sub-task's card on the board shows its feature's id (`WS-3`) as a tag.
 
+To add one yourself, use **Add a task** on the board and pick the workspace: its
+only type is *feature*, and the form has no weight, *After* or *Start now*
+for it, since a feature never starts. No workflow type is needed.
+
 The workspace's coordinator runs them with no question to you:
 
 - `wherdr pm feature add "<title>" [--description "<text>"]`: a new feature.
@@ -445,7 +450,9 @@ then, or leave them.
 
 A feature shows on the board as **one card**: its title and id, its progress
 (*2/3 merged*), one chip per sub-task (its id badge, its step and a square for
-its state: to do, working, waits for you, merged, abandoned), its merge order
+its state: to do, working, waits for you, merged, closed, abandoned; a
+sub-task marked done where it stood shows *Closed* and is not counted as
+merged), its merge order
 line (the plan's `order`) and what its sub-tasks still wait for (*MOB-1 waits
 for WEB-1*). A tap on a chip opens that sub-task's sheet; a tap elsewhere opens
 the feature's.

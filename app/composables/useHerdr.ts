@@ -302,6 +302,13 @@ export const paneStale = (p: Pane | null | undefined) => {
   const m = p ? machineInfo(p.machine) : undefined
   return Boolean(m && m.status !== 'online')
 }
+// Said in a list in place of a stale pane's last state, in the conversation
+// header's words: "Offline · mac-mini" ('' while its machine is online).
+export const paneOfflineLabel = (p: Pane | null | undefined) => {
+  const m = p ? machineInfo(p.machine) : undefined
+  if (!m || m.status === 'online') return ''
+  return `${m.status === 'connecting' ? t('Reconnecting…') : t('Offline')} · ${machineName(m.key) || m.key}`
+}
 // "Open in editor" applies to a pane with a folder on a Mac. The core state does not
 // give a remote machine's system: unknown is offered, the server answers "not a Mac".
 export const canOpenOnMachine = (p: Pane | null | undefined) => {
@@ -375,22 +382,39 @@ export function toastAction(msg: string, label: string, fn: () => void) {
 export class ApiError extends Error {
   code?: string
   status: number
-  constructor(message: string, status: number, code?: string) {
+  // The server may have done it (a message typed, its Enter lost): never redone as is.
+  unconfirmed?: boolean
+  // 'already_sent': when that message was sent (server/utils/delivered.ts).
+  at?: number
+  // Not wherdr's own answer: a proxy's 502/503/504 or a body that is not JSON
+  // (wherdr restarting). A send may have gone through (useOutbox.ts).
+  get unanswered() { return !this.code && (this.raw || [502, 503, 504].includes(this.status)) }
+  raw?: boolean
+  constructor(message: string, status: number, code?: string, unconfirmed?: boolean, at?: unknown) {
     super(message)
     this.status = status
     this.code = code
+    if (unconfirmed) this.unconfirmed = true
+    if (typeof at === 'number') this.at = at
   }
 }
 
-export async function api<T = Record<string, unknown>>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+// `json`: an answer that is not JSON fails even with a 2xx status (a send: it may have gone through).
+// A tagged read's last answer (the board's, server/utils/http.ts etag): asked again with its
+// tag, an unchanged one comes back 304 and the very same object is returned, so nothing re-renders.
+const tagged = new Map<string, { tag: string, data: unknown }>()
+export async function api<T = Record<string, unknown>>(path: string, body?: unknown, signal?: AbortSignal, json = false): Promise<T> {
   if (useRuntimeConfig().public.core && !coreRouteAllowed(path, body === undefined ? 'GET' : 'POST')) throw new Error('Unavailable with herdr-core')
+  const last = body === undefined ? tagged.get(path) : undefined
   const opts: RequestInit = body === undefined
-    ? { signal }
+    ? { signal, ...(last ? { headers: { 'if-none-match': last.tag } } : {}) }
     : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal }
   const r = await fetch(path, opts)
+  if (r.status === 304 && last) return last.data as T
   // Aborted mid-body (deadline): a failure, not an empty answer (`{}` from the
   // status check would read as "lock off").
-  const data = await r.json().catch(() => { signal?.throwIfAborted(); return {} })
+  let raw = false
+  const data = await r.json().catch(() => { signal?.throwIfAborted(); raw = true; return {} })
   // Session expired or app locked: back through the passkey, but only once the
   // server confirms it (a single 401 is not enough to drop the user's screen).
   if (r.status === 401 && data.code === 'locked' && !path.startsWith('/api/auth/')) confirmLock()
@@ -399,7 +423,9 @@ export async function api<T = Record<string, unknown>>(path: string, body?: unkn
   // herdr-projects' own refusal (a wait in a circle, an unknown task…): its words as they are,
   // never pieced together from the dictionary's templates.
   if (!r.ok && data.code === 'projects_failed' && data.error) throw new ApiError(String(data.error), r.status, data.code)
-  if (!r.ok) throw new ApiError(t(known || data.error || `HTTP ${r.status}`), r.status, data.code)
+  if (!r.ok || (raw && json)) throw Object.assign(new ApiError(t(known || data.error || `HTTP ${r.status}`), r.status, data.code, data.unconfirmed === true, data.at), raw ? { raw } : {})
+  const tag = body === undefined && !raw ? r.headers.get('etag') : null
+  if (tag) tagged.set(path, { tag, data })
   return data as T
 }
 
@@ -643,7 +669,7 @@ export function sendViewing() {
   notificationLastSentAt = Date.now()
   const visible = pageVisible.value && document.hasFocus() && Date.now() - notificationActivityAt < 120_000
   notificationLastVisible = visible
-  if (evWs && evWs.readyState === 1) evWs.send(JSON.stringify({ type: 'viewing', pane: curPane.value, visible, device: desk.value ? 'computer' : 'phone', idle: Date.now() - notificationActivityAt }))
+  if (evWs && evWs.readyState === 1) evWs.send(JSON.stringify({ type: 'viewing', pane: curPane.value, visible, shown: pageVisible.value, device: desk.value ? 'computer' : 'phone', idle: Date.now() - notificationActivityAt }))
 }
 watch(curPane, sendViewing)
 
@@ -706,6 +732,7 @@ export function showLock() {
   cachedAt.value = null
   setOfflineAccess(null)
   clearOffline()
+  forgetBoard()
   paneReuse.clear()
   // Nothing must talk to the server any more until it is unlocked.
   eventProbe.cancel()

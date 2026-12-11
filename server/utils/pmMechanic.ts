@@ -12,13 +12,14 @@ import { MAIN } from '../../shared/pm/coordinator'
 import { inMergeQueue, mergeAfterWake, mergeOrder, ordinal, queueOut } from '../../shared/pm/mergeQueue'
 import { awaitsHolder } from '../../shared/pm/blocked'
 import { caughtUpSettled, onEvent, reviewedCommit, waitsToMerge, type PlannedStep, type StepEvent } from '../../shared/pm/steps'
-import { LABEL, isLoginPrompt, linkedPr, prLink, taskPlan, trustKeys, waitOf, type LabelledTerminal, type Run, type Task } from '../../shared/pm/run'
+import { LABEL, isLoginPrompt, refusedModelOf, linkedPr, prLink, taskPlan, trustKeys, waitOf, type LabelledTerminal, type Run, type Task } from '../../shared/pm/run'
 import { PATH_SETUP } from './coreCreate'
 import { HerdrError } from './herdr'
 import { CoreError } from './core'
 import { actionShell, takeUpdate } from './pmActions'
 import { actionRunning, prSeen, startAction } from './pmBoard'
 import type { PmStore } from './pmStore'
+import type { Pane } from '../../shared/types'
 import { prNow, requiredChecks } from '../../shared/pm/board'
 import { exec, runOn, startTask, type PmLaunchDeps, launched } from './pmLaunch'
 import { busyNext, busyQueue, coordinatorStartRefusal, AUTOPILOT_STARTED, UNCONFIRMED } from '../../shared/pm/autopilot'
@@ -39,6 +40,7 @@ import { agentBack, agentWaits, fixWatch, handToAgent, handedWatch, MACHINE_OFFL
 import { isRoomHold } from '../../shared/pm/placement'
 import { isPaused, type Project } from '../../shared/pm/project'
 import { noteBack, noteStall } from './pmStall'
+import { asksTrust } from './coreScreen'
 import { askedQuestion } from './pmRead'
 import { showIds, shownTaskId } from '../../shared/pm/projectKey'
 import { killTerminal } from './pmProcs'
@@ -54,45 +56,104 @@ const WAITS = { question: 'The agent asks a question', permission: 'The agent as
 // What each running agent waits for, from its terminal (wherdr.report label or
 // a permission prompt): its task waits with that kind, and works again once it is gone.
 const trusted = new Set<string>() // runs whose trust dialog the engine answered
+const TRUST_WAIT = 'The agent asks whether to trust a folder: answer it in its conversation'
 export async function syncWaits(deps: PmLaunchDeps) {
   const { store } = deps
   const install = await store.install()
   const { terminals } = await deps.call<{ terminals: (LabelledTerminal & { status?: { state?: string, msg?: string } })[] }>('terminal.list', { all: true, labels: { [LABEL.install]: install } }, 8000)
   const runs = await store.runs()
+  const tasks = await store.tasks()
+  // Runs at another trust box (a folder added with --add-dir, WHR-648): the user's to answer, their task waits.
+  const trustAsked = new Set<string>()
+  const asking = (r: Run) => tasks.some(t => t.run === r.id && t.waiting === TRUST_WAIT)
   // A new agent stopped on the folder trust dialog of its own worktree (no status yet): "Yes".
-  for (const run of runs.filter(r => r.terminal && r.state !== 'ended' && Date.now() - r.startedAt < 10 * 60_000)) {
+  for (const run of runs.filter(r => r.terminal && r.state !== 'ended' && (Date.now() - r.startedAt < 10 * 60_000 || asking(r)))) {
     const term = terminals.find(x => x.address === run.terminal)
-    if (!term || term.state === 'finished' || term.status?.state || trusted.has(run.id)) continue
-    const screen = String((await deps.call<{ text?: string }>('terminal.read', { terminal: run.terminal, lines: 30 }, 3000).catch(() => null))?.text || '')
-    const keys = trustKeys(screen, run.worktree)
+    if (!term || term.state === 'finished' || term.status?.state) continue
+    const screen = String((await deps.call<{ text?: string }>('terminal.read', { terminal: run.terminal, lines: 40 }, 3000).catch(() => null))?.text || '')
+    const keys = trusted.has(run.id) ? undefined : trustKeys(screen, run.worktree)
+    if (!keys && asksTrust(screen)) trustAsked.add(run.id)
     if (!keys) continue
     trusted.add(run.id)
     await deps.call('terminal.keys', { terminal: run.terminal, keys }, 10000).catch(() => {})
     const task = await store.task(run.task)
     if (task) await store.logTask(task, 'engine', `trusted the task's worktree for the ${run.role} (${run.worktree})`)
   }
-  for (const task of await store.tasks()) {
+  for (const task of tasks) {
     const run = runs.find(r => r.id === task.run)
     const term = run?.terminal && run.state !== 'ended' ? terminals.find(x => x.address === run.terminal) : undefined
     if (!term || term.state === 'finished') continue
-    const kind = waitOf(term)
+    if (task.state === 'working' && await refusedModel(deps, task, run!)) continue
+    const kind = waitOf(term) ?? (trustAsked.has(run!.id) ? 'permission' : undefined)
     // A login prompt, not a permission: one login incident for the machine's account, the task waits for the engine.
     if (kind === 'permission' && (task.state === 'working' || task.waitKind === 'permission')) {
       const screen = String((await deps.call<{ text?: string }>('terminal.read', { terminal: run!.terminal, lines: 10 }, 3000).catch(() => null))?.text || '')
       if (isLoginPrompt(`${term.status && typeof term.status === 'object' ? term.status.msg ?? '' : ''}\n${screen}`) && await loginExpired(deps, task, run!)) continue
     }
     // What herdr-core says is asked ("approve Bash: npm test"), else the kind.
-    const msg = typeof term.status === 'object' ? term.status?.msg?.trim().slice(0, 300) : undefined
+    const msg = trustAsked.has(run!.id) ? TRUST_WAIT : typeof term.status === 'object' ? term.status?.msg?.trim().slice(0, 300) : undefined
     // A question carries its text, for the board and the coordinator's wake.
     // A question waiting from before its whole message was kept: read once more.
     const asked = kind === 'question' && (task.state === 'working' || (task.waitKind === 'question' && !task.question)) ? await askedQuestion(deps, run!.terminal!) : undefined
-    if (task.state === 'waiting' && task.waitKind === 'question' && kind === 'question' && asked && !task.question) { await store.saveTask({ ...task, question: asked.full }); continue }
-    if (task.state === 'working' && kind) await store.saveTask({ ...task, state: 'waiting', waiting: (kind === 'permission' && msg) || (asked ? `${WAITS.question}: ${asked.line}` : WAITS[kind]), waitKind: kind, question: asked?.full })
-    else if (task.state === 'waiting' && (task.waitKind === 'question' || task.waitKind === 'permission') && !kind)
-      await store.saveTask({ ...task, state: 'working', waiting: undefined, waitKind: undefined, answered: undefined, question: undefined })
-    // The answered question gone from its agent: the next one wakes the coordinator again.
-    else if (task.answered && task.state === 'working' && !kind) await store.saveTask({ ...task, answered: undefined })
+    // Each change is made on the task as it is now, and only if a stop, an
+    // answer or an archive did not change it during the reads above.
+    const set = (change: Partial<Task>) => store.updateTask(task.id, x => (sameWait(x, task) ? { ...x, ...change } : null))
+    if (task.state === 'waiting' && task.waitKind === 'question' && kind === 'question' && asked && !task.question) { await set({ question: asked.full }); continue }
+    if (task.state === 'working' && kind) await set({ state: 'waiting', waiting: (kind === 'permission' && msg) || (asked ? `${WAITS.question}: ${asked.line}` : WAITS[kind]), waitKind: kind, question: asked?.full, waitAt: Date.now() })
+    else if (!kind) await clearWait(store, task)
   }
+}
+
+// The agent's question or permission gone from its terminal: its task works
+// again; the answered question gone, the next one wakes the coordinator again.
+const goneWait = (task: Task): Partial<Task> | undefined =>
+  task.state === 'waiting' && (task.waitKind === 'question' || task.waitKind === 'permission') ? { state: 'working', waiting: undefined, waitKind: undefined, waitAt: undefined, answered: undefined, question: undefined }
+    : task.answered && task.state === 'working' ? { answered: undefined } : undefined
+const clearWait = async (store: PmStore, task: Task) => {
+  const change = goneWait(task)
+  if (change) await store.updateTask(task.id, x => (sameWait(x, task) ? { ...x, ...change } : null))
+}
+
+// The same clearing from the state the server already polls for the
+// interface (state.ts: every 5 s and on core's events, so at once after an
+// answer, a tell or a restart), without waiting for the engine's pass. Only
+// clears: a wait is set by syncWaits. One pass at a time.
+let clearing = false
+export async function clearGoneWaits(store: PmStore, panes: Pick<Pane, 'coreAddress' | 'wait'>[]) {
+  if (clearing) return
+  clearing = true
+  try {
+    if (!(await store.enabled())) return
+    const tasks = (await store.tasks()).filter(t => goneWait(t))
+    if (!tasks.length) return
+    const runs = await store.runs()
+    for (const task of tasks) {
+      const run = runs.find(r => r.id === task.run)
+      const pane = run?.terminal && run.state !== 'ended' ? panes.find(p => p.coreAddress === run.terminal) : undefined
+      if (pane && !pane.wait) await clearWait(store, task)
+    }
+  } finally { clearing = false }
+}
+
+// Nothing a wait depends on moved since `read`: its state, wait, stop, answer, question, run and step.
+const sameWait = (fresh: Task, read: Task) => fresh.state === read.state && fresh.waitKind === read.waitKind && fresh.stopped?.at === read.stopped?.at
+  && fresh.answered === read.answered && !!fresh.question === !!read.question && fresh.run === read.run && JSON.stringify(fresh.step) === JSON.stringify(read.step)
+
+// A young agent that refused its model sits at its prompt without exiting, so
+// the quick-exit retry never fires: the task waits with why, its coordinator
+// woken once (none: the user's). No retry, the same model would be refused again.
+const refused = new Set<string>() // runs already said to have refused their model
+async function refusedModel(deps: PmLaunchDeps, task: Task, run: Run, now = Date.now()) {
+  if (refused.has(run.id) || now - run.startedAt > 10 * 60_000) return false
+  const screen = String((await deps.call<{ text?: string }>('terminal.read', { terminal: run.terminal, lines: 30 }, 3000).catch(() => null))?.text || '')
+  const named = refusedModelOf(screen)
+  if (named === undefined) return false
+  refused.add(run.id)
+  const model = named || run.model || 'its default model'
+  const why = `The agent refused model ${model} (${run.program}): start it again with another model.`
+  const woken = await wakeCoordinators(deps, task, showIds(await deps.store.projects(), `${task.id} (${task.title}): ${why}`), now)
+  await deps.store.logTask({ ...task, state: 'waiting', waiting: why, waitKind: undefined }, 'engine', `${why} ${woken.length ? `Woke ${woken.join(' and ')}.` : 'In Your turn.'}`)
+  return true
 }
 
 // A task with "after" starts once those tasks are done, within its
@@ -342,8 +403,8 @@ export async function startNext(deps: PmLaunchDeps, now = Date.now()) {
 
 // Kept for the board: since when the agent holding the step sits idle while
 // the step waits for its report (pm/blocked.ts), also past its timeout. Unread
-// status: unchanged. Idle, then seen working: back to work (backToWork).
-async function noteIdle(deps: PmLaunchDeps, task: Task, plan: PlannedStep[], runs: Run[], now: number): Promise<Task> {
+// status: unchanged. Idle, then seen working, or a timeout in Your turn while it works: back to work (backToWork).
+export async function noteIdle(deps: PmLaunchDeps, task: Task, plan: PlannedStep[], runs: Run[], now: number): Promise<Task> {
   const open = task.step?.yourTurn?.reason === 'timeout' ? { ...task, step: { ...task.step, yourTurn: undefined } } : task
   const step = awaitsHolder(open, plan) ? plan[task.step!.at] : undefined
   const holder = step && runs.filter(r => r.task === task.id && r.role === step.holder && r.state !== 'ended' && r.terminal).sort((a, b) => b.startedAt - a.startedAt)[0]
@@ -353,7 +414,9 @@ async function noteIdle(deps: PmLaunchDeps, task: Task, plan: PlannedStep[], run
     if (!st) return task
     const s = typeof st.status === 'string' ? st.status : st.status?.state
     idle = s === 'idle' || s === 'done' ? task.idle ?? now : undefined
-    if (task.idle !== undefined && s === 'working') {
+    // A timeout in Your turn goes too when its agent is seen working, even if it was never seen idle
+    // (the user wrote to it, the coordinator moved the task on, or the idle reading was lost meanwhile).
+    if (s === 'working' && (task.idle !== undefined || task.step?.yourTurn?.reason === 'timeout')) {
       const saved = await deps.store.saveTask({ ...task, idle })
       return noteBack(deps.store, saved, plan, 'engine', `the ${step!.holder} is working again`, now)
     }
@@ -362,10 +425,18 @@ async function noteIdle(deps: PmLaunchDeps, task: Task, plan: PlannedStep[], run
 }
 
 // doing: told each stage, for the log of a pass that outlasts its interval (server/plugins/pm.ts).
+// A feature runs no agent: one a refused start left waiting (a failed start saved its reason) is to do again.
+export async function clearFeatures({ store }: PmLaunchDeps) {
+  for (const t of await store.tasks()) {
+    if (t.kind === 'feature' && t.state === 'waiting' && !t.closed) await store.updateTask(t.id, x => (x.state === 'waiting' ? { ...x, state: 'todo', waiting: undefined, waitKind: undefined } : null))
+  }
+}
+
 export async function mechanicTick(deps: PmLaunchDeps, now = Date.now(), doing: (what: string) => void = () => {}) {
   const { store } = deps
   if (!(await store.enabled())) return []
   const stage = <T>(what: string, fn: () => Promise<T>) => { doing(what); return fn().catch(() => null) }
+  await stage('clearFeatures', () => clearFeatures(deps))
   await stage('syncWaits', () => syncWaits(deps))
   await stage('advanceTick', () => advanceTick(deps, now))
   // Before the chain: a resumed task's followers then see it working.

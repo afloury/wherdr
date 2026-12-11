@@ -4,7 +4,7 @@ import { getQuery, readBody, setResponseStatus } from 'h3'
 import { nextTick } from 'vue'
 import ProjectsSettings from '~/components/ProjectsSettings.vue'
 import type { PmOverview, Project } from '#shared/pm/project'
-import { pick } from '../helpers/select'
+import { pick, selectValue, selectLabels } from '../helpers/select'
 
 // A fake server: the same rules as server/utils/pmStore.ts, in memory.
 let state: PmOverview
@@ -56,7 +56,7 @@ let refuse = ''
 registerEndpoint('/api/pm/project-update', { method: 'POST', handler: async (event) => {
   const b = await readBody(event)
   calls.push({ url: '/api/pm/project-update', body: b })
-  if (!refuse) return edit(b, { ...own(b), ...(b.name !== undefined ? { name: b.name as string } : {}), ...(b.base !== undefined ? { base: b.base as string } : {}), ...(b.branchName !== undefined ? { branchName: b.branchName as string } : {}), ...(b.newKey ? { label: b.newKey as string } : {}) })
+  if (!refuse) return edit(b, { ...own(b), ...(b.name !== undefined ? { name: b.name as string } : {}), ...(b.base !== undefined ? { base: b.base as string } : {}), ...(b.releaseIdleMinutes !== undefined ? { releaseIdleMinutes: b.releaseIdleMinutes as number } : {}), ...(b.branchName !== undefined ? { branchName: b.branchName as string } : {}), ...(b.newKey ? { label: b.newKey as string } : {}) })
   setResponseStatus(event, 400)
   return { error: refuse }
 } })
@@ -170,7 +170,7 @@ it('opens the project sheet on the URL\'s tab; Guards saves a branch added; Gene
   } }))
 
   await vi.waitFor(() => expect(inSheet('pm-general')!.getAttribute('aria-busy')).toBe('false'))
-  await pick(w, 'pm-visibility', 'private')
+  inSheet('pm-visibility')!.querySelector<HTMLElement>('[data-value="private"]')!.click()
   await vi.waitFor(() => expect(w.find('[data-testid="pm-public"]').exists()).toBe(false))
   expect(calls[1]).toEqual({ url: '/api/pm/project-visibility', body: { key: 'WEB', value: 'private' } })
 })
@@ -241,6 +241,21 @@ it('the General tab saves by itself: typed text after a pause or on blur, a swit
   refuse = '' // fixed: saved, nothing left to send on close
   field('pm-branch-name').dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
   await vi.waitFor(() => expect(field('pm-branch-name').closest('.pm-field')!.querySelector('.form-error')).toBeNull())
+})
+
+it('On state change: Repeat shows with Waits for you, is off by default, and is sent only when ticked', async () => {
+  state = { ...state, enabled: true, projects: [{ ...web(), onStateChange: { command: './sync.sh', events: ['done'] } }] }
+  mounted = await mountSuspended(ProjectsSettings, { props: { active: true }, route: '/settings?section=projects&project=WEB&tab=general' })
+  await vi.waitFor(() => expect((inSheet('pm-on-state')!.querySelector('input') ?? inSheet('pm-on-state')) as HTMLInputElement).toHaveProperty('value', './sync.sh'), { timeout: 5000 })
+  const box = (id: string) => (inSheet(id)!.matches('input,button') ? inSheet(id) : inSheet(id)!.querySelector('input,button')) as HTMLElement
+  expect(inSheet('pm-on-state-repeat')).toBeNull() // no Waits for you ticked
+  box('pm-on-state-waits').click()
+  await vi.waitFor(() => expect(calls).toHaveLength(1))
+  expect(calls[0]!.body.onStateChange).toEqual({ command: './sync.sh', events: ['waits', 'done'] }) // unchanged shape
+  await vi.waitFor(() => expect(inSheet('pm-on-state-repeat')).toBeTruthy())
+  box('pm-on-state-repeat').click()
+  await vi.waitFor(() => expect(calls).toHaveLength(2))
+  expect(calls[1]!.body.onStateChange).toEqual({ command: './sync.sh', events: ['waits', 'done'], repeatWaits: true })
 })
 
 it('a key saves only on blur, then stays in the field and the badge, and the shared coordinators are read again', async () => {
@@ -339,4 +354,24 @@ it('a member\'s settings follow its workspace one at a time', async () => {
   await vi.waitFor(() => expect(mark('branchName')).toBe('From Ledger'))
   expect(calls.at(-1)!.body).toEqual({ key: 'API', follow: 'branchName' })
   await vi.waitFor(() => expect(field().value).toBe('feat/{id}')) // the workspace's again
+})
+
+it('the General tab\'s release row: 10 minutes unset, saves a pick alone, keeps it after a reload of the record', async () => {
+  state = { ...state, enabled: true, projects: [web()] }
+  const w = await mountSuspended(ProjectsSettings, { props: { active: true }, route: '/settings?section=projects&project=WEB&tab=general' })
+  mounted = w
+  await vi.waitFor(() => expect((inSheet('pm-name')!.querySelector('input') ?? inSheet('pm-name') as HTMLInputElement as HTMLInputElement).value).toBe('Web'), { timeout: 5000 })
+  expect(selectValue(w, 'pm-release-idle')).toBe('10')
+  expect(selectLabels(w, 'pm-release-idle').at(-1)).toBe('Never')
+  await pick(w, 'pm-release-idle', '60')
+  await vi.waitFor(() => expect(calls.at(-1)).toEqual({ url: '/api/pm/project-update', body: { key: 'WEB', releaseIdleMinutes: 60 } }))
+  await pick(w, 'pm-release-idle', 'never')
+  await vi.waitFor(() => expect(calls.at(-1)!.body).toEqual({ key: 'WEB', releaseIdleMinutes: 'never' }))
+  expect(state.projects[0]!.releaseIdleMinutes).toBe('never')
+  w.unmount()
+
+  // Reopened from the stored record.
+  mounted = await mountSuspended(ProjectsSettings, { props: { active: true }, route: '/settings?section=projects&project=WEB&tab=general' })
+  await vi.waitFor(() => expect((inSheet('pm-name')!.querySelector('input') ?? inSheet('pm-name') as HTMLInputElement as HTMLInputElement).value).toBe('Web'), { timeout: 5000 })
+  expect(selectValue(mounted as never, 'pm-release-idle')).toBe('never')
 })

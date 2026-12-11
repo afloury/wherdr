@@ -15,6 +15,7 @@ import { claudeApiShown, machineQuotaRows, quotaBlocks, quotaRows, tabQuotaRows 
 import { longPress } from '~/utils/longPress'
 import { LIST_DEFAULT, LIST_MAX, LIST_MIN, LIST_RAIL, clampListWidth, listWidthCss, readListCollapsed, readListWidth, saveListCollapsed, saveListWidth } from '~/utils/sideWidth'
 import { headerFold } from '~/utils/headerFold'
+import { hasHeaderActions, registerHeaderActionsSlot } from '~/utils/headerActions'
 import { quietPeriodEnd } from '~/utils/quietPeriodEnd'
 import { onceEvery } from '~/utils/onceEvery'
 import { listMode } from '~/utils/layoutMode'
@@ -155,8 +156,10 @@ const stateAway = computed(() => stateShown.value.away.map(m => ({
 })))
 // A machine label on each card only when the list mixes several machines.
 const mixed = computed(() => stateShown.value.online.length > 1)
-const stateCards = computed(() => stateShown.value.online.flatMap(m =>
-  standaloneRows(spaceRows(st.value, m.key)).map(row => ({ row, machine: mixed.value ? machineName(m.key) || m.label : undefined }))))
+// A task's agent on an offline machine keeps its card, marked offline (AgentCard).
+const stateCards = computed(() => [...stateShown.value.online, ...stateShown.value.away].flatMap(m =>
+  standaloneRows(spaceRows(st.value, m.key)).filter(row => m.status === 'online' || (isIndividualAgentRow(row) && !!taskAgentOf(row.lead)))
+    .map(row => ({ row, machine: mixed.value ? machineName(m.key) || m.label : undefined }))))
 // Agents of the same task share one row, in the group of the most urgent one.
 const stateEntries = computed(() => groupTaskAgents(stateCards.value, c => (isIndividualAgentRow(c.row) ? taskAgentOf(c.row.lead)?.task : undefined), c => urgency(c.row.lead)))
 const stateCardByKey = computed(() => new Map(stateEntries.value.map(e => [e.lead.row.key, {
@@ -320,18 +323,34 @@ onBeforeUnmount(() => document.removeEventListener('visibilitychange', onQuietVi
 // move into a "…" menu; Settings always stays a button.
 const titleRow = ref<HTMLElement | null>(null)
 const titleRowWidth = ref(0)
+// The plugin slot of the header: its populated width counts in the fold.
+const headerActionsEl = ref<HTMLElement | null>(null)
+const headerActionsWidth = ref(0)
 let titleRowObserver: ResizeObserver | null = null
+let headerActionsObserver: ResizeObserver | null = null
+let unregisterHeaderActions: (() => void) | null = null
 onMounted(() => {
   titleRowObserver = new ResizeObserver(([e]) => { titleRowWidth.value = e?.contentRect.width ?? 0 })
   if (titleRow.value) titleRowObserver.observe(titleRow.value)
+  headerActionsObserver = new ResizeObserver(([e]) => {
+    headerActionsWidth.value = hasHeaderActions(headerActionsEl.value) ? (e?.contentRect.width ?? 0) : 0
+  })
+  if (headerActionsEl.value) {
+    headerActionsObserver.observe(headerActionsEl.value)
+    unregisterHeaderActions = registerHeaderActionsSlot(headerActionsEl.value)
+  }
 })
-onBeforeUnmount(() => titleRowObserver?.disconnect())
+onBeforeUnmount(() => {
+  titleRowObserver?.disconnect()
+  headerActionsObserver?.disconnect()
+  unregisterHeaderActions?.()
+})
 // First to fold first.
 const headerFoldable = ['search', 'board']
 const headerFolded = computed(() => {
   if (!titleRowWidth.value) return new Set<string>()
   const total = headerFoldable.length + 1 + (desk.value ? 1 : 0)
-  return new Set(headerFoldable.slice(0, headerFold(titleRowWidth.value, total, headerFoldable.length)))
+  return new Set(headerFoldable.slice(0, headerFold(titleRowWidth.value, total, headerFoldable.length, headerActionsWidth.value)))
 })
 function headerMenuItems(): MenuItem[] {
   const f = headerFolded.value
@@ -442,8 +461,8 @@ function resetListWidth() {
       <UTooltip :text="t('Show list')" :content="{ side: 'right' }">
         <UButton icon="i-lucide-panel-left-open" color="neutral" variant="ghost" size="lg" class="icon-btn rail-toggle" :aria-label="t('Show list')" aria-expanded="false" aria-controls="home" @click="setListCollapsed(false)" />
       </UTooltip>
-      <UTooltip :text="tl('Search agents and conversations', 'Rechercher agents et conversations')" :kbds="shortcutKbds('search-all')" :content="{ side: 'right' }">
-        <UButton icon="i-lucide-search" color="neutral" variant="ghost" size="lg" class="icon-btn" :aria-label="tl('Search agents and conversations', 'Rechercher agents et conversations')" @click="openSearch" />
+      <UTooltip :text="tl('Search conversations, tasks, settings and actions')" :kbds="shortcutKbds('search-all')" :content="{ side: 'right' }">
+        <UButton icon="i-lucide-search" color="neutral" variant="ghost" size="lg" class="icon-btn" :aria-label="tl('Search conversations, tasks, settings and actions')" @click="openSearch" />
       </UTooltip>
       <UTooltip :text="t('New')" :kbds="shortcutKbds('new-space')" :content="{ side: 'right' }">
         <UButton icon="i-lucide-plus" color="neutral" variant="ghost" size="lg" class="icon-btn" :aria-label="t('New')" :disabled="!linkShown || offlineView" @click="newAgent" />
@@ -474,8 +493,9 @@ function resetListWidth() {
         </p>
         <h1 class="sr-only">{{ t('Agents') }}</h1>
         <div class="home-actions">
-          <UTooltip v-if="!headerFolded.has('search')" :text="tl('Search agents and conversations', 'Rechercher agents et conversations')" :kbds="shortcutKbds('search-all')" :disabled="!desk">
-            <UButton icon="i-lucide-search" color="neutral" variant="ghost" size="lg" class="icon-btn" :aria-label="tl('Search agents and conversations', 'Rechercher agents et conversations')" @click="openSearch" />
+          <span ref="headerActionsEl" data-wherdr="header-actions" class="header-actions" />
+          <UTooltip v-if="!headerFolded.has('search')" :text="tl('Search conversations, tasks, settings and actions')" :kbds="shortcutKbds('search-all')" :disabled="!desk">
+            <UButton icon="i-lucide-search" color="neutral" variant="ghost" size="lg" class="icon-btn" :aria-label="tl('Search conversations, tasks, settings and actions')" @click="openSearch" />
           </UTooltip>
           <UTooltip v-if="!headerFolded.has('board')" :text="tl('Board', 'Tableau')" :disabled="!desk">
             <UButton icon="i-lucide-square-kanban" color="neutral" variant="ghost" size="lg" class="icon-btn" :aria-label="tl('Board', 'Tableau')" data-testid="home-board" @click="openBoard" />
@@ -524,7 +544,7 @@ function resetListWidth() {
       </div>
       <div v-if="showCounters && agents.length" class="stats">
         <div v-for="c in stats" :key="c.s" class="stat" :class="[c.s, { zero: !c.n }]">
-          <b v-if="listShown">{{ c.n }}</b><b v-else class="skel stat-skel" />
+          <b v-if="listShown">{{ c.n }}</b><USkeleton v-else as="b" class="stat-skel" aria-hidden="true" />
           <span><i />{{ c.label }}</span>
         </div>
       </div>
@@ -539,6 +559,7 @@ function resetListWidth() {
       <div v-show="listShown && !homeSkeleton" data-testid="home-sections">
       <!-- Reviews first: right under Alfred, above a long Coordinators section. -->
       <AlfredRow v-if="st.ok" />
+      <NeedsYouCard v-if="st.ok" />
       <ReviewCard v-if="st.ok" />
       <CoordinatorsSection v-if="st.ok" />
 

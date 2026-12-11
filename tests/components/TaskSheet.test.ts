@@ -56,7 +56,7 @@ const cases: [string, Card, string, string[]][] = [
     state: at(3, { yourTurn: { reason: 'rounds', badge: 'Decide: review failed 4 times', advice: { outcome: 'round', why: 'New finding: x', options: ['round', 'split'], findings: [] } } }),
   }), 'decide', []],
   ['a stopped task', waiting({ yourTurn: 'Stopped by the user: wrong way', stopped: { by: 'the user', why: 'wrong way', at: 1 }, state: at(1) }), 'stopped', []],
-  ['a step the user ends', waiting({ yourTurn: 'Deploy it', userLabel: 'Deployed', state: at(4, { yourTurn: { reason: 'user', badge: 'Deploy it' } }) }), 'step', ['step-user']],
+  ['a step the user ends', waiting({ yourTurn: 'Deploy it', userLabel: 'Deployed', state: at(4, { yourTurn: { reason: 'user', badge: 'Deploy it' } }) }), 'step', ['step-user', 'todo-back']],
   ['an agent question', waiting({ yourTurn: 'Which port?', asks: { kind: 'question', text: 'Which port?' }, state: at(1) }), 'ask', []],
   ['a refused merge', waiting({ yourTurn: 'Merge: merge: 2 check(s) failed', state: at(4, { yourTurn: { reason: 'action', badge: 'Merge: merge: 2 check(s) failed' } }) }), 'refused', ['task-retry', 'task-more']],
   ['a blocked task', waiting({ yourTurn: 'WHR-2, which this task starts after, failed', phase: 'todo', state: undefined }), 'blocked', ['task-start']],
@@ -103,6 +103,32 @@ it('a link proof that is a PR shows Open the PR at the merge step and on the car
 let sentBack: unknown
 let backGo: () => void = () => {}
 registerEndpoint('/api/pm/step-back', { method: 'POST', handler: async (e) => { sentBack = await readBody(e); await new Promise<void>((r) => { backGo = r }); return { task: {} } } })
+it('a step the user ends is sent back with a note too', async () => {
+  sentBack = undefined
+  const w = await mountSuspended(TaskSheet, { props: { card: cases.find(c => c[2] === 'step')![1] }, global: { stubs } })
+  await w.get('textarea[data-testid="todo-back-note"]').setValue('Deploy to staging first')
+  await w.get('[data-testid="todo-back"]').trigger('submit')
+  await vi.waitFor(() => expect(sentBack).toEqual({ id: 'WHR-1', note: 'Deploy to staging first' }))
+  backGo()
+  await vi.waitFor(() => expect(w.get('[data-testid="todo-back-send"]').text()).toBe('Sent back'))
+  w.unmount()
+})
+
+it('a decision or a stopped task has no Send back', async () => {
+  for (const k of ['decide', 'stopped']) {
+    const w = await mountSuspended(TaskSheet, { props: { card: cases.find(c => c[2] === k)![1] }, global: { stubs } })
+    expect(w.find('[data-testid="todo-back"]').exists(), k).toBe(false)
+    w.unmount()
+  }
+})
+
+it('a step with no agent step before it has no Send back', async () => {
+  const first = [{ ...plan[0]!, holder: 'none' as const, ends: 'user' as const }, ...plan.slice(1)]
+  const w = await mountSuspended(TaskSheet, { props: { card: waiting({ plan: first, userLabel: 'Approve', state: at(0, { yourTurn: { reason: 'user', badge: 'Approve' } }) }) }, global: { stubs } })
+  expect(w.find('[data-testid="todo-back"]').exists()).toBe(false)
+  w.unmount()
+})
+
 it('a visual merge is sent back with a note: Send back alone loads until the server answered, then says Sent back', async () => {
   const w = await mountSuspended(TaskSheet, { props: { card: cases[0]![1] }, global: { stubs } })
   await w.get('textarea[data-testid="todo-back-note"]').setValue('The button is cut on the phone')
@@ -313,13 +339,14 @@ it('To do shows the TL;DR, the screenshots under it, then a link to Comments (th
   expect(w.get('[role="tab"][aria-selected="true"]').attributes('data-tab')).toBe('comments')
   const comments = w.get('[data-testid="task-comments"]')
   // Every report as it arrived, the first one too.
-  expect(comments.findAll(':scope > li').map(li => li.attributes('data-label'))).toEqual(['Done', 'Sent back', 'Fixed', 'Passed'])
-  expect(comments.findAll(':scope > li')[0]!.find('em').text()).toBe('try')
-  expect(comments.findAll(':scope > li')[2]!.find('strong').text()).toBe('it')
+  const said = comments.findAll('[data-kind]')
+  expect(said.map(li => li.attributes('data-label'))).toEqual(['Done', 'Sent back', 'Fixed', 'Passed'])
+  expect(said[0]!.find('em').text()).toBe('try')
+  expect(said[2]!.find('strong').text()).toBe('it')
   await w.get('[data-tab="history"]').trigger('click')
   const history = w.get('[data-testid="task-history"]')
-  expect(history.findAll(':scope > li').map(li => li.attributes('data-label') ?? 'line')).toEqual(['Done', 'line', 'Sent back', 'Fixed', 'Passed'])
-  expect(history.get('li.routine').text()).toContain('review: sent to the reviewer')
+  expect(history.findAll('[data-kind]').map(li => li.attributes('data-label') ?? 'line')).toEqual(['Done', 'line', 'Sent back', 'Fixed', 'Passed'])
+  expect(history.get('.routine').text()).toContain('review: sent to the reviewer')
   expect(w.find('[data-testid="task-summary"]').exists()).toBe(false)
   w.unmount()
   // A new TL;DR waiting for the pace: the notes, with a word.
@@ -369,5 +396,14 @@ it('the header: the step\'s button first, Stop only while the step\'s agent runs
   expect(w.find('[data-testid="task-stop"]').exists()).toBe(false)
   await w.setProps({ card: { ...merge, terminal: 'core-1' } })
   expect(w.find('[data-testid="task-stop"]').exists()).toBe(true)
+  w.unmount()
+})
+
+// The sheet's close cross is shown (not hidden) and closes it.
+it('shows the close button, and a click closes the sheet', async () => {
+  const w = await mountSuspended(TaskSheet, { props: { card }, attachTo: document.body })
+  const close = await vi.waitFor(() => { const b = document.querySelector<HTMLButtonElement>('.hw-sheet-close'); expect(b).not.toBeNull(); return b! })
+  close.click()
+  await vi.waitFor(() => expect(w.emitted('closed')).toBeTruthy())
   w.unmount()
 })

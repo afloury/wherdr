@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // The COORDINATORS section under Alfred (AlfredRow, which coordinates all projects) at
 // the top of the agent list: the project coordinators that run, or whose
-// conversation stopped (its terminal ended), those the home tab picked shows
+// conversation stopped (its terminal ended), or that never started (Start), those the home tab picked shows
 // (useMachineBar.projectOnBar). One tap opens its conversation, or asks whether
 // to resume the stopped one or start a new one. Its menu (right click, or long
 // press on a touch screen) opens its board, its settings or autopilot tab,
@@ -15,14 +15,14 @@
 // Their order is the user's (drag a row by its handle, or long press it on a
 // phone), and Move to hidden (or a drop on the group) puts one in the Hidden
 // group at the end, collapsed; one there that needs the user shows above.
-import type { CoordinatorView } from '#shared/pm/coordinator'
+import { canResume, liveCounts, type CoordinatorView } from '#shared/pm/coordinator'
 import type { Pane } from '#shared/types'
 import { HIDDEN_MARK, dropSlots, orderKeys } from '#shared/pm/coordinatorOrder'
 import { paneGroup } from '#shared/spaces'
 
 const busy = ref('')
 const error = ref('')
-const rows = computed(() => projectCoordinators.value.filter(c => (coordinatorPane(c) || coordinatorStopped(c)) && projectOnBar(c.project)))
+const rows = computed(() => projectCoordinators.value.filter(c => (coordinatorPane(c) || coordinatorStopped(c) || coordinatorNotStarted(c)) && projectOnBar(c.project)))
 
 // The user's order, and the Hidden group (collapsed by default, this device).
 const sorted = computed(() => {
@@ -52,8 +52,13 @@ async function run(c: CoordinatorView, fn: () => Promise<unknown>) {
   busy.value = c.project
   error.value = ''
   try { await fn() }
-  catch (e) { error.value = (e as Error).message }
+  catch (e) { showError(c, e) }
   finally { busy.value = '' }
+}
+// A failed start is said on its row, not a second time under the list.
+const showError = (c: CoordinatorView, e: unknown) => {
+  const message = (e as Error).message
+  if (coordinatorStartErrors.value[c.project] !== message) error.value = message
 }
 function open(c: CoordinatorView) {
   if (busy.value || rowMenu.swallowClick() || dnd.swallowClick()) return
@@ -76,14 +81,19 @@ function restartStopped(how: 'resume' | 'new') {
 
 // Its conversation is the one open: the same selected style as agent cards.
 const selected = (c: CoordinatorView) => { const id = coordinatorPane(c)?.id; return !!id && id === curPane.value }
+// Its machine offline: a muted dot and "Offline · mac-mini" in place of its last state,
+// before an undelivered first message (Send again cannot reach it until the machine is back).
 const sub = (c: CoordinatorView) => {
   const p = coordinatorPane(c)
   const program = kindLabel((c.ran ?? coordinatorAgent(c))?.program)
+  if (!p && startError(c)) return `${tl('Did not start')}: ${startError(c)}`
+  if (p && paneOfflineLabel(p)) return paneOfflineLabel(p)
   if (c.undelivered) return tl('First message not delivered: Send again in its menu')
   if (p) return `${program} · ${statusLabel(p)}`
   if (coordinatorStopped(c)) return `${program} · ${tl('Stopped')}`
-  return tl(`Start with ${program}`, `Lancer avec ${program}`)
+  return `${program} · ${tl('Not started')}`
 }
+const startError = (c: CoordinatorView) => coordinatorStartErrors.value[c.project]
 // "n waiting for you" tapped: one task opens its sheet; several, a member's open
 // Tasks to review on that project, a workspace's its board (Tasks to review has no workspace filter).
 function openWaiting(ids: string[], project: string, member: boolean) {
@@ -167,10 +177,11 @@ async function restart() {
   const agent = c.agent?.program === program ? c.agent : { program }
   try {
     await api('/api/pm/coordinator-agent', { project: c.project, ...agent })
-    const p = await launchCoordinator(c.project, agent)
+    // The agent that ran its conversation again: that conversation carries on.
+    const p = await launchCoordinator(c.project, c.ran?.program === program && canResume(program) ? 'resume' : agent)
     if (p) await navigateTo(panePath(p.id))
   }
-  catch (e) { error.value = (e as Error).message }
+  catch (e) { showError(c, e) }
   finally { busy.value = '' }
 }
 const sheetOpen = computed({ get: () => !!restarting.value, set: (v) => { if (!v) restarting.value = null } })
@@ -204,12 +215,13 @@ onUnmounted(() => clearInterval(timer))
               <UInput v-model="newName" autofocus size="lg" class="w-full" maxlength="80" :placeholder="c.name" :aria-label="t('Coordinator name')" @blur="rename(c)" @keydown.esc.prevent="renaming = ''" />
             </form>
             <button
-              v-else type="button" class="coord-row" :class="{ on: !!coordinatorPane(c), sel: selected(c), aside: g.key === 'hidden', joined: hasStrip(c) }" :aria-current="selected(c) ? 'page' : undefined"
+              v-else type="button" class="coord-row" :class="{ on: !!coordinatorPane(c) && !paneOfflineLabel(coordinatorPane(c)), sel: selected(c), aside: g.key === 'hidden', joined: hasStrip(c) }" :aria-current="selected(c) ? 'page' : undefined"
               :disabled="!!busy" data-testid="coordinator-row" :title="c.main ? undefined : tl(`Coordinator of ${c.name}`)" v-on="rowMenu.on(menu(c), coordinatorName(c))" @click="open(c)"
             >
               <i class="coord-dot" aria-hidden="true" />
-              <span class="coord-text"><b v-if="c.main">{{ coordinatorName(c) }}</b><b v-else class="coord-name"><ProjectBadge :text="c.label ?? c.project" :color="c.color" /><span data-testid="coordinator-name">{{ coordinatorName(c) }}</span></b><small>{{ busy === c.project ? tl('Starting…', 'Lancement…') : sub(c) }}</small></span>
-              <UIcon :name="coordinatorPane(c) ? 'i-lucide-chevron-right' : 'i-lucide-play'" class="coord-go" />
+              <span class="coord-text"><b v-if="c.main">{{ coordinatorName(c) }}</b><b v-else class="coord-name"><ProjectBadge :text="c.label ?? c.project" :color="c.color" /><span data-testid="coordinator-name">{{ coordinatorName(c) }}</span></b><small :class="{ failed: !coordinatorPane(c) && !!startError(c) }" :title="coordinatorPane(c) ? undefined : startError(c)">{{ busy === c.project ? tl('Starting…', 'Lancement…') : sub(c) }}</small></span>
+              <span v-if="coordinatorNotStarted(c)" class="coord-start" data-testid="coordinator-start"><UIcon name="i-lucide-play" />{{ startError(c) ? tl('Start again') : tl('Start') }}</span>
+              <UIcon v-else :name="coordinatorPane(c) ? 'i-lucide-chevron-right' : 'i-lucide-play'" class="coord-go" />
             </button>
             </UContextMenu>
             <template v-if="c.workspace && hasStrip(c)">
@@ -218,7 +230,7 @@ onUnmounted(() => clearInterval(timer))
                 v-if="c.workspace.members.length" type="button" class="ws-members" :aria-expanded="membersOpen === c.project"
                 :aria-label="tl(`Members of ${coordinatorName(c)}`)" data-testid="workspace-members" @click="toggleMembers(c)"
               >
-                <span v-for="m in c.workspace.members" :key="m.key" class="ws-badge" :class="{ waits: m.waiting.length }"><ProjectBadge :text="m.label ?? m.key" :color="m.color" /></span>
+                <span v-for="m in c.workspace.members" :key="m.key" class="ws-badge" :class="{ waits: liveCounts(m, taskAgentWorking).waiting.length }"><ProjectBadge :text="m.label ?? m.key" :color="m.color" /></span>
                 <UIcon name="i-lucide-chevron-down" class="ws-chevron" :class="{ open: membersOpen === c.project }" />
               </button>
               <WorkspaceCounts :counts="c.workspace" class="ws-counts" @open="ids => openWaiting(ids, c.project, false)" />
@@ -299,7 +311,9 @@ onUnmounted(() => clearInterval(timer))
 .coord-name { display: flex; align-items: center; gap: var(--badge-gap); min-width: 0; }
 .coord-name > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .coord-text small { overflow: hidden; color: var(--muted); font: 12px/1.4 var(--mono); text-overflow: ellipsis; white-space: nowrap; }
+.coord-text small.failed { color: var(--blocked); white-space: normal; overflow-wrap: anywhere; }
 .coord-go { flex: none; color: var(--dim); }
+.coord-start { display: inline-flex; flex: none; align-items: center; gap: 4px; color: var(--text-2); font: 12px/1.4 var(--mono); }
 .coord-rename { cursor: default; }
 /* A workspace's members: badges under its name, inside the row's box. */
 .coord-row.joined { border-bottom-width: 0; padding-bottom: 2px; }

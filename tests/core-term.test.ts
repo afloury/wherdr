@@ -5,7 +5,7 @@ import { openCoreTerm } from '../server/utils/coreTerm'
 
 const tick = () => new Promise(resolve => setTimeout(resolve, 0))
 
-function setup(opts: { terminal?: object | null, attachError?: CoreError, watch?: boolean, attachGate?: Promise<void> } = {}) {
+function setup(opts: { terminal?: object | null, attachError?: CoreError, watch?: boolean, attachGate?: Promise<void>, automatic?: boolean } = {}) {
   const sent: { channel: number, kind: number, payload: Buffer }[] = []
   const calls: { method: string, params: any }[] = []
   const streams = new Map<number, StreamHandler>()
@@ -15,13 +15,14 @@ function setup(opts: { terminal?: object | null, attachError?: CoreError, watch?
     async call<T>(method: string, params: any = {}) {
       calls.push({ method, params })
       if (method === 'events.subscribe') return { channel: 2, terminals: opts.terminal === null ? [] : [{ address: 'm/t7', state: 'live', cols: 200, rows: 50, ...opts.terminal }] } as T
-      if (method === 'terminal.attach') { await opts.attachGate; if (opts.attachError) throw opts.attachError; return { channel: 3 } as T }
+      if (method === 'terminal.attach') { await opts.attachGate; if (opts.attachError) throw opts.attachError; return { channel: 3, ...(opts.automatic ? { automatic_input: true } : {}) } as T }
       return {} as T
     },
     send: (channel, kind, payload = Buffer.alloc(0)) => { sent.push({ channel, kind, payload }) },
     stream: (channel, handler) => { streams.set(channel, handler) },
     onClose: (fn) => { closeFn = fn },
     close: () => { closed = true },
+    features: opts.automatic ? ['automatic_input'] : [],
   }
   const out: any[] = []
   let wsClosed: number | undefined
@@ -63,6 +64,20 @@ describe('openCoreTerm', () => {
     expect(data.map(f => f.payload.toString('latin1'))).toEqual(['\x1b[<64;5;9M\x1b[<64;5;9M', '\x1b[Ma%)'])
     expect(resizes(t.sent)).toEqual([])
     expect(t.out).not.toContainEqual({ type: 'terminal.control', on: true })
+  })
+
+  it('sends the terminal\'s query replies as AUTOMATIC_INPUT once core confirms it, as DATA before, never taking control', async () => {
+    for (const automatic of [true, false]) {
+      const t = setup({ watch: true, automatic })
+      await tick()
+      t.sess.onMessage(JSON.stringify({ type: 'terminal.resize', cols: 60, rows: 30 }))
+      t.sess.onMessage(JSON.stringify({ type: 'terminal.input', text: '\x1b]11;rgb:0d0d/0f0f/1212\x1b\\', auto: true }))
+      t.sess.onMessage(JSON.stringify({ type: 'terminal.input', text: 'x' }))
+      const frames = t.sent.filter(f => f.channel === 3 && (f.kind === FRAME.DATA || f.kind === FRAME.AUTOMATIC_INPUT))
+      expect(frames.map(f => [f.kind, f.payload.toString()])).toEqual([[automatic ? FRAME.AUTOMATIC_INPUT : FRAME.DATA, '\x1b]11;rgb:0d0d/0f0f/1212\x1b\\'], [FRAME.DATA, 'x']])
+      // Only the typed 'x' took control.
+      expect(resizes(t.sent)).toEqual([[60, 30]])
+    }
   })
 
   it('fits the terminal to the screen on open, and gives control up when another viewer sets the size', async () => {
