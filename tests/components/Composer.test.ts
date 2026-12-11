@@ -7,7 +7,8 @@ import { createError, readBody } from 'h3'
 import { defineComponent, h, nextTick, ref } from 'vue'
 import { UApp } from '#components'
 import Composer from '~/components/Composer.vue'
-import { eventsOpen } from '~/composables/useHerdr'
+import { coarse, eventsOpen } from '~/composables/useHerdr'
+import { kbOpen } from '~/composables/useViewport'
 import { outboxFor } from '~/composables/useOutbox'
 import type { Pane } from '#shared/types'
 
@@ -317,6 +318,32 @@ describe('Composer: Escape stops on the second press', () => {
   })
 })
 
+// A double tap on Send must not stop the agent the message just reached.
+describe('Composer: Send does not turn into Stop under the finger', () => {
+  beforeEach(() => { eventsOpen.value = true; interrupts.length = 0 })
+  afterEach(() => { eventsOpen.value = false; vi.useRealTimers() })
+
+  it('stays Send for a moment after a send while the agent works', async () => {
+    const id = 'w1:g1'
+    const w = await mountSuspended(Composer, { props: { pane: pane(id, 'working'), paneId: id, sendKeys: async () => {} } })
+    await w.find('textarea').setValue('One more thing')
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const btn = () => w.find('button.prompt-send')
+    await btn().trigger('click')
+    await nextTick()
+    expect(btn().classes()).not.toContain('stop')
+    await btn().trigger('click')
+    await flushPromises()
+    expect(interrupts).toEqual([])
+    vi.advanceTimersByTime(1500)
+    await nextTick()
+    expect(btn().classes()).toContain('stop')
+    vi.useRealTimers()
+    releaseNext()
+    w.unmount()
+  })
+})
+
 // References in the field (shared/reference.ts): the text is the only state.
 describe('Composer references', () => {
   beforeEach(() => { eventsOpen.value = true })
@@ -464,5 +491,29 @@ describe('Composer attachments (AttachTile)', () => {
     await att()[0]!.find('[data-slot="remove"]').trigger('click')
     expect(att()).toHaveLength(0)
     vi.restoreAllMocks()
+  })
+})
+
+describe('Composer iOS resume', () => {
+  afterEach(() => { coarse.value = false; kbOpen.value = false; vi.restoreAllMocks() })
+
+  it('drops a focus left without a keyboard when the page comes back, keeps it while the keyboard is open', async () => {
+    coarse.value = true
+    const scroll = vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
+    const w = await mountSuspended(Composer, { props: { pane: pane('w1:p9'), paneId: 'w1:p9', sendKeys: async () => {} }, attachTo: document.body })
+    const el = w.find('textarea').element as HTMLTextAreaElement
+    const resume = () => document.dispatchEvent(new Event('visibilitychange'))
+
+    kbOpen.value = true
+    el.focus()
+    resume()
+    expect(document.activeElement).toBe(el)
+
+    kbOpen.value = false
+    el.focus()
+    resume()
+    expect(document.activeElement).not.toBe(el)
+    expect(scroll).toHaveBeenCalledWith(0, 0)
+    w.unmount()
   })
 })

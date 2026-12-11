@@ -107,7 +107,7 @@ A workspace holds the settings its members take:
 - *Archive done tasks after* and *Delete the task's branch after its merge*.
 
 A member stores only its key, name, color, machine, folder, workspace and
-repository visibility. Each setting comes from the workspace unless the member **overrides**
+repository visibility, plus its own *Release idle agents after* (never taken from the workspace). Each setting comes from the workspace unless the member **overrides**
 it: a field the member sets itself is its own from then on (the list is kept
 in its `overrides`). Clearing the member's base branch, branch name template,
 commit message template or On state change command gives the workspace's back.
@@ -450,7 +450,9 @@ then, or leave them.
 
 A feature shows on the board as **one card**: its title and id, its progress
 (*2/3 merged*), one chip per sub-task (its id badge, its step and a square for
-its state: to do, working, waits for you, merged, abandoned), its merge order
+its state: to do, working, waits for you, merged, closed, abandoned; a
+sub-task marked done where it stood shows *Closed* and is not counted as
+merged), its merge order
 line (the plan's `order`) and what its sub-tasks still wait for (*MOB-1 waits
 for WEB-1*). A tap on a chip opens that sub-task's sheet; a tap elsewhere opens
 the feature's.

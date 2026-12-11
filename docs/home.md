@@ -22,8 +22,10 @@
   conversation header. omp's own status line, gauge and welcome screen never stand as the card's
   preview.
 - **Quick answers**: a waiting agent's card shows its question and options; **answer in one tap**
-  without opening it. The question is read again before the answer is sent; if it changed, the
-  answer is refused.
+  without opening it. The question is read again before the answer is sent; if the agent now
+  asks something else, the answer is refused. The same request still takes it, whatever the
+  terminal's size or a live line such as Claude's auto-block countdown: a permission is known by
+  its tool call in the transcript (Claude, Codex, omp), whose full command the card shows.
 - **Rows**: one line per card; an agent outside a task adds its current activity on a second
   line, and terminal spaces are filed under Ready. Every agent terminal is its own row, with its
   pane or tab label.
@@ -78,7 +80,8 @@ model: change the model inside Alfred. Its menu (right click, or long press on a
 screen), *Restart with…*, moves it
 to another agent at once (when an account runs out of tokens, for instance): the old session
 stops and the new one carries on from the same home folder, `alfred/` in
-wherdr's data folder. There, `AGENTS.md` (and `CLAUDE.md`, `GEMINI.md`,
+wherdr's data folder. Picking the agent it already runs (Claude, Codex or OMP) resumes
+its conversation instead of starting a new one. There, `AGENTS.md` (and `CLAUDE.md`, `GEMINI.md`,
 `QWEN.md`, which point to it) is wherdr's and rewritten at each start; `identity.md` (its name and tone) and `memory.md` (what it learns about
 you, cleaned up at each start) are its own. Give it another name and the row
 shows it as soon as its turn ends. Its replies are headed with its name, and the message field
@@ -105,7 +108,9 @@ in the project's General tab (*[WHR] wherdr*; the tooltip reads *Coordinator of 
 ([Project management](project-management.md)). A tap opens its conversation, shown as selected
 while it is open. A coordinator whose terminal ended (its machine restarted, say) stays, marked
 *Stopped*: a tap offers *Resume the conversation* (its last one, with the agent that ran it and
-the same options) or *New conversation*. One that never started (a workspace just added whose
+the same options) or *New conversation*. One whose machine is offline keeps its place with a grey square and
+*Offline · mac-mini* (*Reconnecting… · mac-mini* while core reconnects) in place of its last
+state, the conversation header's words, back to normal by itself once the machine is online. One that never started (a workspace just added whose
 start failed, say) shows *Not started* with **Start**, which launches it with its saved agent; right
 after a failed start its row says *Did not start* and herdr-core's reason in full, with
 **Start again**. One whose first message never reached its session
@@ -116,7 +121,7 @@ phone, where it opens as a sheet) offers, in order: *Open the board* (filtered o
 *Rename…* (an inline field; empty gives it its project's name back), *Mute notifications* /
 *Unmute notifications* (the conversation header's levels, kept across its restarts), *Restart
 with…*, which picks another agent that becomes its default (its folder and memory stay, the
-current session stops), and *Stop the coordinator*, after a short confirm: its agent ends and it
+current session stops; picking the agent it already runs resumes its conversation instead of starting a new one), and *Stop the coordinator*, after a short confirm: its agent ends and it
 starts again on the next message or wake. Mute and Stop show while it runs. Alfred's row keeps
 its own menu. A coordinator shows only in its own row, never again among the agents. Its
 conversation header's ⋯ menu (on a phone and a computer) starts with the same three entries,
@@ -128,7 +133,7 @@ members have none of their own): its key badge and name, its coordinator's state
 members' key badges with how many tasks are *working* and *waiting for you* (*2 working · 1
 waiting for you*: its members' and its own features'). A member with a task waiting has a small
 orange square on its badge. A tap on the badges lists the members, each opening its board and
-showing its own counts. *n waiting for you* is a link: one task opens its sheet; several open
+showing its own counts. *n waiting for you* counts what *Tasks to review* lists (not what you snoozed or dismissed; a task whose agent works counts as *working*). It is a link: one task opens its sheet; several open
 the workspace's board, or, on a member's line, *Tasks to review* filtered to that member. Its menu is a coordinator's, with *Workspace settings* for *Project settings*;
 *Open the board* shows the workspace's features and every member's tasks. It reorders and hides
 like any coordinator.
@@ -156,10 +161,8 @@ Right under Alfred, above the coordinators, while something waits for you on the
 review** card with its count: tasks to approve, an agent's question, a failure to try again, a
 decision. Under its title, the ids of the first ones as their project's key badge, in its color, on
 one line (… when they do not all fit). A tap opens them one at a time (a sheet on the phone), with Approve, Reject and each
-item's own answers
-([Tasks to review](project-management.md#tasks-to-review)). When you answered a task's agent in its own session, its entry
-says *You replied to the agent at 14:32* until the agent reports again
-([answering the agent directly](project-management.md#tasks-to-review)).
+item's own answers, and Snooze or Dismiss to hide an item for a while or until something new happens
+([Tasks to review](project-management.md#tasks-to-review)).
 
 ### Offered agents
 
@@ -214,7 +217,8 @@ The tabs hide when they would show a single machine. A machine's actions (New ag
 Reconnect, Machine settings) open on a right click or long press of its tab. With the tabs hidden,
 the list shows no machine chips while every machine is online: the New sheet picks the machine.
 An offline or reconnecting machine gets one compact line at the bottom (state, name, known
-agents) with **Reconnect**. Claude quota setup lives in Settings › Agents only.
+agents) with **Reconnect**. A task's agent on it keeps its card in its group (Working, say), its square grey
+and *Offline · mac-mini* in place of its last message, until the machine is back. Claude quota setup lives in Settings › Agents only.
 Settings › Appearance › Home screen › **Machine tabs** orders the tabs, hides some of them, or
 hides them all. In **Groups**, create a named selection of machines; groups follow you across
 devices; deleting a group puts the projects shown in it back to Automatic.
@@ -264,8 +268,9 @@ for everything, full screen on a phone and a square window on a computer:
 
 - **Conversations**: the agents whose name, task or folder match; below the settings, the messages of the Claude
   Code and Codex agents of online machines, grouped by agent, the match highlighted. Choosing a
-  message opens its conversation at that message.
-- **Tasks**: by id or title; opens the task's sheet.
+  message opens its conversation at that message. A coordinator shows its project's key badge and a
+  task's agent its task id, in the project's color, as on the home cards; a plain agent has none.
+- **Tasks**: by id or title, the id in its project's colored badge; opens the task's sheet.
 - **Projects**: opens the project's board.
 - **Settings**: each section and each setting an agent can point at (`ui targets`), a project's settings once per project; a setting opens
   its section with the setting highlighted.

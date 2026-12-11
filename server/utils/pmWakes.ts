@@ -21,16 +21,18 @@ import type { CoreAdminDeps } from './coreCreate'
 import type { PmStore } from './pmStore'
 import { noteTurn } from './pmCoordinator'
 import { pushSend } from './push'
+import { projectNotificationAllowed } from './notificationRules'
 import { HerdrError } from './herdr'
 import { projectOf, shownKey, showIds } from '../../shared/pm/projectKey'
 import { coordinatorKey, handledBy } from '../../shared/pm/workspace'
 import { typingInto } from './terminalTurns'
-import { answerWake, noticeLines } from './pmReply'
+import { noticeLines } from './pmReply'
 
 export interface WakeDeps extends CoreAdminDeps { store: PmStore, notify?: (title: string, body: string, project: string) => Promise<unknown> }
 const newId = () => randomUUID().replace(/-/g, '').slice(0, 8)
 
-const pushNotify = (title: string, body: string, project: string) => pushSend({ title, body, tag: `pm-wake-${project}`, url: '/#/board' })
+const pushNotify = async (title: string, body: string, project: string) =>
+  await projectNotificationAllowed(project) ? pushSend({ title, body, tag: `pm-wake-${project}`, url: '/#/board' }) : 0
 
 // What herdr-core says of the coordinator's terminal; null: unknown this tick.
 async function statusOf(deps: WakeDeps, terminal: string | undefined): Promise<CoordStatus | null> {
@@ -65,8 +67,6 @@ async function gather(deps: WakeDeps, now: number) {
     e.reasons.push(...r)
   }
   const projects = await store.projects(), tasks = await store.tasks(), runs = await store.runs()
-  // The user answered a task's agent in its session and it has since answered: its coordinator hears it (pmReply.ts).
-  for (const task of tasks) await answerWake(store, task, now)
   const templates = new Map<string, Template | null>()
   for (const p of projects) templates.set(p.key, p ? await store.workflow(p.key) : null)
   for (const task of tasks) {
@@ -188,7 +188,7 @@ export async function wakeTick(deps: WakeDeps, now = Date.now()) {
       await noteTurn(store, key, 'wake', undefined, r.deliver.reasons.some(x => x.includes(LOOK_REASON)))
       // Other coordinators' actions on this project since its last wake (reach.ts), said once.
       const visits = c?.visits ?? [], last = visits.at(-1)?.at ?? 0
-      // What the user did on tasks elsewhere than through it (the agent's session, a step button), said once.
+      // The user's direct replies to its tasks' agents since its last wake (pmReply.ts), said once.
       const user = noticeLines(c?.elsewhere, c?.elsewhereTold), userAt = c?.elsewhere?.at(-1)?.at ?? 0
       const told = visits.length || user.length ? { ...r.deliver, reasons: [...r.deliver.reasons, ...user, ...(visits.length ? [`Other coordinators acted on your project since your last wake (each action is in its task's or the project's log): ${visits.map(v => `${v.by}: ${v.what}`).join('; ')}.`] : [])] } : r.deliver
       try {

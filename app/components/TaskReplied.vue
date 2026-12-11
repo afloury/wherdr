@@ -1,8 +1,7 @@
 <script setup lang="ts">
-// The user answered the task's agent in its own session (Card.replied): a muted
+// The user answered the task's agent from its conversation (Card.replied): a muted
 // line, "You replied to the agent at 14:32: <first words>", in the review entry
-// and the task's sheet. The server clears it once the agent reports after the
-// reply, so the entry then shows the new report. It never changes the step.
+// and the task's sheet, until the agent reports again. It never changes the step.
 import type { Card } from '#shared/pm/board'
 
 const props = defineProps<{ replied: NonNullable<Card['replied']> }>()

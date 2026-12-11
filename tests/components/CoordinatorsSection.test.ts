@@ -48,6 +48,24 @@ it('lists the running project coordinators (Alfred, the main one, has its own ro
   expect(posts).toEqual([])
 })
 
+it('says Offline · its machine with a grey dot while its machine is offline, its place kept (WHR-637)', async () => {
+  const remote = { ...pane('mac-mini~w:p1', 'mac-mini/t1'), machine: 'mac-mini', status: 'working' as const }
+  const online = { key: '', label: 'host', local: true, status: 'online' as const, error: null }
+  herdrState.value = { ok: true, workspaces: [], panes: [pane('w:p1', 'host/t1'), remote], machines: [online, { key: 'mac-mini', label: 'mac-mini', local: false, status: 'offline', error: null }] }
+  // Its first message not delivered either: offline comes first.
+  views = [view('CO', { terminal: 'mac-mini/t1', undelivered: { why: 'unreachable', at: 1 } }), view('UP', { terminal: 'host/t1' })]
+  w = await mountSuspended(CoordinatorsSection)
+  await vi.waitFor(() => expect(w!.findAll('[data-testid="coordinator-row"]')).toHaveLength(2))
+  const [co, up] = w.findAll('[data-testid="coordinator-row"]')
+  expect(co!.find('small').text()).toBe('Offline · mac-mini')
+  expect(co!.classes()).not.toContain('on')
+  expect(up!.find('small').text()).toBe('Claude · Ready')
+  // Back online by itself: its last state again.
+  herdrState.value = { ...herdrState.value, machines: [online, { key: 'mac-mini', label: 'mac-mini', local: false, status: 'online', error: null }] }
+  await vi.waitFor(() => expect(w!.find('[data-testid="coordinator-row"] small').text()).toBe('First message not delivered: Send again in its menu'))
+  expect(w.find('[data-testid="coordinator-row"]').classes()).toContain('on')
+})
+
 it('shows a coordinator that never started with Start, which launches its saved agent (WHR-570)', async () => {
   herdrState.value = { ok: true, workspaces: [], panes: [] }
   views = [view('NEW', { agent: { program: 'codex' } })]
@@ -151,6 +169,23 @@ it('no ••• button: right click (computer) and long press (touch) open its 
     ;(document.querySelector('[data-testid="coordinator-restart"]') as HTMLElement).click()
     await vi.waitFor(() => expect(posts).toEqual([{ agent: { project: 'CO', program: 'codex' } }, { project: 'CO', program: 'codex' }]))
   } finally { desk.value = false; coarse.value = false; menuState.open = false }
+})
+
+it('Restart with… the agent that ran its conversation resumes it, keeping its model', async () => {
+  herdrState.value = { ok: true, workspaces: [], panes: [pane('w:p1', 'host/t1')] }
+  appConfig.value = { ...appConfig.value, kinds: ['claude', 'codex'] }
+  views = [view('CO', { terminal: 'host/t1', agent: { program: 'claude', model: 'm' }, ran: { program: 'claude', model: 'm' } })]
+  desk.value = true
+  coarse.value = false
+  try {
+    w = await mountSuspended(CoordinatorsSection, { attachTo: document.body })
+    await vi.waitFor(() => expect(w!.findAll('[data-testid="coordinator-row"]')).toHaveLength(1))
+    await vi.waitFor(() => expect(coordinators.value[0]?.ran?.program).toBe('claude'))
+    ;(w.findComponent({ name: 'UContextMenu' }).props('items').flat() as { label: string, onSelect: () => void }[]).find(i => i.label === 'Restart with…')!.onSelect()
+    await vi.waitFor(() => expect(document.querySelector('[data-testid="coordinator-restart"]')).not.toBeNull())
+    ;(document.querySelector('[data-testid="coordinator-restart"]') as HTMLElement).click()
+    await vi.waitFor(() => expect(posts).toEqual([{ agent: { project: 'CO', program: 'claude', model: 'm' } }, { project: 'CO', resume: true }]))
+  } finally { desk.value = false; coarse.value = false }
 })
 
 it('its menu opens the board, settings and autopilot, renames it inline, mutes it and stops it after a confirm (WHR-325)', async () => {

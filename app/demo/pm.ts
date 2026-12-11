@@ -4,9 +4,13 @@
 // task like the real engine; nothing runs and nothing leaves the page.
 import { boardColumns, cardOf, toHandle, type Board, type Card } from '../../shared/pm/board'
 import { onEvent, planSteps } from '../../shared/pm/steps'
+import { summaryOf } from '../../shared/pm/boardSummary'
 import { publicTask, taskPlan, type Task } from '../../shared/pm/run'
 import { MAIN, type CoordinatorView } from '../../shared/pm/coordinator'
+import { dismiss, hideOf, show, snooze, snoozeEnd, type Hidden } from '../../shared/pm/reviewHide'
 import * as P from './projects'
+
+const COORD_AT: Record<string, string> = { API: P.API_COORD_AT, WEB: P.WEB_COORD_AT, DOCS: P.DOCS_COORD_AT }
 
 type Reply = { status: number, body: unknown }
 const ok = (body: unknown): Reply => ({ status: 200, body })
@@ -15,6 +19,7 @@ export class DemoPm {
   private tasks: Task[]
   private runs
   private projects = P.projects()
+  private hidden: Hidden = {}
 
   constructor(private clock: { now: () => number, setTimeout: (fn: () => void, ms: number) => unknown }) {
     this.tasks = P.tasks(clock.now())
@@ -26,7 +31,8 @@ export class DemoPm {
   board(): Board {
     const now = this.clock.now()
     const done = (t: Task) => !!t.step?.done
-    const card = (t: Task): Card => ({ ...cardOf(t, this.plan(t), this.runs, now), ...(this.projects.find(p => p.key === t.project)?.color ? { color: this.projects.find(p => p.key === t.project)!.color } : {}) })
+    const card = (t: Task): Card => withHide({ ...cardOf(t, this.plan(t), this.runs, now), ...(this.projects.find(p => p.key === t.project)?.color ? { color: this.projects.find(p => p.key === t.project)!.color } : {}) })
+    const withHide = (c: Card): Card => { const h = c.yourTurn && !c.state?.done ? hideOf(this.hidden, c, now) : undefined; return h ? { ...c, hidden: h } : c }
     const plans = Object.keys(P.TEMPLATE.taskTypes).map(type => ({ id: type, steps: planSteps(P.TEMPLATE, { type }, 'main') }))
     return {
       projects: this.projects.map(p => ({ key: p.key, name: p.name, base: 'main', ...(p.color ? { color: p.color } : {}), columns: boardColumns(plans.map(x => x.steps)), types: plans.map(x => ({ id: x.id, plan: x.steps.map(s => s.id).join(' → ') })) })),
@@ -39,16 +45,17 @@ export class DemoPm {
     const agent = { program: 'claude' as const }
     return [
       { project: MAIN, main: true, name: 'Alfred', agent, ran: agent, terminal: P.ALFRED_AT },
-      ...this.projects.map(p => ({ project: p.key, name: p.name, ...(p.coordinatorName ? { coordinatorName: p.coordinatorName } : {}), ...(p.color ? { color: p.color } : {}), template: 'standard', agent, ran: agent, terminal: p.key === 'API' ? P.API_COORD_AT : P.WEB_COORD_AT })),
+      ...this.projects.map(p => ({ project: p.key, name: p.name, ...(p.coordinatorName ? { coordinatorName: p.coordinatorName } : {}), ...(p.color ? { color: p.color } : {}), template: 'standard', agent, ran: agent, terminal: COORD_AT[p.key]! })),
     ]
   }
 
-  get(path: string): Reply | null {
+  get(path: string, q: URLSearchParams): Reply | null {
     switch (path) {
       case '/api/alfred': return ok({ name: 'Alfred', program: 'claude', ran: 'claude', terminal: P.ALFRED_AT })
       case '/api/pm/coordinators': return ok(this.coordinators())
       case '/api/pm/overview': return ok({ enabled: true, projects: this.projects, templates: [{ id: 'standard', version: 1 }] })
-      case '/api/pm/board': return ok(this.board())
+      case '/api/pm/board': return ok(q.get('view') === 'summary' ? summaryOf(this.board(), this.clock.now(), true, q.get('cards')) : this.board())
+      case '/api/pm/archived': return ok({ card: this.board().cards.find(c => c.id === q.get('id')) ?? null })
       case '/api/pm/handle': return ok(toHandle(this.board().cards))
       case '/api/pm/logins': return ok([])
     }
@@ -58,8 +65,20 @@ export class DemoPm {
   post(path: string, body: Record<string, unknown>): Reply | null {
     const t = this.tasks.find(x => x.id === body.id)
     if (path === '/api/pm/step-user' && t) return this.press(t)
+    if (path === '/api/pm/review-hide' && t) return this.hide(t, body)
     if (path === '/api/pm/answer' && t) return this.answer(t, String(body.text || ''))
     return null
+  }
+
+  // Snooze, dismiss or show an entry of Tasks to review: the task itself stays as it is.
+  private hide(t: Task, body: Record<string, unknown>): Reply {
+    const now = this.clock.now()
+    const until = snoozeEnd(body.until, now)
+    if (body.show) this.hidden = show(this.hidden, t.id)
+    else if (body.dismiss) this.hidden = dismiss(this.hidden, this.board().cards.find(c => c.id === t.id)!, now)
+    else if (until !== undefined) this.hidden = snooze(this.hidden, this.board().cards.find(c => c.id === t.id)!, until, now)
+    else return { status: 400, body: { error: 'until, dismiss or show', code: 'bad_input' } }
+    return ok({ ok: true })
   }
 
   private set(t: Task, patch: Partial<Task>) {

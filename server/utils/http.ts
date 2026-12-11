@@ -2,7 +2,8 @@
 // format identical to the old server.js ({ error, code } + 400/401/403/503).
 import type { H3Event, EventHandlerRequest } from 'h3'
 import type { IncomingMessage } from 'node:http'
-import { defineEventHandler, getRequestHeader, getRequestHeaders, setResponseHeader, setResponseStatus, getRequestURL } from 'h3'
+import { createHash } from 'node:crypto'
+import { defineEventHandler, getRequestHeader, getRequestHeaders, sendNoContent, setResponseHeader, setResponseStatus, getRequestURL } from 'h3'
 import { jsonBody } from './gzipJson'
 import { createAuth, type ReqLike } from './auth'
 import { DATA_DIR, PASSKEY_USER, log } from './env'
@@ -84,6 +85,10 @@ interface ApiOptions {
   // Written to by an agent with its task's key, not by the app: no Origin to
   // check (the route checks the key; server/api/pm/shot.post.ts).
   agentKey?: boolean
+  // A read the app polls (the board): its answer carries an ETag, and a GET whose
+  // If-None-Match names it gets a 304 with no body. A function: the part of the answer
+  // the tag hashes (not a per-read time, which would change it on every read).
+  etag?: boolean | ((out: Json) => unknown)
 }
 
 // An API route: write checks, JSON body, known errors -> { error, code }.
@@ -127,21 +132,35 @@ export function defineApi<T>(
         setResponseHeader(event, 'set-cookie', String(o.__cookie))
         delete o.__cookie
       }
+      if (opts.etag && event.method === 'GET') return tagged(event, out, opts.etag === true ? undefined : opts.etag)
       return gzipJson(event, out)
     } catch (e) {
-      const err = e as Error & { code?: string }
+      const err = e as Error & { code?: string, unconfirmed?: boolean, at?: unknown }
       const known = e instanceof HerdrError || (url.pathname.startsWith('/api/auth/') && Boolean(err.code))
       const code = known ? err.code : 'internal'
       if (!known) log('error', event.method, url.pathname, e)
       const status = err.code === 'unreachable' ? 503 : err.code === 'locked' ? 401 : err.code === 'rate_limited' ? 429 : 400
-      return sendError(event, status, { error: err.message, code })
+      // May have reached the program (typed, its Enter lost): the app never sends it again.
+      // `at`: when the same message was already sent (coreInput.ts coreSend).
+      return sendError(event, status, { error: err.message, code, ...(known && err.unconfirmed ? { unconfirmed: true } : {}), ...(known && typeof err.at === 'number' ? { at: err.at } : {}) })
     }
   })
 }
 
+// The answer's tag is a hash of its JSON (weak: the same whether gzipped or not);
+// the app sends it back on its next poll, and an unchanged answer is a 304.
+function tagged<T>(event: H3Event, out: T, part?: (out: T) => unknown) {
+  const json = JSON.stringify(out) ?? ''
+  const tag = `W/"${createHash('sha1').update(part ? JSON.stringify(part(out)) ?? '' : json).digest('base64url')}"`
+  setResponseHeader(event, 'etag', tag)
+  const asked = String(getRequestHeader(event, 'if-none-match') || '').split(',').map(s => s.trim())
+  if (asked.includes(tag) || asked.includes(tag.slice(2))) return sendNoContent(event, 304)
+  return gzipJson(event, out, json)
+}
+
 // Large JSON answers gzipped when the browser takes it (gzipJson.ts).
-function gzipJson<T>(event: H3Event, out: T): T | Buffer | string {
-  const r = jsonBody(getRequestHeader(event, 'accept-encoding'), out)
+function gzipJson<T>(event: H3Event, out: T, json?: string): T | Buffer | string {
+  const r = jsonBody(getRequestHeader(event, 'accept-encoding'), out, json)
   setResponseHeader(event, 'vary', 'accept-encoding')
   if (!r) return out
   setResponseHeader(event, 'content-type', 'application/json')

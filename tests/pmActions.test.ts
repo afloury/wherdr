@@ -72,6 +72,21 @@ const job = (over: Partial<ActionJob> = {}): ActionJob => ({
 })
 
 describe('runAction', () => {
+  // herdr-core's refusal of a machine.exec is thrown, not a script's answer.
+  const busy = () => { throw new Error('16 execs are running already') }
+
+  it('tries again when herdr-core has too many execs running, a watch polls later', async () => {
+    expect(isTransient(1, '16 execs are running already')).toBe(true)
+    const f = fakeDeps([{ code: 0, out: 'c0ffee' }, { code: 0, out: 'origin/dev' }])
+    const sh = f.deps.sh
+    let refusals = 1
+    f.deps.sh = async (...a) => refusals-- > 0 ? busy() : sh(...a)
+    expect(await runAction(f.deps, job())).toMatchObject({ ok: true, commit: 'c0ffee' })
+    expect(f.sleeps).toEqual([RETRY_MS[0]])
+    for (const action of [{ kind: 'pipeline.watch' as const }, { kind: 'pipeline.watch' as const, source: 'command' as const, command: 'true' }])
+      expect(await watch({ sh: async () => busy() }, { action, worktree: '/w' })).toEqual({ ok: false, later: true })
+  })
+
   it('tries unreadable PR details again, then says why with the output\'s tail, private parts masked', async () => {
     const cut = { code: 0, out: 'abc123\n[{"url":"https://pr/1","body":"cut\nsh: 1: cd: /home/sam/project: warning' }
     const f = fakeDeps(Array.from({ length: RETRY_MS.length + 1 }, () => cut))
@@ -87,6 +102,15 @@ describe('runAction', () => {
     expect(f.receipts.get('A-1.1.land')?.state).toBe('done')
   })
 
+  it('lands on the repository\'s default branch when neither the step nor the project names one', async () => {
+    const f = fakeDeps([{ code: 0, out: 'dev\n' }, { code: 0, out: 'c0ffee' }, { code: 0, out: 'origin/dev' }])
+    expect(await runAction(f.deps, job({ action: { kind: 'git.land' } }))).toEqual({ ok: true, commit: 'c0ffee' })
+    expect(f.calls[1]).toEqual(['/w', 'dev', ''])
+    const none = fakeDeps([{ code: 1, out: '' }])
+    expect(await runAction(none.deps, job({ action: { kind: 'git.land' }, task: { id: 'A-1', title: 'T', description: 'D', project: 'a' } })))
+      .toEqual({ ok: false, error: 'git.land has no branch: name one in the step, or set the project\'s working branch in Settings › Projects › A › General' })
+  })
+
   it('tries a transient error again, sends a conflict back, and never replays a receipt', async () => {
     const f = fakeDeps([{ code: 1, out: 'fatal error in commit_refs' }, { code: 0, out: 'c0ffee' }, { code: 0, out: 'origin/dev' }])
     expect(await runAction(f.deps, job())).toEqual({ ok: true, commit: 'c0ffee' })
@@ -99,6 +123,15 @@ describe('runAction', () => {
     expect(await runAction(c.deps, job({ attempt: 2 }))).toMatchObject({ ok: false, error: expect.stringMatching(/interrupted/) })
     expect(c.receipts.get('A-1.2.land')?.state).toBe('uncertain')
     expect(c.calls.length).toBe(1)
+    // A halted task never lands: not before it runs, nor after a wait to try again.
+    const h = fakeDeps([])
+    expect(await runAction(h.deps, job({ halted: async () => true }))).toEqual({ ok: false, error: 'land: the task was stopped' })
+    expect(h.calls).toEqual([])
+    let stop = false
+    const w = fakeDeps([{ code: 1, out: 'fatal error in commit_refs' }])
+    w.deps.sleep = async () => { stop = true }
+    expect(await runAction(w.deps, job({ halted: async () => stop }))).toEqual({ ok: false, error: 'land: the task was stopped' })
+    expect(w.calls.length).toBe(1)
   })
 
   it('merges once checks are green, with the task\'s commit, and alerts on a protected branch', async () => {
@@ -549,10 +582,11 @@ describe('a PR already merged on GitHub', () => {
     fs.mkdirSync(bin, { recursive: true })
     fs.writeFileSync(path.join(bin, 'gh'), `#!/bin/sh
 case "$*" in
+  *"--head task/A-1-"*"--state merged"*) ;;
   *"--state merged"*) while read -r h u b; do case "$*" in *tojson*) echo "$h {\\"url\\":\\"$u\\",\\"baseRefName\\":\\"\${b:-dev}\\",\\"headRefOid\\":\\"$h\\",\\"merged\\":true}";; *) echo "$h $u";; esac; done < "${merged}";;
   *"--state open"*" -q .["*) ;;
   *"--state open"*) echo '[]';;
-  "pr create"*) echo "https://pr/new";;
+  "pr create"*) [ -e "${bin}/fail" ] && { rm "${bin}/fail"; echo 'pr create refused' >&2; exit 1; }; echo "https://pr/new";;
   *) echo "unexpected gh $*" >&2; exit 1;;
 esac
 `, { mode: 0o755 })
@@ -563,7 +597,7 @@ esac
     const sh: ActionDeps['sh'] = (script, args, input) => localSh(`PATH="${bin}:$PATH"\n${script}`, args, input)
     const f = fakeDeps([])
     const go = (step: string, action: ActionJob['action'], attempt = 1, by: ActionJob['by'] = 'engine') => runAction({ ...f.deps, sh }, job({ worktree: repo, step, attempt, action, by }))
-    return { repo, merged, go }
+    return { repo, merged, bin, go }
   }
 
   it('counts as done at the merge step', async () => {
@@ -589,15 +623,24 @@ esac
     expect(await s.go('merge', { kind: 'github.merge' }, 5)).toMatchObject({ ok: true, link: 'https://pr/2', commit: head, note: 'already merged on GitHub' })
   })
 
-  it('is the PR step\'s PR at its head, and refuses new commits after it', async () => {
+  it('is the PR step\'s PR at its head, and puts new commits after it on a new branch', async () => {
     const s = setup('merged-pr')
     const pr = (attempt: number) => s.go('pr', { kind: 'github.pr', base: 'dev' }, attempt)
     expect(await pr(1)).toEqual({ ok: true, link: 'https://pr/1' })
+    // Merged into dev; a fix after it: task/A-1-2 from dev with only the fix, and its own PR.
+    git(s.repo, 'push', '-q', 'origin', 'HEAD:refs/heads/dev')
     git(s.repo, 'commit', '-q', '--allow-empty', '-m', 'after review')
-    expect(await pr(2)).toEqual({ ok: false, error: 'pr: task/A-1 already had PR https://pr/1 merged: new commits need a new branch' })
+    // pr create failing after the switch: the next run, still given task/A-1, takes task/A-1-2 up again.
+    fs.writeFileSync(path.join(s.bin, 'fail'), '')
+    expect(await pr(2)).toMatchObject({ ok: false, error: 'pr: pr create refused' })
+    expect(await pr(3)).toEqual({ ok: true, link: 'https://pr/new', branch: 'task/A-1-2', note: 'task/A-1 already had a merged PR: its later commits go on task/A-1-2' })
+    expect(git(s.repo, 'branch', '--show-current')).toBe('task/A-1-2')
+    expect(git(s.repo, 'log', '--format=%s', 'origin/dev..HEAD')).toBe('after review')
+    expect(git(s.repo, 'ls-remote', 'origin', 'refs/heads/task/A-1-2').split('\t')[0]).toBe(git(s.repo, 'rev-parse', 'HEAD'))
+    git(s.repo, 'checkout', '-q', 'task/A-1')
     // No merged PR: a new one, as before.
     fs.writeFileSync(s.merged, '')
-    expect(await pr(3)).toEqual({ ok: true, link: 'https://pr/new' })
+    expect(await pr(4)).toEqual({ ok: true, link: 'https://pr/new' })
   })
 })
 
