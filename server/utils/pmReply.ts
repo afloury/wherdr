@@ -3,9 +3,11 @@
 // - the task's log line and `Task.replied` (its sheet: "You replied to the agent at 14:05"),
 // - an `Elsewhere` entry on the task's coordinator and on Alfred (shared/pm/elsewhere.ts), said in
 //   their next ordinary wake (noticeLines, pmWakes.ts). It never wakes them by itself.
+//   Added in the store's queue (updateCoordinator): replies at once all stay.
 // Nothing here moves a task's step, guards or state, or its agent's labels.
+import { randomUUID } from 'node:crypto'
 import { MAIN } from '../../shared/pm/coordinator'
-import { noticeText, recordElsewhere, repliedSeen, type Elsewhere } from '../../shared/pm/elsewhere'
+import { noticeText, recordElsewhere, type Elsewhere } from '../../shared/pm/elsewhere'
 import { showIds } from '../../shared/pm/projectKey'
 import { isSlashCommand } from '../../shared/queuedMatch'
 import { coordinatorKey } from '../../shared/pm/workspace'
@@ -38,22 +40,26 @@ export async function userRepliedTo(store: PmStore, terminal: string | undefined
     .reduce<Run | undefined>((a, r) => (!a || r.startedAt > a.startedAt || (r.startedAt === a.startedAt && r.id > a.id) ? r : a), undefined)
   if (!run) return false
   const role = run.role as 'worker' | 'reviewer'
-  const task = await store.updateTask(run.task, t => ({ ...t, replied: { at: now, role, said, seen: repliedSeen(t) } }), { by: 'user', text: `you replied to the ${role}: ${said}` })
+  const task = await store.updateTask(run.task, t => ({ ...t, replied: { at: now, role, said } }), { by: 'user', text: `you replied to the ${role}: ${said}` })
   if (!task) return false
   const projects = await store.projects()
-  for (const key of new Set([coordinatorKey(task.project, projects), MAIN])) {
-    const c = await store.coordinator(key)
-    if (c) await store.saveCoordinator({ ...c, elsewhere: recordElsewhere(c.elsewhere ?? [], { task: task.id, shown: showIds(projects, task.id), at: now, role, said }, now) })
-  }
+  const entry: Elsewhere = { id: randomUUID(), task: task.id, shown: showIds(projects, task.id), at: now, role, said }
+  for (const key of new Set([coordinatorKey(task.project, projects), MAIN]))
+    await store.updateCoordinator(key, c => ({ ...c, elsewhere: recordElsewhere(c.elsewhere ?? [], entry, now) }))
   return true
 }
 
 const pad = (n: number) => String(n).padStart(2, '0')
-export const hhmm = (at: number) => { const d = new Date(at); return `${pad(d.getHours())}:${pad(d.getMinutes())}` }
+// In UTC: the server's zone need not be the user's (noticeText says UTC).
+export const hhmm = (at: number) => { const d = new Date(at); return `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}` }
 
 const NOTICES = 10
-// What a wake tells of the entries it has not told yet (newer than `told`), one line each.
-export function noticeLines(list: readonly Elsewhere[] | undefined, told = 0): string[] {
-  const fresh = (list ?? []).filter(e => e.at > told)
-  return [...fresh.slice(0, NOTICES).map(e => noticeText(e, hhmm(e.at))), ...(fresh.length > NOTICES ? [`and ${fresh.length - NOTICES} more direct replies of the user to tasks' agents`] : [])]
+// What a wake says of the entries not said yet, one line each, oldest first, and the ids it says:
+// only those are dropped once sent; the ones past the cap are counted and wait for the next wake.
+export function noticeLines(list: readonly Elsewhere[] | undefined): { lines: string[], ids: string[] } {
+  const all = list ?? [], said = all.slice(0, NOTICES)
+  return {
+    lines: [...said.map(e => noticeText(e, hhmm(e.at))), ...(all.length > NOTICES ? [`and ${all.length - NOTICES} more direct replies of the user to tasks' agents, said at your next wake`] : [])],
+    ids: said.map(e => e.id),
+  }
 }

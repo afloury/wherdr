@@ -14,6 +14,7 @@ import { wakeTick } from '../server/utils/pmWakes'
 import { MAIN } from '../shared/pm/coordinator'
 import { cardOf } from '../shared/pm/board'
 import { enqueue } from '../shared/pm/wakes'
+import { signalKept } from '../shared/pm/advance'
 import { planSteps, type StepState } from '../shared/pm/steps'
 import { common, company } from '../shared/pm/examples'
 import type { Run } from '../shared/pm/run'
@@ -95,25 +96,78 @@ it('shows on the card until the agent reports again', async () => {
   await userRepliedTo(store, 'host/t1', 'go on', NOW)
   const plan = planSteps(company, { type: 'feature' }), task = (await store.task(id))!
   expect(cardOf(task, plan, [], NOW).replied).toEqual({ at: NOW, role: 'worker', said: 'go on' })
-  expect(cardOf({ ...task, workReports: [{ step: 'work', text: 'done' }] }, plan, [], NOW).replied).toBeUndefined()
+  expect(cardOf({ ...task, ...signalKept(task, 'work', { kind: 'report' }, { note: 'done', verdict: '' }) }, plan, [], NOW).replied).toBeUndefined()
 })
+
+// The engine's wake tick, with what it typed into each coordinator; `during` runs while a wake is being typed.
+const wakes = (during?: () => Promise<unknown>) => {
+  const sent: string[] = []
+  const call = async (method: string, params: Record<string, string>) => {
+    if (method === 'terminal.get') return { status: 'idle' }
+    if (method === 'terminal.send') { sent.push(params.text!); await during?.() }
+    return {}
+  }
+  let n = 0
+  const wake = async (key: string) => {
+    const at = NOW + 100_000 * ++n
+    await store.saveWakes([enqueue([], key, ['hello'], at, `w${n}`, true)])
+    expect(await wakeTick({ store, call, machines: () => [] } as unknown as Parameters<typeof wakeTick>[0], at + 1000)).toEqual([key])
+    return sent.at(-1)!
+  }
+  return { sent, wake }
+}
 
 it('creates no wake; the next ordinary wake of the coordinator and of Alfred says it once', async () => {
   const id = await working()
   await userRepliedTo(store, 'host/t1', 'take the second option', NOW)
   expect(await store.wakes(NOW)).toEqual([])
-  const sent: string[] = []
-  const call = async (method: string, params: Record<string, string>) => {
-    if (method === 'terminal.get') return { status: 'idle' }
-    if (method === 'terminal.send') sent.push(params.text!)
-    return {}
-  }
-  const tick = (now: number) => wakeTick({ store, call, machines: () => [] } as unknown as Parameters<typeof wakeTick>[0], now)
-  const notice = `User replied directly to ${id}'s worker at ${hhmm(NOW)}: take the second option`
-  for (const [i, key] of ['CO', MAIN, 'CO'].entries()) {
-    await store.saveWakes([enqueue([], key, ['hello'], NOW + 100_000 * (i + 1), `w${i}`, true)])
-    expect(await tick(NOW + 100_000 * (i + 1) + 1000)).toEqual([key])
-  }
+  const { sent, wake } = wakes()
+  const notice = `User replied directly to ${id}'s worker at ${hhmm(NOW)} UTC: take the second option`
+  for (const key of ['CO', MAIN, 'CO']) await wake(key)
   expect(sent.map(s => s.includes(notice))).toEqual([true, true, false])
-  expect(noticeLines(Array.from({ length: 12 }, (_, i) => ({ task: 'CO-1', shown: 'CO-1', at: i + 1, role: 'worker' as const, said: 'x' }))).at(-1)).toContain('and 2 more')
+})
+
+it('keeps every reply made at once, for the coordinator and for Alfred', async () => {
+  await working()
+  await Promise.all(['a', 'b', 'c'].map((said, i) => userRepliedTo(store, 'host/t1', said, NOW + i)))
+  for (const key of ['CO', MAIN]) expect((await store.coordinator(key))!.elsewhere?.map(e => e.said).sort()).toEqual(['a', 'b', 'c'])
+})
+
+it('tells at the next wake a reply made while a wake is typed, even at the same millisecond', async () => {
+  const id = await working()
+  await userRepliedTo(store, 'host/t1', 'first', NOW)
+  let once = true
+  const { wake } = wakes(async () => { if (once) { once = false; await userRepliedTo(store, 'host/t1', 'second', NOW) } })
+  expect(await wake('CO')).toContain(`${id}'s worker at ${hhmm(NOW)}`)
+  const next = await wake('CO')
+  expect(next).toContain(': second')
+  expect(next).not.toContain(': first')
+})
+
+it('says ten replies a wake and keeps the rest for the next one', async () => {
+  await working()
+  for (let i = 1; i <= 11; i++) await userRepliedTo(store, 'host/t1', `reply ${i}`, NOW + i)
+  const { wake } = wakes()
+  const first = await wake('CO')
+  expect(first).toContain(': reply 10')
+  expect(first).not.toContain(': reply 11')
+  expect(first).toContain('and 1 more')
+  const second = await wake('CO')
+  expect(second).toContain(': reply 11')
+  expect(second).not.toContain(': reply 1\n')
+})
+
+it('ends the mark at the next report once the kept reports are full', async () => {
+  const id = await working()
+  const full = Array.from({ length: 20 }, (_, i) => ({ step: 'work', text: `r${i}` }))
+  await store.updateTask(id, t => ({ ...t, workReports: full }))
+  await userRepliedTo(store, 'host/t1', 'go on', NOW)
+  const plan = planSteps(company, { type: 'feature' })
+  const after = await store.updateTask(id, t => ({ ...t, ...signalKept(t, 'work', { kind: 'report' }, { note: 'r20', verdict: '' }) }))
+  expect(after!.workReports).toHaveLength(20)
+  expect(cardOf(after!, plan, [], NOW).replied).toBeUndefined()
+})
+
+it('gives the time in UTC, whatever the server\'s zone', () => {
+  expect(hhmm(Date.UTC(2026, 0, 2, 14, 32))).toBe('14:32')
 })

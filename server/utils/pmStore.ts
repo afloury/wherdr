@@ -72,8 +72,7 @@ export interface CoordinatorRecord {
   version?: string, told?: string
   cards?: UiCard[] // the action buttons it put in its replies (shared/uiActions.ts), newest first
   cardNotes?: string[] // what the user did with its cards while it did not run, said at its next start (cardOutcome.ts)
-  elsewhere?: Elsewhere[] // the user's direct replies to its tasks' agents: its next ordinary wake says them (pmReply.ts)
-  elsewhereTold?: number // the newest of them a wake said already
+  elsewhere?: Elsewhere[] // the user's direct replies to its tasks' agents not said yet: its next ordinary wake says them, then drops those (pmReply.ts)
   visits?: { at: number, by: string, what: string }[] // what other coordinators did on its project since its last wake (reach.ts)
   undelivered?: { texts: string[], why: string, at: number, queued?: true } // first messages its session never got; queued: still being typed (coordinatorFirst.ts)
   openTab?: string // Alfred's: the home tab the user had open at their last message (a note scope: all, *group:…, machine:…)
@@ -482,6 +481,13 @@ export function createPmStore(dir = path.join(DATA_DIR, 'projects')) {
     coordinators: () => readAll<CoordinatorRecord>(files.coordinators),
     // Alfred (the main coordinator) also runs with projects off: its record is saved then too.
     saveCoordinator: (c: CoordinatorRecord) => (c.project === MAIN ? serial : write)(() => writeJson(path.join(files.coordinators, `${c.project}.json`), c)),
+    // A change of a coordinator's record as it is on disk, in the store's queue: two changes at once both stay. null: none.
+    updateCoordinator: (key: string, change: (c: CoordinatorRecord) => CoordinatorRecord | null) => (key === MAIN ? serial : write)(async () => {
+      const file = path.join(files.coordinators, `${key}.json`), c = await readJson<CoordinatorRecord>(file)
+      const next = c && change(c)
+      if (next) await writeJson(file, next)
+      return next || null
+    }),
     // keepMs: ended wakes as old as this (default a day; the file keeps two).
     wakes: async (keepMs?: number) => readQueue((await fs.readFile(files.wakes, 'utf8').catch(() => '')).split('\n'), Date.now(), keepMs),
     // Appends the changed wakes; the file is rewritten (atomically) once it holds many old lines.
