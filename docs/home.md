@@ -106,8 +106,10 @@ Under Alfred and [Tasks to review](#tasks-to-review), while project management i
 project's key badge in the project's color, then its name: the project's, unless you named it
 in the project's General tab (*[WHR] wherdr*; the tooltip reads *Coordinator of wherdr*)
 ([Project management](project-management.md)). A tap opens its conversation, shown as selected
-while it is open. A coordinator whose terminal ended (its machine restarted, say) stays, marked
-*Stopped*: a tap offers *Resume the conversation* (its last one, with the agent that ran it and
+while it is open. A coordinator whose terminal ended (its machine restarted, say), or that herdr-core kept
+across its restart with *Keep after restart* (a bare shell, its program gone), stays, marked
+*Stopped*; wherdr never types a message into such a shell, and a message for that coordinator
+starts it again (the shell ended): a tap offers *Resume the conversation* (its last one, with the agent that ran it and
 the same options) or *New conversation*. One whose machine is offline keeps its place with a grey square and
 *Offline · mac-mini* (*Reconnecting… · mac-mini* while core reconnects) in place of its last
 state, the conversation header's words, back to normal by itself once the machine is online. One that never started (a workspace just added whose
