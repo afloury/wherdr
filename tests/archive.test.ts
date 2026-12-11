@@ -6,6 +6,7 @@ import { createPmStore } from '../server/utils/pmStore'
 import { archiveDone, board, cardById, unarchiveTask } from '../server/utils/pmBoard'
 import { issueToken, runCommand } from '../server/utils/pmCoordinator'
 import { updateProject } from '../server/utils/pmProject'
+import { repairDoneTasks } from '../server/utils/pmStop'
 import { toHandle } from '../shared/pm/board'
 import { common, wherdr } from '../shared/pm/examples'
 import { taskHistory } from '../shared/pm/history'
@@ -91,15 +92,14 @@ describe('auto-archive', () => {
   })
 })
 
-it('keeps the board and pending review readable beside a legacy stopped archive', async () => {
+it('repairs an incomplete stored step at load, so the board and pending review stay readable', async () => {
   await store.saveWorkflow('CO', wherdr)
   const old = await store.addTask({ project: 'CO', title: 'Earlier change', type: 'visual' })
   const pending = await store.addTask({ project: 'CO', title: 'Pending review', type: 'visual' })
   const plan = planSteps(wherdr, pending)
   const archiveLog = { at: old.createdAt, by: 'user', text: 'archived; its worktree goes, its branch stays' }
   const oldLink = { label: 'Notes', url: 'https://example.com/notes' }
-  // The old Stop → Archive write had no step state to spread. It reached Done
-  // immediately, and stayed on the board until its separate auto-archive delay.
+  // An incomplete stored record: its step has no proofs nor rounds maps.
   await fs.writeFile(path.join(store.files.tasks, `${old.id}.json`), JSON.stringify({
     ...old, state: 'working', step: { done: true, abandoned: true }, log: [archiveLog], links: [oldLink],
   }))
@@ -109,6 +109,7 @@ it('keeps the board and pending review readable beside a legacy stopped archive'
     yourTurn: { reason: 'user', badge: 'Look at the screenshots, then merge' }, proofs: { pr: { link: pr } },
   } })
 
+  await repairDoneTasks(store)
   const { cards } = await board(store)
   expect(cards.find(c => c.id === old.id)).toMatchObject({
     phase: 'done', state: { done: true, abandoned: true }, links: [oldLink], log: [archiveLog],

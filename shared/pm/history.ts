@@ -76,8 +76,7 @@ export function taskHistory(log: LogEntry[], plan: Planned[], s?: State, all = f
   for (const id of known) {
     const dones = log.flatMap((e, i) => (e.by.startsWith('worker') && DONE.exec(e.text)?.[1] === id ? [i] : []))
     const kept = reports.filter(r => r.step === id).map(r => r.text)
-    const last = s?.proofs?.[id]?.report
-    if (!kept.length && last && dones.length) kept.push(last)
+    if (!kept.length && s?.proofs[id]?.report && dones.length) kept.push(s.proofs[id].report!)
     for (let k = 1; k <= Math.min(dones.length, kept.length); k++) reportAt.set(dones.at(-k)!, kept.at(-k)!)
   }
 
