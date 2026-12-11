@@ -33,6 +33,12 @@ export interface OutboxItem extends Omit<QueuedMessage, 'state'> {
 export const SETTLED_MS = 10000
 // Never re-read (conversation not open, reads failing for that long): it goes anyway.
 export const GONE_MAX_MS = 5 * 60_000
+// A "Not sent" record is checked against the conversation (dropLanded) and the
+// server's receipts (`delivered` of prune) only while its message is on a page
+// the app read, or the receipt is kept (3 days, server/utils/delivered.ts). One
+// still there a day after its send can no longer be checked: it goes, never
+// back as "Not sent" long after the agent may have answered it (WHR-660).
+export const LOCAL_MAX_MS = 24 * 3600_000
 
 let seq = 0
 export const newOutboxId = () => `w-${Date.now().toString(36)}${(seq++ % 1296).toString(36).padStart(2, '0')}${Math.random().toString(36).slice(2, 6)}`
@@ -70,7 +76,7 @@ export function resend(list: OutboxItem[], id: string): OutboxItem[] {
 // stays "Not sent", unless the server lists it: then it got the message after
 // all (the answer was lost on the way), and its record decides from now on,
 // so that once the message lands the old "Not sent" does not come back.
-// One the server lists as typed (`delivered`, its answer lost) is a sent
+// One older than LOCAL_MAX_MS goes. One the server lists as typed (`delivered`, its answer lost) is a sent
 // message from then on, gone after the next read like any other.
 export function prune(list: OutboxItem[], server: QueuedMessage[], now: number, readAt = 0, delivered: string[] = []): OutboxItem[] {
   const known = new Set(server.map(q => q.id))
@@ -82,7 +88,7 @@ export function prune(list: OutboxItem[], server: QueuedMessage[], now: number, 
     // Held on the server for a Codex not ready yet: the local copy stays until
     // it is typed, or comes back into the field (see returnHeld).
     else if (known.has(q.id)) { if (q.state === 'held') out.push(q) }
-    else if (q.local) out.push(q)
+    else if (q.local) { if (!(q.at && now - q.at >= LOCAL_MAX_MS)) out.push(q) }
     else {
       // No longer listed, Codex still there: typed. Never "held" again.
       const left = q.state === 'held' ? { ...q, state: undefined } : q

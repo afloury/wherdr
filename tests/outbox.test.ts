@@ -1,7 +1,7 @@
 // A message shows in the conversation from the tap on Send: one bubble, from
 // "sending" to the server's record to the transcript, never two, never lost.
 import { describe, expect, it } from 'vitest'
-import { GONE_MAX_MS, type OutboxItem, REPEAT_MS, SETTLED_MS, SendTimeout, addSending, adoptHeld, chainSend, dropLanded, failLocal, fromSaved, isRepeat, mergeSaved, newOutboxId, prune, recentSends, removedElsewhere, resend, returnHeld, settle, toSave, withOutbox } from '../app/utils/outbox'
+import { GONE_MAX_MS, LOCAL_MAX_MS, type OutboxItem, REPEAT_MS, SETTLED_MS, SendTimeout, addSending, adoptHeld, chainSend, dropLanded, failLocal, fromSaved, isRepeat, mergeSaved, newOutboxId, prune, recentSends, removedElsewhere, resend, returnHeld, settle, toSave, withOutbox } from '../app/utils/outbox'
 import { landedIn, pendingQueue } from '../app/utils/pendingQueue'
 import type { ChatItem, QueuedMessage } from '../shared/types'
 
@@ -250,6 +250,40 @@ describe('outbox: a delivered message loses its "Not sent" record', () => {
     expect(landedIn(alone, [user('Do not use c.jpg', T0 + 1000)])).toBe(false)
     expect(landedIn(alone, [user(`${photo('c.jpg')}\n${photo('d.jpg')}`, T0 + 1000)])).toBe(false)
     expect(landedIn(alone, [user(`${photo('c.jpg')}\n[Image #1]`, T0 + 1000)])).toBe(true)
+  })
+
+  // WHR-660: Claude reads each photo line as an image, so its transcript has
+  // the text alone with `images`, no path line.
+  it('a photo message Claude received as images lands only with a receipt for that send', () => {
+    const text = `look at these\n${photo('a.jpg')}\n${photo('b.jpg')}\n${photo('c.jpg')}`
+    const restored = fromSaved({ p1: toSave(failLocal(addSending([], 'w-a', text, T0), 'w-a', { lost: true })) }).boxes.p1!
+    const q = restored[0]!
+    const asImages = (n: number, at = T0 + 1000): ChatItem => ({ ...user('look at these', at), images: n })
+    // No receipt: the same caption and count may be other photos (sent later).
+    expect(dropLanded(restored, x => landedIn(x, [asImages(3, T0 + 3600_000)]))).toEqual(restored)
+    expect(landedIn(q, [asImages(3)])).toBe(false)
+    // Confirmed typed by the server (Pane.delivered): far back in a long conversation, not on the loaded page, kept.
+    const page = [user('later', T0 + 3600_000)]
+    expect(dropLanded(restored, x => landedIn(x, page, true))).toHaveLength(1)
+    // On a page read (older pages loaded): gone.
+    expect(dropLanded(restored, x => landedIn(x, [asImages(3), ...page], true))).toEqual([])
+    // Transcript time 5 s before the tap's (clocks apart): still it; a minute before: not.
+    expect(landedIn(q, [asImages(3, T0 - 5000)], true)).toBe(true)
+    expect(landedIn(q, [asImages(3, T0 - 60_000)], true)).toBe(false)
+    // Some as paths, the rest as images.
+    expect(landedIn(q, [{ ...user(`look at these\n${photo('a.jpg')}`, T0 + 1000), images: 2 }], true)).toBe(true)
+    // Not the same photos.
+    expect(landedIn(q, [asImages(2)], true)).toBe(false)
+    expect(landedIn(q, [asImages(4)], true)).toBe(false)
+    expect(landedIn(q, [{ ...user(`look at these\n${photo('z.jpg')}`, T0 + 1000), images: 2 }], true)).toBe(false)
+    // Photos alone: their paths only, receipt or not.
+    expect(landedIn(failed(photo('c.jpg'))[0]!, [{ ...user('', T0 + 1000), images: 1 }], true)).toBe(false)
+  })
+
+  it('a "Not sent" record that cannot be checked goes a day after its send', () => {
+    const box = failed('fix the build please')
+    expect(prune(box, [], T0 + LOCAL_MAX_MS - 1)).toEqual(box)
+    expect(prune(box, [], T0 + LOCAL_MAX_MS)).toEqual([])
   })
 
   it('a record another tab removed from storage is not written back', () => {
