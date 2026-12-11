@@ -118,6 +118,17 @@ onBeforeUnmount(() => {
 })
 // Android can dismiss the keyboard while leaving the textarea focused.
 watch(kbOpen, open => { if (!open) fieldFocused.value = false })
+// iOS can resume a web app from the background with the field still focused
+// but no keyboard (and the page left panned): taps on it then do nothing.
+// Drop that stale focus so the next tap focuses it again normally.
+function onResume() {
+  if (document.visibilityState !== 'visible' || !coarse.value || kbOpen.value) return
+  if (!ta.value || document.activeElement !== ta.value) return
+  ta.value.blur()
+  window.scrollTo(0, 0)
+}
+onMounted(() => document.addEventListener('visibilitychange', onResume))
+onBeforeUnmount(() => document.removeEventListener('visibilitychange', onResume))
 const fileInput = ref<HTMLInputElement | null>(null)
 const anyFileInput = ref<HTMLInputElement | null>(null)
 const sending = ref(false)
