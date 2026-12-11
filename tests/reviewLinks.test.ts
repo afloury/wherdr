@@ -13,6 +13,8 @@ describe('reviewItems', () => {
     expect(urls('See [the plan](https://example.com/plan), https://example.com/a/b, (https://example.com/c) or https://example.com/d.')).toEqual(['https://example.com/plan', 'https://example.com/a/b', 'https://example.com/c', 'https://example.com/d'])
     // A closing bracket the address opened stays.
     expect(urls('https://en.wikipedia.org/wiki/Foo_(bar).')).toEqual(['https://en.wikipedia.org/wiki/Foo_(bar)'])
+    // A Markdown link's destination keeps its balanced brackets too.
+    expect(urls('[Reference](https://example.test/Foo_(bar)), then [x](https://example.test/a_(b)_c "t").')).toEqual(['https://example.test/Foo_(bar)', 'https://example.test/a_(b)_c'])
   })
 
   it('ranks the step before the report before the task links, each address once', () => {

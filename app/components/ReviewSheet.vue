@@ -10,7 +10,7 @@
 // else that waits (a question, a failure, a decision, another step of the user's)
 // shows its To do tab's answers (TaskTodo, the same actions as the task's sheet,
 // useTaskActions), Try again for a failed action, and Open the task. An agent's
-// question (ReviewQuestion) is answered here; a block its worker could fix has Ask
+// question (ReviewQuestion, with its TaskReview) is answered here; a block its worker could fix has Ask
 // the agent to fix it (TaskTodo, Try again then secondary; Try again first when the failure may be outside the code, none when it is): it leaves with The agent is
 // fixing it, back only once its badge changes (the agent's question, a new failure);: its choices or another answer go
 // to the agent (POST /api/pm/answer), it leaves the list like an approved one;

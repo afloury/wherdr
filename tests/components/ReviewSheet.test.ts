@@ -136,6 +136,18 @@ it('shows what to review below the TL;DR of a task to approve, once: one PR link
   w.unmount()
 })
 
+it('shows what to review on an agent\'s question too: its report\'s address and its screenshots chip, no gallery there', async () => {
+  cards = [card('HO-1', 'home', { yourTurn: 'Which port?', asks: { kind: 'question', text: 'Which port?' }, links: [], workReports: [{ at: 1, text: 'Ready on https://preview.example.test/home' }] as Card['workReports'] })]
+  reviewOpen.value = true
+  const w = await mountSuspended(Home)
+  await expect.poll(shown).toBe('HO-1')
+  expect(q('review-question')).not.toBeNull()
+  expect(q('task-shots')).toBeNull()
+  const rows = [...sheet()!.querySelectorAll('[data-testid="task-review-row"]')].map(r => [r.getAttribute('data-kind'), r.querySelector('.tr-label')!.textContent])
+  expect(rows).toEqual([['shots', 'Screenshots (1)'], ['url', 'preview.example.test/home']])
+  w.unmount()
+})
+
 it('follows the group tab by default, and keeps the filter picked', async () => {
   coordinators.value = [{ project: 'home', name: 'Home', machines: ['laptop'] }, { project: 'work', name: 'Work', machines: ['office'] }]
   machineGroups.value = [{ id: '*group:personal', name: 'Personal', machines: ['laptop'] }, { id: '*group:work', name: 'Work', machines: ['office'] }]

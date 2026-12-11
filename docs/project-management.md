@@ -1349,7 +1349,7 @@ page's host in grey), then **Screenshots (3)**, which opens the sheet's viewer o
 the step's set. The step's own addresses come first, then the screenshots, then the
 report's and the task's links, each once. Nothing the page already shows: never
 the task's PR (in the sheet's header, and in Tasks to review's PR line or *Open the
-PR*), and no *Screenshots* chip where the gallery is right below (a visual merge, a
+PR* on a task to approve or merge, another step of yours or a refused action), and no *Screenshots* chip where the gallery is right below (a visual merge, a
 task to approve). More than six chips show five, the rest behind *Show more*; with
 nothing to list there is no block. Not on a stop or a decision.
 

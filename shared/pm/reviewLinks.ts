@@ -4,7 +4,8 @@ import { linkLabel } from './board'
 
 export interface ReviewItem { url: string, label: string, source: 'step' | 'report' | 'task' }
 
-const MD_LINK = /!?\[([^\]\n]*)\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"\n]*")?\s*\)/g
+// A destination keeps its balanced brackets (…/Foo_(bar)), one level deep.
+const MD_LINK = /!?\[([^\]\n]*)\]\(\s*<?((?:[^()\s<>]|\([^()\s<>]*\))+)>?(?:\s+"[^"\n]*")?\s*\)/g
 const BARE_URL = /https?:\/\/[^\s<>`"']+/gi
 const LABEL_MAX = 40
 
