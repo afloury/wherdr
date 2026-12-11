@@ -13,6 +13,16 @@ export interface OutboxItem extends Omit<QueuedMessage, 'state'> {
   settledAt?: number
   // When a state first no longer listed this record (the agent took it).
   goneAt?: number
+  // Saved while sending (see toSave): it may have reached the agent.
+  unsure?: boolean
+  // The tab that saved it while sending (see tabOwns).
+  tab?: string
+  // Only the answer was lost (network, deadline): "Not confirmed". Its Retry
+  // is never typed twice (the server knows the id, server/utils/delivered.ts).
+  lost?: boolean
+  // Refused: the same message was sent there at this time ("Already sent at
+  // HH:MM", Send anyway / Cancel).
+  repeatAt?: number
 }
 
 // A record the server no longer lists (the agent took the message) stays
@@ -23,6 +33,12 @@ export interface OutboxItem extends Omit<QueuedMessage, 'state'> {
 export const SETTLED_MS = 10000
 // Never re-read (conversation not open, reads failing for that long): it goes anyway.
 export const GONE_MAX_MS = 5 * 60_000
+// A "Not sent" record is checked against the conversation (dropLanded) and the
+// server's receipts (`delivered` of prune) only while its message is on a page
+// the app read, or the receipt is kept (3 days, server/utils/delivered.ts). One
+// still there a day after its send can no longer be checked: it goes, never
+// back as "Not sent" long after the agent may have answered it (WHR-660).
+export const LOCAL_MAX_MS = 24 * 3600_000
 
 let seq = 0
 export const newOutboxId = () => `w-${Date.now().toString(36)}${(seq++ % 1296).toString(36).padStart(2, '0')}${Math.random().toString(36).slice(2, 6)}`
@@ -40,10 +56,12 @@ export function settle(list: OutboxItem[], id: string, server: QueuedMessage | n
   return list.map(q => (q.id !== id ? q : server ? { ...server, id, at: q.at ?? server.at, settledAt: now } : { id, text: q.text, at: q.at, settledAt: now }))
 }
 
-// The request failed: the bubble stays, "Not sent", with Retry / Cancel.
-export function failLocal(list: OutboxItem[], id: string): OutboxItem[] {
-  return list.map(q => (q.id === id ? { id: q.id, text: q.text, at: q.at, state: 'failed', local: true } : q))
+// The request failed: the bubble stays, "Not sent" (or `why`: "Not
+// confirmed", "Already sent"), with Retry / Cancel.
+export function failLocal(list: OutboxItem[], id: string, why: Pick<OutboxItem, 'lost' | 'repeatAt'> = {}): OutboxItem[] {
+  return list.map(q => (q.id === id ? { id: q.id, text: q.text, at: q.at, state: 'failed', local: true, ...kept(why) } : q))
 }
+const kept = (q: Pick<OutboxItem, 'lost' | 'repeatAt'>) => ({ ...(q.lost ? { lost: true } : {}), ...(typeof q.repeatAt === 'number' ? { repeatAt: q.repeatAt } : {}) })
 
 // Retry of a message the server never got: sending again, same bubble.
 export function resend(list: OutboxItem[], id: string): OutboxItem[] {
@@ -58,15 +76,19 @@ export function resend(list: OutboxItem[], id: string): OutboxItem[] {
 // stays "Not sent", unless the server lists it: then it got the message after
 // all (the answer was lost on the way), and its record decides from now on,
 // so that once the message lands the old "Not sent" does not come back.
-export function prune(list: OutboxItem[], server: QueuedMessage[], now: number, readAt = 0): OutboxItem[] {
+// One older than LOCAL_MAX_MS goes. One the server lists as typed (`delivered`, its answer lost) is a sent
+// message from then on, gone after the next read like any other.
+export function prune(list: OutboxItem[], server: QueuedMessage[], now: number, readAt = 0, delivered: string[] = []): OutboxItem[] {
   const known = new Set(server.map(q => q.id))
+  const typed = new Set(delivered)
   const out: OutboxItem[] = []
-  for (const q of list) {
+  for (const q0 of list) {
+    const q = q0.local && typed.has(q0.id) ? { id: q0.id, text: q0.text, at: q0.at, settledAt: now } : q0
     if (q.state === 'sending') out.push(q)
     // Held on the server for a Codex not ready yet: the local copy stays until
     // it is typed, or comes back into the field (see returnHeld).
     else if (known.has(q.id)) { if (q.state === 'held') out.push(q) }
-    else if (q.local) out.push(q)
+    else if (q.local) { if (!(q.at && now - q.at >= LOCAL_MAX_MS)) out.push(q) }
     else {
       // No longer listed, Codex still there: typed. Never "held" again.
       const left = q.state === 'held' ? { ...q, state: undefined } : q
@@ -76,6 +98,74 @@ export function prune(list: OutboxItem[], server: QueuedMessage[], now: number, 
     }
   }
   return out
+}
+
+// What outlives a page reload (useOutbox.ts keeps it in localStorage): the
+// messages the user still has to act on. "Not sent" (the server never got it)
+// comes back as it is, with Retry / Cancel; "Sending…" whose answer the reload
+// lost may have been typed, so it is marked `unsure`: it comes back into the
+// message field for the user to check, never sent again by itself or by Retry.
+// A message held on the server for Codex (coreHeld.ts) is kept as held: shown
+// again after the reload, and back into the field if Codex went meanwhile
+// (returnHeld). Any other confirmed message is not kept. Each one sending is
+// saved with its tab's id (`tab`): only that tab, after its own reload, takes
+// it back, never another tab while that one is still sending it (tabOwns).
+export type SavedOutbox = Record<string, OutboxItem[]>
+export function toSave(list: OutboxItem[], tab?: string): OutboxItem[] {
+  return list.filter(q => q.local || q.state === 'sending' || q.state === 'held')
+    .map(q => q.state === 'held' && !q.local ? { id: q.id, text: q.text, at: q.at, state: 'held' as const } : ({ id: q.id, text: q.text, at: q.at, state: 'failed' as const, local: true, ...kept(q), ...(q.unsure || q.state === 'sending' ? { unsure: true, ...(tab ? { tab } : {}) } : {}) }))
+}
+const isHeld = (q: OutboxItem) => q.state === 'held' && !q.local
+export function fromSaved(raw: unknown, mine: (q: OutboxItem) => boolean = () => true): { boxes: SavedOutbox, back: SavedOutbox } {
+  const boxes: SavedOutbox = {}, back: SavedOutbox = {}
+  if (!raw || typeof raw !== 'object') return { boxes, back }
+  for (const [paneId, list] of Object.entries(raw as Record<string, unknown>)) {
+    const ok = savedItems(list)
+    const still = ok.filter(q => !q.unsure).map(q => isHeld(q)
+      ? { id: q.id, text: q.text, at: q.at, state: 'held' as const }
+      : { id: q.id, text: q.text, at: q.at, state: 'failed' as const, local: true, ...kept(q) })
+    // Another live tab's: left alone, neither restored nor removed here.
+    const lost = ok.filter(q => q.unsure && mine(q)).map(q => ({ id: q.id, text: q.text, at: q.at, unsure: true }))
+    if (still.length) boxes[paneId] = still
+    if (lost.length) back[paneId] = lost
+  }
+  return { boxes, back }
+}
+const savedItems = (list: unknown): OutboxItem[] => (Array.isArray(list) ? list.filter((q): q is OutboxItem => Boolean(q) && typeof q.id === 'string' && typeof q.text === 'string') : [])
+// Each open tab notes in storage when it was last alive (`tabs`, its id ->
+// time, every TAB_BEAT_MS). A record sending in a tab is this tab's after its
+// own reload (same id, kept in sessionStorage), or one left by a tab gone for
+// TAB_GONE_MS (closed mid-send), or an older record with no tab.
+export const TAB_BEAT_MS = 5000
+export const TAB_GONE_MS = 20_000
+export function beat(raw: unknown, tab: string, now: number): Record<string, number> {
+  const tabs: Record<string, number> = { [tab]: now }
+  for (const [k, at] of Object.entries(raw && typeof raw === 'object' ? raw : {})) {
+    if (k !== tab && typeof at === 'number' && now - at < TAB_GONE_MS) tabs[k] = at
+  }
+  return tabs
+}
+export const tabOwns = (tab: string, tabs: Record<string, number>, now: number) => (q: OutboxItem) =>
+  !q.tab || q.tab === tab || !(now - (tabs[q.tab] ?? -Infinity) < TAB_GONE_MS)
+// Several tabs share the stored list of a conversation: a tab replaces only the
+// records it owns (made or loaded there, `owned`), another tab's stay as they are.
+export function mergeSaved(stored: unknown, owned: Set<string>, mine: OutboxItem[]): OutboxItem[] {
+  return [...savedItems(stored).filter(q => !owned.has(q.id)), ...mine]
+}
+// Records of `mine` another tab removed from storage (`seen`: the ids this tab
+// last found or wrote there; now missing): settled or found in the
+// conversation over there, so never written back from here.
+export function removedElsewhere(stored: unknown, seen: Set<string>, mine: OutboxItem[]): Set<string> {
+  const now = new Set(savedItems(stored).map(q => q.id))
+  return new Set(mine.filter(q => seen.has(q.id) && !now.has(q.id)).map(q => q.id))
+}
+
+// What the user still has to act on ("Not sent", or "Sending…") is dropped once
+// its message is in the conversation (`landed`, see pendingQueue.ts landedIn):
+// it was delivered, so it never comes back as "Not sent" once the conversation
+// has moved past it.
+export function dropLanded(list: OutboxItem[], landed: (q: OutboxItem) => boolean): OutboxItem[] {
+  return list.filter(q => !((q.local || q.state === 'sending') && landed(q)))
 }
 
 // Messages held on the server for Codex (coreHeld.ts) that come back as texts,
@@ -88,6 +178,17 @@ export function returnHeld(list: OutboxItem[], server: QueuedMessage[], gone = t
   const unseen = new Set(server.filter(q => q.reason === 'unseen').map(q => q.id))
   const back = list.filter(q => q.state === 'held' && !q.local && (gone ? !known.has(q.id) : unseen.has(q.id)))
   return { kept: list.filter(q => !back.includes(q)), back: back.map(q => q.text) }
+}
+
+// The messages the server holds for that Codex (`server`, the pane's queued
+// list) that this device does not show yet (sent from another device, or
+// before a reload): shown with the same bubble, in the order they were sent.
+// Only those still waiting: one whose send timed out ('unseen') comes back
+// into the field on the devices that showed it held (returnHeld), never here.
+export function adoptHeld(list: OutboxItem[], server: QueuedMessage[]): OutboxItem[] {
+  const add = server.filter(q => q.state === 'held' && !list.some(x => x.id === q.id))
+  if (!add.length) return list
+  return [...list, ...add.map(q => ({ id: q.id, text: q.text, at: q.at, state: 'held' as const }))].sort((a, b) => (a.at ?? 0) - (b.at ?? 0))
 }
 
 // What the conversation shows: the server's records (its state wins), then the

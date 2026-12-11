@@ -53,6 +53,11 @@ describe('declared files', () => {
     expect(parseFilesRead('app/\n\n--wherdr-files--\napp/x.vue\nnew.ts\n')).toEqual({ files: ['app'], changed: ['app/x.vue', 'new.ts'] })
   })
 
+  it('reads a trimmed output with no change yet, so the declared files stay', () => {
+    expect(parseFilesRead('\n--wherdr-files--')).toEqual({ files: [], changed: [] })
+    expect(parseFilesRead('app/\nnew.ts\n\n--wherdr-files--')).toEqual({ files: ['app', 'new.ts'], changed: [] })
+  })
+
   it('a worktree\'s changes leave out what merging its base brought in', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pm-files-'))
     const git = (...a: string[]) => execFileSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=user@example.com', ...a], { stdio: 'pipe' }).toString().trim()
@@ -63,6 +68,22 @@ describe('declared files', () => {
       put('mine'); git('add', '.'); git('commit', '-qm', 'mine')
       git('switch', '-q', 'main'); put('theirs'); git('add', '.'); git('commit', '-qm', 'theirs')
       git('switch', '-q', 'task/X-1'); git('merge', '-q', '--no-edit', 'main'); put('new')
+      const out = execFileSync('sh', ['-c', FILES_SCRIPT, 'sh', dir, 'task/X-1', path.join(dir, 'none.txt'), 'main']).toString()
+      expect(parseFilesRead(out).changed).toEqual(['mine', 'new'])
+    }
+    finally { fs.rmSync(dir, { recursive: true, force: true }) }
+  })
+
+  it('a worktree\'s changes leave out what merging another branch (staging) brought in', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pm-files-'))
+    const git = (...a: string[]) => execFileSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=user@example.com', ...a], { stdio: 'pipe' }).toString().trim()
+    const put = (f: string) => fs.writeFileSync(path.join(dir, f), f)
+    try {
+      git('init', '-q', '-b', 'main'); put('a'); git('add', '.'); git('commit', '-qm', 'a')
+      git('switch', '-qc', 'staging'); put('infra'); git('add', '.'); git('commit', '-qm', 'infra')
+      git('switch', '-q', 'main'); git('switch', '-qc', 'task/X-1'); git('config', 'branch.task/X-1.wherdrstart', git('rev-parse', 'HEAD'))
+      put('mine'); git('add', '.'); git('commit', '-qm', 'mine')
+      git('merge', '-q', '--no-edit', 'staging'); put('new')
       const out = execFileSync('sh', ['-c', FILES_SCRIPT, 'sh', dir, 'task/X-1', path.join(dir, 'none.txt'), 'main']).toString()
       expect(parseFilesRead(out).changed).toEqual(['mine', 'new'])
     }

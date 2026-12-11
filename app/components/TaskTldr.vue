@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // What To do shows before the user decides: the task's TL;DR by Claude Haiku
-// (pmSummary.ts), Markdown, then the `review` slot (the To review block, TaskReview), then the slot (a visual merge's screenshots) and a
+// (pmSummary.ts), Markdown, then the `review` slot (To review, TaskReview), the slot (a visual merge's screenshots) and a
 // link to the full reports in Comments. No TL;DR (none yet, or a new one
 // waiting for the pace): the worker's and the reviewer's notes, as before.
 import type { Card } from '#shared/pm/board'

@@ -29,7 +29,8 @@
   storage, call its API, open windows, send forms or navigate the app. Self-contained pages only:
   its inline CSS, scripts and images work, as do `https` links to a CDN; files next to it are not
   loaded, and it makes no network requests (`fetch`). **Open** shows it alone in a new tab, under
-  the same sandbox.
+  the same sandbox. A larger page does not run: its start shows as text, under *Too large to run
+  as a page (over 256 KB)*; **Download** it to open it in a browser.
 - <a id="paths-in-a-conversation"></a>**Paths in a conversation**: a file path an agent writes
   in its reply (relative, `~/…` or absolute, `/tmp/…` included) opens the same preview. Which files
   it may open is set in Settings › Security › **Files shown from conversations**:
@@ -52,15 +53,11 @@
   message, kept for the conversation; a folder outside the setting above is skipped and
   protected files are never offered. In a note, inline code naming a notes file (`` `plans/x.md` ``)
   opens it like a link.
-- <a id="task-files"></a>**A task's files**: a file a task's step or report names (`catalogue.md`, a
-  plan, a screenshot) is a plain link in [To review](project-management.md#to-review), on the task
-  sheet and in Tasks to review, handled by the operating system, not by a viewer of wherdr. From a
-  browser on the task's computer a tap opens it in that computer's default application (`xdg-open`,
-  `open` on macOS), like a double-click; from a phone or another machine, or where no application
-  opens it, the link downloads it. Neither the task's agent nor its session has to be open. The name
-  is looked for on the task's machine, in the task's worktree and then in the task's own folder
-  (where wherdr keeps `instructions.md` and the reports); only a regular file is offered, never a
-  protected one, and never through `..` or `~`.
+- <a id="task-files"></a>**A task's files**: a task's folder (`.wherdr/pm/tasks/ABC-24/` under the
+  home of the machine it ran on) exists on that machine only. A path to a file in it (absolute or
+  `~/…`), clicked in a conversation on another machine (its coordinator's) or shown with
+  `ui show file`, is read and downloaded from the task's machine, under the same setting and
+  protections. While that machine is offline, the file does not open.
 - **Remote agents**: on this machine the files are read from disk; on a core machine they are
   read with `machine.exec` on that machine, with the same scripts, and only while it is online.
   macOS may need "Allow full disk access for remote users" (System Settings › General › Sharing ›

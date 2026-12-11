@@ -1,9 +1,9 @@
 <script setup lang="ts">
 // Tasks to review, one at a time (a sheet on the phone, a window on a computer):
 // what waits for the user on the board (Your turn), under the filter at the top
-// (useReview.ts). A task to approve shows its key, title and project, what to review
-// (TaskReview: its links, its files in the Files view, its screenshots), its TL;DR
-// (TaskTldr), its newest screenshots (TaskShots, the task sheet's viewer), its PR
+// (useReview.ts). A task to approve shows its key, title and project, its TL;DR
+// (TaskTldr), what to review under it (TaskReview: its links, no screenshots chip above the
+// gallery, not its PR), its newest screenshots (TaskShots, the task sheet's viewer), its PR
 // and the review's verdict in one line, then Approve (the To do tab's Accept: it
 // leaves the list, the engine merges it in its own order) and Reject (ReviewReject:
 // a note and screenshots back to its worker; it leaves the list too). Anything
@@ -25,15 +25,19 @@
 // On a computer: one fixed size, only the task's content scrolls. While open,
 // the list keeps its order: what arrives goes at the end, and the task on screen
 // never changes by itself (handled elsewhere, it stays with a muted line).
+// Snooze (a clock: 1 hour, 4 hours, until tomorrow) and Dismiss (an eye) hide an
+// item for the user only, never the task, its step or its agent: kept on the
+// server (POST /api/pm/review-hide), so the counts and every device follow. A
+// snooze ends at its time; a dismissal until something new happens on the task.
+// Under the filter, "N hidden: Show" brings them all back.
 import { linkLabel, mayAccept, prLink, taskRow, type Board, type Card, type ToHandle } from '#shared/pm/board'
 import { reviewLine, reviewNote, workerNote } from '#shared/pm/report'
 import { shotMode } from '#shared/pm/shots'
+import type { MenuItem } from '~/composables/useUi'
 import { projectOption, type ProjectOption } from '~/utils/projectOption'
 
 const emit = defineEmits<{ closed: [] }>()
 const open = ref(true)
-// Its own content, to tell its window from another one open over it (onKey).
-const sheet = ref<HTMLElement>()
 const data = ref<Board | null>(null)
 const load = () => api<Board>('/api/pm/board').then((b) => { data.value = b }, () => {})
 let timer: ReturnType<typeof setInterval> | undefined
@@ -62,8 +66,11 @@ const fixing = ref<Record<string, string>>({})
 // Answered here from its To do (Try again, a choice): it leaves as the board says, not as handled
 // elsewhere. Only the task on screen, after an action that went through (a refusal clears it).
 let acted = ''
-const waiting = computed(() => (data.value?.cards ?? []).filter(c => reviewWaits(c) && !handled.value.includes(c.id) && fixing.value[c.id] !== c.yourTurn))
+// Tasks that need the user now (a login, a payment… NeedsYouCard) come first, the rest keep the board's order.
+const waiting = computed(() => (data.value?.cards ?? []).filter(c => reviewWaits(c) && !handled.value.includes(c.id) && fixing.value[c.id] !== c.yourTurn).sort((a, b) => +!!b.needsHuman - +!!a.needsHuman))
 const live = computed(() => waiting.value.filter(c => reviewShows(filter.value, c.project)))
+// What the user hid under this filter (Card.hidden): off the list and the counts, one tap to bring back.
+const hiddenCards = computed(() => (data.value?.cards ?? []).filter(c => c.yourTurn && !c.state?.done && c.hidden && reviewShows(filter.value, c.project)))
 // The list while the sheet is open, in a stable order (the board's again once
 // closed): a task that arrives goes at the end, one that leaves drops out, but
 // the one on screen stays, as last read, with its Handled elsewhere line until
@@ -153,6 +160,43 @@ async function reject(note: string, shots: string[]) {
   if (!error.value) rejecting.value = false
   await leave(c, 'sent')
 }
+// Snooze or dismiss the one on screen: off the list at once, the server keeps it.
+const hiding = ref(false)
+function tomorrow() {
+  const d = new Date()
+  d.setDate(d.getDate() + 1)
+  d.setHours(8, 0, 0, 0)
+  return d.getTime()
+}
+const snoozes = [
+  { label: tl('1 hour'), until: () => Date.now() + 3_600_000 },
+  { label: tl('4 hours'), until: () => Date.now() + 4 * 3_600_000 },
+  { label: tl('Until tomorrow'), until: tomorrow },
+]
+const snoozeItems = (): MenuItem[] => snoozes.map(s => ({ label: s.label, icon: 'i-lucide-alarm-clock', run: () => hide({ until: s.until() }) }))
+async function hide(how: { until: number } | { dismiss: true }) {
+  const c = card.value
+  if (!c || hiding.value || busy.value || done.value || answering.value) return
+  hiding.value = true
+  error.value = ''
+  try {
+    await api('/api/pm/review-hide', { id: c.id, ...how })
+    dir.value = 1
+    handled.value = [...handled.value, c.id]
+    taskChanged()
+  }
+  catch (e) { error.value = (e as Error).message }
+  finally { hiding.value = false }
+}
+async function showHidden() {
+  const list = hiddenCards.value
+  try {
+    await Promise.all(list.map(c => api('/api/pm/review-hide', { id: c.id, show: true })))
+    handled.value = handled.value.filter(id => !list.some(c => c.id === id))
+  }
+  catch (e) { error.value = (e as Error).message }
+  taskChanged()
+}
 async function fix() {
   const c = card.value
   if (!c || busy.value || done.value || gone.value) return
@@ -189,10 +233,8 @@ function answer() {
 }
 
 function onKey(e: KeyboardEvent) {
-  // A window open over it (the screenshot viewer with its ← →, a task's file in the Files
-  // view, a confirmation) has its own keys: never an approval or a next task behind it.
-  const covered = [...document.querySelectorAll('[role="dialog"], [role="alertdialog"]')].some(d => !d.contains(sheet.value ?? null))
-  if (e.defaultPrevented || lightboxSrc.value || covered || e.metaKey || e.ctrlKey || e.altKey || (e.target as HTMLElement)?.closest?.('input, textarea, select, [contenteditable="true"], [role="listbox"]')) return
+  // The screenshot viewer open over it has its own keys (← →).
+  if (e.defaultPrevented || lightboxSrc.value || e.metaKey || e.ctrlKey || e.altKey || (e.target as HTMLElement)?.closest?.('input, textarea, select, [contenteditable="true"], [role="listbox"]')) return
   const k = e.key.toLowerCase()
   if (k === 'arrowright') go(1)
   else if (k === 'arrowleft') go(-1)
@@ -205,8 +247,13 @@ function onKey(e: KeyboardEvent) {
 
 <template>
   <AppSheet v-model:open="open" :title="tl('Tasks to review')" tall @closed="emit('closed')">
-    <div ref="sheet" class="review review-sheet" data-testid="review-sheet">
+    <div class="review review-sheet" data-testid="review-sheet">
       <ProjectSelect v-model="filter" :items="filterItems" size="lg" class="review-filter" :aria-label="tl('Tasks shown')" data-testid="review-filter" />
+
+      <p v-if="hiddenCards.length" class="muted review-hidden" data-testid="review-hidden">
+        <span>{{ tl(`${hiddenCards.length} hidden`) }}</span>
+        <UButton color="neutral" variant="link" size="lg" data-testid="review-show-hidden" @click="showHidden">{{ tl('Show') }}</UButton>
+      </p>
 
       <div class="review-stage" :data-motion="still ? 'fade' : 'slide'" data-testid="review-stage">
         <Transition :name="motion">
@@ -214,13 +261,19 @@ function onKey(e: KeyboardEvent) {
         <header class="review-head">
           <ProjectBadge :text="card.shown" :color="card.color" copy />
           <h3>{{ card.title }}</h3>
+          <SpaceMenu v-if="!gone" :items="snoozeItems" :title="tl('Snooze')" icon="i-lucide-alarm-clock" :label="tl('Snooze')" size="lg" data-testid="review-snooze" />
+          <UButton v-if="!gone" icon="i-lucide-eye-off" color="neutral" variant="ghost" size="lg" class="icon-btn" :disabled="hiding" :aria-label="tl('Dismiss')" :title="tl('Dismiss until something new happens')" data-testid="review-dismiss" @click="hide({ dismiss: true })" />
         </header>
         <p v-if="gone" class="muted review-gone" data-testid="review-gone">{{ tl(`Handled elsewhere: ${gone}`) }}</p>
+        <p v-if="card.needsHuman" class="review-needs" data-testid="review-needs">
+          <b>{{ tl(`Needs you now: ${card.needsHuman.kind}`) }}</b>
+          <a v-if="/^https?:\/\//.test(card.needsHuman.url ?? '')" :href="card.needsHuman.url" target="_blank" rel="noopener" data-testid="review-needs-url">{{ card.needsHuman.url }}</a>
+        </p>
         <div class="review-scroll">
         <template v-if="approves">
           <LookAgainBanner v-if="card.state?.lookAgain" :look="card.state.lookAgain" />
           <TaskTldr :card="card" :worker="notes.worker" :review="notes.review" @comments="answer()">
-            <template #review><TaskReview :card="card" /></template>
+            <template #review><TaskReview :card="card" :gallery="!!(shots.length && shotStep)" /></template>
             <ShotsSince v-if="shotStep" :task="card.id" :state="state" :step="shotStep.id" />
             <TaskShots v-if="shots.length && shotStep" :task="card.id" :shots="shots" :mode="shotMode(shotStep)" :head="state?.shotsHead?.[shotStep.id]" />
           </TaskTldr>
@@ -291,7 +344,12 @@ function onKey(e: KeyboardEvent) {
 .review-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .review-head h3 { flex: 1; min-width: 0; margin: 0; font: 600 16px/1.3 var(--display); overflow-wrap: anywhere; }
 .review-gone { font: 12px/1.4 var(--mono); }
+.review-head .icon-btn { flex: none; }
+@media (pointer: coarse) { .review-head .icon-btn { width: 44px; height: 44px; } .review-hidden button { min-height: 44px; min-width: 44px; } }
+.review-hidden { display: flex; align-items: center; justify-content: space-between; gap: 8px; font: 12px/1.4 var(--mono); }
 .review-meta { display: flex; flex-wrap: wrap; gap: 4px 12px; color: var(--muted); font: 12px/1.4 var(--mono); }
+.review-needs { display: flex; flex-wrap: wrap; gap: 4px 12px; min-width: 0; color: var(--blocked); font: 12px/1.4 var(--mono); overflow-wrap: anywhere; }
+.review-needs a { color: var(--accent); }
 .review-meta a { color: var(--accent); }
 /* All done: icon, title, line and button grouped, centred in the body; the button at its own size. */
 .review-done { display: flex; flex-direction: column; align-items: center; justify-content: center; align-self: center; gap: 8px; padding: 32px 0; text-align: center; }

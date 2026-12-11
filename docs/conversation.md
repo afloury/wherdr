@@ -2,13 +2,16 @@
 
 [Documentation](README.md) · [Project](../README.md)
 
-Claude Code, Codex, Devin, Antigravity and Hermes Agent terminals open in conversation mode; any other terminal shows only its
-[terminal](terminal.md). How wherdr finds the conversation file on herdr-core is described in
+Claude Code, Codex, Devin, Command Code, Antigravity and Hermes Agent terminals open in conversation mode; any other terminal shows only its
+[terminal](terminal.md). Command Code conversations are Linux-only for now. How wherdr finds the conversation file on herdr-core is described in
 [herdr-core › Conversations](core.md#conversations).
 
-- **Conversation view**: the agent's real transcript (Claude Code, Codex, Devin, Antigravity and Hermes Agent), rendered as
-  Markdown, with grouped tool calls, images (full-screen viewer with pinch / wheel zoom and pan),
-  timestamps, search and infinite scroll back to the first message. Every message shows its time,
+- **Conversation view**: the agent's real transcript (Claude Code, Codex, Devin, Command Code, Antigravity and Hermes Agent), rendered as
+  Markdown, with grouped tool calls, images (full-screen viewer with pinch / wheel zoom and pan; it closes
+  with its cross, Escape, a tap outside the image and, on a phone, a swipe down or the back gesture,
+  and closing it leaves the sheet it was opened from open, such as Tasks to review or a task's sheet),
+  timestamps, search and infinite scroll back to the first message (Command Code follows the bounded
+  reads described under [herdr-core › Conversations](core.md#conversations)). Every message shows its time,
   muted and always on the right: under your messages, at the end of the agent reply's action
   row or of its end-of-turn line (`✓ 27 s · 1 action … 21:39`), with the day for an earlier one (*Yesterday 21:39*, then a short
   date); hover or tap it for the full date and time. Reading a conversation never
@@ -23,6 +26,19 @@ Claude Code, Codex, Devin, Antigravity and Hermes Agent terminals open in conver
   entry takes the card's place (shown once), with its run time and its output folded.
   Run while Claude is working: Claude Code queues the command and runs it once, when its turn
   ends; until then it shows only as its queued bubble, and the card starts when Claude runs it.
+  An inline command (`~/tools/update.sh 3.2.2`, `./script --flag`) is a command, not a path: an
+  executable path followed by arguments opens the command menu, while a bare path stays a path.
+  A command in an agent's reply also has **Run in split right**, **Run in split down** (a new shell
+  pane beside the conversation) and, in a browser on the agent's own computer, **Run in my terminal**:
+  each asks you to confirm, runs the command in the agent's folder, and stays open when it ends
+  (**Run in my terminal** is refused when that folder is outside the folders chat files may use).
+  A folder the agent writes (`~/project/`, with or without its closing slash) has **Open in split right** and **Open in split down**
+  (a shell in that folder beside the conversation, on the agent's machine, from any device), and,
+  in a browser on the agent's own computer, **Open in my terminal**: it opens the computer's default terminal app
+  (Linux: `xdg-terminal-exec`, else `$TERMINAL`; macOS: the default terminal) outside wherdr, in
+  your shell, in that folder. **Open in file manager** shows the same folder in the desktop's file
+  manager (`xdg-open`, or `open` on macOS). Neither is offered on a phone, a remote browser or for an agent on
+  another machine, and only for folders chat files may use (Settings › Security).
 - **Following new messages**: a new or growing reply (typed in as it arrives, or shown at once)
   keeps the view at the bottom only if you were at the bottom. Scroll up (wheel, touch, keyboard
   or scrollbar) and the view stays where you are until you scroll back to the bottom or tap the
@@ -45,6 +61,18 @@ Claude Code, Codex, Devin, Antigravity and Hermes Agent terminals open in conver
   reference instances. Incomplete, unsupported or unsafe diagrams stay readable code. Scripts,
   foreign HTML, animation and external resources are rejected; raw inline SVG is not inserted
   into the page. Other fence languages and file-explorer document fences remain code.
+- <a id="tickable-checklists"></a>**Tickable checklists**: the Markdown task items (`- [ ]` / `- [x]`) in an agent's reply are
+  checkboxes you can tick, also nested and inside an accordion; the box stands where the bullet was, and on a phone a tap on the
+  item's words ticks it too. Ticking is passive: nothing is sent and the agent is never woken or prompted. The ticks are kept on
+  the server for each conversation and reply, so they survive a reload and show on your other devices: within a few seconds while
+  the conversation is on screen and one of its last five replies holds a list (or ticks wait to be sent), otherwise when you open
+  it. A chip above the message field (*2 ticked items will be sent*) says what the next message will carry; **×** on it drops
+  that state without sending it. When you send a message, wherdr appends a compact block to it:
+  `Checklist from your 10:39 message:` then one line per item you changed, `[x] Header`, `[ ] Alert card › one layout` (text shortened, a nested item with
+  its parents' labels). Only your own changes since the agent wrote the list or since they were last sent are counted and sent:
+  an item the agent ticked itself is not. After sending, that state counts as sent: a later change is sent again with a later
+  message. A block never goes alone (an empty message stays unsent), never with a slash command, and a choice tapped in the
+  conversation does not carry it. It works in a coordinator's chat, a task agent's and Alfred's.
 - <a id="live-status-cards"></a>**Live status cards**: a code fence labelled `wherdr` whose lines are all `status …` shows one
   card per line, read from wherdr's own data, never from what the agent wrote:
   `status machine:<key or name>` (online or offline, free memory, load, agents),
@@ -62,11 +90,17 @@ Claude Code, Codex, Devin, Antigravity and Hermes Agent terminals open in conver
   Settings › Projects › KEY › Guards*, *Open Task KEY-12*, *Open Board › KEY › ui*). A tap opens
   the place in the app, on a computer and a phone,
   without reloading; Back returns to the conversation. Other links open in a new tab, other
-  inline code stays plain. The addresses: `#/`, `#/review` (Tasks to review; the former `#/decisions` opens it too), `#/board` (with `?project=KEY`,
-  `?tag=TAG` or `?task=ID`), `#/settings?section=<section>`, a tab of Settings › Conversation
-  `#/settings?section=conversation&tab=<tab>` (`display`, `dictation`, `read-aloud`) and a
-  project's sheet `#/settings?section=projects&project=KEY&tab=<tab>`; Alfred and coordinators get the list in
-  their instructions.
+  inline code stays plain. The addresses an agent gives, and no others (a coordinator has this list
+  in its instructions, Alfred reads it here):
+  - `#/` is Home; `#/review` is Tasks to review (the former `#/decisions` opens it too).
+  - `#/board`, with `?project=KEY`, `?tag=TAG` or `?task=ID` (a task's sheet over the page).
+  - `#/settings?section=<section>`, one of `appearance`, `conversation`, `terminal`, `agents`,
+    `machines`, `projects`, `plugins`, `phone`, `notifications`, `security`, `shortcuts` or
+    `about`; `section=pacing` opens Agents at its Pace group.
+  - A tab of Settings › Conversation: `#/settings?section=conversation&tab=<tab>`, with `display`,
+    `dictation` or `read-aloud`.
+  - A project's sheet: `#/settings?section=projects&project=KEY&tab=<tab>`, with `general`,
+    `workflow`, `guards`, `automations` or `autopilot` (the coordinator's autopilot panel).
 - **Task cards**: an agent shows a task where it stands with a code fence labelled `wherdr`, one
   line `task KEY-12` per task. Each line shows the task's row as in the sidebar's Tasks to
   handle: its key, title, step and what to do, read live from the board (every 15 s, and after
@@ -139,11 +173,18 @@ Claude Code, Codex, Devin, Antigravity and Hermes Agent terminals open in conver
   folder (`wherdr pm ui show file docs/plan.md`, a path relative to its folder: never `~`, `..`
   or a path outside it), a coordinator also a file of one of its project's tasks' folders (its
   report, screenshots, mockups: `ui show file ABC-24/mockups/page.html`, or the absolute path under
-  the pm tasks folder; another project's task only within its reach), or a task's screenshots (`wherdr pm ui show shots WHR-12`, once the task
-  has some). On a wide computer they open in the side panel, in place of Settings (drag its left
+  the pm tasks folder; another project's task only within its reach; a task's file is read on the
+  machine the task ran on, and the command fails with `not_found`, naming that machine, when it is
+  not there), or a task's screenshots (`wherdr pm ui show shots WHR-12`, once the task
+  has some). A task with no screenshots of a step (a study, say) shows the images of its folder's
+  `shots/` instead (`<pm tasks folder>/WHR-12/shots/`, on the machine the task ran on; PNG, JPEG, WebP or GIF,
+  subfolders up to two deep, hidden files and links left out, the first 500) as a plain gallery with
+  each file's name, loaded one by one, with no total size limit (50 MB per image); with neither, it
+  is refused. On a wide computer they open in the side panel, in place of Settings (drag its left
   edge, or the arrow keys on it, to resize; double-click: default width; kept on the device): the file
-  read-only as in Files, as a document under the panel's one header (see [One file shown alone](files.md#one-file); an HTML page runs as a page), the screenshots by step, before and after side by side, with a button
-  to open the task. On a phone a card shows above the message field, and a tap opens a sheet
+  read-only as in Files, as a document under the panel's one header (see [One file shown alone](files.md#one-file); an HTML page runs as a page up to 256 KB, a larger one shows its start as text), the screenshots by step, before and after side by side, with a button
+  to open the task. On a phone a card shows above the message field, in the conversation column and as wide as the
+  field, and a tap opens a sheet
   (before and after toggled). A tap on a shown image (the file, an image of a shown Markdown
   file, a screenshot) opens the full-screen viewer, with zoom and pan, through the images shown
   together. The card also stays in the reply (a ```wherdr block of
@@ -165,6 +206,11 @@ Claude Code, Codex, Devin, Antigravity and Hermes Agent terminals open in conver
   answers. wherdr reads the screen again right before answering and refuses the answer if the
   question changed meanwhile. A free answer selects its option, waits for the field, then types
   the text. Unrecognized blocking screens offer the real terminal.
+- **Recap**: when you come back to a Claude Code conversation, Claude Code writes a short summary
+  of the work in progress (its terminal's *※ recap: …*). It shows where it sits in the
+  conversation as a quiet italic line with a small *Recap* label, not a message: it is never an
+  agent reply (no notification, no read-aloud, not the latest reply). The latest recap is a shade
+  brighter than older ones.
 - **While the agent works**: the line under the conversation shows what it is doing, read from
   its screen: Claude Code's own verb with its spinning star (*✻ Orbiting…*, orange), omp's running
   step and the turn's time; other agents, or a Claude conversation that is not open, show
@@ -172,8 +218,30 @@ Claude Code, Codex, Devin, Antigravity and Hermes Agent terminals open in conver
 - **Background jobs**: when Claude Code's turn is over but jobs it started still run (its footer
   counts them, *· 1 shell*), the line says so with a still dot, *1 shell running in the
   background*, instead of *Claude is working…*; the composer is at rest, messages go at once.
+  With exactly one job, the line names it instead: a shell by the short description Claude gave
+  its command (*Wait for the preview deploy running in the background*, the name shortened with
+  an ellipsis on a phone), an agent or a monitor by its own; a shell without one keeps the count.
+  Tap the line to open **Background jobs**: a sheet with each job Claude Code still runs (its
+  shells started with `run_in_background`, a `!` command sent there with ctrl+b, its background
+  agents, its teammates (*@name · description*; the output of one in its own pane read from its own session) and monitors), all of them, newest first, each with its kind and running time, its command (a shell's
+  description above it when Claude gave one, the command then smaller; an agent's or monitor's description), its latest output (12 lines; an agent: its latest words and tool
+  calls) and **Stop**. wherdr reads the list from Claude's whole transcript: its last 8 MB first,
+  so a long conversation answers at once (a job started earlier shows a moment later, once the
+  rest is read in the background), then only what was added (a job's start, then its *task-notification*, or a teammate's shutdown, once it ends) and the output from the file Claude Code writes it to, on the
+  machine the agent runs on; the sheet refreshes every 2 s. A slow first read says *Reading the
+  conversation…*, and after 20 s *Reading the conversation took too long.* with **Try again**,
+  which goes on from what was read. Stop asks first, then goes through
+  Claude Code itself, as you would in its terminal: ↓ to its footer, Enter for its Background
+  list, the job's row, x. Claude's list shows no job ID: the row is taken as the job's only when
+  no other running job could be shown the same way (two commands cut to the same *…*), or when
+  the whole list lines up with the running jobs, else nothing is pressed. It never kills a process: when Claude is working, text waits in its
+  field or its list does not show that job, nothing is pressed and the sheet says to use the
+  Terminal tab. Other agents show no such line.
 - **Composer**: send messages while the agent works (queued: the agent's own queue when it takes
-  them, else held by wherdr and sent when the turn ends; never sent twice; a message sent while
+  them, else held by wherdr and sent when the turn ends; a matching Retry from any device uses the
+  existing send while it runs or its receipt while retained. A send whose answer was lost reads **Not confirmed**,
+  and a message with photos or a long text already sent there asks first, **Already sent at
+  HH:MM** with **Send anyway** / **Cancel**, see [Conversations on hc](core.md#conversations); a message sent while
   wherdr types a wake or another of its own messages into the agent waits for it, then goes;
   while Codex installs or updates itself, a message waits as **Queued · sent when Codex is ready**,
   and comes back into the field if Codex exits instead, see [Codex updates](quotas.md#codex-updates)), attach or paste
@@ -200,9 +268,17 @@ Claude Code, Codex, Devin, Antigravity and Hermes Agent terminals open in conver
   never its file path, also when the message was sent again (**Send now**, **Retry**) or waited
   in the agent's queue.
   Slash commands typed in the field (`/compact`, `/clear`…) are sent as text; **+** also lists
-  the common ones of Claude Code, Codex, omp and Antigravity. A command that opens a panel or a
-  picker (`/context`, `/model`…) shows the interactive terminal over the conversation. **Stop** (or `Esc`
-  in the empty field) interrupts the agent and says what core observed. When Claude Code
+  the common ones of Claude Code, Codex, omp and Antigravity. Typing `/` at the start of an omp or
+  Claude Code field lists the commands and skills that agent has, so that a skill is found without
+  knowing its name (`/ret` offers `/skill:retro`): the list narrows as you type, `↑` `↓` move, `Tab`
+  or `Enter` complete the highlighted one, `Esc` closes it, a tap picks on a phone, and **+** opens it
+  too. It is read from the agent itself, on the pane's own machine and in its folder, followed by a short fixed list of the commands the agent keeps to its screen (`/new`, `/resume`, `/permissions`…; the agent's own entry wins). A command that opens a panel or a
+  picker (`/context`, `/model`…) shows the interactive terminal over the conversation, once two screen
+  reads in a row agree. It opens at the pane's current size and only takes control (and fits the
+  terminal to this screen) on your first key, text or tap; a failed screen read leaves it open, and a
+  screen already handled in Terminal view does not bring it back on return to Conversation. **Stop** (or `Esc`
+  in the empty field) interrupts the agent (right after a send the button stays Send for 1.5 s,
+  so a double tap does not stop it) and says what core observed. When Claude Code
   suggests a reply (grayed-out in the empty field), `Tab` takes it on a computer and **Use**,
   inside the field on its right, on a phone. A long pasted text (log, output) becomes a
   tile in the field (*N lines*), sent to the agent as it is and shown as the same tile in the
@@ -215,8 +291,8 @@ Claude Code, Codex, Devin, Antigravity and Hermes Agent terminals open in conver
   hidden; a reading taken while omp rests, or before its panel hid the gauge, is marked as
   the last one.
 - **Composer and terminal together** on a computer: under an agent's terminal, the composer stays
-  available; typing in it takes control of the terminal's size ([Terminal](terminal.md)).
-- The model and effort pickers, the slash-command list and Codex update cards are v2 only.
+  available without taking control of the terminal's size ([Terminal](terminal.md)).
+- The model and effort pickers and Codex update cards are v2 only.
 
 An agent's reply can be quoted in the field question by question and point by point (a list
 item or a paragraph that asks nothing), so that one message answers them all:
@@ -305,10 +381,16 @@ choices "Rate limits" | "CSV export" | "Both"
 ````
 
 A tap sends that option at once as your reply, quoted to the last question written before the
-block (to the whole message when there is none), the same as typing it. The buttons stay live
+block (to the whole message when there is none), the same as typing it; to add words, type your
+own reply in the message field instead. The option answered is the one your finger went down
+on, even if the page moves before the tap ends (the message field folding as it loses focus),
+and from the tap the card takes no other answer while yours is on its way; Cancel on that
+message puts the card back live. The buttons stay live
 until a sent message answers them, even when the agent wrote another message below (a wake, a
 report); then they are greyed, the answer given marked. A `wherdr` block with a line wherdr does not understand (a
-missing quote, no option or more than four, an option over 80 characters, an unknown kind) shows as ordinary code.
+missing quote, no option or more than four, an option over 120 characters, an unknown kind) shows as ordinary code.
+Agents are told 80 characters per option and 200 per question; the cards draw up to 120 and 250, so
+a near miss still shows as a card, a long option wrapping inside its button.
 
 **Several questions in one card.** When an agent has several questions at once (a plan to
 settle, say), it asks them in one `questions` card instead of a numbered list or one message
@@ -330,9 +412,13 @@ answer. On a computer, with the focus in the card, a digit goes to that question
 (`a` to `d`) picks that option and moves to the next one. **Send** sends all the answers as one
 reply, quoted to the message, one line per question: `1A Postgres`, then `2B No, remove it`: the
 number, the option's letter and its text, or your own words, exactly as typed, after the number. Send needs one answer at least; a question left
-unanswered is sent as `skip`, and the card says how many will be. Like choice buttons, the card stays
+unanswered is sent as `skip`, and the card says how many will be. **Add a comment**, under the
+questions, takes words for the whole card ("yes, and also…"): they go in the same reply, on a
+last line of their own, `Note: <your words>`, which the agent is told to read and follow; a
+comment alone is enough to send (every question then `skip`). Typing in it or in an Other… field
+never triggers the digit and letter keys. Like choice buttons, the card stays
 live until you answer it, even under a later agent message; once answered it is greyed with the
-answers given. In
+answers given and the comment under them. In
 Tasks to review, the card in the agent's question answers it the same way.
 
 Above the field, **N questions unanswered** counts the questions of the agent's last message
@@ -348,6 +434,8 @@ field, so nothing moves when it comes or goes.
 **Settings › Conversation** has three tabs, each kept in the address so a link opens it:
 
 - **Display** (`#/settings?section=conversation&tab=display`, the default): default pane view,
+  **Copy on select** (selecting text with the mouse, in a conversation or the terminal, copies it at
+  once and shows *Copied*; never in a text field; on by default on a computer, off on a phone),
   typewriter, reply style and quoted replies. The typewriter's sample reply sits under **Show me**
   (closed by default; it plays once on opening, ↻ replays it, **Hide** folds it).
 - **Dictation** (`#/settings?section=conversation&tab=dictation`): off, on this device (its

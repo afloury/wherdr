@@ -382,6 +382,7 @@ body.short-bottom { --safe-bottom: 0px; }
 .global-search-agent .avatar .iconify { width: 18px; height: 18px; }
 .global-search-agent-main { flex: 1; min-width: 0; }
 .global-search-agent-title { font-weight: 600; font-size: 14px; line-height: 1.3; letter-spacing: -.01em; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.global-search-badge { margin-right: var(--badge-gap); vertical-align: 1px; }
 .global-search-agent-meta { display: flex; align-items: center; gap: 10px; margin-top: 4px; min-width: 0; }
 .global-search-machine { display: inline-flex; align-items: center; gap: 5px; min-width: 0; font: 400 11px/1.2 var(--mono); color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .global-search-machine .iconify { width: 12px; height: 12px; }
@@ -494,6 +495,10 @@ body.short-bottom { --safe-bottom: 0px; }
 .group-title .group-sort:hover { color: var(--text); }
 .agent-group.blocked .group-title { color: var(--rose); }
 .agent-group.blocked .group-title::before { background: var(--rose); }
+/* Home's attention cards (ReviewCard, NeedsYouCard): a full-width row with a blocked-colored left rule. */
+.review-card { display: flex; align-items: center; gap: 12px; width: 100%; min-width: 0; min-height: 56px; padding: 10px 12px; border: 1px solid var(--line); border-left: 2px solid var(--blocked); background: var(--surface); color: var(--text); text-align: left; cursor: pointer; }
+.review-card:hover { background: var(--surface-2); }
+.review-card:focus-visible { outline: 1px solid var(--mauve); outline-offset: -1px; }
 
 /* Small mono tag on a card (usage limit). */
 .card-tag {
@@ -978,7 +983,8 @@ body.short-bottom { --safe-bottom: 0px; }
 }
 .term-banner > span { flex: 1; }
 .term-banner > .term-banner-icon { width: 16px; height: 16px; color: var(--ochre); flex: none; }
-/* A place an agent opened with `ui open` (UiOpenCard.vue), above the message field. */
+/* A place an agent opened with `ui open` (UiOpenCard.vue) or a file it showed with `ui show`
+   (UiShowCard.vue), above the message field, in a row with the field's gutters. */
 .ui-open-row { flex: none; padding: 6px 12px; }
 .ui-open-card { display: flex; align-items: stretch; background: var(--surface); border: 1px solid var(--line); }
 .ui-open-card:hover, .ui-open-card:focus-within { border-color: var(--accent); }
@@ -991,7 +997,7 @@ body.short-bottom { --safe-bottom: 0px; }
 .ui-open-x { display: grid; place-items: center; width: 44px; flex: none; border-left: 1px solid var(--line); color: var(--muted); cursor: pointer; }
 .ui-open-x:hover { color: var(--text); }
 /* The "questions unanswered" chip floats above the message field: room for it under the card. */
-.ui-open-card:has(+ .composer .composer-ask-anchor) { margin-bottom: 36px; }
+.ui-open-row:has(+ .composer .composer-ask-anchor) { padding-bottom: 42px; }
 .ui-show-top { display: flex; align-items: stretch; flex: none; min-height: 56px; border-bottom: 1px solid var(--line); }
 .ui-show-head { display: flex; flex-direction: column; justify-content: center; gap: 3px; flex: 1; min-width: 0; padding: 8px 16px; }
 .ui-show-head h2 { font: 700 16px/1.2 var(--sans); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1032,6 +1038,9 @@ body.short-bottom { --safe-bottom: 0px; }
 
 /* ---------- Terminal ---------- */
 #termWrap { position: relative; flex: 1; min-height: 0; padding: 6px 4px 0 6px; background: var(--bg); }
+/* Keyboard open: the pane keeps its size (useTerminal), the canvas overflows
+   the shortened window — clip it instead of letting it paint over the row below. */
+body.kb #termWrap { overflow: hidden; }
 /* The layer receives touch gestures; on a computer, the mouse must reach
    xterm for selection and the programs' mouse mode. */
 #term { position: absolute; inset: 6px 4px 0 6px; z-index: 0; }
@@ -1427,6 +1436,12 @@ button.omp-tool-head:hover .omp-tool-chev { color: var(--text-strong); }
 .new-sep-leave-active { transition: opacity .6s ease; }
 .new-sep-leave-to { opacity: 0; }
 @media (prefers-reduced-motion: reduce) { .new-sep-leave-active { transition: none; } }
+/* Claude Code's recap ("※ recap: …", ChatView): a quiet italic line, Markdown inline only; the latest one a shade brighter. */
+.msg-recap { display: flex; align-items: baseline; gap: 8px; margin: 4px 0; padding-left: 10px; border-left: 2px solid var(--line-soft); font-size: 13px; line-height: 1.5; color: var(--dim); }
+.msg-recap-label { flex: none; font: 500 10.5px/1 var(--mono); letter-spacing: .12em; text-transform: uppercase; }
+.msg-recap-text { min-width: 0; font-style: italic; overflow-wrap: anywhere; }
+.msg-recap-text code { font-style: normal; }
+.msg-recap.latest { color: var(--muted); border-left-color: var(--line); }
 /* Local "/" command with more output: the line opens it (see ChatView). */
 .msg-cmd > button.msg-system { width: 100%; background: none; border: 0; padding: 0; cursor: pointer; color: var(--dim); }
 .msg-cmd > button.msg-system > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -2318,6 +2333,9 @@ body.kb .composer { padding-bottom: 8px; }
 .settings-section-title { display: none; }
 .settings-version { font: 500 12px/1.5 var(--mono); color: var(--muted); }
 .settings-group { margin: 0 0 30px; }
+/* Notifications: while this device has no subscription, its card comes first. */
+.notify-section { display: flex; flex-direction: column; }
+.notify-section > .notify-device.first { order: -1; }
 .settings-tabs { margin: 0 0 26px; }
 .settings-group h3, .theme-section-title {
   display: flex; align-items: center; gap: 10px; margin: 0 0 10px;
@@ -3348,10 +3366,53 @@ body.kb .interactive-terminal { top: var(--vv-top, 0px); bottom: auto; height: v
 .composer-ask .iconify, .composer-ask svg { width: 11px; height: 11px; color: var(--accent); }
 .composer-ask:is(:hover, :focus-visible) { color: var(--text); border-color: var(--accent); outline: 0; }
 @keyframes composer-ask-in { from { opacity: 0; transform: translateY(3px); } }
+/* What the agent offers after "/" (Composer.vue): over the conversation, above the field, out of the
+   flow like the tab above. The highlighted row is the one Tab or Enter completes. */
+.composer-slash-anchor { position: relative; height: 0; z-index: 4; }
+/* Over the conversation's floating button (scroll to the end) while the list is open. */
+.composer:has(.composer-slash) { z-index: 20; }
+.composer-slash {
+  position: absolute; left: 0; right: 0; bottom: 6px; max-height: min(320px, calc(var(--vv-h, 100dvh) * .45));
+  overflow-y: auto; overscroll-behavior: contain; background: var(--bg-2); color: var(--text);
+  border: 1px solid var(--line); border-radius: 0; box-shadow: 0 30px 80px var(--shadow);
+  animation: composer-ask-in 160ms ease-out;
+}
+.slash-row {
+  position: relative; display: flex; align-items: baseline; gap: 12px; width: 100%; min-width: 0; padding: 10px 12px;
+  text-align: left; color: var(--text-2); background: none; border: 0; border-radius: 0; cursor: pointer;
+}
+.slash-row + .slash-row { border-top: 1px solid var(--line-soft); }
+.slash-row::before { content: ''; position: absolute; inset: 0 auto 0 0; width: 2px; background: transparent; }
+.slash-row.active { color: var(--text); background: var(--surface-2); }
+.slash-row.active::before { background: var(--mauve); }
+.slash-name { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 13px/1.4 var(--mono); color: var(--text); }
+.slash-hint { flex: none; font: 11px/1.4 var(--mono); color: var(--dim); }
+.slash-desc { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 12.5px/1.4 var(--sans); color: var(--text-3); }
+.slash-kind { flex: none; margin-left: auto; font: 400 10.5px/1.2 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--dim); }
+.slash-state { display: flex; flex-direction: column; gap: 9px; padding: 12px 14px; }
+.slash-state.failed { flex-direction: row; align-items: center; justify-content: space-between; gap: 12px; font: 12.5px/1.4 var(--sans); color: var(--rose); }
+.slash-skel { height: 12px; }
+.slash-retry {
+  flex: none; padding: 1px 6px; font: 500 10.5px/1.4 var(--mono); text-transform: uppercase; letter-spacing: .04em;
+  color: inherit; background: none; border: 1px solid currentColor; border-radius: 0; cursor: pointer;
+}
+.slash-retry:hover { background: color-mix(in srgb, currentColor 14%, transparent); }
+/* Phone: the name and its kind on one line, the description under them; rows at the touch size. */
+@media (max-width: 699px), (max-width: 899px) and (max-height: 699px) and (max-device-width: 699px), (max-width: 899px) and (max-height: 699px) and (max-device-height: 699px), (max-width: 899px) and (max-height: 699px) and (pointer: fine), (max-width: 899px) and (max-height: 699px) and (pointer: none) {
+  .slash-row { flex-wrap: wrap; row-gap: 2px; padding: 8px 12px; }
+  .slash-kind { order: 2; }
+  .slash-desc { order: 3; flex: 1 0 100%; }
+}
+@media (pointer: coarse) {
+  .slash-row { flex-wrap: wrap; row-gap: 2px; padding: 8px 12px; min-height: 44px; }
+  .slash-kind { order: 2; }
+  .slash-desc { order: 3; flex: 1 0 100%; }
+  .slash-retry { min-height: 44px; padding: 0 12px; }
+}
 /* The question the reminder scrolled to. */
 .q-flash { animation: msg-flash 1.6s ease-out; }
 @media (prefers-reduced-motion: reduce) {
-  .composer-ask { animation: none; }
+  .composer-ask, .composer-slash { animation: none; }
   .q-flash { animation: none; outline: 1px solid var(--accent); }
 }
 /* Quotes in the field: one chip each, to remove it; on one scrolling line. */
@@ -3581,6 +3642,12 @@ button.msg-ref:is(:hover, :focus-visible) { border-color: color-mix(in srgb, var
 .phone-chrome .mode-btn { border: 1px solid transparent; border-radius: 0; }
 .phone-chrome .mode-btn.on { border-color: var(--accent); }
 .composer-actions { display: contents; }
+/* The plugin slot of the Home and agent headers: zero-width while empty. */
+.header-actions { display: inline-flex; align-items: center; gap: inherit; flex: none; }
+.agent-actions .header-actions { margin-right: 4px; }
+.header-actions:empty, .header-actions:not(:has(> :not(.header-action:empty))) { display: none; }
+.header-action { display: contents; }
+.header-action:empty { display: none; }
 
 /* Projects and board (ProjectsSettings, BoardView, TaskSheet). */
 .mono-label { font-family: var(--font-mono, 'JetBrains Mono', monospace); text-transform: uppercase; letter-spacing: .08em; font-size: 12px; color: var(--text-2); }
@@ -3590,3 +3657,27 @@ button.msg-ref:is(:hover, :focus-visible) { border-color: color-mix(in srgb, var
 .board-tags { display: flex; flex-wrap: wrap; gap: 4px; }
 .board-chip { font: 500 12px var(--font-mono); padding: 2px 6px; border: 1px solid var(--line); color: var(--text-2); }
 a.board-chip { color: var(--accent); text-decoration: none; }
+
+/* Background jobs sheet (BackgroundJobsSheet.vue, WHR-625). */
+.bg-jobs { display: flex; flex-direction: column; min-width: 0; }
+.bg-job { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 14px 0; border-top: 1px solid var(--line-soft); }
+.bg-job:first-child { border-top: 0; padding-top: 0; }
+.bg-job-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; }
+.bg-job-kind { font: 500 11px/1 var(--font-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.bg-job-stop { position: relative; }
+.bg-job-stop::after { content: ''; position: absolute; inset: -6px 0; }
+.bg-job-cmd { display: block; font: 500 13px/1.45 var(--font-mono); color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
+/* A shell's description above its command: the command then smaller and muted. */
+.bg-job-title { margin: 0; font-size: 14px; font-weight: 500; line-height: 1.4; color: var(--text); overflow-wrap: anywhere; }
+.bg-job-title + .bg-job-cmd { font-size: 12px; font-weight: 400; color: var(--muted); }
+.bg-job-out { margin: 0; padding: 8px 10px; max-height: 14lh; overflow: hidden; background: var(--surface); border: 1px solid var(--line-soft); font: 400 12px/1.5 var(--font-mono); color: var(--text-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+.bg-job-empty, .bg-jobs-note { margin: 0; font-size: 13px; color: var(--muted); }
+.bg-job-skel { height: 96px; margin-bottom: 12px; }
+/* Its 44 px target stays clear of the composer's "1 question unanswered" tab, which rises 24 px over the conversation. */
+.chat-status:has(> .chat-status-open) { padding-bottom: 28px; }
+.chat-status-open { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; margin: -12px 0 0; padding: 0; background: none; border: 0; color: inherit; font: inherit; cursor: pointer; text-decoration: underline dotted var(--dim); text-underline-offset: 3px; }
+.chat-status-open:hover { color: var(--text); }
+/* One job named (ChatStatusLine): its name shortened with an ellipsis, "running in the background" kept. */
+.chat-status-open { max-width: 100%; min-width: 0; }
+.chat-status-job { display: flex; min-width: 0; white-space: pre; }
+.chat-status-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }

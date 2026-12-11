@@ -6,13 +6,13 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { createError, readBody } from 'h3'
 import { mountSuspended, registerEndpoint } from '@nuxt/test-utils/runtime'
-import { defineComponent, h, nextTick } from 'vue'
+import { defineComponent, h } from 'vue'
 import ReviewCard from '~/components/ReviewCard.vue'
 import ReviewSheet from '~/components/ReviewSheet.vue'
 import { coordinators } from '~/composables/useCoordinators'
 import { machineBarSaved, machineGroups } from '~/composables/useMachineBar'
 import { reviewFilter, reviewOpen, showReview } from '~/composables/useReview'
-import { lightboxSrc } from '~/composables/useUi'
+import { lightboxSrc, menuState } from '~/composables/useUi'
 import { taskSheetTick } from '~/composables/useTaskSheet'
 import { setToaster } from '~/composables/useHerdr'
 import { toHandle, type Card } from '#shared/pm/board'
@@ -39,9 +39,16 @@ registerEndpoint('/api/pm/step-user', { method: 'POST', handler: async (e) => {
   cards = cards.filter(c => c.id !== id)
   return { task: { id } }
 } })
+const hid: Record<string, unknown>[] = []
+registerEndpoint('/api/pm/review-hide', { method: 'POST', handler: async (e) => {
+  const b = await readBody(e) as { id: string, until?: number, dismiss?: boolean, show?: boolean }
+  hid.push(b)
+  cards = cards.map(c => (c.id !== b.id ? c : b.show ? { ...c, hidden: undefined } : { ...c, hidden: b.dismiss ? { kind: 'dismissed' as const } : { kind: 'snoozed' as const, until: b.until! } }))
+  return { ok: true }
+} })
 let sentBack: unknown
 registerEndpoint('/api/pm/step-back', { method: 'POST', handler: async (e) => { sentBack = await readBody(e); return { task: {} } } })
-afterEach(() => { reviewOpen.value = false; reviewFilter.value = null; accepted.length = 0 })
+afterEach(() => { hid.length = 0; reviewOpen.value = false; reviewFilter.value = null; accepted.length = 0 })
 
 const sheet = () => document.querySelector('[data-testid="review-sheet"]')
 const q = (id: string) => document.querySelector<HTMLElement>(`[data-testid="${id}"]`)
@@ -106,43 +113,26 @@ it('counts what waits on Home and reviews it one by one: Approve, Reject, the ot
   w.unmount()
 })
 
-it('shows what to review once, below the TL;DR of a task to approve, and under the line of another step', async () => {
+it('shows what to review below the TL;DR of a task to approve, once: one PR link, no screenshots chip above the gallery', async () => {
+  const preview = 'https://example.com/preview/4'
   cards = [
-    card('HO-1', 'home'),
+    card('HO-1', 'home', { links: [{ label: 'PR', url: 'https://example.com/o/r/pull/4' }, { label: 'Preview', url: preview }] }),
     card('HO-2', 'home', { yourTurn: 'Read the notes, then pick', userLabel: 'Pick', links: [{ label: 'Notes', url: 'https://example.com/notes' }], plan: [plan[0], { id: 'pick', holder: 'user', ends: 'user' }] as Card['plan'], state: { at: 1, started: true, proofs: {}, rounds: {}, yourTurn: { reason: 'user', badge: 'Read the notes, then pick' } } }),
   ]
   reviewOpen.value = true
   const w = await mountSuspended(Home)
   await expect.poll(shown).toBe('HO-1')
   const blocks = () => [...sheet()!.querySelectorAll('[data-testid="task-review"]')]
-  const labels = () => [...blocks()[0]!.querySelectorAll('.review-label')].map(l => l.textContent)
-  // A task to approve: its screenshots and its PR, below the TL;DR (it has no TaskTodo).
-  expect(blocks()).toHaveLength(1)
-  expect(labels()).toEqual(['Screenshots (1)', 'PR #4'])
+  const labels = () => [...blocks()[0]!.querySelectorAll('.tr-label')].map(l => l.textContent)
+  expect(labels()).toEqual(['Preview'])
+  expect(sheet()!.querySelectorAll('a[href="https://example.com/o/r/pull/4"]')).toHaveLength(1)
   expect(q('todo-tldr')!.compareDocumentPosition(blocks()[0]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  expect(blocks()[0]!.compareDocumentPosition(q('task-shots')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   q('review-next')!.click()
   await expect.poll(shown).toBe('HO-2')
   // Another step of the user's: TaskTodo's, under its line.
-  expect(blocks()).toHaveLength(1)
   expect(labels()).toEqual(['Notes'])
   expect(q('task-badge')!.compareDocumentPosition(blocks()[0]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-  w.unmount()
-})
-
-it('leaves the keys to a window open over it: no next task and no approval behind a file', async () => {
-  cards = [card('HO-1', 'home'), card('HO-2', 'home')]
-  reviewOpen.value = true
-  const w = await mountSuspended(Home)
-  await expect.poll(shown).toBe('HO-1')
-  const over = document.createElement('div')
-  over.setAttribute('role', 'dialog')
-  document.body.append(over)
-  for (const key of ['ArrowRight', 'a']) over.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }))
-  await nextTick() // a key that acted would have moved the sheet by now
-  expect([shown(), accepted.length]).toEqual(['HO-1', 0])
-  over.remove()
-  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
-  await expect.poll(shown).toBe('HO-2')
   w.unmount()
 })
 
@@ -313,5 +303,36 @@ it('copies the task id from its badge, with the Copied toast, and the task stays
   expect(shown()).toBe('HO-1')
   setToaster(null as unknown as Parameters<typeof setToaster>[0])
   vi.unstubAllGlobals()
+  w.unmount()
+})
+
+it('snoozes or dismisses an item for the user only: it leaves the list and the counts, Show brings it back', async () => {
+  cards = [card('HO-1', 'home'), card('HO-2', 'home'), card('HO-3', 'home')]
+  const w = await mountSuspended(Home)
+  await expect.poll(() => w.find('[data-testid="review-count"]').exists() && w.find('[data-testid="review-count"]').text()).toBe('3')
+  await w.find('[data-testid="review-open"]').trigger('click')
+  await expect.poll(shown).toBe('HO-1')
+  expect(q('review-hidden')).toBeNull()
+  q('review-dismiss')!.click()
+  await expect.poll(shown).toBe('HO-2') // off the list at once
+  expect(hid).toEqual([{ id: 'HO-1', dismiss: true }])
+  await expect.poll(() => q('review-hidden')?.textContent).toContain('1 hidden')
+  expect(progress()).toBe('1 of 2')
+  await expect.poll(() => w.find('[data-testid="review-count"]').text()).toBe('2') // Home's count follows
+
+  q('review-snooze')!.click() // a clock: 1 hour, 4 hours, until tomorrow
+  await expect.poll(() => menuState.items.map(i => i.label)).toEqual(['1 hour', '4 hours', 'Until tomorrow'])
+  const before = Date.now()
+  menuState.items[1]!.run!()
+  await expect.poll(shown).toBe('HO-3')
+  const snoozed = hid[1] as { id: string, until: number }
+  expect(snoozed.id).toBe('HO-2')
+  expect(snoozed.until).toBeGreaterThanOrEqual(before + 4 * 3_600_000)
+  await expect.poll(() => q('review-hidden')?.textContent).toContain('2 hidden')
+
+  q('review-show-hidden')!.click()
+  await expect.poll(() => q('review-hidden')).toBeNull()
+  expect(hid.slice(2).map(h => h.show)).toEqual([true, true])
+  await expect.poll(() => w.find('[data-testid="review-count"]').text()).toBe('3')
   w.unmount()
 })

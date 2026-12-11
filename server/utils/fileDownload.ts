@@ -7,35 +7,37 @@
 // GET and HEAD (files/download.get.ts, download.head.ts).
 import type { H3Event } from 'h3'
 import { getQuery, getRequestHeader, setResponseHeader, setResponseStatus } from 'h3'
-import { TEXT_BYTES, attachmentHeader, isHtmlPage, isPdf, readBytesIn, readFileBytes, readWrittenBytes, videoType } from './files'
+import { TEXT_BYTES, attachmentHeader, isHtmlPage, isPdf, readFileBytes, readWrittenBytes, videoType } from './files'
 import { HerdrError } from './herdr'
 import { coreFilesMachine } from './coreFilesMachine'
 import { defineApi } from './http'
 import { findPane } from './state'
 import { chatFilesPolicy } from './chatFiles'
-import { answer, cutOnError, openVideo, openVideoIn, openWrittenVideo } from './videoStream'
-import { taskQuery } from './pmTaskFiles'
+import { answer, cutOnError, openVideo, openWrittenVideo } from './videoStream'
 import { PAGE_CSP } from './csp'
+import { taskFileElsewhere } from './taskFiles'
 
-import type { Machine } from './machines'
 import type { Pane } from '../../shared/types'
 
-// A task's root (`task=&in=`: pmTaskFiles.ts) or an agent's pane.
-type Source = { task: { m: Machine, root: string } } | { pane: Pane }
+// Where the file asked for is: a path written in a conversation into the folder
+// of a task that ran elsewhere is on that machine (taskFiles.ts).
+async function source(p: Pane, q: Record<string, unknown>) {
+  const own = await coreFilesMachine(p.machine)
+  const t = q.from === 'chat' ? await taskFileElsewhere(own, q.path) : null
+  return { m: t?.machine ?? own, path: t?.path ?? q.path }
+}
 
-async function serveVideo(event: H3Event, src: Source, q: Record<string, unknown>, type: string) {
-  const m = 'task' in src ? src.task.m : await coreFilesMachine(src.pane.machine)
+async function serveVideo(event: H3Event, p: Pane, q: Record<string, unknown>, type: string) {
+  const { m, path } = await source(p, q)
   const res = event.node.res
   // The browser drops a request (seek, closed player): the read stops with
   // it, from the start: while the file opens too.
   const closed = new AbortController()
   res.once('close', () => closed.abort())
   if (res.destroyed) closed.abort()
-  const v = 'task' in src
-    ? await openVideoIn(m, src.task.root, q.path, closed.signal)
-    : q.from === 'chat'
-      ? await openWrittenVideo(m, src.pane.cwd, q.path, closed.signal, await chatFilesPolicy())
-      : await openVideo(m, src.pane.cwd!, q.path, closed.signal)
+  const v = q.from === 'chat'
+    ? await openWrittenVideo(m, p.cwd, path, closed.signal, await chatFilesPolicy())
+    : await openVideo(m, p.cwd!, path, closed.signal)
   if (closed.signal.aborted) {
     v.close()
     return ''
@@ -72,22 +74,15 @@ async function serveVideo(event: H3Event, src: Source, q: Record<string, unknown
 
 export const fileDownload = defineApi(async (event) => {
   const q = getQuery(event)
-  const task = await taskQuery(q)
-  let src: Source
-  if (task) src = { task }
-  else {
-    const p = findPane(String(q.pane || ''))
-    if (!p) throw new HerdrError('bad_pane', 'Pane not found')
-    if (q.from !== 'chat' && !p.cwd) throw new HerdrError('bad_cwd', 'This agent’s folder is unknown')
-    src = { pane: p }
-  }
+  const p = findPane(String(q.pane || ''))
+  if (!p) throw new HerdrError('bad_pane', 'Pane not found')
+  if (q.from !== 'chat' && !p.cwd) throw new HerdrError('bad_cwd', 'This agent’s folder is unknown')
   const video = q.inline === '1' ? videoType(String(q.path || '')) : undefined
-  if (video) return serveVideo(event, src, q, video)
-  const f = 'task' in src
-    ? await readBytesIn(src.task.m, src.task.root, q.path)
-    : q.from === 'chat'
-      ? await readWrittenBytes(await coreFilesMachine(src.pane.machine), src.pane.cwd, q.path, await chatFilesPolicy())
-      : await readFileBytes(await coreFilesMachine(src.pane.machine), src.pane.cwd!, q.path)
+  if (video) return serveVideo(event, p, q, video)
+  const { m, path } = await source(p, q)
+  const f = q.from === 'chat'
+    ? await readWrittenBytes(m, p.cwd, path, await chatFilesPolicy())
+    : await readFileBytes(m, p.cwd!, path)
   setResponseHeader(event, 'x-content-type-options', 'nosniff')
   if (q.inline === '1' && isHtmlPage(f.name)) {
     if (f.body.length > TEXT_BYTES) throw new HerdrError('too_large', 'Page too large to preview (256 KB max).')

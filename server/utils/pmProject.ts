@@ -59,6 +59,7 @@ export async function projectView(store: PmStore, key: string) {
 // { name?, base?, prefs? }: prefs (worker and reviewer agents) live in the workflow.
 // authorization: the request's; with a token (a coordinator, Alfred) the On state change command is refused.
 export async function updateProject(store: PmStore, key: unknown, body: Record<string, unknown>, authorization?: unknown) {
+  if (body.releaseIdleMinutes !== undefined && bearer(authorization)) throw new HerdrError('forbidden', 'Only the user sets when idle agents are released, in the project\'s settings')
   if ((body.onStateChange !== undefined || body.follow === 'onStateChange') && bearer(authorization)) throw new HerdrError('forbidden', 'Only the user sets the On state change command, in the project\'s settings')
   // { follow: <field> }: a member takes its workspace's value of that field again.
   if (body.follow !== undefined) {
@@ -74,7 +75,8 @@ export async function updateProject(store: PmStore, key: unknown, body: Record<s
   const member = !!p?.workspace && !(await store.savedWorkflow(p.key))
   if (body.prefs !== undefined) {
     const { t } = await workflowOf(store, key)
-    const prefs = cleanPrefs(body.prefs)
+    // models (per program) is set in the workflow's JSON only: kept.
+    const prefs = { ...cleanPrefs(body.prefs), ...(!member && t.prefs?.models ? { models: t.prefs.models } : {}) }
     const { prefs: _old, ...rest } = t
     if (member) await store.setMemberSetup(key, { prefs })
     else await store.saveWorkflow(t.id.toUpperCase(), Object.keys(prefs).length ? { ...rest, prefs } : rest)

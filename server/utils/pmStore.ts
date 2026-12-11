@@ -21,7 +21,7 @@ import type { RepoVisibility } from '../../shared/pm/visibility'
 import { WEIGHTS, defaultWorkflow, isContextError, isWeight, readContext, startOverFrom, validateTemplate, type Template } from '../../shared/pm/workflow'
 import { checkTaskContext } from '../../shared/pm/context'
 import { templateChanges, type LogEntry } from '../../shared/pm/templateText'
-import { publicTask, taskPlan, taskPrefsOf, type Run, type Task, type TaskLogEntry } from '../../shared/pm/run'
+import { taskPlan, taskPrefsOf, type Run, type Task, type TaskLogEntry } from '../../shared/pm/run'
 import { replan } from '../../shared/pm/steps'
 import { afterIds } from '../../shared/pm/advance'
 import { parseFiles } from '../../shared/pm/files'
@@ -32,6 +32,7 @@ import { HerdrError } from './herdr'
 import type { FolderOptions } from '../../shared/pm/newProject'
 import { MAIN, type CoordinatorAgent, type NotedTurn, type Proposal, type ProposalAnswer } from '../../shared/pm/coordinator'
 import type { Incident } from '../../shared/pm/incident'
+import { DEFAULT_RELEASE_IDLE_MIN } from '../../shared/pm/releaseIdle'
 import { NEW_AUTOPILOT, type Autopilot, type DayCount, type LastWake, type TaskStatus } from '../../shared/pm/autopilot'
 import { readQueue, sinceYesterday, type Wake, type WakeSkip } from '../../shared/pm/wakes'
 import type { HealthSent } from '../../shared/pm/health'
@@ -257,7 +258,17 @@ export function createPmStore(dir = path.join(DATA_DIR, 'projects')) {
     const disk = TASK_ID_RE.test(t.id) ? await readJson<Task>(path.join(files.tasks, `${t.id}.json`)) : null
     // The events seen stay seen, even when a caller's copy is older.
     const ran = disk?.stateRan || t.stateRan ? { stateRan: { ...disk?.stateRan, ...t.stateRan } } : {}
-    const now = Date.now(), m = withMark({ ...t, ...ran }, disk?.marks ?? t.marks, now), states = stateChanges(disk, m)
+    const now = Date.now(), m = withMark({ ...t, ...ran }, disk?.marks ?? t.marks, now)
+    // Waits for you runs again at a new wait only for a project that opted in (onStateChange.repeatWaits): its setting is
+    // read only when that would add a wait, so an ordinary write costs nothing extra and the default is once per task.
+    // Not for a caller's older copy: the store keeps the disk's marks and only it adds one, so a copy whose marks are not
+    // the disk's was taken before a later change (a decision adds a mark) and a wait the owner has decided is not told
+    // again. Compared by count and last mark, not by time: two marks in one millisecond are still two.
+    const lastMark = (x?: Task) => x?.marks?.at(-1)
+    const stale = !!disk?.marks && (t.marks?.length !== disk.marks.length || JSON.stringify(lastMark(t)) !== JSON.stringify(lastMark(disk)))
+    const once = stateChanges(disk, m), again = stale ? once : stateChanges(disk, m, true)
+    const repeat = !once.includes('waits') && again.includes('waits') && !!projectOf(effectiveProjects(await readProjects()), m.project)?.onStateChange?.repeatWaits
+    const states = repeat ? again : once
     const out = states.length ? { ...m, stateRan: { ...m.stateRan, ...Object.fromEntries(states.map(x => [eventOf(x), now])) } } : m
     await writeJson(path.join(files.tasks, `${t.id}.json`), out)
     if (states.length && onStates) setImmediate(() => onStates!(out, states))
@@ -353,7 +364,7 @@ export function createPmStore(dir = path.join(DATA_DIR, 'projects')) {
   return {
     files,
     async overview(): Promise<PmOverview> {
-      return { enabled: await enabled(), projects: effectiveProjects(await projects()), templates: await templates(), tasks: (await tasks()).map(publicTask) }
+      return { enabled: await enabled(), projects: effectiveProjects(await projects()), templates: await templates() }
     },
     setEnabled: (on: boolean) => serial(async () => writeJson(files.pm, { ...await pm(), v: 1, enabled: on })),
     // Marks the terminals this wherdr starts (wherdr.install), so that two
@@ -367,6 +378,8 @@ export function createPmStore(dir = path.join(DATA_DIR, 'projects')) {
     }),
     enabled,
     tasks,
+    // The projects as stored, for a read that must write nothing: `projects` first runs the migrations, which save files.
+    storedProjects: readProjects,
     // Each member with its workspace's settings in force (effectiveProject).
     projects: async () => effectiveProjects(await projects()),
     // A task by its id, or by a key the project had or has now (WD-5 finds WHR-5).
@@ -662,7 +675,9 @@ export function createPmStore(dir = path.join(DATA_DIR, 'projects')) {
       const { list, i } = await findProject(key)
       // A workspace's shared fields are worked on as its own, then go back into `shared` (sinkShared).
       list[i] = liftShared(list[i]!)
-      const { base: _base, label: _label, aliases: _aliases, branchName: _bn, commitMessage: _cm, onStateChange: _os, deleteBranch: _db, coordinatorName: _cn, reach: _r, ...rest } = list[i]!
+      const { base: _base, label: _label, aliases: _aliases, branchName: _bn, commitMessage: _cm, onStateChange: _os, deleteBranch: _db, coordinatorName: _cn, reach: _r, releaseIdleMinutes: oldRelease, ...rest } = list[i]!
+      // 10 minutes is the default: stored only when it differs.
+      const releaseIdle = update.releaseIdleMinutes ?? oldRelease
       const keepBranch = (update.deleteBranch ?? list[i]!.deleteBranch) === false
       const base = update.base ?? list[i]!.base
       // '' goes back to task/{id}.
@@ -696,7 +711,7 @@ export function createPmStore(dir = path.join(DATA_DIR, 'projects')) {
       const allowed = machinesOf(rest, update)
       if (allowed.errors.length) throw badInput(allowed.errors)
       const overrides = memberOverrides(list[i]!, update)
-      list[i] = { ...kept, ...overrides, ...renamed(list[i]!, next), ...(update.name ? { name: update.name } : {}), ...ownName, ...(base ? { base } : {}), ...(branchName ? { branchName } : {}), ...ownMessage, ...(update.color ? { color: update.color } : {}), ...(allowed.machines ? { machines: allowed.machines, clones: allowed.clones } : {}), ...(allowed.paused ? { paused: allowed.paused } : {}), ...(placement && placement !== 'strongest' ? { placement } : {}), ...(update.archiveAfter !== undefined ? { archiveAfter: update.archiveAfter } : {}), ...(keepBranch ? { deleteBranch: false as const } : {}), ...(reach.length ? { reach } : {}), ...instr, ...sharedMessage }
+      list[i] = { ...kept, ...overrides, ...renamed(list[i]!, next), ...(update.name ? { name: update.name } : {}), ...ownName, ...(base ? { base } : {}), ...(branchName ? { branchName } : {}), ...ownMessage, ...(update.color ? { color: update.color } : {}), ...(allowed.machines ? { machines: allowed.machines, clones: allowed.clones } : {}), ...(allowed.paused ? { paused: allowed.paused } : {}), ...(placement && placement !== 'strongest' ? { placement } : {}), ...(update.archiveAfter !== undefined ? { archiveAfter: update.archiveAfter } : {}), ...(keepBranch ? { deleteBranch: false as const } : {}), ...(releaseIdle !== undefined && releaseIdle !== DEFAULT_RELEASE_IDLE_MIN ? { releaseIdleMinutes: releaseIdle } : {}), ...(reach.length ? { reach } : {}), ...instr, ...sharedMessage }
       // A workspace's root skills: only None is kept (rootSkills: false).
       if (isWorkspace(rest) && update.rootSkills !== undefined) {
         const { rootSkills: _rs, ...others } = list[i]!.shared ?? {}
