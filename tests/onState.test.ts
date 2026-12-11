@@ -161,8 +161,8 @@ describe('the On state change command', () => {
       await updateProject(store, 'CO', { onStateChange: { command: 'sync', events: ['waits'], repeatWaits: true } })
       await store.saveTask(task({ step: step() }))
       const timedOut = await store.updateTask('CO-1', t => ({ ...t, step: wait(1, 'timeout') }))
-      const asked = await store.updateTask('CO-1', t => ({ ...t, step: wait(1, 'user') })) // no mark added: same step, still waiting
-      expect(asked.marks).toEqual(timedOut.marks)
+      const asked = await store.updateTask('CO-1', t => ({ ...t, step: wait(1, 'user') })) // a new cause adds a mark (times.ts), not a new wait
+      expect(asked.marks).toEqual([...timedOut.marks!, { at: 1_700_000_000_000, step: 0, you: true, cause: 'review' }])
       await store.saveTask({ ...timedOut })
       await settle()
       expect(told.map(([, s]) => s.join())).toEqual(['started', 'waits'])
