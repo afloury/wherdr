@@ -28,6 +28,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **A coordinator kept across a herdr-core restart counts as stopped.** With *Keep after restart* on, herdr-core brings its terminal back as a bare shell, the coordinator gone. wherdr now treats it as stopped: no message is typed into the shell (a relay, a recheck, a card's outcome or a first message would run as a command line), its row offers *Resume*, and a message for it starts the coordinator again with its full start line, ending the shell. [Coordinators](docs/home.md#coordinators)
+
 - **The board opens much faster on a big install.** `GET /api/pm/overview` sent every task ever made, archived ones included (megabytes on a large install, read twice per board opening); it now carries only the switch, the projects and the templates. The board's 10-second refresh also skips a tick while its previous read is still on the way, so a slow link never runs two board reads at once.
 - **A Claude coordinator's first message arrives as a prompt.** On a new conversation, wherdr passed the message after `--add-dir <repo>`, which takes every following word as another folder, so a project coordinator on Claude started without its first instruction (the default workflow's first reply, a workspace's first prompt). The message now follows `--`, which ends Claude's options (#1131).
 - **A task file missing step fields no longer breaks the board.** A stored task whose step lacked its proofs or rounds made the whole board fail to load; the server now fills them in once at start. Thanks to [@simonsmallchua](https://github.com/simonsmallchua) (#1115).
