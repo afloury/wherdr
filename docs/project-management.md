@@ -1412,6 +1412,15 @@ What needs a person stays waiting even while its agent works: a *Needs you now* 
 question and a red CI. The task's sheet always shows the whole card, with its actions and *Report a
 problem*. Live, from the same events as the board, without a reload.
 
+**Answering the agent directly.** When you send a message from a task's worker or reviewer conversation,
+the task's step, guards, state and the agent's labels stay as they are, but it is told: the task log gets
+`you replied to the worker: <first words>` (by you), and the task's sheet and its *Tasks to review* entry
+show a muted *You replied to the agent at 14:32: <first words>* until the agent reports again (a new
+report, verdict or question). The task's coordinator and Alfred hear it once, in their next ordinary wake
+(`User replied directly to ACME-12's worker at 14:32 UTC: <first words>`); a reply never wakes them by itself.
+Only a message actually typed counts: one held while the agent installs, a retry of one already sent and a
+slash command (`/compact`) are not logged, nor what you type in the terminal.
+
 While the window is open, its list keeps its order and the task on screen never
 changes by itself: a task that becomes ready goes at the end (*2 of 6*), one
 handled elsewhere (approved, merged, answered) drops out, and if it is the one

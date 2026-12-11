@@ -1,6 +1,7 @@
 import { userMessageTo } from '../utils/pmCoordinator'
 import { pmStore } from '../utils/pmStore'
 import { userWrote } from '../utils/pmTalk'
+import { sendThenLog, userRepliedTo } from '../utils/pmReply'
 
 // The user's message. To a project coordinator, it also starts a user turn
 // (what --user-said and template edit need), noted before it is sent; to
@@ -15,11 +16,13 @@ export default defineApi(async (_event, b) => {
   const p = deps.pane(String(b.pane_id))
   const text = typeof b.text === 'string' ? b.text : ''
   if (p?.stopped && text.trim()) throw new HerdrError('agent_stopped', 'Codex exited after updating itself: restart it, then send again.')
-  return coreSend(deps, b, {
-    holdWhileInstalling: true,
-    beforeSend: async () => {
+  // Typed by this request (not held, not a retry) to a task's agent: its task and coordinators learn it (pmReply.ts).
+  return sendThenLog(
+    beforeSend => coreSend(deps, b, { holdWhileInstalling: true, beforeSend }),
+    async () => {
       userWrote(p?.coreAddress)
       await userMessageTo(pmStore(), p?.coreAddress, text, b.tab).catch(() => {})
     },
-  })
+    () => userRepliedTo(pmStore(), p?.coreAddress, text),
+  )
 })

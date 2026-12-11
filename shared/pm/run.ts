@@ -19,6 +19,7 @@ import type { Recovery } from './incident'
 import type { Parked } from './park'
 import { uiGuide } from './uiGuide'
 import type { StateEvent } from './onState'
+import type { RepliedMark } from './elsewhere'
 import type { ReleaseIdle } from './releaseIdle'
 
 // Who made a task: the user (the board, their turn), the coordinator in a
@@ -99,6 +100,7 @@ export interface Task {
   tldrHeld?: true // a new one waits for the pace of the Claude account
   question?: string // its agent's last message while it waits on a question, whole (Markdown)
   questionTldr?: TaskTldr // that question in a few plain lines, per question (summary.ts)
+  replied?: RepliedMark // the user answered its agent from its conversation (pmReply.ts): its sheet says so until the engine accepts the agent's report, verdict or question, which drop it; never moves the task
   recovery?: Recovery // its agent gone with an incident: the engine resumes it (recovery.ts)
   archived?: number // when the engine archived it, done for its project's delay: off the board (archive.ts)
   unarchived?: number // when the user brought it back to Done: its delay runs again from then
