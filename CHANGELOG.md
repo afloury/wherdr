@@ -20,10 +20,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- **The board paints its last cards at once, then refreshes.** Going back to the board no longer starts from card shapes: it shows the cards of its last read, then reads them again. The last summary is also stored on the device beside the saved home state, under the same offline-lease rule, so a reload paints the cards as soon as the app opens; a locked session or an ended lease shows none. [Board](docs/project-management.md#board).
+- **The board paints its active work first, and reads much less.** Its columns read the summary (`GET /api/pm/board?view=summary&cards=active`), every column but Done, then Done in a second read once they show; a task's sheet reads its whole card when it opens. Before, the board read every card whole (description, log, plan, reviews, reports) on each load and each 10 s poll: about 475 KB compressed on a real install, mostly done cards, against a few KB now. The sheet opened outside the board and a chat's screenshots block read one card instead of the board too. [Details](docs/project-management.md#the-summary-read-cards-without-their-sheets).
 - **A malformed delivery ID on a message send is refused, not ignored.** `POST /api/prompt` and text plus Enter in `POST /api/input` now answer 400 `bad_delivery` for a supplied `client_id` that is not `w-` and 1–32 lowercase letters or digits (as `GET /api/delivery` already did), before anything is noted, held or typed. Until now such an ID silently fell back to an unprotected send that two submissions typed twice. Leaving the ID out (or `null`) is unchanged, and so are key-only calls ([Delivery outcomes](docs/core.md#read-a-messages-delivery-outcome)).
 
 ### Fixed
 
+- **The board opens much faster on a big install.** `GET /api/pm/overview` sent every task ever made, archived ones included (megabytes on a large install, read twice per board opening); it now carries only the switch, the projects and the templates. The board's 10-second refresh also skips a tick while its previous read is still on the way, so a slow link never runs two board reads at once.
 - **A Claude coordinator's first message arrives as a prompt.** On a new conversation, wherdr passed the message after `--add-dir <repo>`, which takes every following word as another folder, so a project coordinator on Claude started without its first instruction (the default workflow's first reply, a workspace's first prompt). The message now follows `--`, which ends Claude's options (#1131).
 
 ## [3.2.3] — 2026-11-28

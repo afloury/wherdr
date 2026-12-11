@@ -21,7 +21,7 @@ import type { RepoVisibility } from '../../shared/pm/visibility'
 import { WEIGHTS, defaultWorkflow, isContextError, isWeight, readContext, startOverFrom, validateTemplate, type Template } from '../../shared/pm/workflow'
 import { checkTaskContext } from '../../shared/pm/context'
 import { templateChanges, type LogEntry } from '../../shared/pm/templateText'
-import { publicTask, taskPlan, taskPrefsOf, type Run, type Task, type TaskLogEntry } from '../../shared/pm/run'
+import { taskPlan, taskPrefsOf, type Run, type Task, type TaskLogEntry } from '../../shared/pm/run'
 import { replan } from '../../shared/pm/steps'
 import { afterIds } from '../../shared/pm/advance'
 import { parseFiles } from '../../shared/pm/files'
@@ -363,7 +363,7 @@ export function createPmStore(dir = path.join(DATA_DIR, 'projects')) {
   return {
     files,
     async overview(): Promise<PmOverview> {
-      return { enabled: await enabled(), projects: effectiveProjects(await projects()), templates: await templates(), tasks: (await tasks()).map(publicTask) }
+      return { enabled: await enabled(), projects: effectiveProjects(await projects()), templates: await templates() }
     },
     setEnabled: (on: boolean) => serial(async () => writeJson(files.pm, { ...await pm(), v: 1, enabled: on })),
     // Marks the terminals this wherdr starts (wherdr.install), so that two

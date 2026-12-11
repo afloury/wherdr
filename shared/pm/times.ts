@@ -69,7 +69,7 @@ export function spent(ms: number): string {
 }
 
 // The card's time: '12 min in review' while it works, '42 min' once done.
-export function cardTime(c: { phase: string, step?: string, state?: { since?: number }, times?: Times }, now: number): string | undefined {
+export function cardTime(c: { phase: string, step?: string, state?: { since?: number }, times?: Pick<Times, 'total'> }, now: number): string | undefined {
   if (c.phase === 'done') return c.times?.total !== undefined ? spent(c.times.total) : undefined
   if (c.phase === 'working' && c.step && c.state?.since !== undefined) return `${spent(now - c.state.since)} in ${c.step}`
 }

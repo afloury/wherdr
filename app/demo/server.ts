@@ -346,7 +346,7 @@ export class DemoServer {
     const path = u.pathname
     const paneId = String(q.get('pane') || body.pane_id || '')
     const now = this.clock.now()
-    const pm = method === 'GET' ? this.pm.get(path) : this.pm.post(path, body)
+    const pm = method === 'GET' ? this.pm.get(path, q) : this.pm.post(path, body)
     if (pm) return pm
     if (method === 'GET') {
       switch (path) {
