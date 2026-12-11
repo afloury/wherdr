@@ -61,8 +61,8 @@ export interface Project {
 // template: a library template id or example:<id>, copied into the project's workflow.
 export type ProjectInput = Omit<Project, 'addedAt' | 'from' | 'label' | 'aliases' | 'kind' | 'group' | 'shared' | 'workspace' | 'overrides'> & { template?: string }
 export interface TemplateInfo { id: string, version?: number }
-// GET /api/pm/overview
-export interface PmOverview { enabled: boolean, projects: Project[], templates: TemplateInfo[], tasks?: Task[] }
+// GET /api/pm/overview: the switch, projects and templates, never the tasks (the board reads those).
+export interface PmOverview { enabled: boolean, projects: Project[], templates: TemplateInfo[] }
 
 export const KEY_RE = /^[A-Z][A-Z0-9]{1,9}$/
 const ID_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/

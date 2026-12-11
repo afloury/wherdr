@@ -1021,7 +1021,10 @@ projects*. The first column is **Your turn**, then the
 project's columns, or *To do*, *Working* and *Done* for all projects. A done
 or archived task is never under Your turn.
 Until the board is first read, its columns show the shapes of cards, never
-empty columns counting 0.
+empty columns counting 0. Going back to the board paints its last cards at once,
+then reads them again; after a reload, the last cards stored on this device show as
+soon as the app opens, only while it may show its saved state offline (its sign-in
+lease has not ended).
 
 A card shows the task's title, its id (a badge in the project's color: a tap
 copies it, *Copied*, without opening the task), the machine it runs on when its
@@ -1086,7 +1089,8 @@ and writes *archived after 7 days done* in the task's log. A sub-task of a
 feature's card keeps counting it. An archived task keeps
 everything: its description, history, log, PR link, number and `wherdr pm show`;
 its branch and PR are left alone. The Done column shows only done tasks not
-archived, newest done first; at its bottom, a muted line, **142 archived · show**, opens the list
+archived, newest done first: the 20 newest, then a muted line, **35 more · show**,
+that shows the rest; at its bottom, a muted line, **142 archived · show**, opens the list
 of the shown projects' archived tasks, newest first, with a search on title, id
 or tag and *Show more* for the next page. A tap opens the task's sheet, which says
 *Archived* with the date and has **Unarchive**: the task is back in Done, and its
@@ -1102,10 +1106,17 @@ same route, under the same guard:
 `GET /api/pm/board?view=summary&projects=WEB,API` (all projects when
 `projects` is left out). It lists the same cards as the full board, in board
 order, without what only a task's sheet shows (description, log, plan, step
-state, reports); read one card whole with `GET /api/pm/archived?id=<task>`.
-A bad `view`, an unknown parameter or project, or `projects` without
+state, reports), with what the board's card shows worked out from them;
+read one card whole with `GET /api/pm/archived?id=<task>`. Add `cards=active`
+for the active cards only (every column but Done) or `cards=done` for the done
+ones still on the board; archived tasks are only counted. The board itself
+reads it this way: its active columns first, so they show at once, then Done
+in a second read, and a task's sheet reads its card whole when it opens.
+A bad `view` or `cards`, an unknown parameter or project, or `projects` without
 `view=summary` is a 400 `bad_input`. With no query, the route answers with the
-full board, as before.
+full board, as before. Every answer carries an `ETag`: send it back in
+`If-None-Match` and an unchanged board is a `304` with no body (the board polls
+this way every 10 s and redraws nothing when nothing changed).
 
 ### Board order
 
