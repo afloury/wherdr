@@ -58,9 +58,10 @@ export async function deliverFirst(deps: FirstDeps, key: string, address: string
   let i = 0, why = '', queued = false, toldDialog = false
   while (inArgv || i < texts.length) {
     let r: keyof typeof WHY | 'sent' = 'unreachable'
-    const t = await deps.call<{ state?: string, status?: string | { state?: string } | null }>('terminal.get', { terminal: address }, 3000).catch(() => undefined)
+    const t = await deps.call<CoreTerminal>('terminal.get', { terminal: address }, 3000).catch(() => undefined)
     if (t !== undefined) {
-      if (!t?.state || t.state === 'finished') { why = 'its session ended before it was ready'; break }
+      // Ended, or herdr-core restarted and kept only a shell: nothing is typed into it.
+      if (!programRuns(t)) { why = 'its session ended before it was ready'; break }
       if (inArgv) {
         const s = statusOf(t)
         if (s === 'idle' || s === 'working') break
