@@ -258,7 +258,17 @@ export function createPmStore(dir = path.join(DATA_DIR, 'projects')) {
     const disk = TASK_ID_RE.test(t.id) ? await readJson<Task>(path.join(files.tasks, `${t.id}.json`)) : null
     // The events seen stay seen, even when a caller's copy is older.
     const ran = disk?.stateRan || t.stateRan ? { stateRan: { ...disk?.stateRan, ...t.stateRan } } : {}
-    const now = Date.now(), m = withMark({ ...t, ...ran }, disk?.marks ?? t.marks, now), states = stateChanges(disk, m)
+    const now = Date.now(), m = withMark({ ...t, ...ran }, disk?.marks ?? t.marks, now)
+    // Waits for you runs again at a new wait only for a project that opted in (onStateChange.repeatWaits): its setting is
+    // read only when that would add a wait, so an ordinary write costs nothing extra and the default is once per task.
+    // Not for a caller's older copy: the store keeps the disk's marks and only it adds one, so a copy whose marks are not
+    // the disk's was taken before a later change (a decision adds a mark) and a wait the owner has decided is not told
+    // again. Compared by count and last mark, not by time: two marks in one millisecond are still two.
+    const lastMark = (x?: Task) => x?.marks?.at(-1)
+    const stale = !!disk?.marks && (t.marks?.length !== disk.marks.length || JSON.stringify(lastMark(t)) !== JSON.stringify(lastMark(disk)))
+    const once = stateChanges(disk, m), again = stale ? once : stateChanges(disk, m, true)
+    const repeat = !once.includes('waits') && again.includes('waits') && !!projectOf(effectiveProjects(await readProjects()), m.project)?.onStateChange?.repeatWaits
+    const states = repeat ? again : once
     const out = states.length ? { ...m, stateRan: { ...m.stateRan, ...Object.fromEntries(states.map(x => [eventOf(x), now])) } } : m
     await writeJson(path.join(files.tasks, `${t.id}.json`), out)
     if (states.length && onStates) setImmediate(() => onStates!(out, states))
