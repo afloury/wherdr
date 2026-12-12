@@ -1347,7 +1347,13 @@ task has to open as square chips, one tap each: the addresses its badge, its
 instructions, the worker's last report and the task's links name (a new tab; the
 page's host in grey), then **Screenshots (3)**, which opens the sheet's viewer on
 the step's set. The step's own addresses come first, then the screenshots, then the
-report's and the task's links, each once. Nothing the page already shows: never
+report's and the task's links, each once, and last the files of the task's folder
+(its report, mockups and other documents, with their subfolder in grey; never its
+screenshots, nor the engine's own files such as its instructions). A file opens in
+wherdr's own file viewer, over the sheet (Markdown formatted, a page in its sandbox,
+an image, a PDF), read from the machine the task ran on: never opened by the
+computer's own apps nor downloaded, so it works the same from a phone or a remote
+computer. Only that folder can be read. Nothing the page already shows: never
 the task's PR (in the sheet's header, and in Tasks to review's PR line or *Open the
 PR* on a task to approve or merge, another step of yours or a refused action), and no *Screenshots* chip where the gallery is right below (a visual merge, a
 task to approve). More than six chips show five, the rest behind *Show more*; with
