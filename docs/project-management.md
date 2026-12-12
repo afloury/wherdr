@@ -1302,7 +1302,7 @@ most five lines in plain words, with no code names: **What changes for you**
 (what you will see or what now behaves differently), **What to look at** on
 the screenshots when there are some, and **Anything wrong** only when there is
 a reason to hesitate (a finding left open, a check that failed, something the
-worker could not do); *Full reports in Comments* below it. How it was checked
+worker could not do); then [To review](#to-review), the screenshots, and *Full reports in Comments*. How it was checked
 and what *Merge* does are left out: the step's badge says it.
 Claude Haiku writes it through the `claude` CLI on the wherdr machine
 (`claude -p`, safe mode, no tools), from the task's title, description,
@@ -1341,6 +1341,18 @@ when you ask them to unblock a task.
 Open a task under *Your turn* and its sheet starts on **To do**: what the task
 needs from you and the buttons for it, before its Description, Plan, Comments and History.
 
+<a id="to-review"></a>**To review.** Under the step's line, below the
+[TL;DR](#tldr) and above the screenshots, a step that waits for you lists what the
+task has to open as square chips, one tap each: the addresses its badge, its
+instructions, the worker's last report and the task's links name (a new tab; the
+page's host in grey), then **Screenshots (3)**, which opens the sheet's viewer on
+the step's set. The step's own addresses come first, then the screenshots, then the
+report's and the task's links, each once. Nothing the page already shows: never
+the task's PR (in the sheet's header, and in Tasks to review's PR line or *Open the
+PR* on a task to approve or merge, another step of yours or a refused action), and no *Screenshots* chip where the gallery is right below (a visual merge, a
+task to approve). More than six chips show five, the rest behind *Show more*; with
+nothing to list there is no block. Not on a stop or a decision.
+
 A tap on a card under *Your turn* goes where you act: when the task's agent
 (worker or reviewer, on any machine) asks a question or a permission, it opens
 that agent's conversation, its question last; anything else opens the sheet on
@@ -1353,7 +1365,7 @@ few minutes, tap Home's **Tasks to review** card or the board's **To review**
 what waits for you open it too, over the page you are on): it shows what waits for you
 one at a time. A task to approve shows its key (a tap copies it, as on the task
 sheet), title and project, its
-[TL;DR](#tldr), its newest screenshots (the sheet's viewer, before and after
+[TL;DR](#tldr), its [To review](#to-review) chips, its newest screenshots (the sheet's viewer, before and after
 side by side), its PR and the review's verdict in one line, then:
 
 - **Approve**: the *Accept* of To do; it leaves the list, the next one shows,
