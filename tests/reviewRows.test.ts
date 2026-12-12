@@ -14,9 +14,10 @@ const items = reviewItems({
 })
 
 describe('the rows of the To review block', () => {
-  it('lists the step\'s links, then the screenshots, then the report\'s and the task\'s', () => {
-    const rows = reviewRows({ items, shots: shots([shot(1), shot(2)]) })
-    expect(labels(rows)).toEqual(['preview.example.test/page', 'shots 2', 'docs.example.test/guide', 'PR #43'])
+  it('lists the step\'s links, then the screenshots, the report\'s and the task\'s, then its files', () => {
+    const rows = reviewRows({ items, shots: shots([shot(1), shot(2)]), files: ['report.md', 'mockups/home.html'] })
+    expect(labels(rows)).toEqual(['preview.example.test/page', 'shots 2', 'docs.example.test/guide', 'PR #43', 'report.md', 'home.html'])
+    expect(rows[5]).toMatchObject({ kind: 'file', path: 'mockups/home.html', dir: 'mockups', icon: 'i-lucide-file-code' })
     expect(rows[3]).toMatchObject({ host: 'git.example.test', icon: 'i-lucide-git-pull-request' })
     expect(rows[0]).toMatchObject({ host: '', icon: 'i-lucide-link' })
   })
