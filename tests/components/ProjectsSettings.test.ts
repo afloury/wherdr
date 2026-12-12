@@ -256,6 +256,9 @@ it('On state change: Repeat shows with Waits for you, is off by default, and is 
   box('pm-on-state-repeat').click()
   await vi.waitFor(() => expect(calls).toHaveLength(2))
   expect(calls[1]!.body.onStateChange).toEqual({ command: './sync.sh', events: ['waits', 'done'], repeatWaits: true })
+  box('pm-on-state-waits').click() // Waits for you unticked: the hidden Repeat is not sent
+  await vi.waitFor(() => expect(calls).toHaveLength(3))
+  expect(calls[2]!.body.onStateChange).toEqual({ command: './sync.sh', events: ['done'] })
 })
 
 it('a key saves only on blur, then stays in the field and the badge, and the shared coordinators are read again', async () => {
