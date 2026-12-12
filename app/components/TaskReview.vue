@@ -86,7 +86,7 @@ function openFile(path: string) {
     <button v-if="rows.length > FOLD + 1" type="button" class="tr-more mono-label" :aria-expanded="!folded" data-testid="task-review-more" @click="all = !all">
       {{ folded ? tl(`Show ${rows.length - FOLD} more`) : tl('Show less') }}
     </button>
-    <AppSheet v-model:open="fileOpen" :title="openedName || opened.split('/').pop()" wide full screen top>
+    <AppSheet v-model:open="fileOpen" :title="openedName || opened.split('/').pop()" wide full screen>
       <template #sub><div :id="head" /></template>
       <FilesView v-if="opened" :key="opened" pane-id="" :task="card.id" :file="opened" in-folder :head="head" @name="openedName = $event" />
     </AppSheet>
