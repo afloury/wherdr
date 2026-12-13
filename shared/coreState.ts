@@ -1,7 +1,7 @@
 import { rowGroup, type Row } from './spaces'
 import type { CoreTerminal } from './coreInventory'
 import { type CoreDocs, SPACE_LABEL, TAB_LABEL, WHERDR_TAB_LABEL, rootTerminals, SEEN_LABEL } from './coreLayout'
-import { addressOnly, coreActivity, coreTitle, coreUnread, ownTitle } from './coreInventory'
+import { addressOnly, coreActivity, coreTitle, coreUnread, lostToRestart, ownTitle } from './coreInventory'
 import type { HerdrState, MachineInfo, Pane } from './types'
 import { cleanTitle, maskCreds } from './paneTitle'
 import { LABEL, waitOf } from './pm/run'
@@ -89,6 +89,7 @@ export function coreState(terminals: CoreTerminal[], machines: CoreMachine[], do
       agent, name: addressOnly(terminal.name, terminal.address) ? null : maskCreds(terminal.name) || null, label: maskCreds(ownTitle(terminal)) || null, title: terminal.title == null ? null : cleanTitle(terminal.title), cwd, agentSession: null,
       status, interaction: 'unknown', ...(terminal.labels?.[LABEL.task] ? { task: terminal.labels[LABEL.task], ...(terminal.labels[LABEL.role] ? { role: terminal.labels[LABEL.role] } : {}), ...(waitOf(terminal) ? { wait: waitOf(terminal) } : {}) } : {}),
       ...(terminal.labels?.['wherdr.coordinator'] !== undefined ? { coordinator: true } : {}),
+      ...(lostToRestart(terminal) ? { lostToRestart: true as const } : {}),
       ...(updated ? { stopped: { reason: 'update' as const } } : agent === 'codex' && codexInstalling(terminal.title, terminal.status?.msg) ? { installing: true } : {}),
       ...(typeof terminal.status_ms === 'number' ? { stateSeq: terminal.status_ms, since: terminal.status_ms } : terminal.turn ? { stateSeq: terminal.turn } : {}) }
     result.panes.push(pane)
