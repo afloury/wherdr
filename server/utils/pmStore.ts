@@ -30,6 +30,7 @@ import { SHOT_FILE_RE } from '../../shared/pm/shots'
 import { withMark } from '../../shared/pm/times'
 import { HerdrError } from './herdr'
 import type { FolderOptions } from '../../shared/pm/newProject'
+import type { Elsewhere } from '../../shared/pm/elsewhere'
 import { MAIN, type CoordinatorAgent, type NotedTurn, type Proposal, type ProposalAnswer } from '../../shared/pm/coordinator'
 import type { Incident } from '../../shared/pm/incident'
 import { DEFAULT_RELEASE_IDLE_MIN } from '../../shared/pm/releaseIdle'
@@ -108,7 +109,7 @@ export function createPmStore(dir = path.join(DATA_DIR, 'projects')) {
     pm: path.join(dir, 'pm.json'), projects: path.join(dir, 'projects.json'), templates: path.join(dir, 'templates'), templateLog: path.join(dir, 'template-log'), projectLog: path.join(dir, 'project-log'),
     tasks: path.join(dir, 'tasks'), runs: path.join(dir, 'runs'), receipts: path.join(dir, 'receipts'), shots: path.join(dir, 'shots'),
     workflows: path.join(dir, 'workflows'), workflowLog: path.join(dir, 'workflow-log'),
-    coordinators: path.join(dir, 'coordinators'), wakes: path.join(dir, 'wakes.jsonl'), automations: path.join(dir, 'automations'),
+    coordinators: path.join(dir, 'coordinators'), replies: path.join(dir, 'replies'), wakes: path.join(dir, 'wakes.jsonl'), automations: path.join(dir, 'automations'),
     incidents: path.join(dir, 'incidents.json'), maps: path.join(dir, 'maps'),
   }
   let queue: Promise<unknown> = Promise.resolve()
@@ -479,6 +480,22 @@ export function createPmStore(dir = path.join(DATA_DIR, 'projects')) {
     coordinators: () => readAll<CoordinatorRecord>(files.coordinators),
     // Alfred (the main coordinator) also runs with projects off: its record is saved then too.
     saveCoordinator: (c: CoordinatorRecord) => (c.project === MAIN ? serial : write)(() => writeJson(path.join(files.coordinators, `${c.project}.json`), c)),
+    // A change of a coordinator's record as it is on disk, in the store's queue: two changes at once both stay. null: none.
+    updateCoordinator: (key: string, change: (c: CoordinatorRecord) => CoordinatorRecord | null) => (key === MAIN ? serial : write)(async () => {
+      const file = path.join(files.coordinators, `${key}.json`), c = await readJson<CoordinatorRecord>(file)
+      const next = c && change(c)
+      if (next) await writeJson(file, next)
+      return next || null
+    }),
+    // The user's direct replies to a coordinator's tasks' agents not said yet (pmReply.ts), in their own
+    // file: a whole-record save of the coordinator from an older copy (saveCoordinator) cannot drop them.
+    replies: async (key: string) => (await readJson<Elsewhere[]>(path.join(files.replies, `${key}.json`))) ?? [],
+    // A change of that list as it is on disk, in the store's queue: replies added and said at once all stay.
+    updateReplies: (key: string, change: (list: Elsewhere[]) => Elsewhere[]) => (key === MAIN ? serial : write)(async () => {
+      const file = path.join(files.replies, `${key}.json`), next = change((await readJson<Elsewhere[]>(file)) ?? [])
+      await writeJson(file, next)
+      return next
+    }),
     // keepMs: ended wakes as old as this (default a day; the file keeps two).
     wakes: async (keepMs?: number) => readQueue((await fs.readFile(files.wakes, 'utf8').catch(() => '')).split('\n'), Date.now(), keepMs),
     // Appends the changed wakes; the file is rewritten (atomically) once it holds many old lines.
