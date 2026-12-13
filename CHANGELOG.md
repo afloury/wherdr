@@ -30,6 +30,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **A message a Stop took back can be sent again.** Stopped before Claude replied, the message comes back into the field; its bubble no longer stays on *Sending…* beside it, and sending it again is no longer refused as *Already sent at HH:MM*, since Claude never processed it. A message still in Claude's input after every Enter is no longer counted as sent either: it reads *Not sent* (with the box's *Send now* / *Clear*), and a new send of it is not refused as a repeat ([Conversation](docs/conversation.md)).
+
 - **A coordinator kept across a herdr-core restart counts as stopped.** With *Keep after restart* on, herdr-core brings its terminal back as a bare shell, the coordinator gone. wherdr now treats it as stopped: no message is typed into the shell (a relay, a recheck, a card's outcome or a first message would run as a command line), its row offers *Resume*, and a message for it starts the coordinator again with its full start line, ending the shell. [Coordinators](docs/home.md#coordinators)
 
 - **The board opens much faster on a big install.** `GET /api/pm/overview` sent every task ever made, archived ones included (megabytes on a large install, read twice per board opening); it now carries only the switch, the projects and the templates. The board's 10-second refresh also skips a tick while its previous read is still on the way, so a slow link never runs two board reads at once.
