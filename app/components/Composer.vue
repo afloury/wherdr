@@ -407,6 +407,7 @@ async function interrupt() {
     // Stopped before any reply: like Claude, the message comes back into the field.
     if (r.restored !== undefined) {
       restoreDraft(draft, r.restored)
+      outboxTakenBack(props.paneId, r.restored)
       focusEnd()
       const back = tl('Stopped: your message is back in the field', 'Arrêté : ton message est revenu dans le champ')
       if (r.lost) toast(back, true, lostPhotosText(r.lost))
