@@ -12,7 +12,7 @@ import { noticeText, recordElsewhere, type Elsewhere } from '../../shared/pm/els
 import { showIds } from '../../shared/pm/projectKey'
 import { isSlashCommand } from '../../shared/queuedMatch'
 import { coordinatorKey } from '../../shared/pm/workspace'
-import type { Run } from '../../shared/pm/run'
+import type { Run, Task } from '../../shared/pm/run'
 import type { PmStore } from './pmStore'
 
 export const SAID_CHARS = 80
@@ -31,17 +31,29 @@ export async function sendThenLog<R>(send: (beforeSend: () => Promise<void>) => 
   return sent
 }
 
-// The user's message to the agent in `terminal`: the newest run of a task there (worker or reviewer, not
-// ended) only; a slash command is not a reply. Returns whether it was logged.
-export async function userRepliedTo(store: PmStore, terminal: string | undefined, text: string, now = Date.now()): Promise<boolean> {
-  const said = saidOf(text)
-  if (!terminal || !said || isSlashCommand(text) || !(await store.enabled())) return false
+// What the engine accepted last from a task's agent: a report, a verdict (its step) or a question.
+// A change while the user's message is being sent means the agent answered meanwhile.
+const responseOf = (t: Task) => JSON.stringify([t.workReports?.length, t.workReports?.at(-1), t.work, t.step, t.question])
+
+// The run the user's message to the agent in `terminal` answers: the newest run of a task there (worker or
+// reviewer, not ended) only; a slash command answers none. With its task's response state, noted before the send.
+export interface ReplyTarget { run: Run, response: string }
+export async function replyTarget(store: PmStore, terminal: string | undefined, text: string): Promise<ReplyTarget | undefined> {
+  if (!terminal || !saidOf(text) || isSlashCommand(text) || !(await store.enabled())) return undefined
   const run = (await store.runs())
     .filter(r => r.terminal === terminal && r.state !== 'ended' && (r.role === 'worker' || r.role === 'reviewer'))
     .reduce<Run | undefined>((a, r) => (!a || r.startedAt > a.startedAt || (r.startedAt === a.startedAt && r.id > a.id) ? r : a), undefined)
-  if (!run) return false
-  const role = run.role as 'worker' | 'reviewer'
-  const task = await store.updateTask(run.task, t => ({ ...t, replied: { at: now, role, said } }), { by: 'user', text: `you replied to the ${role}: ${said}` })
+  const task = run && await store.task(run.task)
+  return run && task ? { run, response: responseOf(task) } : undefined
+}
+
+// Logs the user's message once sent (`target`: noted before the send, else now). Returns whether it was
+// logged. The sheet's mark is set only when the agent's response did not change during the send.
+export async function userRepliedTo(store: PmStore, terminal: string | undefined, text: string, now = Date.now(), target?: ReplyTarget | null): Promise<boolean> {
+  const t = target === undefined ? await replyTarget(store, terminal, text) : target
+  if (!t) return false
+  const said = saidOf(text), role = t.run.role as 'worker' | 'reviewer'
+  const task = await store.updateTask(t.run.task, x => ({ ...x, ...(responseOf(x) === t.response ? { replied: { at: now, role, said } } : {}) }), { by: 'user', text: `you replied to the ${role}: ${said}` })
   if (!task) return false
   const projects = await store.projects()
   const entry: Elsewhere = { id: randomUUID(), task: task.id, shown: showIds(projects, task.id), at: now, role, said }

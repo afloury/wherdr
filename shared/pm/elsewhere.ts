@@ -4,6 +4,7 @@
 // wake removes only the ids it sent (pmWakes.ts), so one recorded during a wake, or cut by the
 // wake's cap, waits for the next one.
 export interface Elsewhere { id: string, task: string, shown: string, at: number, role: 'worker' | 'reviewer', said: string }
+// Intended caps: a coordinator hears at most the last 50 replies of the last 7 days; older ones stay in the task's log only.
 export const ELSEWHERE_KEPT = 50
 export const ELSEWHERE_MAX_AGE = 7 * 24 * 3_600_000
 

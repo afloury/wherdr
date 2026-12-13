@@ -1436,6 +1436,7 @@ the task's step, guards, state and the agent's labels stay as they are, but it i
 show a muted *You replied to the agent at 14:32: <first words>* until the agent reports again (a new
 report, verdict or question). The task's coordinator and Alfred hear it once, in their next ordinary wake
 (`User replied directly to ACME-12's worker at 14:32 UTC: <first words>`); a reply never wakes them by itself.
+They hear at most the last 50 replies from the last 7 days; older ones stay in the task's log.
 Only a message actually typed counts: one held while the agent installs, a retry of one already sent and a
 slash command (`/compact`) are not logged, nor what you type in the terminal.
 

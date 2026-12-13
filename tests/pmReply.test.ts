@@ -6,7 +6,7 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 vi.hoisted(async () => { const { mkdtempSync } = await import('node:fs'); const { tmpdir } = await import('node:os'); process.env.DATA_DIR = mkdtempSync(`${tmpdir()}/wherdr-pm-reply-`) })
 import { createPmStore, type PmStore } from '../server/utils/pmStore'
-import { hhmm, noticeLines, sendThenLog, userRepliedTo } from '../server/utils/pmReply'
+import { hhmm, noticeLines, replyTarget, sendThenLog, userRepliedTo, type ReplyTarget } from '../server/utils/pmReply'
 import { coreSend, type CoreInputDeps } from '../server/utils/coreInput'
 import { createDelivered, type DeliveredRecord } from '../server/utils/delivered'
 import { createHeld } from '../server/utils/coreHeld'
@@ -46,13 +46,18 @@ const working = async () => {
 const userLines = async (id: string) => ((await store.task(id))!.log ?? []).filter(l => l.by === 'user').map(l => l.text)
 
 describe('a message sent from the conversation', () => {
-  // coreSend as prompt.post.ts calls it: a delivery memory (retries) and the queue held while installing.
-  const send = (installing = false) => {
+  // coreSend as prompt.post.ts calls it: a delivery memory (retries), the queue held while installing, and
+  // the reply's run noted before the send; `typing` runs while terminal.send types it.
+  const send = (installing = false, typing?: () => Promise<unknown>) => {
     let saved: DeliveredRecord[] | null = null
     const delivered = createDelivered({ load: () => saved, save: (l) => { saved = l } })
     const pane = { id: 't1', workspace: 'w1', coreAddress: 'host/t1', agent: 'codex', installing } as Pane
-    const d: CoreInputDeps = { call: async () => ({ started: true }) as never, pane: () => pane, panes: () => [pane], refresh: () => {}, turnSettleMs: 0, delivered, held: createHeld(async () => {}) }
-    return (text: string, client_id?: string) => sendThenLog(beforeSend => coreSend(d, { pane_id: 't1', text, client_id }, { holdWhileInstalling: true, beforeSend }), async () => {}, () => userRepliedTo(store, 'host/t1', text, NOW))
+    const call = async (method: string) => { if (method === 'terminal.send') await typing?.(); return { started: true } as never }
+    const d: CoreInputDeps = { call, pane: () => pane, panes: () => [pane], refresh: () => {}, turnSettleMs: 0, delivered, held: createHeld(async () => {}) }
+    return (text: string, client_id?: string) => {
+      let target: ReplyTarget | undefined
+      return sendThenLog(beforeSend => coreSend(d, { pane_id: 't1', text, client_id }, { holdWhileInstalling: true, beforeSend }), async () => { target = await replyTarget(store, 'host/t1', text) }, () => userRepliedTo(store, 'host/t1', text, NOW, target ?? null))
+    }
   }
 
   it('is logged once delivered, and once for a retry with the same client id', async () => {
@@ -69,6 +74,17 @@ describe('a message sent from the conversation', () => {
     await send()('/compact')
     expect(await userLines(id)).toEqual([])
     expect((await store.task(id))!.replied).toBeUndefined()
+  })
+
+  it('leaves the mark off when the agent\'s report is accepted while it is typed, but logs and tells it', async () => {
+    const id = await working()
+    const report = () => store.updateTask(id, t => ({ ...t, ...signalKept(t, 'work', { kind: 'report' }, { note: 'done', verdict: '' }) }))
+    expect(await send(false, report)('go on')).toMatchObject({ started: true })
+    const task = (await store.task(id))!
+    expect(task.workReports).toHaveLength(1)
+    expect(cardOf(task, planSteps(company, { type: 'feature' }), [], NOW).replied).toBeUndefined()
+    expect(await userLines(id)).toEqual(['you replied to the worker: go on'])
+    expect((await store.replies('CO')).map(e => e.said)).toEqual(['go on'])
   })
 })
 
