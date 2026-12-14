@@ -47,7 +47,7 @@ async function commandWatch() {
 }
 
 const cutoff = { code: null, timed_out: true }
-const cutoffText = 'Status command hit its 60s limit'
+const cutoffText = 'status command hit its 60s limit'
 const retryText = `${cutoffText}; will poll again`
 
 it('logs the status command cutoff and shows it on the task card while polling continues', async () => {

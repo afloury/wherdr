@@ -439,7 +439,7 @@ export async function watch(deps: Pick<ActionDeps, 'sh'>, job: Pick<ActionJob, '
   const a = job.action
   if (a.source === 'command') {
     const r = await tried(deps.sh, SCRIPT.watchCommand, [job.worktree, a.command!])
-    if (r.timedOut) return { ok: false, later: true, error: `Status command hit its ${EXEC_TIMEOUT_SECS}s limit` }
+    if (r.timedOut) return { ok: false, later: true, error: `status command hit its ${EXEC_TIMEOUT_SECS}s limit` }
     if (CORE_BUSY.test(r.err ?? '')) return { ok: false, later: true }
     return commandState(r.code, r.out)
   }
