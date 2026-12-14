@@ -1409,14 +1409,6 @@ snoozed item comes back when its time ends, if it still waits for you, or sooner
 something new happens on the task. A dismissed one stays away until something new
 happens on the task: a new step, a new block or question, a new timeout. A pause that
 only moves the step's deadline is nothing new. They are kept on the server, so every device and every count
-(Home's card, the board's *To review*) follows. *N hidden* under the filter
-has **Show**, which brings them all back.
-
-Each item has a clock (**Snooze**: 1 hour, 4 hours, until tomorrow at 8:00) and an eye
-(**Dismiss**). Both act on the entry only, never on the task, its step or its agent. A
-snoozed item comes back when its time ends, if it still waits for you. A dismissed one
-stays away until something new happens on the task: a new step, a new block or
-question, a new timeout. They are kept on the server, so every device and every count
 (Home's card, the board's *To review*, the coordinators' *n waiting for you*) follows. *N hidden* under the filter
 has **Show**, which brings them all back.
 
