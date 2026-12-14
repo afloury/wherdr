@@ -10,7 +10,7 @@ wherdr 3.2.4 makes sending and recovery dependable: a message is never typed twi
 
 **Stuck tasks go on.** A task sent back after its PR was merged goes on with a new branch and PR, pm actions retry when herdr-core is busy, and a task's declared files are kept while it has changed nothing yet. (#1112, #1120, #1152)
 
-**And more.** A pipeline watch shows when its status command hits the 60-second limit, thanks to [@tianenfield](https://github.com/tianenfield) (#1167); a Claude coordinator's first message arrives as a prompt (#1133); a task file missing step fields no longer breaks the board (#1115); Claude's add-dir trust prompt is a card you can answer (#1142); and choices, the image viewer and the message field behave on a phone.
+**And more.** A pipeline watch shows when its status command hits the 60-second limit, thanks to [@tianenfield](https://github.com/tianenfield) (#1167); a Claude coordinator's first message arrives as a prompt (#1133); a task file missing step fields no longer breaks the board (#1115); Claude's add-dir trust prompt is a card you can answer (#1142); an open terminal no longer leaves a phantom draft that delays later sends, and another machine's agent cards show their real *since* time (#1124); and choices, the image viewer and the message field behave on a phone.
 
 ## New
 
