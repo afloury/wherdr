@@ -432,9 +432,11 @@ by itself, so no agent is woken only to read *still running*. It checks every
   `branch`'s commit on origin now (no run yet: still running, so an earlier
   commit's green run never counts); `workflow` keeps one workflow only.
 - `command`: `command`, run in the task's worktree on the project's machine,
-  exits `0` done, `1` failed, `2` still running: a CircleCI or Bitbucket
-  check, a `helm` or `kubectl` status, a health URL. Its output is the step's
-  proof.
+  exits `0` when done, `1` on failure, or `2` when still running. Use a short,
+  repeatable check that finishes within 60 seconds, such as a CI status query
+  or a health check. The output on success is the step's proof. If an invocation
+  hits its 60-second limit, the step log and task card say so and whether polling
+  will continue. The overall watch timeout still governs polling.
 
 Green: the step ends, and the coordinator is not woken. Failed (which run and
 job, and the tail of the output) or past its timeout: the task's log and the

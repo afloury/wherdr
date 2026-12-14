@@ -37,6 +37,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **A pipeline watch shows when its status command hits the 60-second limit.** The step log and the task card tell the cutoff apart from exit `2` and say that polling goes on ([Project management](docs/project-management.md)).
 - **A worker herdr-core could not resume no longer stays *Working* with no agent.** When it leaves a plain shell instead, the engine ends that shell and starts the worker again; while herdr-core is still respawning it, nothing starts.
 - **A message a Stop took back can be sent again.** Stopped before Claude replied, the message comes back into the field; its bubble no longer stays on *Sending…* beside it, and sending it again is no longer refused as *Already sent at HH:MM*, since Claude never processed it. A message still in Claude's input after every Enter is no longer counted as sent either: it reads *Not sent* (with the box's *Send now* / *Clear*), and a new send of it is not refused as a repeat ([Conversation](docs/conversation.md)).
 - **A coordinator kept across a herdr-core restart counts as stopped.** With *Keep after restart* on, herdr-core brings its terminal back as a bare shell, the coordinator gone. wherdr now treats it as stopped: no message is typed into the shell (a relay, a recheck, a card's outcome or a first message would run as a command line), its row offers *Resume*, and a message for it starts the coordinator again with its full start line, ending the shell. [Coordinators](docs/home.md#coordinators)
