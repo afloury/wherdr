@@ -432,9 +432,11 @@ by itself, so no agent is woken only to read *still running*. It checks every
   `branch`'s commit on origin now (no run yet: still running, so an earlier
   commit's green run never counts); `workflow` keeps one workflow only.
 - `command`: `command`, run in the task's worktree on the project's machine,
-  exits `0` done, `1` failed, `2` still running: a CircleCI or Bitbucket
-  check, a `helm` or `kubectl` status, a health URL. Its output is the step's
-  proof.
+  exits `0` when done, `1` on failure, or `2` when still running. Use a short,
+  repeatable check that finishes within 60 seconds, such as a CI status query
+  or a health check. The output on success is the step's proof. If an invocation
+  hits its 60-second limit, the step log and task card say so and whether polling
+  will continue. The overall watch timeout still governs polling.
 
 Green: the step ends, and the coordinator is not woken. Failed (which run and
 job, and the tail of the output) or past its timeout: the task's log and the
@@ -1409,14 +1411,6 @@ snoozed item comes back when its time ends, if it still waits for you, or sooner
 something new happens on the task. A dismissed one stays away until something new
 happens on the task: a new step, a new block or question, a new timeout. A pause that
 only moves the step's deadline is nothing new. They are kept on the server, so every device and every count
-(Home's card, the board's *To review*) follows. *N hidden* under the filter
-has **Show**, which brings them all back.
-
-Each item has a clock (**Snooze**: 1 hour, 4 hours, until tomorrow at 8:00) and an eye
-(**Dismiss**). Both act on the entry only, never on the task, its step or its agent. A
-snoozed item comes back when its time ends, if it still waits for you. A dismissed one
-stays away until something new happens on the task: a new step, a new block or
-question, a new timeout. They are kept on the server, so every device and every count
 (Home's card, the board's *To review*, the coordinators' *n waiting for you*) follows. *N hidden* under the filter
 has **Show**, which brings them all back.
 

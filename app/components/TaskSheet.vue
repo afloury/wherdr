@@ -151,7 +151,7 @@ const remove = () => run(async () => { const yes = await removeTaskApi(props.car
     <div class="task-sheet" data-testid="task-sheet">
       <div class="task-sheet-top">
         <TaskReplied v-if="card.replied" :replied="card.replied" />
-        <p v-if="status" class="task-status" :class="status.tone" data-testid="task-status">{{ status.text }}</p>
+        <p v-if="status" class="task-status" :class="status.tone" data-testid="task-status">{{ tl(status.text) }}</p>
         <div v-if="branch || pr" ref="branchRow" class="task-branch-row" data-testid="task-branch-row">
           <BranchLine v-if="branch" :line="branch" />
           <a v-if="pr" :href="pr.url" target="_blank" rel="noopener" class="board-chip task-pr" data-testid="task-pr">{{ linkLabel(pr) }}<span v-if="prSays" class="task-pr-state" :data-state="prSays" data-testid="task-pr-state">{{ tl(prSays) }}</span> <UIcon name="i-lucide-arrow-up-right" aria-hidden="true" /></a>
