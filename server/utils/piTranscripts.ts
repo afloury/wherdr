@@ -165,7 +165,16 @@ export async function locatePiSession(deps: LocatePiDeps, pane: PiPane): Promise
   const explicitSessionDir = args.sessionDir ?? env.PI_CODING_AGENT_SESSION_DIR
   const sessionDir = explicitSessionDir !== undefined ? resolvePath(explicitSessionDir, home, cwd) : (cwd ? p.join(agentDir, 'sessions', piCwdSlug(cwd)) : null)
   if (explicitSessionDir !== undefined && !sessionDir) return null
-  const existingJsonl = async (raw: string) => { const f = resolvePath(raw, home, cwd); if (!f || !isJsonl(f)) return null; try { return (await fs.stat(f)).isFile ? f : null } catch (e) { if (isMissing(e)) return null; throw e } }
+  const existingJsonl = async (raw: string) => {
+    const f = resolvePath(raw, home, cwd); if (!f || !isJsonl(f)) return null
+    try {
+      if (fs.lstat) {
+        const ls = await fs.lstat(f)
+        return ls.isFile && (!ls.isSymbolicLink || (Boolean(ls.target) && isJsonl(ls.target!))) ? f : null
+      }
+      return (await fs.stat(f)).isFile ? f : null
+    } catch (e) { if (isMissing(e)) return null; throw e }
+  }
   if (args.sessionId !== undefined) { const h = sessionDir ? await matchDir(fs, sessionDir, home, args.sessionId, true) : null; return h ? { file: h.file, session: args.sessionId, guessed: false } : null }
   if (args.session !== undefined) {
     const val = args.session.trim(); if (!val || val.includes('\0')) return null
@@ -175,10 +184,15 @@ export async function locatePiSession(deps: LocatePiDeps, pane: PiPane): Promise
     if (!hit) for (const d of (await fs.readdir(p.join(agentDir, 'sessions')).catch(e => { if (isMissing(e)) return []; throw e })).filter(n => !n.startsWith('.')).sort().reverse()) { const full = p.join(agentDir, 'sessions', d), h = full === sessionDir ? null : await matchDir(fs, full, home, val, false); if (h && (!hit || ((h.id === val) !== (hit.id === val) ? h.id === val : h.mtimeMs !== hit.mtimeMs ? h.mtimeMs > hit.mtimeMs : h.file > hit.file))) hit = h }
     return hit ? { file: hit.file, session: hit.id, guessed: false } : null
   }
-  if (pane.agentSession) { const s = String(pane.agentSession).trim(), f = isJsonl(s) ? await existingJsonl(s) : null; if (f) return { file: f, session: f, guessed: false }; if (sessionDir && isValidPiSessionId(s)) { const h = await matchDir(fs, sessionDir, home, s, true); if (h) return { file: h.file, session: s, guessed: false } } }
+  if (pane.agentSession) {
+    const s = String(pane.agentSession).trim()
+    if (isJsonl(s)) { const f = await existingJsonl(s); return f ? { file: f, session: f, guessed: false } : null }
+    if (sessionDir && isValidPiSessionId(s)) { const h = await matchDir(fs, sessionDir, home, s, true); if (h) return { file: h.file, session: s, guessed: false } }
+  }
   if (!sessionDir) return null
   const cands = (await listJsonl(fs, sessionDir, home)).filter(e => (args.continues || !pane.bornAt || e.mtimeMs >= pane.bornAt - PI_STALE_SLACK) && !usedFiles?.has(e.file)).sort((a, b) => b.mtimeMs - a.mtimeMs || b.name.localeCompare(a.name))
-  return cands[0] ? { file: cands[0].file, session: cands[0].file, guessed: true } : null
+  for (const c of cands) if (await existingJsonl(c.file)) return { file: c.file, session: c.file, guessed: true }
+  return null
 }
 
 /** Extract unresolved pi `toolCall` prompts along an active-branch line list. */

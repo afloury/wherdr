@@ -1,11 +1,11 @@
-import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { execFile, execFileSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import type { ChatItem } from '../shared/types'
 import { createChatDelta } from '../server/utils/chatDelta'
-import type { MachineFs } from '../server/utils/fsx'
+import { createShellFs, localFs, type MachineFs, type ShellExec } from '../server/utils/fsx'
 import { lastModel, modelFromLine, ompModelFromLine } from '../server/utils/models'
 import {
   collectPiProc, createPiTranscripts, isValidPiSessionId, locatePiSession, MAX_PI_FILES, MAX_PI_SESSION_BYTES,
@@ -408,5 +408,56 @@ describe('piTranscripts', () => {
     const s2 = await rdr.chat({ file: fSame, session: 'same' }, { since: '', from: s1.start, anchor: sentSame })
     expect(s2.rewritten).toBe(true)
     expect(JSON.stringify(s2.items)).toContain('bbbb')
+  })
+
+  it('refuses explicit --session / agentSession symlinks targeting non-.jsonl files on local and remote fs', async () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'pi-symlink-'))
+    const realSh: ShellExec = (script, args = [], opts = {}) =>
+      new Promise(resolve => execFile('sh', ['-c', script, 'sh', ...args], { encoding: 'buffer', timeout: opts.timeoutMs, maxBuffer: opts.maxBytes ? opts.maxBytes * 2 : undefined },
+        (err, stdout, stderr) => resolve({ code: err ? (typeof (err as { code?: unknown }).code === 'number' ? (err as { code: number }).code : 1) : 0, stdout, stderr: stderr.toString('utf8') })))
+    try {
+      const workCwd = path.join(root, 'proj')
+      const sdir = path.join(root, '.pi/agent/sessions', piCwdSlug(workCwd))
+      mkdirSync(workCwd, { recursive: true })
+      mkdirSync(sdir, { recursive: true })
+      const auth = path.join(root, '.pi/agent/auth.json')
+      writeFileSync(auth, '{"apiKey":"top-secret"}\n')
+      const real = path.join(sdir, '2026-04-12_real.jsonl')
+      writeFileSync(real, jl({ type: 'session', version: 3, id: 'real-id', cwd: workCwd }, msg('u1', null, 'user', 'hello')))
+      utimesSync(real, new Date(10_000), new Date(10_000))
+      const alias = path.join(workCwd, 'alias.jsonl')
+      symlinkSync(real, alias)
+      const evil = path.join(sdir, '2026-04-12_evil.jsonl')
+      symlinkSync(auth, evil)
+      const hop2 = path.join(workCwd, 'hop2.jsonl')
+      const hop1 = path.join(workCwd, 'hop1.jsonl')
+      symlinkSync(auth, hop2)
+      symlinkSync(hop2, hop1)
+      const dangling = path.join(workCwd, 'dangling.jsonl')
+      symlinkSync(path.join(workCwd, 'absent.jsonl'), dangling)
+      const fakeDir = path.join(workCwd, 'folder.jsonl')
+      mkdirSync(fakeDir)
+      const dirLink = path.join(workCwd, 'dirlink.jsonl')
+      symlinkSync(fakeDir, dirLink)
+
+      const base = { id: '%sym', agent: 'pi', cwd: workCwd, bornAt: 10_500 }
+      for (const fs of [localFs, createShellFs(realSh)]) {
+        // Explicit --session pointing to non-.jsonl symlinks (direct, chained, dangling, directory) must fail closed
+        expect(await locatePiSession({ fs, home: root, proc: { argv: ['pi', '--session', evil] } }, base)).toBeNull()
+        expect(await locatePiSession({ fs, home: root, proc: { argv: ['pi', '--session', hop1] } }, base)).toBeNull()
+        expect(await locatePiSession({ fs, home: root, proc: { argv: ['pi', '--session', dangling] } }, base)).toBeNull()
+        expect(await locatePiSession({ fs, home: root, proc: { argv: ['pi', '--session', dirLink] } }, base)).toBeNull()
+        // Explicit pane.agentSession pointing to non-.jsonl symlink must also refuse (even when inside sessionDir)
+        expect(await locatePiSession({ fs, home: root, proc: { argv: ['pi'] } }, { ...base, agentSession: evil })).toBeNull()
+        expect(await locatePiSession({ fs, home: root, proc: { argv: ['pi'] } }, { ...base, agentSession: hop1 })).toBeNull()
+        // Valid symlink whose canonical target ends in .jsonl still works
+        expect((await locatePiSession({ fs, home: root, proc: { argv: ['pi', '--session', alias] } }, base))?.file).toBe(alias)
+        expect((await locatePiSession({ fs, home: root, proc: { argv: ['pi'] } }, { ...base, agentSession: alias }))?.file).toBe(alias)
+        // SessionDir mtime guess skips a newer non-.jsonl symlink and picks the real .jsonl session
+        expect((await locatePiSession({ fs, home: root, proc: { argv: ['pi'] } }, base))?.file).toBe(real)
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
   })
 })

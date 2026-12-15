@@ -73,6 +73,48 @@ describe('agents under a terminal', () => {
     const piPs = ' 10 1 -bash\n 11 10 /usr/bin/node /usr/local/bin/pi --continue\n 12 11 sh -c sleep\n'
     expect(agentDescendants(piPs, 10).map(p => ({ pid: p.pid, name: p.name }))).toEqual([{ pid: 11, name: 'pi' }])
   })
+
+  it('keeps outer-first breadth-first order when a wrapped Claude spawns a nested claude -p', async () => {
+    const cwd = '/work/proj'
+    const outerId = 'aaaaaaaa-1111-4111-8111-111111111111'
+    const nestedId = 'bbbbbbbb-2222-4222-8222-222222222222'
+    const home = mkdtempSync(path.join(tmpdir(), 'hw-core-bfs-'))
+    try {
+      mkdirSync(path.join(home, '.claude/sessions'), { recursive: true })
+      writeFileSync(path.join(home, '.claude/sessions/510.json'), JSON.stringify({ pid: 510, sessionId: outerId, cwd }))
+      writeFileSync(path.join(home, '.claude/sessions/512.json'), JSON.stringify({ pid: 512, sessionId: nestedId, cwd }))
+      const dir = path.join(home, '.claude/projects', cwd.replace(/[^A-Za-z0-9]/g, '-'))
+      mkdirSync(dir, { recursive: true })
+      writeFileSync(path.join(dir, `${outerId}.jsonl`), fx('claude-session.jsonl'))
+      writeFileSync(path.join(dir, `${nestedId}.jsonl`), fx('claude-session.jsonl'))
+      const psTable = [
+        ' 500 1 -bash',
+        ' 501 500 sh /usr/local/bin/claude-wrapper',
+        ' 510 501 /usr/bin/node /usr/local/bin/claude',
+        ' 511 510 sh -c claude -p summarize',
+        ' 512 511 /usr/bin/node /usr/local/bin/claude -p summarize',
+      ].join('\n') + '\n'
+      const core = fakeCore({
+        // Wrapper under shell (exercises `underFg` branch)
+        t1: { pid: 500, argv: ['bash'], created_ms: Date.now(), foreground: { pid: 501, name: 'sh', argv: ['sh', '/usr/local/bin/claude-wrapper'], cwd } },
+        // Wrapper as terminal root (exercises `underFg === null` branch)
+        t2: { pid: 501, argv: ['sh', '/usr/local/bin/claude-wrapper'], created_ms: Date.now(), foreground: { pid: 501, name: 'sh', argv: ['sh', '/usr/local/bin/claude-wrapper'], cwd } },
+      })
+      const call: typeof core.call = async (method, params: any) => {
+        if (method === 'machine.exec' && params.argv?.[0] === 'ps') {
+          return { code: 0, stdout: Buffer.from(psTable).toString('base64'), stderr: '' }
+        }
+        return core.call(method, params)
+      }
+      const panes = [pane('c1', 't1', 'claude', cwd), pane('c2', 't2', 'claude', cwd)]
+      const t = createCoreTranscripts({ call, pane: id => panes.find(p => p.id === id), localHome: home })
+      expect((await t.locate(panes[0]!))?.session).toBe(outerId)
+      expect((await t.locate(panes[1]!))?.session).toBe(outerId)
+    } finally {
+      const { rmSync } = await import('node:fs')
+      rmSync(home, { recursive: true, force: true })
+    }
+  })
 })
 
 describe('conversations of core terminals', () => {

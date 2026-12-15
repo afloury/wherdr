@@ -169,8 +169,8 @@ export function createCoreTranscripts(deps: CoreTranscriptDeps) {
       if (desc.length) {
         const fgPid = d.foreground && typeof d.foreground.pid === 'number' && d.foreground.pid !== d.pid ? d.foreground.pid : null
         const underFg = fgPid ? new Set(agentDescendants(ps, fgPid).map(p => p.pid)) : null
-        const beforeFg = underFg ? desc.filter(p => underFg.has(p.pid)).reverse() : [...desc].reverse()
-        const afterFg = underFg ? desc.filter(p => !underFg.has(p.pid)).reverse() : []
+        const beforeFg = underFg ? desc.filter(p => underFg.has(p.pid)) : desc
+        const afterFg = underFg ? desc.filter(p => !underFg.has(p.pid)) : []
         procs.splice(0, 0, ...beforeFg)
         if (afterFg.length) procs.splice(beforeFg.length + 1, 0, ...afterFg)
       }
