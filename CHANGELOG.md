@@ -10,6 +10,10 @@ All notable changes to this project are documented here. The format follows
 
 - **`pi` conversations on `herdr-core`.** Resolves local and remote `~/.pi/agent/sessions/` JSONL trees by terminal PID, argv, and env, renders the active branch (including compaction and branch summary notices), and opens live panes in conversation view with serialized prompt input and a read-only model status badge.
 
+### Security
+
+- **The file viewer refuses more agents' logins.** Like Claude's and Codex's credentials, `~/.pi/agent/auth.json`, omp's `~/.omp/agent/agent.db` (and its `-wal`), and the login files of Gemini, Qwen, Cursor, OpenCode, Droid and Amp are never shown, unless *Also show protected files* is on.
+
 ## [3.2.4] — 2026-12-15
 
 wherdr 3.2.4 makes sending and recovery dependable: a message is never typed twice, merged or lost, and one a Stop took back can be sent again; agents and coordinators come back after a reboot or a herdr-core restart, and stuck tasks go on. The board opens much faster and paints active work first. *To review* opens a task's own files, links and screenshots, *Mark done* finishes a task where it stands, background jobs can be opened, read and stopped, a direct reply to a task's agent is told, and a questions card takes a comment. Release notes: [docs/release-notes-3.2.4.md](docs/release-notes-3.2.4.md).
