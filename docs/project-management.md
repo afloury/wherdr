@@ -1023,6 +1023,17 @@ acting coordinator's name (`coordinator WHR`), and the other project's
 coordinator is told at its next wake. The coordinator's instructions list these
 projects and their level from its next start.
 
+With Read or Act, `--after` and `--merge-after` (`task add`, `task edit`,
+`feature split`) may also name a task of another project, when the task and the
+one it waits for are each in the coordinator's own project (or workspace) or in
+a project it reaches: ABC's coordinator adds a TV task with `--after ABC-12`, and
+it starts by itself once ABC-12 is done. The engine treats such a link as any
+other: the task waits while ABC-12 runs, waits for you when it fails or is
+abandoned, and a `--merge-after` holds its merge. A cycle through several
+projects is refused, and so is a task of a project it does not reach (the
+refusal names the setting). The card and the task sheet show the other
+project's task id as its key badge.
+
 ## Board
 
 The header has **To review** (with the count of what waits for you, the same

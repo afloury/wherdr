@@ -10,6 +10,8 @@ All notable changes to this project are documented here. The format follows
 
 - **`pi` conversations on `herdr-core`.** Resolves local and remote `~/.pi/agent/sessions/` JSONL trees by terminal PID, argv, and env, renders the active branch (including compaction and branch summary notices), and opens live panes in conversation view with serialized prompt input and a read-only model status badge.
 
+- **`--after` and `--merge-after` across projects.** A coordinator with Read or Act on another project can make a task wait for, or merge after, a task of that project or of its own (`task add`, `task edit`, `feature split`): the engine starts it once that task is done, and the card and task sheet show its project's key badge. A project it does not reach is refused with the setting named; cycles across projects stay refused ([Coordinators on other projects](docs/project-management.md#coordinators-on-other-projects)).
+
 ### Fixed
 
 - **Home loads as soon as the connection returns.** Reopening the installed app before the network is back no longer shows *Part of the list did not load* for up to a minute: reads that failed while offline show no error, are read again as soon as the live connection comes up or the app wakes, and each first read gives up after 8 seconds instead of hanging ([Home](docs/home.md)).

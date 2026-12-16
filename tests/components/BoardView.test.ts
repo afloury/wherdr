@@ -407,7 +407,8 @@ it('the board\'s project is preselected; a task after others posts them and its 
 
 it('Start on a To do card (menu and sheet) says the server\'s refusal; a task after an open one shows what it waits for instead', async () => {
   board.cards[0] = cardOf(task('VIB-1', initialState(), { type: 'simple', state: 'todo' }), planSteps(vibe, { type: 'simple' }), [])
-  board.cards.push(coTask(task('CO-3', initialState(), { state: 'todo', after: 'CO-1' })))
+  // VIB-1: another project's (a coordinator that reaches it linked it): its key badge.
+  board.cards.push(coTask(task('CO-3', initialState(), { state: 'todo', after: 'CO-1,VIB-1' })))
   refuse = 'Autopilot limit: 2 tasks working at most'
   const w = await mountSuspended(BoardView)
   mounted = w
@@ -417,11 +418,13 @@ it('Start on a To do card (menu and sheet) says the server\'s refusal; a task af
   ;(menuState.items.find(i => 'label' in i && i.label === 'Start') as { run: () => void }).run()
   await vi.waitFor(() => expect(w.find('.error').text()).toBe(refuse))
   expect(posts).toEqual([{ url: '/api/pm/task-start', body: { id: 'VIB-1' } }])
-  expect(card(w, 'CO-3').find('[data-testid="board-waits"]').text()).toBe('Waits for CO-1')
+  expect(card(w, 'CO-3').find('[data-testid="board-waits"]').text()).toBe('Waits for CO-1, VIB-1')
+  expect(card(w, 'CO-3').find('[data-testid="board-waits"] [data-testid="project-badge"]').text()).toBe('VIB-1')
   expect(await menu('CO-3')).not.toContain('Start')
   menuState.open = false
   await card(w, 'CO-3').trigger('click')
-  await vi.waitFor(() => expect(document.querySelector('[data-testid="task-waits"]')?.textContent).toBe('Starts once CO-1 is done.'))
+  await vi.waitFor(() => expect(document.querySelector('[data-testid="task-waits"]')?.textContent).toBe('Starts once CO-1, VIB-1 are done.'))
+  expect(document.querySelector('[data-testid="task-waits"] [data-testid="project-badge"]')?.textContent).toBe('VIB-1')
   expect(document.querySelector('[data-testid="task-start"]')).toBeNull()
 })
 
