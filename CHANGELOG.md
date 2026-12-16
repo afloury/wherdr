@@ -10,6 +10,10 @@ All notable changes to this project are documented here. The format follows
 
 - **`pi` conversations on `herdr-core`.** Resolves local and remote `~/.pi/agent/sessions/` JSONL trees by terminal PID, argv, and env, renders the active branch (including compaction and branch summary notices), and opens live panes in conversation view with serialized prompt input and a read-only model status badge.
 
+### Fixed
+
+- **Home loads as soon as the connection returns.** Reopening the installed app before the network is back no longer shows *Part of the list did not load* for up to a minute: reads that failed while offline show no error, are read again as soon as the live connection comes up or the app wakes, and each first read gives up after 8 seconds instead of hanging ([Home](docs/home.md)).
+
 ### Security
 
 - **The file viewer refuses more agents' logins.** Like Claude's and Codex's credentials, `~/.pi/agent/auth.json`, omp's `~/.omp/agent/agent.db` (and its `-wal`), and the login files of Gemini, Qwen, Cursor, OpenCode, Droid and Amp are never shown, unless *Also show protected files* is on.

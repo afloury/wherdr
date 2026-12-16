@@ -59,6 +59,9 @@
   size) and the counters show no number, then everything appears at once in its final order.
   Later refreshes keep what is shown. A read that fails, or has not answered after 10 seconds,
   shows *Part of the list did not load* and **Try again**, never the list without that section.
+  While the live connection is down (the app reopened before the network is back) a failed read
+  shows no error: the shapes stay, and what failed is read again as soon as the connection returns
+  and each time the app comes back to the foreground. Each read gives up after 8 seconds.
   The list kept on this device shows alone only while the network is down.
 
 ### Alfred

@@ -24,3 +24,6 @@ export function resetHomeLoad() {
 }
 // A read still pending then counts as failed (a lost request).
 export const HOME_LOAD_DEADLINE = 10_000
+// Each first read gives up after this: a read lost while the phone slept fails
+// instead of holding its section until the deadline, and is read again.
+export const homeReadSignal = () => AbortSignal.timeout(8000)

@@ -33,7 +33,7 @@ export const coordinatorsLoaded = ref(false)
 export function loadCoordinators() {
   // A deadline: a read lost while the phone slept would otherwise hold
   // `loading`, and every later call would wait on it forever.
-  return (loading ??= api<CoordinatorView[]>('/api/pm/coordinators', undefined, AbortSignal.timeout(8000))
+  return (loading ??= api<CoordinatorView[]>('/api/pm/coordinators', undefined, homeReadSignal())
     .then((v) => { coordinators.value = Array.isArray(v) ? v : []; coordinatorsLoaded.value = true; markHomeLoad('coordinators', true) }, () => markHomeLoad('coordinators', false))
     .finally(() => { loading = null }))
 }
@@ -43,7 +43,7 @@ export function loadCoordinators() {
 // running, its conversation. No model: each harness runs its own default.
 export interface AlfredView { name: string, program?: AlfredProgram, ran?: AlfredProgram, terminal?: string, v2?: number } // v2: wherdr v2 projects not set up yet
 export const alfred = ref<AlfredView | null>(null)
-export const loadAlfred = () => api<AlfredView>('/api/alfred').then((v) => { alfred.value = v; markHomeLoad('alfred', true) }, () => markHomeLoad('alfred', false))
+export const loadAlfred = () => api<AlfredView>('/api/alfred', undefined, homeReadSignal()).then((v) => { alfred.value = v; markHomeLoad('alfred', true) }, () => markHomeLoad('alfred', false))
 export const alfredPane = computed(() => (alfred.value?.terminal ? herdrState.value?.panes.find(p => p.coreAddress === alfred.value!.terminal && !p.lostToRestart) : undefined))
 
 // The coordinator a pane is, by its herdr-core address.

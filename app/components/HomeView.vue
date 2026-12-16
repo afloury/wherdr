@@ -72,7 +72,9 @@ const armHomeDeadline = () => { clearTimeout(homeDeadline); homeLate.value = fal
 watch([() => st.value.ok, homeShown], ([ok, shown]) => { if (ok && shown && !homeListReady.value) armHomeDeadline() }, { immediate: true })
 onBeforeUnmount(() => clearTimeout(homeDeadline))
 const listShown = computed(() => homeListReady.value || (offlineView.value && netDown.value))
-const homeLoadError = computed(() => !listShown.value && st.value.ok && (homeLoadFailed() || homeLate.value))
+// Only with the live link up: a read failed while the network was still down
+// (a reloaded page, the state kept offline) keeps the skeletons, not the error.
+const homeLoadError = computed(() => !listShown.value && linkShown.value && st.value.ok && (homeLoadFailed() || homeLate.value))
 function retryHomeLoad() {
   resetHomeLoad()
   armHomeDeadline()
@@ -83,6 +85,12 @@ function retryHomeLoad() {
   if (p.quotas !== 'ok') reloadQuotas()
   homeRetryTick.value++
 }
+// Until the list is ready, what failed or ran late reads again when the live
+// link comes up and on every wake (visible, pageshow, online, focus): no Try
+// again and no wait for the next poll once the network is back.
+watch([linkShown, socketWake], ([up]) => {
+  if (up && homeShown.value && !homeListReady.value && (homeLoadFailed() || homeLate.value)) retryHomeLoad()
+})
 const homeSkeleton = useDelayedFlag(computed(() => !listShown.value && !homeLoadError.value && !(linkShown.value && !st.value.ok && !!st.value.error)))
 const counts = computed(() => tabCounts(countedRows.value, countedCoordinators.value, machineBarSelection.value))
 
