@@ -287,7 +287,7 @@ async function command(deps: Deps, token: unknown, body: CliBody, visit: { on?: 
       if (why) throw new HerdrError('refused', why)
       const wake = turn !== 'user'
       const split = await splitFeature(deps, p, await taskOf(cmd.task), body.input, { by, origin: wake ? 'coordinator' : 'user', ...(self ? { actor: self } : {}), ...(cmd.from ? { from: cmd.from } : {}) }, async (t) => {
-        const refused = wake ? coordinatorStartRefusal(pilot, t, await mineOf(), await store.runs(), Date.now(), true, { holds: await slotsOf(store, held) }) : undefined
+        const refused = wake ? coordinatorStartRefusal(pilot, t, await mineOf(), await store.runs(), Date.now(), true, { holds: await slotsOf(store, held), every: await store.tasks() }) : undefined
         if (refused) throw new Error(refused)
         await store.logTask(await startTask(deps, t.id, { by }), by, 'started the task')
       })
@@ -526,7 +526,7 @@ async function command(deps: Deps, token: unknown, body: CliBody, visit: { on?: 
       const pace = pacedStart(task, wake ? 'wake' : 'user') ? await paceOf(store, p!, task, now) : undefined
       const runs = await store.runs(), holds = await slotsOf(store, held)
       const why = (task.stopped ? resumeRefusal(task, 'continue', who, undefined) : undefined)
-        ?? coordinatorStartRefusal(pilot, task, mine, runs, now, wake, { pace: pace?.verdict, holds })
+        ?? coordinatorStartRefusal(pilot, task, mine, runs, now, wake, { pace: pace?.verdict, holds, every: await store.tasks() })
       if (why) throw new HerdrError('refused', why)
       // The user's start goes past the autopilot's limits, and says so.
       const past = wake ? undefined : pastLimit(pilot, mine, runs, now, holds)
