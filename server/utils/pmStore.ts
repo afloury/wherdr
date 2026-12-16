@@ -306,11 +306,13 @@ export function createPmStore(dir = path.join(DATA_DIR, 'projects')) {
     const known = [...await tasks(), ...pending]
     const ids = [...known.filter(t => t.project === p.key).map(t => t.id), ...(await projectLog(p.key)).flatMap(e => (e.task ? [e.task] : []))]
     const n = 1 + Math.max(0, ...ids.map(id => Number(id.slice(p.key.length + 1)) || 0))
+    // Added by a coordinator: also tasks of the projects it reaches (reach.ts).
+    const actor = list.find(x => x.key === str('addedBy'))
     const after = afterIds({ after: str('after') }).map(a => storedTaskId(list, a) ?? a).join(',')
-    const outside = afterRefusal(p.key, afterIds({ after }), known, list)
+    const outside = afterRefusal(p.key, afterIds({ after }), known, list, undefined, 'after', actor)
     if (outside) throw badInput([{ path: 'after', message: outside }])
     const mergeAfter = afterIds({ after: str('mergeAfter') }).map(a => storedTaskId(list, a) ?? a).join(',')
-    const late = afterRefusal(p.key, afterIds({ after: mergeAfter }), known, list)
+    const late = afterRefusal(p.key, afterIds({ after: mergeAfter }), known, list, undefined, 'mergeAfter', actor)
     if (late) throw badInput([{ path: 'mergeAfter', message: late }])
     // A member's sub-task names a feature of its workspace.
     const feature = str('feature') && (storedTaskId(list, str('feature')) ?? str('feature'))
