@@ -85,11 +85,12 @@ function retryHomeLoad() {
   if (p.quotas !== 'ok') reloadQuotas()
   homeRetryTick.value++
 }
-// Until the list is ready, what failed or ran late reads again when the live
-// link comes up and on every wake (visible, pageshow, online, focus): no Try
-// again and no wait for the next poll once the network is back.
+// Until the list is ready, every section not in yet (failed, or still pending:
+// a read sent offline may fail only later) reads again when the live link
+// comes up and on every wake (visible, pageshow, online, focus): no Try again
+// and no wait for the next poll once the network is back.
 watch([linkShown, socketWake], ([up]) => {
-  if (up && homeShown.value && !homeListReady.value && (homeLoadFailed() || homeLate.value)) retryHomeLoad()
+  if (up && homeShown.value && !homeListReady.value && !homeSectionsLoaded()) retryHomeLoad()
 })
 const homeSkeleton = useDelayedFlag(computed(() => !listShown.value && !homeLoadError.value && !(linkShown.value && !st.value.ok && !!st.value.error)))
 const counts = computed(() => tabCounts(countedRows.value, countedCoordinators.value, machineBarSelection.value))

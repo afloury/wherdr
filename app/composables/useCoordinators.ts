@@ -33,9 +33,12 @@ export const coordinatorsLoaded = ref(false)
 export function loadCoordinators() {
   // A deadline: a read lost while the phone slept would otherwise hold
   // `loading`, and every later call would wait on it forever.
-  return (loading ??= api<CoordinatorView[]>('/api/pm/coordinators', undefined, homeReadSignal())
-    .then((v) => { coordinators.value = Array.isArray(v) ? v : []; coordinatorsLoaded.value = true; markHomeLoad('coordinators', true) }, () => markHomeLoad('coordinators', false))
-    .finally(() => { loading = null }))
+  // Each caller marks the home load with its own epoch (a retry joining a read in flight).
+  const mark = homeLoadMark('coordinators')
+  loading ??= api<CoordinatorView[]>('/api/pm/coordinators', undefined, homeReadSignal())
+    .then((v) => { coordinators.value = Array.isArray(v) ? v : []; coordinatorsLoaded.value = true })
+    .finally(() => { loading = null })
+  return loading.then(() => mark(true), () => mark(false))
 }
 
 // Alfred, wherdr's assistant (GET /api/alfred, with projects on or off): its
@@ -43,7 +46,10 @@ export function loadCoordinators() {
 // running, its conversation. No model: each harness runs its own default.
 export interface AlfredView { name: string, program?: AlfredProgram, ran?: AlfredProgram, terminal?: string, v2?: number } // v2: wherdr v2 projects not set up yet
 export const alfred = ref<AlfredView | null>(null)
-export const loadAlfred = () => api<AlfredView>('/api/alfred', undefined, homeReadSignal()).then((v) => { alfred.value = v; markHomeLoad('alfred', true) }, () => markHomeLoad('alfred', false))
+export function loadAlfred() {
+  const mark = homeLoadMark('alfred')
+  return api<AlfredView>('/api/alfred', undefined, homeReadSignal()).then((v) => { alfred.value = v; mark(true) }, () => mark(false))
+}
 export const alfredPane = computed(() => (alfred.value?.terminal ? herdrState.value?.panes.find(p => p.coreAddress === alfred.value!.terminal && !p.lostToRestart) : undefined))
 
 // The coordinator a pane is, by its herdr-core address.

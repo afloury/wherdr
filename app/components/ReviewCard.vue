@@ -11,7 +11,10 @@ import type { ToHandle } from '#shared/pm/board'
 const all = ref<ToHandle[]>([])
 // Tasks that need the user now have their own card (NeedsYouCard): not counted twice.
 const tasks = computed(() => all.value.filter(x => !x.needsHuman && projectOnBar(x.project) && (x.needsPerson || !taskAgentWorking(x.id))))
-const load = () => api<ToHandle[]>('/api/pm/handle', undefined, homeReadSignal()).then((v) => { all.value = Array.isArray(v) ? v : []; markHomeLoad('handle', true) }, () => markHomeLoad('handle', false))
+function load() {
+  const mark = homeLoadMark('handle')
+  return api<ToHandle[]>('/api/pm/handle', undefined, homeReadSignal()).then((v) => { all.value = Array.isArray(v) ? v : []; mark(true) }, () => mark(false))
+}
 let timer: ReturnType<typeof setInterval> | undefined
 // Read while the card is on screen: a hidden page waits for the next tick it is shown.
 onMounted(() => { load(); timer = setInterval(() => { if (!document.hidden) load() }, 15_000) })
