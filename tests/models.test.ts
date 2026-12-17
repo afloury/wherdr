@@ -85,8 +85,10 @@ describe('model in a Codex rollout', () => {
     expect(settingsModel('codex', ['model = "gpt-6-sol"\n[profiles.x]\nmodel = "o3"\n'])).toBe('GPT-6-Sol')
     expect(settingsModel('omp', ['setupVersion: 2\nmodelRoles:\n  smol: x/small-1\n  default: anthropic/claude-sonnet-4-5\ncomposer:\n  shape: box\n'])).toBe('Sonnet 4.5')
     expect(settingsModel('pi', ['{"defaultProvider":"openai","defaultModel":"gpt-6-sol"}'])).toBe('GPT-6-Sol')
-    // The first file that names one wins (opencode.json, then config.json).
+    // The first file that names one wins (opencode.json, opencode.jsonc, then config.json).
     expect(settingsModel('opencode', ['', '{"model":"openrouter/z-ai/glm-5.3"}'])).toBe('openrouter/z-ai/glm-5.3')
+    // opencode.jsonc: comments and trailing commas; a URL's // inside a string stays.
+    expect(settingsModel('opencode', ['{\n  // default\n  "$schema": "https://opencode.ai/config.json", /* note */\n  "model": "anthropic/claude-opus-5-5",\n}'])).toBe('Opus 5.5')
     expect(settingsModel('kimi', ['default_model = "kimi-k3"\n'])).toBe('kimi-k3')
     expect(settingsModel('gemini', ['{"model":{"name":"gemini-3-pro"}}'])).toBe('gemini-3-pro')
     expect(settingsModel('qwen', ['{"model":"qwen3-coder"}'])).toBe('qwen3-coder')

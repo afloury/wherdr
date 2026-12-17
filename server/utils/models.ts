@@ -189,9 +189,14 @@ export function lastModel(lines: string[], kind: string | null): ModelInfo | nul
 // its files (from the home folder, the first one that names a model wins) and how
 // each one names it. Amp has no model setting (its mode picks the model): none.
 const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null)
+// JSONC (OpenCode's opencode.jsonc): drop // and /* */ comments and trailing commas,
+// strings kept as they are.
+const stripJsonc = (text: string) => String(text || '')
+  .replace(/("(?:[^"\\\n]|\\.)*")|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, (_m, q) => q ?? '')
+  .replace(/("(?:[^"\\\n]|\\.)*")|,(\s*[}\]])/g, (_m, q, end) => q ?? end)
 const jsonAt = (...keys: string[][]) => (text: string) => {
   let d: unknown
-  try { d = JSON.parse(text) }
+  try { d = JSON.parse(stripJsonc(text)) }
   catch { return null }
   for (const k of keys) {
     const v = str(k.reduce<unknown>((o, x) => (o && typeof o === 'object' ? (o as Record<string, unknown>)[x] : undefined), d))
@@ -219,7 +224,7 @@ export const AGENT_MODEL_SETTINGS: Record<string, { files: string[], read: (text
   codex: { files: ['.codex/config.toml'], read: tomlTop('model'), label: codexModelLabel },
   omp: { files: ['.omp/agent/config.yml'], read: ompRole, label: ompModelLabel },
   pi: { files: ['.pi/agent/settings.json'], read: jsonAt(['defaultModel']), label: idLabel },
-  opencode: { files: ['.config/opencode/opencode.json', '.config/opencode/config.json'], read: jsonAt(['model']), label: idLabel },
+  opencode: { files: ['.config/opencode/opencode.json', '.config/opencode/opencode.jsonc', '.config/opencode/config.json'], read: jsonAt(['model']), label: idLabel },
   kimi: { files: ['.kimi/config.toml', '.kimi/config.json'], read: t => tomlTop('default_model')(t) ?? jsonAt(['default_model'])(t), label: idLabel },
   gemini: { files: ['.gemini/settings.json'], read: jsonAt(['model', 'name'], ['model']), label: idLabel },
   qwen: { files: ['.qwen/settings.json'], read: jsonAt(['model', 'name'], ['model']), label: idLabel },
