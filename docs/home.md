@@ -224,8 +224,14 @@ the list shows no machine chips while every machine is online: the New sheet pic
 An offline or reconnecting machine gets one compact line at the bottom (state, name, known
 agents) with **Reconnect**. A task's agent on it keeps its card in its group (Working, say), its square grey
 and *Offline · mac-mini* in place of its last message, until the machine is back. Claude quota setup lives in Settings › Agents only.
+When the tabs do not fit, the row scrolls sideways: with a finger, a two-finger trackpad swipe, or
+the mouse wheel; with a mouse, hovering it shows an arrow on each side that has tabs hidden, and
+a click scrolls it. A swipe on the row only scrolls it; a swipe on the list under the tabs moves
+to the next or previous tab.
 Settings › Appearance › Home screen › **Machine tabs** orders the tabs, hides some of them, or
-hides them all. In **Groups**, create a named selection of machines; groups follow you across
+hides them all. Its *Tabs* / *Picker* choice (Tabs by default, kept across devices) replaces the
+row with one compact **picker** for many machines, a selector like the other filters: the current tab and
+its count, a tap listing All, the groups and the machines, one line each with its count on the right; the swipe under it still changes tabs. In **Groups**, create a named selection of machines; groups follow you across
 devices; deleting a group puts the projects shown in it back to Automatic.
 Machines themselves are managed in [Settings › Machines](machines.md#manage-machines).
 

@@ -2,7 +2,7 @@
 // current choice.
 import { flag, syncedRef } from './useSyncedSettings'
 import { readProjectTabs } from '#shared/settings'
-import { BAR_ALL, groupedBarItems, barMachineSelection, barPick, readBarList, readBarPick, readMachineGroups } from '~/utils/machineBar'
+import { BAR_ALL, groupedBarItems, readBarStyle, barMachineSelection, barPick, readBarList, readBarPick, readMachineGroups } from '~/utils/machineBar'
 import { projectTabMachines, tabHolds } from '~/utils/projectTabs'
 import { projectCoordinators } from './useCoordinators'
 
@@ -14,6 +14,8 @@ const store = {
 // The bar's settings and the groups follow the user across devices (kept on
 // the server, useSyncedSettings.ts); the item last tapped stays on the device.
 export const machineBarOn = syncedRef('machineBar', flag.read(true), flag.write)
+// Tabs (default) or one picker, for many machines.
+export const machineBarStyle = syncedRef('machineBarStyle', readBarStyle, v => v)
 export const machineBarOrder = syncedRef<string[]>('machineBarOrder', readBarList, v => JSON.stringify(v), { deep: true })
 export const machineBarHidden = syncedRef<string[]>('machineBarHidden', readBarList, v => JSON.stringify(v), { deep: true })
 // The item last tapped (BAR_ALL, a group's ID, or a machine's base key).
