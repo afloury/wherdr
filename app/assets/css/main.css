@@ -2050,6 +2050,9 @@ body.kb .composer { padding-bottom: 8px; }
 .hw-sheet > [data-slot="body"] { padding: 0 0 var(--sheet-end); order: 2; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; flex: 1; min-height: 0; scroll-padding-bottom: 16px; }
 /* A body whose content fills the sheet's height (a task's), still its one scroll. */
 .hw-sheet > [data-slot="body"]:has(> .task-sheet) { display: flex; flex-direction: column; }
+/* A menu takes the sheet's whole width (the drawer centers its children: short
+   labels would leave a narrow column in the middle). */
+.hw-sheet:has(> [data-slot="body"] > .menu) > :is([data-slot="header"], [data-slot="body"]) { align-self: stretch; }
 /* A bar pinned (sticky) at the bottom of the body is its last element and
    carries the end gap and the home bar's room itself: the body adds no padding
    below it, so a sticky bottom: 0 sits on the sheet's edge and nothing scrolls
