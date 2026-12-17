@@ -67,12 +67,14 @@
 ### Alfred
 
 Alfred, wherdr's assistant, is always the first row of the agent list, even
-with no agent and projects off. Its row is a card of its own: its emblem (the
-wherdr ram in a bow tie, also in its conversation's header), *wherdr assistant*,
-and its state (*Not started*, *Ready*, *Working*…) with its
-agent. A tap on it opens its conversation. Its card keeps a faint mauve
-wash; like other rows, it looks selected (a mauve edge and left bar) only while its
-conversation is the one open. It helps you get started and, with projects
+with no agent and projects off. Its row is one line: a small emblem (the
+wherdr ram in a bow tie, also in its conversation's header), its name, its state
+square as on the agent cards (pulsing violet while working, hollow green when ready,
+hollow grey when not started), then a chevron (a play icon when not started). Its
+state and agent (*Ready · Claude*) show in the row's tooltip. A tap on it opens its
+conversation. It sits on the list's background like the agent cards; like other rows,
+it looks selected (the active machine tab's lighter tone, an accent left bar and
+accent name) only while its conversation is the one open. It helps you get started and, with projects
 on, coordinates all of them when you ask it: it has no autopilot, each
 project's coordinator runs its own. The first *Start* asks which agent (Claude,
 Codex, OMP…, those offered in Settings › Agents) runs it; the choice is kept, and wherdr
@@ -105,21 +107,25 @@ and *Set up with Alfred* asks Alfred to set them up.
 
 ### Coordinators
 
-Under Alfred and [Tasks to review](#tasks-to-review), while project management is on, one row per running project coordinator, its
-project's key badge in the project's color, then its name: the project's, unless you named it
-in the project's General tab (*[WHR] wherdr*; the tooltip reads *Coordinator of wherdr*)
-([Project management](project-management.md)). A tap opens its conversation, shown as selected
-while it is open. A coordinator whose terminal ended (its machine restarted, say), or that herdr-core kept
+Under Alfred and [Tasks to review](#tasks-to-review), while project management is on, one row per running project coordinator, on
+one line: its state square (as on the agent cards: pulsing violet while working, hollow green
+when ready, hollow grey when stopped or not started), its project's key badge in the project's
+color, its name, then a chevron, or a play icon when stopped or not started. Its name is the
+project's, unless you named it in the project's General tab (*[WHR] wherdr*; the tooltip reads
+*Coordinator of wherdr · Claude · Ready*: its agent and state live there)
+([Project management](project-management.md)). The rows sit on the list's background like the
+agent cards; a tap opens its conversation, and only that row looks selected while it is open
+(the active machine tab's lighter tone, an accent left bar and accent name). A coordinator whose terminal ended (its machine restarted, say), or that herdr-core kept
 across its restart with *Keep after restart* (a bare shell, its program gone), stays, marked
 *Stopped*; wherdr never types a message into such a shell, and a message for that coordinator
 starts it again (the shell ended): a tap offers *Resume the conversation* (its last one, with the agent that ran it and
 the same options) or *New conversation*. One whose machine is offline keeps its place with a grey square and
 *Offline · mac-mini* (*Reconnecting… · mac-mini* while core reconnects) in place of its last
-state, the conversation header's words, back to normal by itself once the machine is online. One that never started (a workspace just added whose
-start failed, say) shows *Not started* with **Start**, which launches it with its saved agent; right
-after a failed start its row says *Did not start* and herdr-core's reason in full, with
-**Start again**. One whose first message never reached its session
-(running or stopped) says *First message not delivered*, and its menu starts with *Send again*
+state in its tooltip, the conversation header's words, back to normal by itself once the machine is online. One that never started (a workspace just added whose
+start failed, say) shows *Not started* in its tooltip and a play icon: a tap launches it with its saved agent; right
+after a failed start a line under its row says *Did not start* and herdr-core's reason in full, and a
+tap starts it again. One whose first message never reached its session
+(running or stopped) says *First message not delivered* under its row, and its menu starts with *Send again*
 (a new conversation when its session ended). Its menu (right click on a computer, long press on a
 phone, where it opens as a sheet) offers, in order: *Open the board* (filtered on its project),
 *Project settings* (its General tab), *Autopilot* (its tab, with a check while autopilot is on),
@@ -145,11 +151,20 @@ like any coordinator.
 
 Their order is yours and follows you to every device: drag a row by the ⠿ handle that shows on
 hover (or with the up and down arrows on it), or long press it on a phone, then drag. The menu's
-*Move to hidden* puts a coordinator in the **Hidden** group at the end of the section, as does
-dropping it there; the group stays collapsed behind a muted *Show hidden (3)* link, which opens
-it (*Hide* closes it again). Hidden rows look the same, a little muted; drag one back up, or
-pick *Move back* in its menu. A hidden coordinator still works as usual (wakes, tasks); when it
-needs you (a question, a block), its row comes back in the main list until you answer.
+*Move to hidden* puts a coordinator in the **Hidden** group, as does dropping it on the
+*Drop here to hide* line that shows under the list while you drag; hidden ones are not listed.
+Pick *Move back* in its menu to bring one back. A hidden coordinator still works as usual
+(wakes, tasks); when it needs you (a question, a block), its row comes back in the list until
+you answer.
+
+Three small square toggles on the *COORDINATORS* title line filter the list:
+**ACT n · IDL n · HID n**, each with how many coordinators it holds. *ACT* (active): its agent is
+working or waiting for you, or a task of its project is at work or waiting for you; *IDL* (idle):
+none of that; *HID*: the Hidden group. With all of them off (the default) the list is the one
+above: active and idle ones in your order, hidden ones left out. Turn one or more on and the list
+shows only those groups together, still in your order, hidden ones a little muted (drag rows
+there to reorder them among themselves). A toggle on is filled with the accent color, like the
+active machine tab. Their state is kept on the device.
 
 Coordinators and **Tasks to review** follow the [machine tab](#machines-as-tabs): a tab shows the
 projects whose allowed machines it holds (a project on machines of several groups shows on each

@@ -126,6 +126,8 @@ export interface CoordinatorView {
   skips?: WakeSkip[], started?: { task: string, title: string, at: number }[], pace?: PaceGauge
   // A workspace's coordinator (workspace.ts): its tab group, its members and their tasks at work or waiting for the user.
   workspace?: WorkspaceView
+  // Any other project's coordinator: its tasks at work or waiting for the user, when any (the ACT filter).
+  work?: WorkCounts
 }
 // Tasks at work (stalled ones too), and the ids of those waiting for the user; needsPerson: those of them
 // that keep waiting while their agent works (needsPerson in board.ts), when any.
@@ -134,7 +136,7 @@ export interface WorkspaceView extends WorkCounts { group?: string, members: ({ 
 
 // Waiting: the cards the board's Tasks to review lists (waitsOnYou: snoozed and dismissed ones are not counted).
 // Working: tasks at work, not already counted as waiting.
-const workCounts = (tasks: Task[], cards: Card[]): WorkCounts => {
+export const workCounts = (tasks: Task[], cards: Card[]): WorkCounts => {
   const waits = new Set(cards.filter(c => waitsOnYou(c)).map(c => c.id))
   const waiting = tasks.filter(t => waits.has(t.id)).map(t => t.id)
   const person = new Set(cards.filter(c => waits.has(c.id) && needsPerson(c)).map(c => c.id)), urgent = waiting.filter(id => person.has(id))

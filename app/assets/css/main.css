@@ -3521,6 +3521,10 @@ button.msg-ref:is(:hover, :focus-visible) { border-color: color-mix(in srgb, var
 .card-state.idle { color: var(--idle); }
 .card-state.idle i { background: transparent; box-shadow: inset 0 0 0 1.5px currentColor; }
 .card-state.unknown, .card-state.shell { color: var(--dim); }
+/* Stopped or not started (Alfred, coordinators): hollow grey; machine offline: dim. */
+.card-state.inactive { color: var(--muted); }
+.card-state.inactive i { background: transparent; box-shadow: inset 0 0 0 1.5px currentColor; }
+.card-state.offline { color: var(--dim); }
 /* Waiting for an answer: the line stays loud (tint + rose title). */
 .card.compact.blocked { background: color-mix(in srgb, var(--rose) 8%, var(--bg-2)); }
 .card.compact.blocked .card-title { color: var(--rose); }

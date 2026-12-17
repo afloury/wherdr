@@ -28,10 +28,14 @@ registerEndpoint('/api/pm/coordinator-agent', { method: 'POST', handler: async (
 
 const pane = (id: string, coreAddress: string) => ({ id, coreAddress, status: 'idle', agent: 'claude', workspace: 'w', tab: 't' }) as Pane
 const view = (project: string, more: Partial<CoordinatorView> = {}): CoordinatorView => ({ project, name: `${project.toLowerCase()} app`, agent: { program: 'claude' }, ...more })
+// One line (#1174): its agent and state in the row's label, its state square's tone.
+type Row = ReturnType<NonNullable<typeof w>['find']>
+const label = (r: Row) => r.attributes('aria-label')
+const tone = (r: Row) => r.find('[data-testid="coordinator-state"]').classes()
 let w: Awaited<ReturnType<typeof mountSuspended>> | null = null
 // A coordinators read still in flight would answer the next test's first one
 // with this test's views (loadCoordinators shares it): let it end first.
-afterEach(async () => { w?.unmount(); w = null; coordinatorOrder.value = []; coordinatorsHidden.value = []; posts.length = 0; navigate.mockReset(); document.body.innerHTML = ''; await loadCoordinators(); coordinators.value = [] })
+afterEach(async () => { w?.unmount(); w = null; localStorage.removeItem('coordinatorFilter'); coordinatorOrder.value = []; coordinatorsHidden.value = []; posts.length = 0; navigate.mockReset(); document.body.innerHTML = ''; await loadCoordinators(); coordinators.value = [] })
 
 it('lists the running project coordinators (Alfred, the main one, has its own row)', async () => {
   herdrState.value = { ok: true, workspaces: [], panes: [pane('w:p1', 'host/t1')] }
@@ -48,7 +52,7 @@ it('lists the running project coordinators (Alfred, the main one, has its own ro
   expect(posts).toEqual([])
 })
 
-it('says Offline · its machine with a grey dot while its machine is offline, its place kept (WHR-637)', async () => {
+it('says Offline · its machine with a dim square while its machine is offline, its place kept (WHR-637)', async () => {
   const remote = { ...pane('mac-mini~w:p1', 'mac-mini/t1'), machine: 'mac-mini', status: 'working' as const }
   const online = { key: '', label: 'host', local: true, status: 'online' as const, error: null }
   herdrState.value = { ok: true, workspaces: [], panes: [pane('w:p1', 'host/t1'), remote], machines: [online, { key: 'mac-mini', label: 'mac-mini', local: false, status: 'offline', error: null }] }
@@ -57,13 +61,15 @@ it('says Offline · its machine with a grey dot while its machine is offline, it
   w = await mountSuspended(CoordinatorsSection)
   await vi.waitFor(() => expect(w!.findAll('[data-testid="coordinator-row"]')).toHaveLength(2))
   const [co, up] = w.findAll('[data-testid="coordinator-row"]')
-  expect(co!.find('small').text()).toBe('Offline · mac-mini')
-  expect(co!.classes()).not.toContain('on')
-  expect(up!.find('small').text()).toBe('Claude · Ready')
-  // Back online by itself: its last state again.
+  expect(label(co!)).toBe('co app: Offline · mac-mini')
+  expect(tone(co!)).toContain('offline')
+  expect(co!.find('[data-testid="coordinator-notice"]').exists()).toBe(false)
+  expect(label(up!)).toBe('up app: Claude · Ready')
+  expect(tone(up!)).toContain('idle')
+  // Back online by itself: its state, and what to do under the row.
   herdrState.value = { ...herdrState.value, machines: [online, { key: 'mac-mini', label: 'mac-mini', local: false, status: 'online', error: null }] }
-  await vi.waitFor(() => expect(w!.find('[data-testid="coordinator-row"] small').text()).toBe('First message not delivered: Send again in its menu'))
-  expect(w.find('[data-testid="coordinator-row"]').classes()).toContain('on')
+  await vi.waitFor(() => expect(w!.find('[data-testid="coordinator-notice"]').text()).toBe('First message not delivered: Send again in its menu'))
+  expect(tone(w.find('[data-testid="coordinator-row"]'))).toContain('working')
 })
 
 it('shows a coordinator that never started with Start, which launches its saved agent (WHR-570)', async () => {
@@ -73,8 +79,9 @@ it('shows a coordinator that never started with Start, which launches its saved 
   // The test before's list shows until this one's is read.
   await vi.waitFor(() => expect(w!.find('[data-testid="coordinator-name"]').text()).toBe('new app'))
   const row = w.find('[data-testid="coordinator-row"]')
-  expect(row.text()).toContain('Not started')
-  expect(w.find('[data-testid="coordinator-start"]').text()).toBe('Start')
+  expect(label(row)).toBe('new app: Codex · Not started')
+  expect(tone(row)).toContain('inactive')
+  expect(w.find('[data-testid="coordinator-start"]').exists()).toBe(true)
   await row.trigger('click')
   await vi.waitFor(() => expect(posts).toEqual([{ project: 'NEW', program: 'codex' }]))
 })
@@ -90,7 +97,7 @@ it('shows a coordinator whose terminal ended as stopped, and resumes its convers
   herdrState.value = { ok: true, workspaces: [], panes: [{ ...pane('w:p1', 'host/t1'), lostToRestart: true }] }
   await vi.waitFor(() => expect(w!.findAll('[data-testid="coordinator-row"]')).toHaveLength(1))
   const row = w.find('[data-testid="coordinator-row"]')
-  expect(row.text()).toContain('Codex · Stopped')
+  expect(label(row)).toBe('co app: Codex · Stopped')
   await row.trigger('click')
   await vi.waitFor(() => expect(document.querySelector('[data-testid="coordinator-stopped-new"]')).not.toBeNull())
   ;(document.querySelector('[data-testid="coordinator-stopped-resume"]') as HTMLElement).click()
@@ -246,7 +253,7 @@ it("titles a coordinator's pane by its name, not its session title (WHR-15)", ()
 
 // WHR-331: the user's order (drag, arrow keys) and the Hidden group.
 const names = () => w!.findAll('[data-testid="coordinator-name"]').map(n => n.text())
-const toggle = () => w!.find('[data-testid="coordinators-hidden-toggle"]')
+const filter = (g: string) => w!.find(`[data-testid="coordinators-filter-${g}"]`)
 async function mountThree(panes = [pane('w:p1', 'host/t1'), pane('w:p2', 'host/t2'), pane('w:p3', 'host/t3')]) {
   herdrState.value = { ok: true, workspaces: [], panes }
   views = [view('AA', { terminal: 'host/t1' }), view('BB', { terminal: 'host/t2' }), view('CC', { terminal: 'host/t3' })]
@@ -271,29 +278,39 @@ it('a drag by the handle saves the new order, a drop on the Hidden group hides i
     drag(0, 60)
     await vi.waitFor(() => expect(names()).toEqual(['bb app', 'aa app', 'cc app']))
     expect(coordinatorOrder.value).toEqual(['BB', 'AA', 'CC'])
-    // Below the Hidden mark: hidden, the link counts it.
+    // Below the list, on the drop zone: hidden, HID counts it.
     drag(2, 60)
     await vi.waitFor(() => expect(names()).toEqual(['bb app', 'aa app']))
     expect(coordinatorsHidden.value).toEqual(['CC'])
-    expect(toggle().text()).toBe('Show hidden (1)')
+    expect(filter('hidden').text()).toBe('HID1')
   } finally { rect.mockRestore() }
 })
 
-it('Move to hidden / Move back, the group collapsed until its link opens it (WHR-331)', async () => {
+it('Move to hidden / Move back; the ACT · IDL · HID toggles list the union of the groups on, kept on the device (#1174)', async () => {
   desk.value = true
   try {
+    // AA's project has a task at work: active; BB and CC idle.
     await mountThree()
+    views = [view('AA', { terminal: 'host/t1', work: { working: 1, waiting: [] } }), view('BB', { terminal: 'host/t2' }), view('CC', { terminal: 'host/t3' })]
+    await loadCoordinators()
     const pick = (row: number, label: string) => (w!.findAllComponents({ name: 'UContextMenu' })[row]!.props('items').flat() as { label: string, onSelect: () => void }[]).find(i => i.label === label)!.onSelect()
-    pick(0, 'Move to hidden')
-    await vi.waitFor(() => expect(names()).toEqual(['bb app', 'cc app']))
-    expect(toggle().text()).toBe('Show hidden (1)')
-    await toggle().trigger('click')
-    await vi.waitFor(() => expect(names()).toEqual(['bb app', 'cc app', 'aa app']))
-    expect(toggle().text()).toBe('Hide')
-    expect(w.findAll('[data-testid="coordinator-row"]')[2]!.classes()).toContain('aside')
-    pick(2, 'Move back')
-    await vi.waitFor(() => expect(names()).toEqual(['aa app', 'bb app', 'cc app']))
+    pick(1, 'Move to hidden')
+    await vi.waitFor(() => expect(names()).toEqual(['aa app', 'cc app']))
+    expect(['active', 'idle', 'hidden'].map(g => filter(g).text())).toEqual(['ACT1', 'IDL1', 'HID1'])
+    await filter('active').trigger('click')
+    expect(names()).toEqual(['aa app'])
+    expect(filter('active').attributes('aria-pressed')).toBe('true')
+    await filter('hidden').trigger('click')
+    expect(names()).toEqual(['aa app', 'bb app'])
+    expect(w.findAll('[data-testid="coordinator-row"]').map(r => r.classes().includes('aside'))).toEqual([false, true])
+    expect(localStorage.getItem('coordinatorFilter')).toBe('["active","hidden"]')
+    pick(1, 'Move back')
+    await vi.waitFor(() => expect(names()).toEqual(['aa app']))
     expect(coordinatorsHidden.value).toEqual([])
+    // All off: the list as before.
+    await filter('active').trigger('click')
+    await filter('hidden').trigger('click')
+    expect(names()).toEqual(['aa app', 'bb app', 'cc app'])
   } finally { desk.value = false }
 })
 
@@ -301,10 +318,10 @@ it('a hidden coordinator that needs the user shows in the main list (WHR-331)', 
   coordinatorsHidden.value = ['BB']
   await mountThree([pane('w:p1', 'host/t1'), { ...pane('w:p2', 'host/t2'), status: 'blocked' }, pane('w:p3', 'host/t3')])
   expect(names()).toEqual(['aa app', 'bb app', 'cc app'])
-  expect(toggle().classes()).toContain('empty')
+  expect(filter('hidden').text()).toBe('HID0')
   herdrState.value = { ...herdrState.value, panes: [pane('w:p1', 'host/t1'), pane('w:p2', 'host/t2'), pane('w:p3', 'host/t3')] }
   await vi.waitFor(() => expect(names()).toEqual(['aa app', 'cc app']))
-  expect(toggle().text()).toBe('Show hidden (1)')
+  expect(filter('hidden').text()).toBe('HID1')
 })
 
 it("a workspace's row: under its tab group, its members' counts, their badges expanding to the list, its own menu (WHR-384)", async () => {
