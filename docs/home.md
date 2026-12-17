@@ -231,7 +231,7 @@ to the next or previous tab.
 Settings › Appearance › Home screen › **Machine tabs** orders the tabs, hides some of them, or
 hides them all. Its *Tabs* / *Picker* choice (Tabs by default, kept across devices) replaces the
 row with one compact **picker** for many machines: the current tab and its count, a tap listing
-All, the groups and the machines with their counts; the swipe under it still changes tabs. In **Groups**, create a named selection of machines; groups follow you across
+All, the groups and the machines, one row each with its count, the current one highlighted; the swipe under it still changes tabs. In **Groups**, create a named selection of machines; groups follow you across
 devices; deleting a group puts the projects shown in it back to Automatic.
 Machines themselves are managed in [Settings › Machines](machines.md#manage-machines).
 

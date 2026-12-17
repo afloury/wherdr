@@ -204,7 +204,7 @@ describe('the machine bar on the home list', () => {
     const button = () => w.find('.machine-bar-picker-button')
     expect([button().find('.machine-bar-label').text(), button().find('.machine-bar-count').text()]).toEqual(['All', '3'])
     await button().trigger('click')
-    expect(menuState.items.map(i => [i.label, i.desc])).toEqual([['All', '3 agents'], ['Server', '2 agents'], ['Laptop', '1 agent'], ['Devbox', '0 agents']])
+    expect(menuState.items.map(i => [i.label, i.count, i.on])).toEqual([['All', 3, true], ['Server', 2, false], ['Laptop', 1, false], ['Devbox', 0, false]])
     menuState.items[2]!.run!()
     await nextTick()
     expect(button().find('.machine-bar-label').text()).toBe('Laptop')
