@@ -185,6 +185,59 @@ export function lastModel(lines: string[], kind: string | null): ModelInfo | nul
   return null
 }
 
+// The default model in each agent's own settings (Alfred's sheet says what it runs on):
+// its files (from the home folder, the first one that names a model wins) and how
+// each one names it. Amp has no model setting (its mode picks the model): none.
+const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null)
+// JSONC (OpenCode's opencode.jsonc): drop // and /* */ comments and trailing commas,
+// strings kept as they are.
+const stripJsonc = (text: string) => String(text || '')
+  .replace(/("(?:[^"\\\n]|\\.)*")|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, (_m, q) => q ?? '')
+  .replace(/("(?:[^"\\\n]|\\.)*")|,(\s*[}\]])/g, (_m, q, end) => q ?? end)
+const jsonAt = (...keys: string[][]) => (text: string) => {
+  let d: unknown
+  try { d = JSON.parse(stripJsonc(text)) }
+  catch { return null }
+  for (const k of keys) {
+    const v = str(k.reduce<unknown>((o, x) => (o && typeof o === 'object' ? (o as Record<string, unknown>)[x] : undefined), d))
+    if (v) return v
+  }
+  return null
+}
+const tomlTop = (key: string) => (text: string) => {
+  const m = String(text || '').split(/^\s*\[/m)[0]!.match(new RegExp(`^\\s*${key}\\s*=\\s*"([^"]+)"`, 'm'))
+  return m ? str(m[1]) : null
+}
+// omp's config.yml: `modelRoles:` then an indented `default: provider/model`.
+const ompRole = (text: string) => {
+  const m = String(text || '').match(/^modelRoles:\s*\n((?:[ \t]+.*\n?)*)/m)
+  const d = m?.[1]!.match(/^[ \t]+default:[ \t]*["']?([^"'\n#]+?)["']?[ \t]*(?:#.*)?$/m)
+  return d ? str(d[1]) : null
+}
+// Other agents' ids as the user wrote them, but Claude's and OpenAI's in their usual labels.
+const idLabel = (id: string) => {
+  const n = id.split('/').pop()!
+  return /^claude-/i.test(n) ? claudeModelLabel(n) : /^gpt-/i.test(n) ? codexModelLabel(n) : id
+}
+export const AGENT_MODEL_SETTINGS: Record<string, { files: string[], read: (text: string) => string | null, label: (id: string) => string }> = {
+  claude: { files: ['.claude/settings.json'], read: jsonAt(['model']), label: claudeModelLabel },
+  codex: { files: ['.codex/config.toml'], read: tomlTop('model'), label: codexModelLabel },
+  omp: { files: ['.omp/agent/config.yml'], read: ompRole, label: ompModelLabel },
+  pi: { files: ['.pi/agent/settings.json'], read: jsonAt(['defaultModel']), label: idLabel },
+  opencode: { files: ['.config/opencode/opencode.json', '.config/opencode/opencode.jsonc', '.config/opencode/config.json'], read: jsonAt(['model']), label: idLabel },
+  kimi: { files: ['.kimi/config.toml', '.kimi/config.json'], read: t => tomlTop('default_model')(t) ?? jsonAt(['default_model'])(t), label: idLabel },
+  gemini: { files: ['.gemini/settings.json'], read: jsonAt(['model', 'name'], ['model']), label: idLabel },
+  qwen: { files: ['.qwen/settings.json'], read: jsonAt(['model', 'name'], ['model']), label: idLabel },
+  copilot: { files: ['.copilot/config.json'], read: jsonAt(['model']), label: idLabel },
+  droid: { files: ['.factory/settings.json'], read: jsonAt(['model']), label: idLabel },
+}
+// An agent's default model, as a label, from its settings files' texts (in AGENT_MODEL_SETTINGS order).
+export function settingsModel(program: string, texts: string[]): string | null {
+  const s = AGENT_MODEL_SETTINGS[program]
+  for (const t of s ? texts : []) { const id = s!.read(t); if (id) return s!.label(id) }
+  return null
+}
+
 // Codex: default model and effort (~/.codex/config.toml, top-level keys).
 export function codexConfigModel(toml: string): ModelInfo | null {
   const top = String(toml || '').split(/^\s*\[/m)[0]!

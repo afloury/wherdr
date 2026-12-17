@@ -37,7 +37,8 @@ it('not started, no agent yet: a greyed row, and the first tap asks which offere
   appConfig.value = { ...appConfig.value, kinds: ['claude', 'gemini', 'cline', 'codex'] }
   hiddenAgents.value = ['gemini']
   agentOrder.value = ['codex']
-  view = { name: 'Alfred' }
+  // WHR-729: the sheet says what Alfred is, the agent and model it runs on (that agent's default), and its access.
+  view = { name: 'Alfred', models: { claude: 'Opus 5.5' } }
   await mount()
   expect(w!.find('[data-testid="alfred"]').classes()).not.toContain('on')
   expect(w!.find('[data-testid="alfred-sub"]').attributes('title')).toBe('Not started')
@@ -48,8 +49,12 @@ it('not started, no agent yet: a greyed row, and the first tap asks which offere
   // One tile per offered program, in the user's order, no models; the first picked.
   expect([...document.querySelectorAll('[data-agent]')].map(b => b.textContent!.trim())).toEqual(['Codex', 'Claude'])
   expect(document.querySelector('[data-agent="codex"]')!.getAttribute('aria-checked')).toBe('true')
+  const about = () => document.querySelector('[data-testid="alfred-about-runs"]')!.textContent!.replace(/\s+/g, ' ').trim()
+  expect(document.querySelector('[data-testid="key-word-alfred"]')!.textContent!.trim()).toBe("Alfred: wherdr's own agent: sets up machines and projects, answers questions about wherdr.")
+  expect(about()).toBe("Runs on Codex, with its default model. Reads wherdr's docs and settings. Asks before any change.")
   ;(document.querySelector('[data-agent="claude"]') as HTMLElement).click()
   await nextTick()
+  await vi.waitFor(() => expect(about()).toContain('Runs on Claude, model Opus 5.5.'))
   ;(document.querySelector('[data-testid="alfred-start"]') as HTMLElement).click()
   await vi.waitFor(() => expect(posts).toEqual([{ project: MAIN, program: 'claude' }]))
 })
