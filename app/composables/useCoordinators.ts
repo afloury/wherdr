@@ -43,12 +43,20 @@ export function loadCoordinators() {
 
 // Alfred, wherdr's assistant (GET /api/alfred, with projects on or off): its
 // name, the program the user chose (none before its first start), the one
-// running, its conversation. No model: each harness runs its own default.
-export interface AlfredView { name: string, program?: AlfredProgram, ran?: AlfredProgram, terminal?: string, v2?: number } // v2: wherdr v2 projects not set up yet
+// running, its conversation. No model of its own: each harness runs its default,
+// read from that agent's settings (models; unset: left out).
+export interface AlfredView { name: string, program?: AlfredProgram, ran?: AlfredProgram, terminal?: string, v2?: number, models?: Partial<Record<AlfredProgram, string>> } // v2: wherdr v2 projects not set up yet
 export const alfred = ref<AlfredView | null>(null)
 export function loadAlfred() {
   const mark = homeLoadMark('alfred')
   return api<AlfredView>('/api/alfred', undefined, homeReadSignal()).then((v) => { alfred.value = v; mark(true) }, () => mark(false))
+}
+// The model Alfred runs (or would run) with this agent: the one its conversation
+// shows while it runs on it, else that agent's default; none known: undefined.
+export function alfredModel(program: string | undefined): string | undefined {
+  if (!program) return undefined
+  const live = alfredPane.value && alfred.value?.ran === program ? alfredPane.value.model?.label : undefined
+  return live || alfred.value?.models?.[program as AlfredProgram]
 }
 export const alfredPane = computed(() => (alfred.value?.terminal ? herdrState.value?.panes.find(p => p.coreAddress === alfred.value!.terminal && !p.lostToRestart) : undefined))
 

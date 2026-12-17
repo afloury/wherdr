@@ -227,7 +227,10 @@ const toReview = computed(() => { const pick = reviewPick(reviewKnown); return (
     <div class="board-body">
     <label v-if="workspace" class="board-unfold muted"><USwitch v-model="unfold" size="lg" data-testid="board-unfold" />{{ tl('Sub-tasks in their columns too') }}</label>
     <p v-if="error" class="error board-note">{{ error }}</p>
-    <p v-else-if="data && !data.cards.length" class="muted board-note">{{ tl('No task yet.', 'Aucune tâche pour l’instant.') }}</p>
+    <template v-else-if="data && !data.cards.length">
+      <p class="muted board-note">{{ tl('No task yet.', 'Aucune tâche pour l’instant.') }}</p>
+      <KeyWord word="task" class="board-word" />
+    </template>
     <div v-if="!data && skeleton" class="board-lanes" role="status" :aria-label="tl('Loading')" aria-busy="true" data-testid="board-skeleton">
       <section v-for="n in 3" :key="n" class="board-lane" aria-hidden="true">
         <h2 class="mono-label"><USkeleton as="i" class="board-skel-title" :style="{ width: `${90 - n * 12}px` }" /></h2>
@@ -307,6 +310,7 @@ const toReview = computed(() => { const pick = reviewPick(reviewKnown); return (
 }
 .board-top :deep(.board-select) { min-width: 0; flex: 0 1 auto; }
 .board-note { padding: 12px 16px; }
+.board-word { padding: 0 16px 12px; }
 .board-unfold { flex: none; display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 16px; border-bottom: 1px solid var(--line); font-size: 13px; cursor: pointer; }
 .board-body { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow-y: auto; overscroll-behavior: contain; }
 .board-lanes { flex: 1 0 auto; min-height: 0; display: flex; flex-direction: column; overflow-y: auto; overscroll-behavior: contain; padding-bottom: var(--safe-bottom, 0px); }

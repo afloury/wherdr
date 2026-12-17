@@ -185,6 +185,15 @@ export function lastModel(lines: string[], kind: string | null): ModelInfo | nul
   return null
 }
 
+// Claude Code: the default model of its user settings (~/.claude/settings.json "model": an
+// id or an alias such as "opus"), null when unset (Claude Code then picks its own).
+export function claudeSettingsModel(json: string): string | null {
+  let m: unknown
+  try { m = JSON.parse(json)?.model }
+  catch { return null }
+  return typeof m === 'string' && m.trim() ? claudeModelLabel(m.trim()) : null
+}
+
 // Codex: default model and effort (~/.codex/config.toml, top-level keys).
 export function codexConfigModel(toml: string): ModelInfo | null {
   const top = String(toml || '').split(/^\s*\[/m)[0]!

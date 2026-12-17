@@ -27,6 +27,7 @@ import { allowedMachines, machineNamed, taskMachine, type Project } from '../../
 import { projectOf, showIds, shownKey, shownTaskId, storedTaskId } from '../../shared/pm/projectKey'
 import { modelRefusal, taskPlan, trustKeys, waitOf, type Task } from '../../shared/pm/run'
 import { HerdrError } from './herdr'
+import { claudeSettingsModel, codexConfigModel } from './models'
 import { cardNotesMessage, tellCardOutcome } from './cardOutcome'
 import { cardNoteOf } from '../../shared/uiActions'
 import { answeredTask, clearQuestion } from './pmAnswer'
@@ -936,6 +937,16 @@ export async function writeAlfredHome(deps: Deps) {
     catch (e) { if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e }
   }
   return { folder, first, v2, none: !projects.length }
+}
+
+// The default model each agent Alfred can run starts with, read from that agent's own
+// settings on wherdr's machine (Alfred runs there, with no --model): Claude Code's
+// ~/.claude/settings.json, Codex's ~/.codex/config.toml. Unset or unread: left out (the
+// interface then says "its default model").
+export async function alfredModels(home = os.homedir()): Promise<Partial<Record<CoordinatorProgram, string>>> {
+  const read = (f: string) => fs.readFile(path.join(home, f), 'utf8').catch(() => '')
+  const [claude, codex] = await Promise.all([read('.claude/settings.json').then(claudeSettingsModel), read('.codex/config.toml').then(t => codexConfigModel(t)?.label ?? null)])
+  return { ...(claude ? { claude } : {}), ...(codex ? { codex } : {}) }
 }
 
 // The sidebar's Alfred row: its name (identity.md), the program the user chose

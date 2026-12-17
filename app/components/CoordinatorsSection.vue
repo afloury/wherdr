@@ -264,6 +264,7 @@ onUnmounted(() => clearInterval(timer))
   <AppSheet v-model:open="sheetOpen" :title="restarting ? tl(`Restart ${coordinatorName(restarting)} with…`, `Relancer ${coordinatorName(restarting)} avec…`) : ''">
     <div class="sheet-form" data-testid="coordinator-sheet">
       <p class="coord-note">{{ tl('Its folder and memory stay; the current session stops. The agent you pick becomes its default.', 'Son dossier et sa mémoire restent ; la session en cours s’arrête. L’agent choisi devient son défaut.') }}</p>
+      <KeyWord word="session" class="coord-word" />
       <label class="field-label">{{ tl('Agent', 'Agent') }}</label>
       <AgentPicker v-model="pick" :programs="choices" />
     </div>
@@ -340,4 +341,5 @@ onUnmounted(() => clearInterval(timer))
 .coord-stopped { display: grid; gap: 10px; }
 .coord-stopped .coord-note { margin-bottom: 4px; }
 .coord-note { margin: 0 2px 14px; color: var(--text-2); font-size: 14px; }
+.coord-word { margin: -8px 2px 14px; }
 </style>

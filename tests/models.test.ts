@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
-  claudeModelLabel, codexConfigModel, codexModelLabel, lastModel, modelFromLine,
+  claudeModelLabel, claudeSettingsModel, codexConfigModel, codexModelLabel, lastModel, modelFromLine,
 } from '../server/utils/models'
 import { createTranscripts, parseLines } from '../server/utils/transcripts'
 import { type MachineFs, localFs } from '../server/utils/fsx'
@@ -78,6 +78,12 @@ describe('model in a Codex rollout', () => {
     const toml = 'model = "gpt-6-sol"\nmodel_reasoning_effort = "medium"\n[profiles.x]\nmodel = "gpt-5.5"\n'
     expect(codexConfigModel(toml)).toEqual({ id: 'gpt-6-sol', label: 'GPT-6-Sol', effort: 'medium', at: null })
     expect(codexConfigModel('[tui]\nmodel = "x"')).toBeNull()
+  })
+  it('reads Claude Code\'s default model from its settings.json (WHR-729), none when unset or unreadable', () => {
+    expect(claudeSettingsModel('{"model":"claude-opus-5-5"}')).toBe('Opus 5.5')
+    expect(claudeSettingsModel('{"model":"opus"}')).toBe('Opus')
+    expect(claudeSettingsModel('{"theme":"dark"}')).toBeNull()
+    expect(claudeSettingsModel('not json')).toBeNull()
   })
 })
 

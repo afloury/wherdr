@@ -13,6 +13,7 @@ let overview: PmOverview
 let coords: Partial<CoordinatorView>[] = []
 registerEndpoint('/api/pm/overview', () => overview)
 registerEndpoint('/api/pm/coordinators', () => coords)
+registerEndpoint('/api/alfred', () => ({ name: 'Alfred', models: { claude: 'Opus 5.5' } }))
 // Starting a coordinator: its conversation, then the setup asked of it.
 let sent: Record<string, unknown>[] = []
 registerEndpoint('/api/pm/coordinator-start', { method: 'POST', handler: async (e) => {
@@ -53,9 +54,15 @@ async function wizard(props: { project?: string, adding?: boolean } = {}) {
 const click = async (id: string) => { $(id)!.click(); await new Promise(r => setTimeout(r, 0)) }
 
 it('three steps; no Back on the first, and Next waits for the step to be done', async () => {
+  appConfig.value = { ...appConfig.value, kinds: ['claude', 'codex'] }
   overview = { enabled: false, projects: [], templates: [] }
   await wizard()
   await vi.waitFor(() => expect(stepShown()).toBe('enable'))
+  // WHR-729: what a task is, and under "Let Alfred guide me" what Alfred is, its agent and model, its access.
+  expect($('key-word-task')!.textContent).toContain('A piece of work an agent does in its own branch.')
+  expect($('key-word-alfred')!.textContent).toContain('Your wherdr assistant')
+  await vi.waitFor(() => expect($('alfred-about-runs')!.textContent).toContain('Runs on Claude, model Opus 5.5.'))
+  expect($('alfred-about-runs')!.textContent).toContain('changes things only after your yes')
   expect($('setup-count')!.textContent).toContain('Step 1 of 3')
   expect($('setup-back')).toBeFalsy()
   expect($('setup-alfred')!.classList.contains('hw-cta')).toBe(false) // Turn on is the main button
@@ -65,6 +72,8 @@ it('three steps; no Back on the first, and Next waits for the step to be done', 
   await vi.waitFor(() => expect($('setup-next')!.hasAttribute('disabled')).toBe(false))
   await click('setup-next')
   await vi.waitFor(() => expect(stepShown()).toBe('project'))
+  expect($('key-word-project')!.textContent).toContain('One repository, with its own coordinator.')
+  expect($('key-word-choice')!.textContent).toContain('a frontend and its APIs')
   expect($('setup-next')!.hasAttribute('disabled')).toBe(true) // no project yet
   expect($('setup-back')).toBeTruthy()
 })

@@ -75,7 +75,7 @@ onUnmounted(() => clearInterval(timer))
   <div class="alfred-card press-row" :class="{ on: !!alfredPane, banner, sel: selected }">
   <UContextMenu :disabled="sheetMenus || banner" :items="rowMenu.dropdown(menu)" :press-open-delay="700" :ui="{ content: 'hw-dropdown' }" @update:open="rowMenu.opened">
   <div class="alfred" data-testid="alfred" :class="{ on: !!alfredPane, sel: selected }" v-on="rowMenu.on(menu, name)">
-    <button type="button" class="alfred-open" :disabled="busy" data-testid="alfred-open" :aria-current="selected ? 'page' : undefined" @click="open">
+    <button type="button" class="alfred-open" :disabled="busy" data-testid="alfred-open" :title="tl(KEY_WORDS.alfred.text)" :aria-current="selected ? 'page' : undefined" @click="open">
       <span class="alfred-mark"><AlfredEmblem class="alfred-mark-emblem" /></span>
       <span class="alfred-text">
         <span class="alfred-head"><b data-testid="alfred-name">{{ name }}</b><span v-if="!alfredPane && !busy" class="alfred-start">{{ tl('Start', 'Lancer') }}</span></span>
@@ -94,12 +94,14 @@ onUnmounted(() => clearInterval(timer))
       <p class="alfred-note">
         {{ alfred?.program
           ? tl(`The same ${name} carries on: its home folder, identity and memory stay.${alfredPane ? ' The current session stops.' : ''}`, `${name} reprend où il en était : son dossier, son identité et sa mémoire restent.${alfredPane ? ' La session en cours s’arrête.' : ''}`)
-          : tl('Alfred is wherdr’s assistant: it helps you get started and coordinates your projects. Pick the agent it runs on; you can change it later from its menu (right click or long press).', 'Alfred est l’assistant de wherdr : il t’aide à démarrer et coordonne tes projets. Choisis l’agent qui le fait tourner ; tu pourras en changer depuis son menu (clic droit ou appui long).') }}
+          : tl('Pick the agent it runs on; you can change it later from its menu (right click or long press).') }}
       </p>
+      <KeyWord v-if="alfredPane" word="session" class="alfred-word" />
       <label class="field-label">{{ tl('Agent', 'Agent') }}</label>
       <AgentPicker v-if="choices.length" v-model="pick" :programs="choices" class="alfred-agents" />
       <p v-else class="alfred-note" data-testid="alfred-none">{{ tl('No offered agent on this machine can run Alfred: install one (Claude Code, Codex, OMP…) or check it in Settings › Agents.', 'Aucun agent proposé sur cette machine ne peut faire tourner Alfred : installe-en un (Claude Code, Codex, OMP…) ou coche-le dans Réglages › Agents.') }}</p>
-      <p v-if="choices.length" class="alfred-hint muted">{{ tl('It runs with the agent’s default model; change the model inside Alfred.', 'Il tourne avec le modèle par défaut de l’agent ; change de modèle dans Alfred.') }}</p>
+      <AlfredAbout v-if="choices.length" class="alfred-hint" :program="picked()" />
+      <p v-if="choices.length" class="alfred-hint muted">{{ tl('Change its model inside Alfred.') }}</p>
     </div>
     <template #footer>
       <div class="sheet-form">
@@ -146,4 +148,5 @@ onUnmounted(() => clearInterval(timer))
 .alfred-card.banner + .alfred-error { margin: 8px 16px; }
 .alfred-note { margin: 0 2px 14px; color: var(--text-2); font-size: 14px; }
 .alfred-hint { margin: 8px 2px 0; font-size: 13px; }
+.alfred-word { margin: -8px 2px 14px; }
 </style>

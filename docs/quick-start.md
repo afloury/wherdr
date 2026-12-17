@@ -39,6 +39,18 @@ set up your first project with you, one question at a time, or in the **setup wi
 ([Alfred](home.md#alfred), [Getting started](project-management.md#getting-started)). The rest is in
 Settings:
 
+**Key words**, also explained in one line where the interface first shows each one:
+
+- **Alfred**: your wherdr assistant: sets things up, answers questions. It runs on the agent
+  you pick (Claude Code, Codex…) with that agent's default model; both show where you start it.
+  It reads the docs and your settings, and changes things only after your yes.
+- **Project**: one repository, with its own coordinator.
+- **Workspace**: one coordinator for several linked repositories. Pick a workspace when the
+  repositories depend on each other (a frontend and its APIs); separate projects when they don't
+  (an app, its website, its docs).
+- **Task**: a piece of work an agent does in its own branch.
+- **Session**: one run of an agent in its terminal; a restart begins a new one.
+
 1. **Phone**: publish wherdr on your tailnet from Settings › Phone, then
    [install it as an app](phone.md#install-it-as-an-app). See
    [Phone access and private networks](networks.md).
