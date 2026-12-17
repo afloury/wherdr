@@ -160,11 +160,12 @@ you answer.
 Three small square toggles on the *COORDINATORS* title line filter the list:
 **ACT n · IDL n · HID n**, each with how many coordinators it holds. *ACT* (active): its agent is
 working or waiting for you, or a task of its project is at work or waiting for you; *IDL* (idle):
-none of that; *HID*: the Hidden group. With all of them off (the default) the list is the one
-above: active and idle ones in your order, hidden ones left out. Turn one or more on and the list
-shows only those groups together, still in your order, hidden ones a little muted (drag rows
-there to reorder them among themselves). A toggle on is filled with the accent color, like the
-active machine tab. Their state is kept on the device.
+none of that; *HID*: the Hidden group. The list shows the groups whose toggle is on, together, in
+your order. ACT and IDL are on by default, which is the list above: active and idle ones, hidden
+ones left out. Turn HID on to see the hidden ones too, a little muted, or turn ACT or IDL off to
+see fewer (with a toggle changed, drag rows to reorder them among themselves). With all three off
+no coordinator shows, only a *Reset filters* link that turns ACT and IDL back on. A toggle on is
+filled with the accent color, like the active machine tab. Their state is kept on the device.
 
 Coordinators and **Tasks to review** follow the [machine tab](#machines-as-tabs): a tab shows the
 projects whose allowed machines it holds (a project on machines of several groups shows on each

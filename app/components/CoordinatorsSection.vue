@@ -18,12 +18,13 @@
 // phone), and Move to hidden (or a drop below the list while dragging) puts one
 // in the Hidden group, not listed; one there that needs the user stays listed.
 // The ACT · IDL · HID toggles on the header (coordinatorFilter.ts) list the union
-// of the groups on instead, kept on this device.
+// of the groups on, kept on this device: ACT and IDL by default (the list above),
+// none on lists nothing but Reset filters.
 import { canResume, liveCounts, type CoordinatorView } from '#shared/pm/coordinator'
 import type { Pane } from '#shared/types'
 import { HIDDEN_MARK, dropSlots, orderKeys } from '#shared/pm/coordinatorOrder'
 import { paneGroup } from '#shared/spaces'
-import { COORDINATOR_GROUPS, coordinatorActive, coordinatorGroup, filterByGroups, placeShown, readGroups, type CoordinatorGroup } from '#shared/pm/coordinatorFilter'
+import { COORDINATOR_GROUPS, DEFAULT_GROUPS, coordinatorActive, coordinatorGroup, filterByGroups, isDefaultGroups, placeShown, readGroups, type CoordinatorGroup } from '#shared/pm/coordinatorFilter'
 
 const busy = ref('')
 const error = ref('')
@@ -44,19 +45,21 @@ const active = (c: CoordinatorView) => {
 const groupOf = (c: CoordinatorView) => coordinatorGroup(isHidden(c) && !needsYou(c), active(c))
 const hiddenRows = computed(() => sorted.value.filter(c => groupOf(c) === 'hidden'))
 
-// The header's toggles: none on is the list above; else the union of the groups on.
+// The header's toggles: the union of the groups on; ACT and IDL by default.
 const FILTERS: { key: CoordinatorGroup, label: string, title: string }[] = [
   { key: 'active', label: 'ACT', title: 'Active: a running agent, a task at work or waiting for you' },
   { key: 'idle', label: 'IDL', title: 'Idle: nothing running or waiting' },
   { key: 'hidden', label: 'HID', title: 'Hidden: the ones you moved to hidden' },
 ]
-const FILTER_KEY = 'coordinatorFilter'
+const FILTER_KEY = 'coordinatorGroups'
 const readLocal = () => { try { return localStorage.getItem(FILTER_KEY) } catch { return null } }
 const filterOn = ref<CoordinatorGroup[]>(readGroups(readLocal()))
 watch(filterOn, (v) => { try { localStorage.setItem(FILTER_KEY, JSON.stringify(v)) } catch { /* storage unavailable */ } })
 const toggleGroup = (g: CoordinatorGroup) => {
   filterOn.value = COORDINATOR_GROUPS.filter(x => (x === g) !== filterOn.value.includes(x))
 }
+const resetGroups = () => { filterOn.value = [...DEFAULT_GROUPS] }
+const filtered = computed(() => !isDefaultGroups(filterOn.value))
 const counts = computed(() => {
   const n = { active: 0, idle: 0, hidden: 0 }
   for (const c of sorted.value) n[groupOf(c)]++
@@ -69,7 +72,7 @@ const setHidden = (c: CoordinatorView, on: boolean) => {
 const list = ref<HTMLElement | null>(null)
 const dnd = useDragOrder(list, (slots, moved) => {
   // Filtered: the rows shown swap places among themselves; Hidden is left as it is.
-  if (filterOn.value.length) {
+  if (filtered.value) {
     const keys = sorted.value.map(c => c.project), saved = coordinatorOrder.value
     coordinatorOrder.value = placeShown(orderKeys([...new Set([...saved, ...keys])], saved), slots)
     return
@@ -290,9 +293,10 @@ onUnmounted(() => clearInterval(timer))
           @pointerdown.stop="dnd.grab(c.project, $event)" @keydown="dnd.key(c.project, $event)"
         >⠿</button>
       </div>
-      <p v-if="!shown.length" class="coord-empty" data-testid="coordinators-empty">{{ tl('No coordinators match.') }}</p>
-      <!-- Without a filter, shown while dragging: a drop there hides the row. -->
-      <div v-if="!filterOn.length" class="coord-hide-drop" :data-order-id="HIDDEN_MARK" :style="{ transform: dnd.shift(HIDDEN_MARK) }" aria-hidden="true" data-testid="coordinators-hide-drop">{{ t('Drop here to hide') }}</div>
+      <p v-if="!filterOn.length" class="coord-empty"><button type="button" class="coord-reset" data-testid="coordinators-reset" @click="resetGroups">{{ tl('Reset filters') }}</button></p>
+      <p v-else-if="!shown.length" class="coord-empty" data-testid="coordinators-empty">{{ tl('No coordinators match.') }}</p>
+      <!-- With the default toggles, shown while dragging: a drop there hides the row. -->
+      <div v-if="!filtered" class="coord-hide-drop" :data-order-id="HIDDEN_MARK" :style="{ transform: dnd.shift(HIDDEN_MARK) }" aria-hidden="true" data-testid="coordinators-hide-drop">{{ t('Drop here to hide') }}</div>
     </div>
     <p v-if="error" class="error coord-error">{{ error }}</p>
   </section>
@@ -355,6 +359,9 @@ onUnmounted(() => clearInterval(timer))
 @media (hover: none) { .coord-grip { display: none; } }
 .coord-hide-drop { height: 0; overflow: hidden; color: var(--muted); font: 12px/1.4 var(--mono); }
 .dragging .coord-hide-drop { height: auto; padding: 8px 12px; border-top: 1px dashed var(--line); }
+.coord-reset { min-height: 24px; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+@media (pointer: coarse) { .coord-reset { min-height: 44px; } }
+.coord-reset:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
 .coord-empty { margin: 0; padding: 8px 12px; background: var(--bg-2); color: var(--muted); font: 12px/1.4 var(--mono); }
 @media (prefers-reduced-motion: reduce) {
   .dragging .coord-item, .dragging .coord-hide-drop, .ws-chevron { transition: none; }

@@ -35,7 +35,7 @@ const tone = (r: Row) => r.find('[data-testid="coordinator-state"]').classes()
 let w: Awaited<ReturnType<typeof mountSuspended>> | null = null
 // A coordinators read still in flight would answer the next test's first one
 // with this test's views (loadCoordinators shares it): let it end first.
-afterEach(async () => { w?.unmount(); w = null; localStorage.removeItem('coordinatorFilter'); coordinatorOrder.value = []; coordinatorsHidden.value = []; posts.length = 0; navigate.mockReset(); document.body.innerHTML = ''; await loadCoordinators(); coordinators.value = [] })
+afterEach(async () => { w?.unmount(); w = null; localStorage.removeItem('coordinatorGroups'); coordinatorOrder.value = []; coordinatorsHidden.value = []; posts.length = 0; navigate.mockReset(); document.body.innerHTML = ''; await loadCoordinators(); coordinators.value = [] })
 
 it('lists the running project coordinators (Alfred, the main one, has its own row)', async () => {
   herdrState.value = { ok: true, workspaces: [], panes: [pane('w:p1', 'host/t1')] }
@@ -286,7 +286,7 @@ it('a drag by the handle saves the new order, a drop on the Hidden group hides i
   } finally { rect.mockRestore() }
 })
 
-it('Move to hidden / Move back; the ACT · IDL · HID toggles list the union of the groups on, kept on the device (#1174)', async () => {
+it('Move to hidden / Move back; the ACT · IDL · HID toggles (ACT and IDL on by default) list the union of the groups on, kept on the device; none on: Reset filters (#1174)', async () => {
   desk.value = true
   try {
     // AA's project has a task at work: active; BB and CC idle.
@@ -297,20 +297,23 @@ it('Move to hidden / Move back; the ACT · IDL · HID toggles list the union of 
     pick(1, 'Move to hidden')
     await vi.waitFor(() => expect(names()).toEqual(['aa app', 'cc app']))
     expect(['active', 'idle', 'hidden'].map(g => filter(g).text())).toEqual(['ACT1', 'IDL1', 'HID1'])
-    await filter('active').trigger('click')
+    expect(['active', 'idle', 'hidden'].map(g => filter(g).attributes('aria-pressed'))).toEqual(['true', 'true', 'false'])
+    await filter('idle').trigger('click')
     expect(names()).toEqual(['aa app'])
-    expect(filter('active').attributes('aria-pressed')).toBe('true')
     await filter('hidden').trigger('click')
     expect(names()).toEqual(['aa app', 'bb app'])
     expect(w.findAll('[data-testid="coordinator-row"]').map(r => r.classes().includes('aside'))).toEqual([false, true])
-    expect(localStorage.getItem('coordinatorFilter')).toBe('["active","hidden"]')
+    expect(localStorage.getItem('coordinatorGroups')).toBe('["active","hidden"]')
     pick(1, 'Move back')
     await vi.waitFor(() => expect(names()).toEqual(['aa app']))
     expect(coordinatorsHidden.value).toEqual([])
-    // All off: the list as before.
+    // All off: no coordinator, only Reset filters, which turns ACT and IDL back on.
     await filter('active').trigger('click')
     await filter('hidden').trigger('click')
+    expect(names()).toEqual([])
+    await w.find('[data-testid="coordinators-reset"]').trigger('click')
     expect(names()).toEqual(['aa app', 'bb app', 'cc app'])
+    expect(['active', 'idle', 'hidden'].map(g => filter(g).attributes('aria-pressed'))).toEqual(['true', 'true', 'false'])
   } finally { desk.value = false }
 })
 
