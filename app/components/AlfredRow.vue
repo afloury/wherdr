@@ -6,7 +6,8 @@
 // (right click, or long press on a touch screen) restarts it with another
 // program: the same Alfred (home folder, identity, memory), the old session
 // stopped. As a banner (the board's All projects): the same one tap, no menu.
-// In the list it is a card of its own: its emblem, what it is, its live state.
+// In the list it is one line (#1174): its emblem, its name, its state square (its
+// agent and state in the tooltip), a chevron or, not started, a play icon.
 import { MAIN, canResume } from '#shared/pm/coordinator'
 import type { AlfredProgram } from '#shared/pm/alfred'
 
@@ -75,14 +76,20 @@ onUnmounted(() => clearInterval(timer))
   <div class="alfred-card press-row" :class="{ on: !!alfredPane, banner, sel: selected }">
   <UContextMenu :disabled="sheetMenus || banner" :items="rowMenu.dropdown(menu)" :press-open-delay="700" :ui="{ content: 'hw-dropdown' }" @update:open="rowMenu.opened">
   <div class="alfred" data-testid="alfred" :class="{ on: !!alfredPane, sel: selected }" v-on="rowMenu.on(menu, name)">
-    <button type="button" class="alfred-open" :disabled="busy" data-testid="alfred-open" :aria-current="selected ? 'page' : undefined" @click="open">
+    <button
+      type="button" class="alfred-open" :disabled="busy" data-testid="alfred-open" :aria-current="selected ? 'page' : undefined"
+      :title="banner ? undefined : sub" :aria-label="banner ? undefined : `${name}: ${sub}`" @click="open"
+    >
       <span class="alfred-mark"><AlfredEmblem class="alfred-mark-emblem" /></span>
-      <span class="alfred-text">
+      <span v-if="banner" class="alfred-text">
         <span class="alfred-head"><b data-testid="alfred-name">{{ name }}</b><span v-if="!alfredPane && !busy" class="alfred-start">{{ tl('Start', 'Lancer') }}</span></span>
-        <small v-if="!banner" class="alfred-role">{{ tl('wherdr assistant') }}</small>
-        <small class="alfred-sub pill" :class="tone" data-testid="alfred-sub"><i aria-hidden="true" />{{ banner ? `${tl('All projects', 'Tous les projets')} · ${sub}` : sub }}</small>
+        <small class="alfred-sub pill" :class="tone" data-testid="alfred-sub"><i aria-hidden="true" />{{ `${tl('All projects', 'Tous les projets')} · ${sub}` }}</small>
       </span>
-      <UIcon v-if="alfredPane" name="i-lucide-chevron-right" class="alfred-go" />
+      <template v-else>
+        <b class="alfred-name" data-testid="alfred-name">{{ name }}</b>
+        <span class="card-state alfred-state" :class="tone" :title="sub" data-testid="alfred-sub"><i /></span>
+        <UIcon :name="alfredPane ? 'i-lucide-chevron-right' : 'i-lucide-play'" class="alfred-go" :class="{ play: !alfredPane }" />
+      </template>
     </button>
   </div>
   </UContextMenu>
@@ -112,35 +119,39 @@ onUnmounted(() => clearInterval(timer))
 </template>
 
 <style scoped>
-/* A card of its own: a faint mauve wash, and the same neutral edge as the other
-   cards; the mauve edge and left bar only while its conversation is open, on
-   top of the same wash (nothing paints over it when selected). */
-.alfred-card { position: relative; margin-bottom: 20px; border: 1px solid var(--line); background: linear-gradient(135deg, color-mix(in srgb, var(--mauve) 8%, var(--surface)), var(--surface) 70%); }
-.alfred-card.sel { border-color: color-mix(in srgb, var(--mauve) 35%, var(--line)); }
+/* One line on the panel's background, like the agent cards; only while its
+   conversation is open: the active machine tab's tone, the accent left bar and text. */
+.alfred-card { position: relative; margin-bottom: 20px; border: 1px solid var(--line); background: var(--bg-2); }
+.alfred-card.sel { background: color-mix(in srgb, var(--accent) 9%, var(--bg-2)); }
 .alfred-card::before { content: ''; position: absolute; z-index: 1; left: -1px; top: -1px; bottom: -1px; width: 2px; background: transparent; }
-.alfred-card.sel::before { background: var(--mauve); }
+.alfred-card.sel::before { background: var(--accent); }
 .alfred-card.banner { flex: none; margin: 0; border-width: 0 0 1px; background: var(--surface); }
-.alfred-card.banner .alfred-open { min-height: 52px; padding: 8px 16px; }
+.alfred-card.banner .alfred-open { gap: 12px; min-height: 52px; padding: 8px 16px; }
 .alfred { display: flex; align-items: stretch; }
-.alfred-open { display: flex; flex: 1; align-items: center; gap: 12px; min-width: 0; min-height: 64px; padding: 10px 12px; color: var(--text); text-align: left; cursor: pointer; }
-/* Hover only where a pointer hovers (a tap leaves it stuck on a phone), and light
-   enough that the wash shows through. */
-@media (hover: hover) { .alfred-open:hover:not(:disabled) { background: color-mix(in srgb, var(--surface-2) 40%, transparent); } }
+.alfred-open { display: flex; flex: 1; align-items: center; gap: 8px; min-width: 0; min-height: 30px; padding: 4px 10px 4px 12px; color: var(--text); text-align: left; cursor: pointer; }
+/* Touch: the row stays a 44 px target. */
+@media (pointer: coarse) { .alfred-open { min-height: 44px; } }
+/* Hover only where a pointer hovers (a tap leaves it stuck on a phone). */
+@media (hover: hover) { .alfred-card:not(.sel, .banner) .alfred-open:hover:not(:disabled) { background: var(--surface); } }
 .alfred-open:disabled { cursor: progress; }
-.alfred-open:focus-visible { outline: 1px solid var(--mauve); outline-offset: -1px; }
-.alfred-mark { display: grid; flex: none; place-items: center; width: 40px; height: 40px; border: 1px solid var(--line); background: var(--surface); color: var(--text); }
+.alfred-open:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
+.alfred-mark { display: grid; flex: none; place-items: center; width: 18px; height: 18px; border: 1px solid var(--line); background: var(--surface); color: var(--text); }
 .alfred-card:not(.on) .alfred-mark { color: var(--muted); }
 .alfred-card.banner .alfred-mark { width: 32px; height: 32px; }
-.alfred-mark-emblem { width: 24px; }
+.alfred-mark-emblem { width: 13px; }
 .alfred-card.banner .alfred-mark-emblem { width: 18px; }
+.alfred-name { flex: 0 1 auto; min-width: 0; overflow: hidden; font: 600 13.5px/1.25 var(--display); text-overflow: ellipsis; white-space: nowrap; }
+.alfred-card:not(.on) .alfred-name { color: var(--text-2); }
+.alfred-card.sel .alfred-name { color: var(--accent); }
+.alfred-state { margin-right: auto; }
 .alfred-text { display: grid; flex: 1; gap: 1px; min-width: 0; }
 .alfred-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; min-width: 0; }
 .alfred-text b { overflow: hidden; font: 600 16px/1.25 var(--display); text-overflow: ellipsis; white-space: nowrap; }
 .alfred-card:not(.on) .alfred-text b { color: var(--text-2); }
 .alfred-text small { overflow: hidden; font: 12px/1.4 var(--mono); text-overflow: ellipsis; white-space: nowrap; }
-.alfred-role { color: var(--text-2); }
 .alfred-sub.pill { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.alfred-go { flex: none; color: var(--dim); }
+.alfred-go { flex: none; width: 16px; height: 16px; color: var(--dim); }
+.alfred-go.play { width: 14px; height: 14px; color: var(--text-2); }
 .alfred-start { flex: none; color: var(--mauve); font: 500 11px/1 var(--mono); letter-spacing: .12em; text-transform: uppercase; }
 .alfred-error { margin: -14px 0 14px; }
 .alfred-card.banner + .alfred-error { margin: 8px 16px; }

@@ -12,6 +12,9 @@ All notable changes to this project are documented here. The format follows
 
 - **`--after` and `--merge-after` across projects.** A coordinator with Read or Act on another project can make a task wait for, or merge after, a task of that project or of its own (`task add`, `task edit`, `feature split`): the engine starts it once that task is done, and the card and task sheet show its project's key badge. A project it does not reach is refused with the setting named; cycles across projects stay refused ([Coordinators on other projects](docs/project-management.md#coordinators-on-other-projects)).
 
+### Changed
+
+- **Compact Home sidebar for many coordinators** (requested in [#1174](https://github.com/afloury/wherdr/issues/1174)). Alfred and each coordinator now take one line: the agent cards' state square, the key badge and the name, then a chevron or a play icon; the agent and its state move to the tooltip. The rows sit on the list's background and only the open one is highlighted. Three toggles on the *COORDINATORS* line, **ACT · IDL · HID** with their counts, show the active, idle or hidden coordinators (any union of them); ACT and IDL are on by default, the usual list, and with all three off a *Reset filters* link brings them back. They replace *Show hidden (n)* and are kept on the device ([Coordinators](docs/home.md#coordinators)). Thanks to [@simonsmallchua](https://github.com/simonsmallchua) for the idea.
 - **Machine tabs: overflow arrows and a picker.** When the tabs don't fit, hovering the row shows an arrow on each side that has tabs hidden; a click scrolls it smoothly. Settings › Appearance › Home screen › Machine tabs offers *Tabs* (default) or *Picker*: one compact control with the current tab and its count, listing All, the groups and the machines, kept across devices ([Machines as tabs](docs/home.md#machines-as-tabs)) (#1173, thanks simonsmallchua).
 
 ### Fixed
