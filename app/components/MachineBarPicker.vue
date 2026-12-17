@@ -13,7 +13,7 @@ const model = computed({ get: () => current.value?.value, set: (id?: string) => 
 
 <template>
   <div class="machine-bar-picker">
-    <USelect v-model="model" :items="items" size="lg" class="machine-bar-select" :ui="{ content: 'w-max min-w-(--reka-select-trigger-width) max-w-[calc(100vw-2rem)]', itemLabel: 'flex items-center gap-3 min-w-0 flex-1' }" :aria-label="tl('Machines shown')" data-testid="machine-bar-picker">
+    <USelect v-model="model" :items="items" size="lg" :ui="{ content: 'w-max min-w-(--reka-select-trigger-width) max-w-[calc(100vw-2rem)]', itemLabel: 'flex items-center gap-3 min-w-0 flex-1' }" :aria-label="tl('Machines shown')" data-testid="machine-bar-picker">
       <template v-if="current" #default>
         <span class="machine-bar-picker-value" :class="current.status">
           <UIcon v-if="current.group" name="i-lucide-group" class="machine-bar-picker-icon" aria-hidden="true" />
@@ -34,7 +34,6 @@ const model = computed({ get: () => current.value?.value, set: (id?: string) => 
 </template>
 
 <style scoped>
-.machine-bar-select { width: 100%; }
 .machine-bar-picker-value { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; }
 .machine-bar-picker-value .machine-bar-picker-count { margin-left: auto; }
 .machine-bar-picker-icon { flex: none; width: 16px; height: 16px; color: var(--muted); }
