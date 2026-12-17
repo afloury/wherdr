@@ -59,10 +59,10 @@ it('three steps; no Back on the first, and Next waits for the step to be done', 
   await wizard()
   await vi.waitFor(() => expect(stepShown()).toBe('enable'))
   // WHR-729: what a task is, and under "Let Alfred guide me" what Alfred is, its agent and model, its access.
-  expect($('key-word-task')!.textContent).toContain('A piece of work an agent does in its own branch.')
-  expect($('key-word-alfred')!.textContent).toContain('Your wherdr assistant')
+  expect($('key-word-task')!.textContent).toContain('One piece of work: an agent in its own worktree and branch, up to a PR.')
+  expect($('key-word-alfred')!.textContent).toContain("wherdr's own agent")
   await vi.waitFor(() => expect($('alfred-about-runs')!.textContent).toContain('Runs on Claude, model Opus 5.5.'))
-  expect($('alfred-about-runs')!.textContent).toContain('changes things only after your yes')
+  expect($('alfred-about-runs')!.textContent).toContain('Asks before any change.')
   expect($('setup-count')!.textContent).toContain('Step 1 of 3')
   expect($('setup-back')).toBeFalsy()
   expect($('setup-alfred')!.classList.contains('hw-cta')).toBe(false) // Turn on is the main button
@@ -72,8 +72,8 @@ it('three steps; no Back on the first, and Next waits for the step to be done', 
   await vi.waitFor(() => expect($('setup-next')!.hasAttribute('disabled')).toBe(false))
   await click('setup-next')
   await vi.waitFor(() => expect(stepShown()).toBe('project'))
-  expect($('key-word-project')!.textContent).toContain('One repository, with its own coordinator.')
-  expect($('key-word-choice')!.textContent).toContain('a frontend and its APIs')
+  expect($('key-word-project')!.textContent).toContain('One repo, with a coordinator agent that plans and runs its tasks.')
+  expect($('key-word-choice')!.textContent).toContain('an app and its API')
   expect($('setup-next')!.hasAttribute('disabled')).toBe(true) // no project yet
   expect($('setup-back')).toBeTruthy()
 })

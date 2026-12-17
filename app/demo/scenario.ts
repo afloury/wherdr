@@ -30,7 +30,7 @@ export const machines = (): MachineInfo[] => [
 ]
 
 export const MODELS: Record<string, ModelInfo> = {
-  claude: { id: 'claude-sonnet-4-5', label: 'Sonnet 4.5', effort: 'high' },
+  claude: { id: 'claude-opus-5-5', label: 'Opus 5.5', effort: 'high' },
   codex: { id: 'gpt-5-codex', label: 'GPT-5 Codex', effort: 'medium' },
   omp: { id: 'claude-opus-4-1', label: 'Opus 4.1', effort: 'medium' },
 }

@@ -10,15 +10,14 @@ you turn it on.
 
 **Key words**, also explained in one line where the interface first shows each one:
 
-- **Alfred**: your wherdr assistant: sets things up, answers questions. It runs on the agent
-  you pick (Claude Code, Codex…) with that agent's default model; both show where you start it.
-  It reads the docs and your settings, and changes things only after your yes.
-- **Project**: one repository, with its own coordinator.
-- **Workspace**: one coordinator for several linked repositories. Pick a workspace when the
-  repositories depend on each other (a frontend and its APIs); separate projects when they don't
-  (an app, its website, its docs).
-- **Task**: a piece of work an agent does in its own branch.
-- **Session**: one run of an agent in its terminal; a restart begins a new one.
+- **Alfred**: wherdr's own agent: sets up machines and projects, answers questions about wherdr.
+  It runs on the agent you pick (Claude Code, Codex…) with that agent's default model; both show
+  where you start it. Reads wherdr's docs and settings. Asks before any change.
+- **Project**: one repo, with a coordinator agent that plans and runs its tasks.
+- **Workspace**: several repos under one root folder, with one coordinator across them.
+  Repos that change together (an app and its API): a workspace. Independent repos: one project each.
+- **Task**: one piece of work: an agent in its own worktree and branch, up to a PR.
+- **Session**: one agent conversation. A restart starts a new one.
 
 A setup window walks you through three steps for one project, one per screen.
 Each step does the thing in place; Next waits until it is done, and Back shows

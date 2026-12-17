@@ -3,16 +3,16 @@
 // forms, Alfred's start, the board. The single source: docs/quick-start.md and
 // docs/project-management.md#getting-started repeat these lines.
 export const KEY_WORDS = {
-  alfred: { label: 'Alfred', text: 'Your wherdr assistant: sets things up, answers questions.' },
-  project: { label: 'Project', text: 'One repository, with its own coordinator.' },
-  workspace: { label: 'Workspace', text: 'One coordinator for several linked repositories.' },
-  task: { label: 'Task', text: 'A piece of work an agent does in its own branch.' },
-  session: { label: 'Session', text: 'One run of an agent in its terminal; a restart begins a new one.' },
+  alfred: { label: 'Alfred', text: "wherdr's own agent: sets up machines and projects, answers questions about wherdr." },
+  project: { label: 'Project', text: 'One repo, with a coordinator agent that plans and runs its tasks.' },
+  workspace: { label: 'Workspace', text: 'Several repos under one root folder, with one coordinator across them.' },
+  task: { label: 'Task', text: 'One piece of work: an agent in its own worktree and branch, up to a PR.' },
+  session: { label: 'Session', text: 'One agent conversation. A restart starts a new one.' },
 } as const
 export type KeyWordId = keyof typeof KEY_WORDS
 
 // When to pick which, under the Project / Workspace choice.
-export const WORKSPACE_OR_PROJECTS = 'Repositories that depend on each other (a frontend and its APIs): a workspace. Unrelated ones (an app, its website, its docs): separate projects.'
+export const WORKSPACE_OR_PROJECTS = 'Repos that change together (an app and its API): a workspace. Independent repos: one project each.'
 
 // What Alfred may touch, beside its agent and model (AlfredAbout.vue).
-export const ALFRED_ACCESS = 'Reads the docs and your settings; changes things only after your yes.'
+export const ALFRED_ACCESS = "Reads wherdr's docs and settings. Asks before any change."
