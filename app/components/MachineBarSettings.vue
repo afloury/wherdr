@@ -8,6 +8,11 @@ import type { MachineInfo } from '#shared/types'
 import { BAR_ALL, moveBarItem, setBarItemShown } from '~/utils/machineBar'
 
 const barOn = machineBarOn
+const barStyle = machineBarStyle
+const styleItems = [
+  { label: tl('Tabs'), value: 'tabs' as const, icon: 'i-lucide-columns-3', description: tl('One tab per item, in a row that scrolls sideways when it overflows.') },
+  { label: tl('Picker'), value: 'picker' as const, icon: 'i-lucide-chevrons-up-down', description: tl('One compact control with the current tab: a tap lists them all. For many machines.') },
+]
 const editing = ref<MachineGroup | null>(null)
 const draftOrder = ref<string[]>([])
 const machineLabel = (id: string) => machineName(machines.value.find(m => (m.baseKey ?? m.key) === id)?.key ?? id) || id || hostLabel.value || 'herdr'
@@ -161,6 +166,7 @@ function onGrab(id: string, e: PointerEvent) {
     </label>
     <template v-if="barOn">
       <template v-if="!editing">
+        <SettingsChoice v-model="barStyle" :items="styleItems" :label="tl('Machine tabs style')" class="bar-pref-style" data-testid="machine-bar-style" />
         <h4 class="bar-pref-head">{{ tl('Groups', 'Groupes') }}</h4>
         <ul class="machine-group-list">
           <li v-for="g in machineGroups" :key="g.id">

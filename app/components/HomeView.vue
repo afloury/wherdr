@@ -20,7 +20,7 @@ import { quietPeriodEnd } from '~/utils/quietPeriodEnd'
 import { onceEvery } from '~/utils/onceEvery'
 import { listMode } from '~/utils/layoutMode'
 import { stateMachines } from '~/utils/homeGrouping'
-import { BAR_ALL, barMachineSelection } from '~/utils/machineBar'
+import { BAR_ALL, barArrows, barMachineSelection } from '~/utils/machineBar'
 import { type CountGroup, countsTotal, tabCounts } from '~/utils/projectTabs'
 import { individualAgentRows, individualAgentTitle, isIndividualAgentRow } from '~/utils/homeAgentRows'
 import { boardEntry } from '~/utils/boardEntry'
@@ -194,15 +194,15 @@ const countedCoordinators = computed(() => [
 ])
 const barEntries = computed(() => machineBarShown.value.map((id) => {
   const n = countsTotal(tabCounts(countedRows.value, countedCoordinators.value, barMachineSelection(id, machineGroups.value)))
-  if (id === BAR_ALL) return { id, label: t('All'), status: null, title: undefined, n }
+  if (id === BAR_ALL) return { id, label: t('All'), status: null, title: undefined, n, group: false }
   const group = machineGroups.value.find(g => g.id === id)
-  if (group) return { id, label: group.name, status: null, title: group.name, n }
+  if (group) return { id, label: group.name, status: null, title: group.name, n, group: true }
   // A single machine Herdr's state does not list: the one shown in the session row.
   const listed = machines.value.filter(m => baseKeyOf(m) === id)
   const mine = listed.length ? listed : id === soloMachine.value.key ? [soloMachine.value] : []
   const status: MachineInfo['status'] = mine.some(m => m.status === 'online') ? 'online' : mine.some(m => m.status === 'connecting') ? 'connecting' : 'offline'
   const label = (listed.length ? machineName(listed[0]!.key) : mine[0]?.label) || id || t('This machine')
-  return { id, label, status, title: `${label} · ${t(STATE_LABEL[status])}`, n }
+  return { id, label, status, title: `${label} · ${t(STATE_LABEL[status])}`, n, group: false }
 }))
 // The machine a bar item stands for (a named session counts as its machine):
 // the base machine itself when Herdr lists it, else its first session.
@@ -273,11 +273,27 @@ function onBarWheel(e: WheelEvent) {
   e.preventDefault()
   bar.scrollLeft += e.deltaY
 }
+// Overflow arrows (pointer devices, on hover): only on a side with tabs hidden.
+const barEl = ref<HTMLElement | null>(null)
+const arrows = ref({ left: false, right: false })
+function measureBar() {
+  const bar = barEl.value
+  arrows.value = bar ? barArrows(bar.scrollLeft, bar.scrollWidth, bar.clientWidth) : { left: false, right: false }
+}
+function scrollBar(side: -1 | 1) {
+  const bar = barEl.value
+  bar?.scrollBy({ left: side * Math.max(120, bar.clientWidth * .8), behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
+}
+const barSize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measureBar)
+watch(barEl, (el, old) => { if (old) barSize?.unobserve(old); if (el) barSize?.observe(el); measureBar() })
+onBeforeUnmount(() => barSize?.disconnect())
 const soloMachine = computed<MachineInfo>(() => machines.value[0] || {
   key: '', label: hostLabel.value || 'herdr', local: true, status: st.value.ok ? 'online' : 'offline',
   error: null, session: st.value.session || 'default',
 })
 const baseKeyOf = (m: MachineInfo) => m.baseKey ?? m.key
+// The tabs' labels and counts change the row's width (after soloMachine, which they read).
+watch(barEntries, () => nextTick(measureBar), { deep: true })
 function machineMenuItems(m: MachineInfo): MenuItem[] {
   // Only what herdr-core can do from here; rename and forget live in Settings › Agents.
   const items: MenuItem[] = []
@@ -524,25 +540,30 @@ function resetListWidth() {
     </header>
 
     <AwakePending />
-    <nav v-if="barShown" class="machine-bar" :aria-label="tl('Machines shown', 'Machines affichées')" @wheel="onBarWheel">
-      <UContextMenu
-        v-for="b in barEntries" :key="b.id" :disabled="sheetMenus || b.id === BAR_ALL"
-        :items="sheetMenus || b.id === BAR_ALL ? [] : toDropdown(barMenuItems(b.id))" :ui="{ content: 'hw-dropdown' }"
-      >
-        <button
-          type="button" class="machine-bar-item" :class="[b.status, { on: b.id === machineBarPick }]" :data-bar-id="b.id"
-          :aria-pressed="b.id === machineBarPick" :title="b.title"
-          @pointerdown="onBarDown($event, b.id, b.label)" @pointermove="barLp.move" @pointerup="barLp.cancel" @pointercancel="barLp.cancel"
-          @contextmenu="sheetMenus && $event.preventDefault()" @click="pickBar(b.id, $event)"
+    <MachineBarPicker v-if="barShown && machineBarStyle === 'picker'" :entries="barEntries" :pick="machineBarPick" @pick="pickBar" />
+    <div v-else-if="barShown" class="machine-bar-wrap">
+      <nav ref="barEl" class="machine-bar" :aria-label="tl('Machines shown', 'Machines affichées')" @wheel="onBarWheel" @scroll.passive="measureBar">
+        <UContextMenu
+          v-for="b in barEntries" :key="b.id" :disabled="sheetMenus || b.id === BAR_ALL"
+          :items="sheetMenus || b.id === BAR_ALL ? [] : toDropdown(barMenuItems(b.id))" :ui="{ content: 'hw-dropdown' }"
         >
-          <UIcon v-if="machineGroups.some(g => g.id === b.id)" name="i-lucide-group" class="machine-bar-group" aria-hidden="true" />
-          <i v-if="b.status" class="machine-bar-state" aria-hidden="true" />
-          <span class="machine-bar-label">{{ b.label }}</span>
-          <b class="machine-bar-count">{{ b.n }}</b>
-        </button>
-      </UContextMenu>
-      <span class="machine-bar-indicator" aria-hidden="true" />
-    </nav>
+          <button
+            type="button" class="machine-bar-item" :class="[b.status, { on: b.id === machineBarPick }]" :data-bar-id="b.id"
+            :aria-pressed="b.id === machineBarPick" :title="b.title"
+            @pointerdown="onBarDown($event, b.id, b.label)" @pointermove="barLp.move" @pointerup="barLp.cancel" @pointercancel="barLp.cancel"
+            @contextmenu="sheetMenus && $event.preventDefault()" @click="pickBar(b.id, $event)"
+          >
+            <UIcon v-if="machineGroups.some(g => g.id === b.id)" name="i-lucide-group" class="machine-bar-group" aria-hidden="true" />
+            <i v-if="b.status" class="machine-bar-state" aria-hidden="true" />
+            <span class="machine-bar-label">{{ b.label }}</span>
+            <b class="machine-bar-count">{{ b.n }}</b>
+          </button>
+        </UContextMenu>
+        <span class="machine-bar-indicator" aria-hidden="true" />
+      </nav>
+      <button v-if="arrows.left" type="button" class="machine-bar-arrow left" tabindex="-1" :aria-label="tl('Scroll the tabs left')" @click="scrollBar(-1)"><UIcon name="i-lucide-chevron-left" /></button>
+      <button v-if="arrows.right" type="button" class="machine-bar-arrow right" tabindex="-1" :aria-label="tl('Scroll the tabs right')" @click="scrollBar(1)"><UIcon name="i-lucide-chevron-right" /></button>
+    </div>
     <div class="home-content">
     <Transition :name="swipeDirection < 0 ? 'home-next' : 'home-prev'" @before-leave="retireHomeContent">
     <div :key="machineBarPick ?? BAR_ALL" ref="homeScroll" class="scroll">

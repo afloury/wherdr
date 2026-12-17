@@ -15,9 +15,11 @@ All notable changes to this project are documented here. The format follows
 ### Changed
 
 - **Compact Home sidebar for many coordinators** (requested in [#1174](https://github.com/afloury/wherdr/issues/1174)). Alfred and each coordinator now take one line: the agent cards' state square, the key badge and the name, then a chevron or a play icon; the agent and its state move to the tooltip. The rows sit on the list's background and only the open one is highlighted. Three toggles on the *COORDINATORS* line, **ACT · IDL · HID** with their counts, show the active, idle or hidden coordinators (any union of them); all off is the usual list. They replace *Show hidden (n)* and are kept on the device ([Coordinators](docs/home.md#coordinators)). Thanks to [@simonsmallchua](https://github.com/simonsmallchua) for the idea.
+- **Machine tabs: overflow arrows and a picker.** When the tabs don't fit, hovering the row shows an arrow on each side that has tabs hidden; a click scrolls it smoothly. Settings › Appearance › Home screen › Machine tabs offers *Tabs* (default) or *Picker*: one compact control with the current tab and its count, listing All, the groups and the machines, kept across devices ([Machines as tabs](docs/home.md#machines-as-tabs)) (#1173, thanks simonsmallchua).
 
 ### Fixed
 
+- **A swipe on the machine tabs only scrolls them.** A horizontal swipe or two-finger trackpad scroll on the tabs row scrolled the row and also switched to the next tab; it now only scrolls the row, and a swipe under the tabs still switches ([Machines as tabs](docs/home.md#machines-as-tabs)) (#1173).
 - **Home loads as soon as the connection returns.** Reopening the installed app before the network is back no longer shows *Part of the list did not load* for up to a minute: reads that failed while offline show no error, are read again as soon as the live connection comes up or the app wakes, and each first read gives up after 8 seconds instead of hanging ([Home](docs/home.md)).
 
 ### Security
