@@ -9,7 +9,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { projectPlace } from '../../shared/pm/places'
 import { notesStore, runNotes, type NotesStore } from './notesStore'
-import { FIRST_REPLY, MAIN, PREF_WORDS, canResume, canRunCoordinator, coordinatorBy, commandList, coordinatorArgs, updateNotice, isCoordinatorProgram, promptAsArg, withFirstMessage, mainRoleFiles, OWN_ROLE_FILES, parseCommand, roleFiles, ROOT_RULE_FILES, isPlainFolder, citedSpecChange, specChangeRefusal, specChangedText, specDiff, tellTarget, stepBackRefusal, stepDoneEvent, templateDiff, templateEditRefusal, type CoordinatorAgent, type CoordinatorProgram, type CoordinatorView, type Proposal, type ProposalAnswer, type ProposalOutcome, type Turn, type NotedTurn, PROPOSAL_ANSWERS, workspaceView } from '../../shared/pm/coordinator'
+import { COORDINATOR_PROGRAMS, FIRST_REPLY, MAIN, PREF_WORDS, canResume, canRunCoordinator, coordinatorBy, commandList, coordinatorArgs, updateNotice, isCoordinatorProgram, promptAsArg, withFirstMessage, mainRoleFiles, OWN_ROLE_FILES, parseCommand, roleFiles, ROOT_RULE_FILES, isPlainFolder, citedSpecChange, specChangeRefusal, specChangedText, specDiff, tellTarget, stepBackRefusal, stepDoneEvent, templateDiff, templateEditRefusal, type CoordinatorAgent, type CoordinatorProgram, type CoordinatorView, type Proposal, type ProposalAnswer, type ProposalOutcome, type Turn, type NotedTurn, PROPOSAL_ANSWERS, workspaceView } from '../../shared/pm/coordinator'
 import { FEATURE, WORKSPACE_FIRST, coordinatorKey, handledBy, isWorkspace, membersOf, ownWorkflow } from '../../shared/pm/workspace'
 import { initialState, onEvent, planSteps, currentStep, durationMs, waitStep } from '../../shared/pm/steps'
 import { templateChanges } from '../../shared/pm/templateText'
@@ -27,7 +27,7 @@ import { allowedMachines, machineNamed, taskMachine, type Project } from '../../
 import { projectOf, showIds, shownKey, shownTaskId, storedTaskId } from '../../shared/pm/projectKey'
 import { modelRefusal, taskPlan, trustKeys, waitOf, type Task } from '../../shared/pm/run'
 import { HerdrError } from './herdr'
-import { claudeSettingsModel, codexConfigModel } from './models'
+import { AGENT_MODEL_SETTINGS, settingsModel } from './models'
 import { cardNotesMessage, tellCardOutcome } from './cardOutcome'
 import { cardNoteOf } from '../../shared/uiActions'
 import { answeredTask, clearQuestion } from './pmAnswer'
@@ -940,13 +940,13 @@ export async function writeAlfredHome(deps: Deps) {
 }
 
 // The default model each agent Alfred can run starts with, read from that agent's own
-// settings on wherdr's machine (Alfred runs there, with no --model): Claude Code's
-// ~/.claude/settings.json, Codex's ~/.codex/config.toml. Unset or unread: left out (the
-// interface then says "its default model").
+// settings on wherdr's machine (Alfred runs there, with no --model): every agent it can
+// run, its files and keys in AGENT_MODEL_SETTINGS. Unset or unread: left out (the
+// interface then says "with its default model").
 export async function alfredModels(home = os.homedir()): Promise<Partial<Record<CoordinatorProgram, string>>> {
   const read = (f: string) => fs.readFile(path.join(home, f), 'utf8').catch(() => '')
-  const [claude, codex] = await Promise.all([read('.claude/settings.json').then(claudeSettingsModel), read('.codex/config.toml').then(t => codexConfigModel(t)?.label ?? null)])
-  return { ...(claude ? { claude } : {}), ...(codex ? { codex } : {}) }
+  const found = await Promise.all(COORDINATOR_PROGRAMS.map(async p => [p, settingsModel(p, await Promise.all((AGENT_MODEL_SETTINGS[p]?.files ?? []).map(read)))] as const))
+  return Object.fromEntries(found.filter(([, m]) => m))
 }
 
 // The sidebar's Alfred row: its name (identity.md), the program the user chose
