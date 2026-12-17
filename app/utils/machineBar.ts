@@ -93,3 +93,10 @@ export function barMachineSelection(pick: string | null, groups: readonly Machin
 // The machine "New" preselects: the tab's first online machine, else the host
 // (''). `only` is the tab's machines in order, null for the all-machines view.
 export const tabMachine = (only: readonly string[] | null, online: (key: string) => boolean) => only?.find(online) ?? ''
+// How the bar shows: a row of tabs (default) or one compact picker.
+export type BarStyle = 'tabs' | 'picker'
+export const readBarStyle = (raw: string | null): BarStyle => (raw === 'picker' ? 'picker' : 'tabs')
+// The row's overflow arrows: one only on a side with tabs hidden past it.
+export function barArrows(left: number, width: number, visible: number) {
+  return { left: left > 1, right: left + visible < width - 1 }
+}

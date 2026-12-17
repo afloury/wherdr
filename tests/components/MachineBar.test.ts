@@ -3,7 +3,7 @@ import { mockNuxtImport, mountSuspended, registerEndpoint } from '@nuxt/test-uti
 import HomeView from '~/components/HomeView.vue'
 import MachineBarSettings from '~/components/MachineBarSettings.vue'
 import { desk, eventsOpen, herdrState, hostLabel } from '~/composables/useHerdr'
-import { machineBarHidden, machineBarOn, machineBarOrder, machineBarSaved, machineGroups } from '~/composables/useMachineBar'
+import { machineBarHidden, machineBarOn, machineBarOrder, machineBarSaved, machineBarStyle, machineGroups } from '~/composables/useMachineBar'
 import { BAR_ALL } from '~/utils/machineBar'
 import type { MachineInfo, Pane } from '#shared/types'
 import type { TaskAgent } from '#shared/pm/taskAgents'
@@ -43,6 +43,7 @@ function reset() {
   mounted = []
   machineGroups.value = []
   machineBarOn.value = true
+  machineBarStyle.value = 'tabs'
   machineBarOrder.value = []
   machineBarHidden.value = []
   machineBarSaved.value = null
@@ -192,6 +193,22 @@ describe('the machine bar on the home list', () => {
     expect(shown().sort()).toEqual(['w1:p1', 'w2:p1'])
     await w.findAll('.machine-bar-item')[0]!.trigger('click')
     expect(shown()).toHaveLength(3)
+  })
+
+  it('Picker in the settings: one control with the current tab, its list picks another', async () => {
+    const settings = track(await mountSuspended(MachineBarSettings))
+    await settings.find('[data-testid="machine-bar-style"] [data-value="picker"]').trigger('click')
+    expect(machineBarStyle.value).toBe('picker')
+    const w = await mountHome()
+    expect(w.find('.machine-bar').exists()).toBe(false)
+    const button = () => w.find('.machine-bar-picker-button')
+    expect([button().find('.machine-bar-label').text(), button().find('.machine-bar-count').text()]).toEqual(['All', '3'])
+    await button().trigger('click')
+    expect(menuState.items.map(i => [i.label, i.desc])).toEqual([['All', '3 agents'], ['Server', '2 agents'], ['Laptop', '1 agent'], ['Devbox', '0 agents']])
+    menuState.items[2]!.run!()
+    await nextTick()
+    expect(button().find('.machine-bar-label').text()).toBe('Laptop')
+    expect(w.findAll('.state-group .card').map(c => c.attributes('data-pane'))).toEqual(['laptop/w1:p1'])
   })
 
   it('follows the settings: order, items taken off, turned off', async () => {

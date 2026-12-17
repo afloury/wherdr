@@ -12,8 +12,11 @@ All notable changes to this project are documented here. The format follows
 
 - **`--after` and `--merge-after` across projects.** A coordinator with Read or Act on another project can make a task wait for, or merge after, a task of that project or of its own (`task add`, `task edit`, `feature split`): the engine starts it once that task is done, and the card and task sheet show its project's key badge. A project it does not reach is refused with the setting named; cycles across projects stay refused ([Coordinators on other projects](docs/project-management.md#coordinators-on-other-projects)).
 
+- **Machine tabs: overflow arrows and a picker.** When the tabs don't fit, hovering the row shows an arrow on each side that has tabs hidden; a click scrolls it smoothly. Settings › Appearance › Home screen › Machine tabs offers *Tabs* (default) or *Picker*: one compact control with the current tab and its count, listing All, the groups and the machines, kept across devices ([Machines as tabs](docs/home.md#machines-as-tabs)) (#1173, thanks simonsmallchua).
+
 ### Fixed
 
+- **A swipe on the machine tabs only scrolls them.** A horizontal swipe or two-finger trackpad scroll on the tabs row scrolled the row and also switched to the next tab; it now only scrolls the row, and a swipe under the tabs still switches ([Machines as tabs](docs/home.md#machines-as-tabs)) (#1173).
 - **Home loads as soon as the connection returns.** Reopening the installed app before the network is back no longer shows *Part of the list did not load* for up to a minute: reads that failed while offline show no error, are read again as soon as the live connection comes up or the app wakes, and each first read gives up after 8 seconds instead of hanging ([Home](docs/home.md)).
 
 ### Security
