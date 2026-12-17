@@ -2,12 +2,8 @@
 // computer): menus, new agent, rename, image preview, confirmation.
 
 export interface MenuItem {
-  // `option`: one choice of a list (a picker's sheet): one line, its `count`
-  // on the right, the current one `on`.
-  kind?: 'action' | 'command' | 'separator' | 'note' | 'group' | 'option'
+  kind?: 'action' | 'command' | 'separator' | 'note' | 'group'
   label?: string
-  count?: number
-  on?: boolean
   icon?: string
   disabled?: boolean
   danger?: boolean

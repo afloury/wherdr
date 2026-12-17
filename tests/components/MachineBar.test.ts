@@ -11,6 +11,7 @@ import { taskAgents } from '~/composables/useTaskAgents'
 import { homeListReady } from '~/composables/useHomeLoad'
 
 import { menuState } from '~/composables/useUi'
+import { pick, select, selectLabels } from '../helpers/select'
 
 const { navigate } = vi.hoisted(() => ({ navigate: vi.fn() }))
 mockNuxtImport('navigateTo', () => navigate)
@@ -201,13 +202,12 @@ describe('the machine bar on the home list', () => {
     expect(machineBarStyle.value).toBe('picker')
     const w = await mountHome()
     expect(w.find('.machine-bar').exists()).toBe(false)
-    const button = () => w.find('.machine-bar-picker-button')
-    expect([button().find('.machine-bar-label').text(), button().find('.machine-bar-count').text()]).toEqual(['All', '3'])
-    await button().trigger('click')
-    expect(menuState.items.map(i => [i.label, i.count, i.on])).toEqual([['All', 3, true], ['Server', 2, false], ['Laptop', 1, false], ['Devbox', 0, false]])
-    menuState.items[2]!.run!()
-    await nextTick()
-    expect(button().find('.machine-bar-label').text()).toBe('Laptop')
+    const picker = w.find('[data-testid="machine-bar-picker"]')
+    expect(picker.text()).toBe('All3')
+    expect(selectLabels(w, 'machine-bar-picker')).toEqual(['All', 'Server', 'Laptop', 'Devbox'])
+    expect((select(w, 'machine-bar-picker').props('items') as { n: number }[]).map(i => i.n)).toEqual([3, 2, 1, 0])
+    await pick(w, 'machine-bar-picker', 'm:laptop')
+    expect(w.find('[data-testid="machine-bar-picker"]').text()).toBe('Laptop1')
     expect(w.findAll('.state-group .card').map(c => c.attributes('data-pane'))).toEqual(['laptop/w1:p1'])
   })
 

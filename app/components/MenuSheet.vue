@@ -18,12 +18,6 @@ function run(item: MenuItem) {
         <button v-else-if="it.kind === 'command'" type="button" :disabled="it.disabled" @click="run(it)">
           <span class="cmd">{{ it.cmd }}</span><span class="desc">{{ it.desc }}</span>
         </button>
-        <button v-else-if="it.kind === 'option'" type="button" class="menu-option" :class="{ on: it.on }" :aria-current="it.on || undefined" @click="run(it)">
-          <UIcon v-if="it.icon" :name="it.icon" class="menu-icon" />
-          <span class="menu-option-label">{{ it.label }}</span>
-          <b v-if="it.count !== undefined" class="menu-option-count">{{ it.count }}</b>
-          <UIcon v-if="it.on" name="i-lucide-check" class="menu-option-check" />
-        </button>
         <button v-else type="button" :disabled="it.disabled" :class="{ danger: it.danger }" @click="run(it)">
           <UIcon v-if="it.icon" :name="it.icon" class="menu-icon" />
           <span v-if="it.desc" class="menu-text"><span>{{ it.label }}</span><span class="menu-sub" :class="{ 'font-mono': it.mono }">{{ it.desc }}</span></span>
