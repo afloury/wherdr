@@ -108,9 +108,10 @@ function restartStopped(how: 'resume' | 'new') {
   const c = stopped.value
   if (!c || busy.value) return
   stopped.value = null
+  const stay = whileHere()
   void run(c, async () => {
     const p = await launchCoordinator(c.project, how === 'resume' ? 'resume' : coordinatorAgent(c))
-    if (p) await navigateTo(panePath(p.id))
+    if (p) await stay(() => navigateTo(panePath(p.id)))
   })
 }
 
@@ -220,11 +221,12 @@ async function restart() {
   error.value = ''
   // The same program keeps its model.
   const agent = c.agent?.program === program ? c.agent : { program }
+  const stay = whileHere()
   try {
     await api('/api/pm/coordinator-agent', { project: c.project, ...agent })
     // The agent that ran its conversation again: that conversation carries on.
     const p = await launchCoordinator(c.project, c.ran?.program === program && canResume(program) ? 'resume' : agent)
-    if (p) await navigateTo(panePath(p.id))
+    if (p) await stay(() => navigateTo(panePath(p.id)))
   }
   catch (e) { showError(c, e) }
   finally { busy.value = '' }

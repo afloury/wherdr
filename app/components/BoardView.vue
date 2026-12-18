@@ -6,6 +6,8 @@
 import { featureCard, featureView, withFeatures } from '#shared/pm/featureCard'
 import { asker, boardLanes, boardTags, canStart, canStop, linkLabel, mainLink, statusText, waitsFor, type BoardMachine, type Card } from '#shared/pm/board'
 import type { BoardSummary, SummaryCard } from '#shared/pm/boardSummary'
+import type { PmOverview } from '#shared/pm/project'
+import { BOARD_PATH, BOARD_SETUP_PATH, boardEntry } from '~/utils/boardEntry'
 import type { Task } from '#shared/pm/run'
 import { RESUMES } from '#shared/pm/stop'
 import { cardTime } from '#shared/pm/times'
@@ -71,6 +73,12 @@ async function load() {
 let timer: ReturnType<typeof setInterval> | undefined
 // A poll tick skips while a read is still in flight: a slow link never runs two at once.
 onMounted(() => { load(); timer = setInterval(() => { if (!reading) load() }, 10_000) })
+// The board opens at once (skeletons); with project management off or without a project it
+// goes on to Settings › Projects (boardEntry), only while the board is still shown.
+onMounted(() => {
+  const stay = whileHere()
+  api<PmOverview>('/api/pm/overview').then((o) => { if (boardEntry(o) !== BOARD_PATH) stay(() => navigateTo(BOARD_SETUP_PATH, { replace: true })) }, () => {})
+})
 onBeforeUnmount(() => clearInterval(timer))
 watch(taskSheetTick, load) // an action in a task's sheet, also read by Tasks to handle
 

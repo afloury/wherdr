@@ -46,11 +46,12 @@ async function start(program: AlfredProgram) {
   busy.value = true
   error.value = ''
   sheet.value = false
+  const stay = whileHere()
   try {
     // The agent that ran its conversation again: that conversation carries on.
     const p = await launchCoordinator(MAIN, alfred.value?.ran === program && canResume(program) ? 'resume' : { program })
+    if (p) stay(() => navigateTo(panePath(p.id)))
     await loadAlfred()
-    if (p) await navigateTo(panePath(p.id))
   }
   catch (e) { error.value = (e as Error).message }
   finally { busy.value = false }

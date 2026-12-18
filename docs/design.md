@@ -67,6 +67,19 @@ static. Never draw a loading block by hand: use `USkeleton`, which `app.config.t
 maps to the square, muted, pulsing `.skel` class of `main.css` (never Nuxt UI's
 rounded default).
 
+## Instant interactions
+
+A click shows its page at once: the page reads its data itself and shows
+skeletons (above) until it is in. Loading data never delays a navigation: never
+`await` a request before `navigateTo` when the page can read it, as the Board
+button opens `/board` and [BoardView.vue](../app/components/BoardView.vue) then
+sends a user without projects on to Settings › Projects. A navigation that must
+wait for a request (the conversation of an agent the request starts) keeps the
+clicked control busy meanwhile, and goes through `whileHere()`
+([whileHere.ts](../app/utils/whileHere.ts)): taken before the `await`, it drops
+the navigation when the user went to another page since, so a late answer never
+moves them away from where they went.
+
 ## Icons and buttons
 
 Use Lucide icons (`i-lucide-*`) for interface actions. Reuse the icon already used
