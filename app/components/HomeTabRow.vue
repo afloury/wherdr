@@ -30,11 +30,9 @@ function onDown(e: PointerEvent, b: TabEntry) {
   pressed = { id: b.id, label: b.label }
   lp.down(e)
 }
-function pickTab(id: string, event?: MouseEvent) {
+function pickTab(id: string) {
   if (lp.swallowClick()) return
   emit('pick', id)
-  const button = event?.currentTarget as HTMLElement | null
-  if (mode.value === 'tabs') requestAnimationFrame(() => (button ?? row.value?.querySelector<HTMLElement>(`[data-bar-id="${CSS.escape(id)}"]`))?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' }))
 }
 // A mouse wheel scrolls the row sideways when it overflows (narrow sidebar).
 function onWheel(e: WheelEvent) {
@@ -55,11 +53,22 @@ function scrollRow(side: -1 | 1) {
   const bar = row.value
   bar?.scrollBy({ left: side * Math.max(120, bar.clientWidth * .8), behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
 }
-const size = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure)
+// Laid out late (the list shows once loaded) or resized: the picked tab comes into view.
+const size = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => reveal())
 watch(row, (el, old) => { if (old) size?.unobserve(old); if (el) size?.observe(el); measure() })
 onBeforeUnmount(() => size?.disconnect())
 watch(() => props.entries, () => nextTick(measure), { deep: true })
 const { mode } = useFitTabs(() => props.barStyle, wrap, row, () => props.entries)
+// The tab picked stays in view: on load (a pick kept from last time) and when it changes.
+function reveal() {
+  const bar = row.value, on = bar?.querySelector<HTMLElement>('.machine-bar-item.on')
+  if (!bar || !on) return
+  if (on.offsetLeft < bar.scrollLeft) bar.scrollLeft = on.offsetLeft
+  else if (on.offsetLeft + on.offsetWidth > bar.scrollLeft + bar.clientWidth) bar.scrollLeft = on.offsetLeft + on.offsetWidth - bar.clientWidth
+  measure()
+}
+watch([() => props.pick, mode, row], () => nextTick(reveal))
+onMounted(() => nextTick(reveal))
 </script>
 
 <template>
@@ -78,7 +87,7 @@ const { mode } = useFitTabs(() => props.barStyle, wrap, row, () => props.entries
           type="button" class="machine-bar-item" :class="[b.status, { on: b.id === pick, none: b.none }]" :data-bar-id="b.id"
           :aria-pressed="b.id === pick" :title="b.title"
           @pointerdown="onDown($event, b)" @pointermove="lp.move" @pointerup="lp.cancel" @pointercancel="lp.cancel"
-          @contextmenu="sheetMenus && $event.preventDefault()" @click="pickTab(b.id, $event)"
+          @contextmenu="sheetMenus && $event.preventDefault()" @click="pickTab(b.id)"
         >
           <UIcon v-if="b.group" name="i-lucide-group" class="machine-bar-group" aria-hidden="true" />
           <i v-if="b.status" class="machine-bar-state" aria-hidden="true" />
