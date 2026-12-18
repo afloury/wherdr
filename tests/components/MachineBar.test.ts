@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises } from '@vue/test-utils'
 import { mockNuxtImport, mountSuspended, registerEndpoint } from '@nuxt/test-utils/runtime'
 import HomeView from '~/components/HomeView.vue'
 import MachineBarSettings from '~/components/MachineBarSettings.vue'
@@ -209,6 +210,33 @@ describe('the machine bar on the home list', () => {
     await pick(w, 'machine-bar-picker', 'm:laptop')
     expect(w.find('[data-testid="machine-bar-picker"]').text()).toBe('Laptop1')
     expect(w.findAll('.state-group .card').map(c => c.attributes('data-pane'))).toEqual(['laptop/w1:p1'])
+  })
+
+  it('Auto in the settings: the tabs while they fit, else the picker', async () => {
+    const settings = track(await mountSuspended(MachineBarSettings))
+    await settings.find('[data-testid="machine-bar-style"] [data-value="auto"]').trigger('click')
+    expect(machineBarStyle.value).toBe('auto')
+    expect(settings.text()).toContain('Tabs while they fit, else the picker.')
+    // The row has 300 px; the tabs need `natural`.
+    let natural = 200
+    const width = (cls: string, px: () => number) => ({ configurable: true, get(this: HTMLElement) { return this.classList.contains(cls) ? px() : 0 } })
+    Object.defineProperty(HTMLElement.prototype, 'clientWidth', width('machine-bar-wrap', () => 300))
+    Object.defineProperty(HTMLElement.prototype, 'scrollWidth', width('machine-bar', () => natural))
+    try {
+      const w = await mountHome()
+      expect(w.find('.machine-bar-wrap').classes()).not.toContain('measure')
+      expect(w.find('[data-testid="machine-bar-picker"]').exists()).toBe(false)
+      natural = 400
+      machineGroups.value = [{ id: '*group:a', name: 'Both', machines: ['', 'laptop'] }]
+      await flushPromises()
+      expect(w.find('[data-testid="machine-bar-picker"]').exists()).toBe(true)
+      // The tabs stay, hidden, to be measured.
+      expect(w.find('.machine-bar-wrap').classes()).toContain('measure')
+    }
+    finally {
+      delete (HTMLElement.prototype as { clientWidth?: number }).clientWidth
+      delete (HTMLElement.prototype as { scrollWidth?: number }).scrollWidth
+    }
   })
 
   it('follows the settings: order, items taken off, turned off', async () => {
