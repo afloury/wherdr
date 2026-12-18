@@ -397,7 +397,7 @@ onUnmounted(() => clearInterval(timer))
 /* A member with a task waiting for the user: a small square on its badge, seen collapsed. */
 .ws-badge { position: relative; display: inline-flex; }
 .ws-badge.waits::after { content: ''; position: absolute; top: -2px; right: -2px; width: 5px; height: 5px; background: var(--blocked); box-shadow: 0 0 0 1px var(--bg-2); }
-.ws-strip.aside, .wchips.aside { opacity: .7; }
+.ws-strip.aside, .wchips-host.aside { opacity: .7; }
 @media (hover: hover) { .ws-strip:not(.sel):has(.ws-members:hover) { background: var(--surface); } }
 /* Beside the strip's button, which cannot hold the link. */
 .ws-counts { flex: none; margin-left: auto; padding: 0 10px 6px 8px; line-height: 20px; }

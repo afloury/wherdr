@@ -40,7 +40,8 @@ export function workChips(panes: readonly Pane[], projects: ReadonlySet<string>,
 }
 
 // How many chips fit on one line of `room` px: all of them, else as many as
-// leave room for the '+n' button (moreWidth), at least one.
+// leave room for the '+n' button (moreWidth), at least one (the component
+// shrinks a first chip too wide to leave that room).
 export function chipsThatFit(widths: readonly number[], room: number, gap: number, moreWidth: number): number {
   const total = widths.reduce((s, w) => s + w, 0) + gap * Math.max(0, widths.length - 1)
   if (total <= room) return widths.length
