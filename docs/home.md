@@ -257,22 +257,26 @@ its count, a tap listing All, the groups and the machines, one line each with it
 devices; deleting a group puts the projects shown in it back to Automatic.
 Machines themselves are managed in [Settings › Machines](machines.md#manage-machines).
 
-### Projects as tabs
-
-Settings › Appearance › Home screen › **Project tabs**, right under Machine tabs, sets the
-project tabs above the *COORDINATORS* line the same way: **Show the project tabs** (on by
-default), the **Auto · Tabs · Picker** style (Auto by default), their order (drag the ⠿ handles,
-or the up and down arrows on them), and one checkbox per project. A workspace is one line, with a
-layers icon, and stands for its members. A project you uncheck is a
-[hidden coordinator](#coordinators), and the other way round: *Move to hidden* in a coordinator's
-menu unchecks its project, *Move back* checks it again. **Groups** are named selections of
-projects, each a tab of its own, as machine groups are. These settings follow you across devices.
-
 A project's coordinator and its tasks to review show on the tabs holding one of its machines
 (**All** shows every project); a machine paused for the project counts only while one of its
 tasks still runs there. The project sheet's **Shown in** (General tab) keeps it on one
 group or on all tabs instead ([General](project-management.md#general)). Push notifications are
 not filtered by tab; the board is, when its picker follows the machine tab.
+
+### Projects as tabs
+
+Settings › Appearance › Home screen › **Project tabs**, right under Machine tabs, holds the
+settings of the project tabs, built like the machine tabs': **Show the project tabs** (on by
+default), the **Auto · Tabs · Picker** style (Auto by default), their order (drag the ⠿ handles,
+or the up and down arrows on them), one checkbox per project, and **Groups**, named selections
+of projects. A workspace is one line, with a layers icon, and stands for its members. These
+settings follow you across devices.
+
+For now, only the checkboxes act: a project you uncheck is a [hidden coordinator](#coordinators),
+and the other way round (*Move to hidden* in a coordinator's menu unchecks its project, *Move
+back* checks it again). The row of project tabs above the *COORDINATORS* line, which picks one
+project and focuses the sidebar on it, is not on the home screen yet: the switch, the style, the
+order and the groups are kept, and take effect once it is.
 
 ### New agents and tabs
 
