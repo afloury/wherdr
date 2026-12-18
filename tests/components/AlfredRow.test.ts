@@ -91,17 +91,18 @@ it('running and renamed: its name, its current agent, one tap opens the conversa
   const open = w!.find('[data-testid="alfred-open"]')
   expect(open.attributes('aria-current')).toBeUndefined()
   // Its row's look (scoped CSS loaded, see vitest.config.ts): on the panel's background
-  // like the agent cards, no wash; selected while its conversation is open.
+  // with a light wash; selected while its conversation is open: flat, no wash.
   document.documentElement.style.cssText = '--line:#111111;--bg-2:#222222'
   const look = () => {
     const s = getComputedStyle(w!.find('.alfred-card').element)
-    return { edge: s.borderTopColor, bg: s.backgroundColor, wash: s.backgroundImage.includes('gradient') }
+    return { edge: s.borderTopColor, wash: s.backgroundImage.includes('gradient') }
   }
-  const plain = { edge: '#111111', bg: '#222222', wash: false }
+  const plain = { edge: '#111111', wash: true }
   expect(look()).toEqual(plain)
   curPane.value = 'w:p1'
   await nextTick()
   expect(w!.find('[data-testid="alfred"]').classes()).toContain('sel')
+  expect(look().wash).toBe(false)
   expect(open.attributes('aria-current')).toBe('page')
   curPane.value = 'w:p2'
   await nextTick()
@@ -117,7 +118,7 @@ it('running and renamed: its name, its current agent, one tap opens the conversa
   await vi.waitFor(() => expect(w!.find('[data-testid="alfred-name"]').text()).toBe('Bunter'))
 })
 
-it('one line: the emblem, its name, its state as a square with its agent in the tooltip (not started, ready, working)', async () => {
+it('one line: its state as a square, the emblem, its name with its agent in the tooltip (not started, ready, working)', async () => {
   herdrState.value = { ok: true, workspaces: [], panes: [] }
   view = { name: 'Alfred', program: 'claude' }
   await mount()
