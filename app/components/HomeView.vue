@@ -264,7 +264,7 @@ function pickBar(id: string, event?: MouseEvent) {
   pickMachineBar(id)
   switchMachineConversation()
   const button = event?.currentTarget as HTMLElement | null
-  requestAnimationFrame(() => (button ?? Array.from(homeRoot.value?.querySelectorAll<HTMLElement>('.machine-bar-item') ?? []).find(b => b.dataset.barId === id))?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' }))
+  if (barMode.value === 'tabs') requestAnimationFrame(() => (button ?? Array.from(homeRoot.value?.querySelectorAll<HTMLElement>('.machine-bar-item') ?? []).find(b => b.dataset.barId === id))?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' }))
 }
 // A mouse wheel scrolls the bar sideways when it overflows (narrow sidebar).
 function onBarWheel(e: WheelEvent) {
@@ -294,6 +294,9 @@ const soloMachine = computed<MachineInfo>(() => machines.value[0] || {
 const baseKeyOf = (m: MachineInfo) => m.baseKey ?? m.key
 // The tabs' labels and counts change the row's width (after soloMachine, which they read).
 watch(barEntries, () => nextTick(measureBar), { deep: true })
+// Auto style: the tabs while they fit, else the picker (useFitTabs.ts).
+const barWrap = ref<HTMLElement | null>(null)
+const { mode: barMode } = useFitTabs(() => machineBarStyle.value, barWrap, barEl, () => barEntries.value)
 function machineMenuItems(m: MachineInfo): MenuItem[] {
   // Only what herdr-core can do from here; rename and forget live in Settings › Agents.
   const items: MenuItem[] = []
@@ -540,8 +543,12 @@ function resetListWidth() {
     </header>
 
     <AwakePending />
-    <MachineBarPicker v-if="barShown && machineBarStyle === 'picker'" :entries="barEntries" :pick="machineBarPick" @pick="pickBar" />
-    <div v-else-if="barShown" class="machine-bar-wrap">
+    <MachineBarPicker v-if="barShown && barMode === 'picker'" :entries="barEntries" :pick="machineBarPick" @pick="pickBar" />
+    <!-- In Auto, behind the picker: the tabs kept hidden at their natural width, measured. -->
+    <div
+      v-if="barShown && (barMode === 'tabs' || machineBarStyle === 'auto')" ref="barWrap" class="machine-bar-wrap"
+      :class="{ measure: barMode === 'picker' }" :inert="barMode === 'picker'" :aria-hidden="barMode === 'picker' || undefined"
+    >
       <nav ref="barEl" class="machine-bar" :aria-label="tl('Machines shown', 'Machines affichées')" @wheel="onBarWheel" @scroll.passive="measureBar">
         <UContextMenu
           v-for="b in barEntries" :key="b.id" :disabled="sheetMenus || b.id === BAR_ALL"

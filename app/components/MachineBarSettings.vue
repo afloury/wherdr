@@ -10,8 +10,9 @@ import { BAR_ALL, moveBarItem, setBarItemShown } from '~/utils/machineBar'
 const barOn = machineBarOn
 const barStyle = machineBarStyle
 const styleItems = [
-  { label: tl('Tabs'), value: 'tabs' as const, icon: 'i-lucide-columns-3', description: tl('One tab per item, in a row that scrolls sideways when it overflows.') },
-  { label: tl('Picker'), value: 'picker' as const, icon: 'i-lucide-chevrons-up-down', description: tl('One compact control with the current tab: a tap lists them all. For many machines.') },
+  { label: tl('Auto'), value: 'auto' as const, icon: 'i-lucide-wand-sparkles', description: tl('Tabs while they fit, else the picker.') },
+  { label: tl('Tabs'), value: 'tabs' as const, icon: 'i-lucide-columns-3', description: tl('Always tabs, in a row that scrolls sideways when it overflows.') },
+  { label: tl('Picker'), value: 'picker' as const, icon: 'i-lucide-chevrons-up-down', description: tl('Always one compact control with the current tab: a tap lists them all.') },
 ]
 const editing = ref<MachineGroup | null>(null)
 const draftOrder = ref<string[]>([])

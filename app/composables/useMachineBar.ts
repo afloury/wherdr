@@ -14,7 +14,7 @@ const store = {
 // The bar's settings and the groups follow the user across devices (kept on
 // the server, useSyncedSettings.ts); the item last tapped stays on the device.
 export const machineBarOn = syncedRef('machineBar', flag.read(true), flag.write)
-// Tabs (default) or one picker, for many machines.
+// Auto (default: tabs while they fit, else the picker), Tabs or Picker.
 export const machineBarStyle = syncedRef('machineBarStyle', readBarStyle, v => v)
 export const machineBarOrder = syncedRef<string[]>('machineBarOrder', readBarList, v => JSON.stringify(v), { deep: true })
 export const machineBarHidden = syncedRef<string[]>('machineBarHidden', readBarList, v => JSON.stringify(v), { deep: true })

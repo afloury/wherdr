@@ -1,3 +1,4 @@
+import type { TabsStyle } from './fitTabs'
 // The machine bar at the top of the home list: "All", then each machine, a tap
 // shows that machine only. Settings › Appearance › Machine bar orders its items
 // and takes some off it; a machine taken off the bar still shows under "All".
@@ -93,9 +94,10 @@ export function barMachineSelection(pick: string | null, groups: readonly Machin
 // The machine "New" preselects: the tab's first online machine, else the host
 // (''). `only` is the tab's machines in order, null for the all-machines view.
 export const tabMachine = (only: readonly string[] | null, online: (key: string) => boolean) => only?.find(online) ?? ''
-// How the bar shows: a row of tabs (default) or one compact picker.
-export type BarStyle = 'tabs' | 'picker'
-export const readBarStyle = (raw: string | null): BarStyle => (raw === 'picker' ? 'picker' : 'tabs')
+// How the bar shows (utils/fitTabs.ts): Auto (default: the tabs while they
+// fit, else the picker), always a row of tabs, or always one compact picker.
+export type BarStyle = TabsStyle
+export const readBarStyle = (raw: string | null): BarStyle => (raw === 'tabs' || raw === 'picker' ? raw : 'auto')
 // The row's overflow arrows: one only on a side with tabs hidden past it.
 export function barArrows(left: number, width: number, visible: number) {
   return { left: left > 1, right: left + visible < width - 1 }
