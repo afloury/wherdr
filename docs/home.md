@@ -67,12 +67,14 @@
 ### Alfred
 
 Alfred, wherdr's assistant, is always the first row of the agent list, even
-with no agent and projects off. Its row is one line: a small emblem (the
-wherdr ram in a bow tie, also in its conversation's header), its name, its state
-square as on the agent cards (pulsing violet while working, hollow green when ready,
-hollow grey when not started), then a chevron (a play icon when not started). Its
+with no agent and projects off. Its row is one line, in the coordinator rows' order:
+its state square as on the agent cards (pulsing violet while working, hollow green when ready,
+hollow grey when not started), lined up with the coordinators' squares, a small emblem (the
+wherdr ram in a bow tie, also in its conversation's header), its name, then a chevron
+(a play icon when not started). Its
 state and agent (*Ready · Claude*) show in the row's tooltip. A tap on it opens its
-conversation. It sits on the list's background like the agent cards; like other rows,
+conversation. It sits on the list's background with a light mauve wash that sets it apart
+from the coordinators; like other rows,
 it looks selected (the active machine tab's lighter tone, an accent left bar and
 accent name) only while its conversation is the one open. It helps you get started and, with projects
 on, coordinates all of them when you ask it: it has no autopilot, each

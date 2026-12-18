@@ -6,8 +6,9 @@
 // (right click, or long press on a touch screen) restarts it with another
 // program: the same Alfred (home folder, identity, memory), the old session
 // stopped. As a banner (the board's All projects): the same one tap, no menu.
-// In the list it is one line (#1174): its emblem, its name, its state square (its
-// agent and state in the tooltip), a chevron or, not started, a play icon.
+// In the list it is one line (#1174), in the coordinator rows' order: its state
+// square (its agent and state in the tooltip), its emblem, its name, a chevron
+// or, not started, a play icon.
 import { MAIN, canResume } from '#shared/pm/coordinator'
 import type { AlfredProgram } from '#shared/pm/alfred'
 
@@ -80,6 +81,7 @@ onUnmounted(() => clearInterval(timer))
       type="button" class="alfred-open" :disabled="busy" data-testid="alfred-open" :aria-current="selected ? 'page' : undefined"
       :title="banner ? tl(KEY_WORDS.alfred.text) : `${tl(KEY_WORDS.alfred.text)}\n${sub}`" :aria-label="banner ? undefined : `${name}: ${sub}`" @click="open"
     >
+      <span v-if="!banner" class="card-state" :class="tone" :title="sub" data-testid="alfred-sub"><i /></span>
       <span class="alfred-mark"><AlfredEmblem class="alfred-mark-emblem" /></span>
       <span v-if="banner" class="alfred-text">
         <span class="alfred-head"><b data-testid="alfred-name">{{ name }}</b><span v-if="!alfredPane && !busy" class="alfred-start">{{ tl('Start', 'Lancer') }}</span></span>
@@ -87,7 +89,6 @@ onUnmounted(() => clearInterval(timer))
       </span>
       <template v-else>
         <b class="alfred-name" data-testid="alfred-name">{{ name }}</b>
-        <span class="card-state alfred-state" :class="tone" :title="sub" data-testid="alfred-sub"><i /></span>
         <UIcon :name="alfredPane ? 'i-lucide-chevron-right' : 'i-lucide-play'" class="alfred-go" :class="{ play: !alfredPane }" />
       </template>
     </button>
@@ -121,10 +122,11 @@ onUnmounted(() => clearInterval(timer))
 </template>
 
 <style scoped>
-/* One line on the panel's background, like the agent cards; only while its
-   conversation is open: the active machine tab's tone, the accent left bar and text. */
-.alfred-card { position: relative; margin-bottom: 20px; border: 1px solid var(--line); background: var(--bg-2); }
-.alfred-card.sel { background: color-mix(in srgb, var(--accent) 9%, var(--bg-2)); }
+/* One line on the panel's background, like the agent cards, with a light mauve
+   wash that sets Alfred apart; only while its conversation is open: the active
+   machine tab's tone, the accent left bar and text (no wash). */
+.alfred-card { position: relative; margin-bottom: 20px; border: 1px solid var(--line); background: linear-gradient(135deg, color-mix(in srgb, var(--mauve) 8%, var(--bg-2)), var(--bg-2) 70%); }
+.alfred-card.sel { background: color-mix(in srgb, var(--accent) 9%, var(--bg-2)); background-image: none; }
 .alfred-card::before { content: ''; position: absolute; z-index: 1; left: -1px; top: -1px; bottom: -1px; width: 2px; background: transparent; }
 .alfred-card.sel::before { background: var(--accent); }
 .alfred-card.banner { flex: none; margin: 0; border-width: 0 0 1px; background: var(--surface); }
@@ -142,10 +144,9 @@ onUnmounted(() => clearInterval(timer))
 .alfred-card.banner .alfred-mark { width: 32px; height: 32px; }
 .alfred-mark-emblem { width: 13px; }
 .alfred-card.banner .alfred-mark-emblem { width: 18px; }
-.alfred-name { flex: 0 1 auto; min-width: 0; overflow: hidden; font: 600 13.5px/1.25 var(--display); text-overflow: ellipsis; white-space: nowrap; }
+.alfred-name { flex: 0 1 auto; margin-right: auto; min-width: 0; overflow: hidden; font: 600 13.5px/1.25 var(--display); text-overflow: ellipsis; white-space: nowrap; }
 .alfred-card:not(.on) .alfred-name { color: var(--text-2); }
 .alfred-card.sel .alfred-name { color: var(--accent); }
-.alfred-state { margin-right: auto; }
 .alfred-text { display: grid; flex: 1; gap: 1px; min-width: 0; }
 .alfred-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; min-width: 0; }
 .alfred-text b { overflow: hidden; font: 600 16px/1.25 var(--display); text-overflow: ellipsis; white-space: nowrap; }
