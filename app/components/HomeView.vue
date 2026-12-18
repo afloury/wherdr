@@ -23,9 +23,8 @@ import { BAR_ALL, barMachineSelection } from '~/utils/machineBar'
 import { type CountGroup, countsTotal, projectFocusKeys, tabCounts, taskProject } from '~/utils/projectTabs'
 import type { TabEntry } from '~/components/HomeTabRow.vue'
 import { individualAgentRows, individualAgentTitle, isIndividualAgentRow } from '~/utils/homeAgentRows'
-import { boardEntry } from '~/utils/boardEntry'
+import { BOARD_PATH } from '~/utils/boardEntry'
 import { groupTaskAgents } from '~/utils/taskAgentRow'
-import type { PmOverview } from '#shared/pm/project'
 const emit = defineEmits<{ search: [] }>()
 onMounted(loadUpdate)
 const homeRoute = useRoute()
@@ -375,12 +374,9 @@ function headerMenuItems(): MenuItem[] {
     ...(f.has('board') ? [{ label: tl('Board', 'Tableau'), icon: 'i-lucide-square-kanban', run: openBoard }] : []),
   ]
 }
-// Board: read whether project management is on and has a project at click time
-// (it changes in Settings), and open the board or Settings › Projects.
-async function openBoard() {
-  const o = await api<PmOverview>('/api/pm/overview').catch(() => null)
-  await navigateTo(boardEntry(o))
-}
+// Board: opens at once; the board itself goes on to Settings › Projects when
+// project management is off or has no project (BoardView.vue).
+function openBoard() { return navigateTo(BOARD_PATH) }
 function newAgent() {
   haptic()
   newAgentOpen.value = true
