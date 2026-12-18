@@ -272,8 +272,11 @@ A row of **project tabs** sits above the *COORDINATORS* line: **All**, then one 
 built like the [machine tabs](#machines-as-tabs) (the same cells, overflow arrows, sideways scroll
 and Auto · Tabs · Picker style). A tab shows the project's color square, its name and its count:
 its agents and its running coordinator on the current machine tab. A workspace's tab (a small
-layers icon) covers its members. A project with nothing on the current machine tab is dimmed. The
-row hides when it would show a single project, and it scrolls with the list, as the machine tabs
+layers icon) covers its members. The row follows the machine tab like the coordinators: it lists
+only the projects whose coordinator shows there (on **All**, those with a machine on the machine
+tabs), and a group's tab only while one of its projects shows, counting only those. A project shown
+with nothing under way is dimmed. A picked project the machine tab no longer shows (another tab, or
+its machine unchecked) falls back to **All**. The row hides when it would show a single project, and it scrolls with the list, as the machine tabs
 do not stick either.
 
 A tap on a project **focuses the whole list on it**: its coordinator row (a workspace: its row

@@ -4,10 +4,11 @@
 // One notion of hidden: a project taken off the tabs is a hidden coordinator,
 // the Coordinators section's Hidden group (coordinatorsHidden), on both sides.
 import { flag, syncedRef } from './useSyncedSettings'
-import { projectFocusKeys } from '~/utils/projectTabs'
+import { barShownMachines, projectFocusKeys, projectPickGone, projectTabsOnTab, tabHolds } from '~/utils/projectTabs'
 import { BAR_ALL, barPick, groupedBarItems, readBarList, readBarPick, readBarStyle, readProjectGroups } from '~/utils/machineBar'
 import { orderKeys } from '#shared/pm/coordinatorOrder'
-import { coordinatorFilterOn, coordinatorOrder, coordinatorsHidden, projectCoordinators } from './useCoordinators'
+import { coordinatorFilterOn, coordinatorOrder, coordinatorsHidden, coordinatorsLoaded, projectCoordinators } from './useCoordinators'
+import { machineBarSelection, machineBarShown, machineGroups, projectTabPlaces } from './useMachineBar'
 import type { TabBarModel } from './useMachineBar'
 
 const store = {
@@ -39,13 +40,26 @@ export const projectBarModel: TabBarModel = {
 }
 
 // ------------------------------------------------------------ the row
-// Its tabs: those shown in Settings; a hidden project only while HID is on.
+// A project has a tab where its coordinator shows (useMachineBar.projectOnBar):
+// on All, where one of its tab machines has a machine tab.
+const machinesShown = computed(() => barShownMachines(machineBarShown.value, machineGroups.value))
+const projectOnRow = (project: string) => tabHolds(projectTabPlaces.value.get(project), machineBarSelection.value ?? machinesShown.value)
+// The groups, each with only its projects on the machine tab (for their counts).
+export const projectGroupsOnRow = computed(() => projectGroups.value.map(g => ({ ...g, projects: g.projects.filter(projectOnRow) })))
+// Its tabs: those shown in Settings (a hidden project only while HID is on)
+// that the machine tab shows; the others hide.
 export const projectBarShown = computed(() => (projectBarOn.value
-  ? projectBarItems.value.filter(x => x.shown || (coordinatorFilterOn.value.includes('hidden') && x.id !== BAR_ALL && !projectGroups.value.some(g => g.id === x.id))).map(x => x.id)
+  ? projectTabsOnTab(projectBarItems.value.filter(x => x.shown || (coordinatorFilterOn.value.includes('hidden') && x.id !== BAR_ALL && !projectGroups.value.some(g => g.id === x.id))).map(x => x.id), projectGroups.value, projectOnRow)
   : []))
 // The row hides when it would show a single project.
 export const projectRowShown = computed(() => projectBarShown.value.filter(id => id !== BAR_ALL).length > 1)
 export const projectBarPick = computed(() => (projectRowShown.value ? barPick(projectBarSaved.value, projectBarShown.value) : null))
+// A pick the machine tab no longer shows falls back to All, kept as the
+// device's pick, also when the row hides (once the coordinators and machines
+// are known, not while they load).
+watch(() => [projectBarShown.value, coordinatorsLoaded.value && herdrState.value.ok] as const, ([shown, loaded]) => {
+  if (loaded && projectBarOn.value && projectPickGone(projectBarSaved.value, shown)) projectBarSaved.value = BAR_ALL
+})
 // The keys the sidebar is focused on (utils/projectTabs.ts), null on All.
-export const projectFocus = computed(() => projectFocusKeys(projectBarPick.value, projectGroups.value, projectCoordinators.value))
+export const projectFocus = computed(() => projectFocusKeys(projectBarPick.value, projectGroupsOnRow.value, projectCoordinators.value))
 export const projectInFocus = (key?: string) => !projectFocus.value || (!!key && projectFocus.value.has(key))

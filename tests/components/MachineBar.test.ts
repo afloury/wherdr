@@ -438,7 +438,7 @@ describe('project tabs (#1174)', () => {
   const tabs = (w: Awaited<ReturnType<typeof mountHome>>, row: string) => w.findAll(`.${row}-row .machine-bar-item`).map(b => `${b.text()}${b.classes('none') ? '·' : ''}`)
   const cards = (w: Awaited<ReturnType<typeof mountHome>>) => w.findAll('.state-group .card').map(c => c.attributes('data-pane'))
 
-  it('focuses the whole list on a project or a workspace; an empty machine tab says where it runs', async () => {
+  it('focuses the whole list on a project or a workspace; a machine tab without it falls back to All', async () => {
     const w = await mountHome()
     // Each counts its agents (and its running coordinator) on the machine tab; the workspace covers its member.
     expect(tabs(w, 'project-bar')).toEqual(['All3', 'ABC app1', 'TV app1', 'APPS app1'])
@@ -448,9 +448,11 @@ describe('project tabs (#1174)', () => {
     expect(w.find('[data-testid="coordinators"] .group-title').text()).toContain('Coordinator1')
     expect(w.find('[data-testid="coordinators-filter-hidden"]').exists()).toBe(false)
     expect(tabs(w, 'machine-bar')).toEqual(['All1', 'Server1', 'Laptop0·', 'Devbox0·'])
+    // A machine tab without the project: its tab hides and the row falls back to All.
     await w.find('.machine-bar-row [data-bar-id="laptop"]').trigger('click')
-    expect(w.find('[data-testid="project-focus-empty"]').text()).toContain('ABC app has nothing on Laptop. It runs on Server.')
-    await w.findAll('[data-testid="project-focus-empty"] button').find(b => b.text() === 'Server')!.trigger('click')
+    expect(tabs(w, 'project-bar').map(t => t.replace(/\d.*/, ''))).toEqual(['All', 'TV app', 'APPS app'])
+    expect(projectBarSaved.value).toBe('*')
+    await w.find('.machine-bar-row [data-bar-id=""]').trigger('click')
     expect(machineBarSaved.value).toBe('')
     await w.find('.project-bar-row [data-bar-id="APPS"]').trigger('click')
     expect(cards(w)).toEqual(['w2:p1'])
