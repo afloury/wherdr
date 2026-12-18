@@ -21,10 +21,13 @@
 // of the groups on, kept on this device: ACT and IDL by default (the list above),
 // none on lists nothing but Reset filters. A project tab picked (useProjectBar.ts):
 // its coordinator alone, under COORDINATOR, without the toggles.
+// An active row lists its tasks at work or waiting for the user as one line of
+// chips under it (CoordinatorChips.vue), on the machine tab's machines.
 import { canResume, liveCounts, type CoordinatorView } from '#shared/pm/coordinator'
 import type { Pane } from '#shared/types'
 import { HIDDEN_MARK, dropSlots, orderKeys } from '#shared/pm/coordinatorOrder'
 import { paneGroup } from '#shared/spaces'
+import { workChips } from '~/utils/coordinatorChips'
 import { COORDINATOR_GROUPS, DEFAULT_GROUPS, coordinatorActive, coordinatorGroup, filterByGroups, isDefaultGroups, placeShown, type CoordinatorGroup } from '#shared/pm/coordinatorFilter'
 
 const busy = ref('')
@@ -44,6 +47,15 @@ const active = (c: CoordinatorView) => {
   return coordinatorActive({ status: p && !paneOfflineLabel(p) ? statusKey(p) : undefined, working: n?.working, waiting: n?.waiting.length })
 }
 const groupOf = (c: CoordinatorView) => coordinatorGroup(isHidden(c) && !needsYou(c), active(c))
+// Its chips: active rows only (a workspace's: its members' tasks too).
+const livePanes = computed(() => (herdrState.value?.panes ?? []).filter(p => !paneStale(p)))
+const chipSource = computed(() => ({
+  agentOf: (p: Pane) => taskAgentOf(p) || undefined,
+  base: (p: Pane) => { const m = machineInfo(p.machine); return m ? m.baseKey ?? m.key : p.machine || '' },
+  machineLabel: (p: Pane) => machineName(p.machine),
+  selection: machineBarSelection.value,
+}))
+const chipsOf = (c: CoordinatorView) => (c.main || !active(c) ? [] : workChips(livePanes.value, new Set([c.project, ...(c.workspace?.members.map(m => m.key) ?? [])]), chipSource.value))
 const hiddenRows = computed(() => sorted.value.filter(c => groupOf(c) === 'hidden'))
 
 // The header's toggles: the union of the groups on; ACT and IDL by default.
@@ -64,6 +76,7 @@ const counts = computed(() => {
   return n
 })
 const shown = computed(() => (projectFocus.value ? sorted.value : filterByGroups(sorted.value, filterOn.value, groupOf)))
+const shownChips = computed(() => shown.value.map(c => ({ c, chips: chipsOf(c) })))
 const setHidden = (c: CoordinatorView, on: boolean) => {
   coordinatorsHidden.value = [...coordinatorsHidden.value.filter(k => k !== c.project), ...(on ? [c.project] : [])]
 }
@@ -249,7 +262,7 @@ onUnmounted(() => clearInterval(timer))
     </h2>
     <div ref="list" class="card-list coord-box" :class="{ dragging: !!dnd.drag.value }">
       <div
-        v-for="c in shown" :key="c.project" class="coord-item press-row" :class="{ moving: dnd.drag.value?.id === c.project }" :data-order-id="c.project"
+        v-for="{ c, chips } in shownChips" :key="c.project" class="coord-item press-row" :class="{ moving: dnd.drag.value?.id === c.project }" :data-order-id="c.project"
         :style="{ transform: dnd.shift(c.project) }" @pointerdown="dnd.hold(c.project, $event)"
       >
         <UContextMenu :disabled="sheetMenus" :items="rowMenu.dropdown(menu(c))" :press-open-delay="700" :ui="{ content: 'hw-dropdown' }" @update:open="rowMenu.opened">
@@ -258,7 +271,7 @@ onUnmounted(() => clearInterval(timer))
           <UInput v-model="newName" autofocus size="md" class="w-full" maxlength="80" :placeholder="c.name" :aria-label="t('Coordinator name')" @blur="rename(c)" @keydown.esc.prevent="renaming = ''" />
         </form>
         <button
-          v-else type="button" class="coord-row" :class="{ sel: selected(c), aside: groupOf(c) === 'hidden', joined: hasStrip(c) }" :aria-current="selected(c) ? 'page' : undefined"
+          v-else type="button" class="coord-row" :class="{ sel: selected(c), aside: groupOf(c) === 'hidden', joined: hasStrip(c) || chips.length }" :aria-current="selected(c) ? 'page' : undefined"
           :disabled="!!busy" data-testid="coordinator-row" :title="`${tl(`Coordinator of ${c.name}`)} · ${state(c)}`" :aria-label="`${coordinatorName(c)}: ${state(c)}`"
           v-on="rowMenu.on(menu(c), coordinatorName(c))" @click="open(c)"
         >
@@ -288,6 +301,7 @@ onUnmounted(() => clearInterval(timer))
             </li>
           </ul>
         </template>
+        <CoordinatorChips v-if="chips.length" :chips="chips" :sel="selected(c)" :class="{ aside: groupOf(c) === 'hidden' }" />
         <button
           type="button" data-grip class="coord-grip" :aria-label="tl(`Move ${coordinatorName(c)}: up and down arrows`)" :title="t('Drag to reorder')"
           @pointerdown.stop="dnd.grab(c.project, $event)" @keydown="dnd.key(c.project, $event)"
@@ -383,7 +397,7 @@ onUnmounted(() => clearInterval(timer))
 /* A member with a task waiting for the user: a small square on its badge, seen collapsed. */
 .ws-badge { position: relative; display: inline-flex; }
 .ws-badge.waits::after { content: ''; position: absolute; top: -2px; right: -2px; width: 5px; height: 5px; background: var(--blocked); box-shadow: 0 0 0 1px var(--bg-2); }
-.ws-strip.aside { opacity: .7; }
+.ws-strip.aside, .wchips.aside { opacity: .7; }
 @media (hover: hover) { .ws-strip:not(.sel):has(.ws-members:hover) { background: var(--surface); } }
 /* Beside the strip's button, which cannot hold the link. */
 .ws-counts { flex: none; margin-left: auto; padding: 0 10px 6px 8px; line-height: 20px; }
