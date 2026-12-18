@@ -35,6 +35,7 @@ it('shows what fits on one line, +n unfolds the rest and Less folds them back', 
 }, 60_000) // the file's first mount starts the Nuxt app
 
 it('a chip opens its task\'s sheet, or the conversation of an agent with no task known', async () => {
+  layOut()
   const w = await mountSuspended(CoordinatorChips, { props: { chips: [chip(1, { task: undefined, waiting: true })] } })
   const c = w.find('[data-testid="coordinator-chip"]')
   expect(c.attributes('title')).toBe('ABC-1 · Fix the checkout · work on laptop')
