@@ -8,6 +8,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **Task chips under active coordinators.** Each active coordinator row lists its running tasks as one line of chips, *ABC-12 · work · laptop* (the machine left out on a single machine's tab), with the agent cards' state square; what does not fit becomes *+n*, which unfolds the rest. A tap opens the task's sheet; hover or a long press gives its full title ([Coordinators](docs/home.md#coordinators), #1174).
+
 - **Key words explained where you first meet them.** One short line each, in the interface and in the docs: Alfred (with the agent and model it runs on, read from that agent's settings, and what it can access) under the setup window's *Let Alfred guide me* and in its first-start sheet; project and workspace, with when to pick a workspace over separate projects, in the setup window and the New sheet's Project / Workspace forms (also Settings › Projects › Add workspace); task on the setup window's first step, the empty board and *Add a task*; session in the restart sheets of Alfred and of a coordinator.
 
 - **`pi` conversations on `herdr-core`.** Resolves local and remote `~/.pi/agent/sessions/` JSONL trees by terminal PID, argv, and env, renders the active branch (including compaction and branch summary notices), and opens live panes in conversation view with serialized prompt input and a read-only model status badge.

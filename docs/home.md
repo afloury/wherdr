@@ -117,7 +117,15 @@ project's, unless you named it in the project's General tab (*[WHR] wherdr*; the
 *Coordinator of wherdr · Claude · Ready*: its agent and state live there)
 ([Project management](project-management.md)). The rows sit on the list's background like the
 agent cards; a tap opens its conversation, and only that row looks selected while it is open
-(the active machine tab's lighter tone, an accent left bar and accent name). A coordinator whose terminal ended (its machine restarted, say), or that herdr-core kept
+(the active machine tab's lighter tone, an accent left bar and accent name). Under an active row
+(its agent working or waiting for you, or a task of its project at work or waiting; a workspace's:
+its members' too), one line of chips names its running tasks: *ABC-12 · work · laptop* (its id, its
+step, its machine, left out on a single machine's tab, which lists that machine's tasks only), with
+the agent cards' state square (pulsing violet while working, amber while waiting for you, those
+first). What does not fit on the line becomes *+n*; a tap on it unfolds the rest onto more lines
+(*Less* folds them back), never a sideways scroll. A tap on a chip opens its task's sheet (an agent
+whose task is not known yet: its conversation); hover, or a long press on a phone, gives its full
+title. Idle rows get no chips. A coordinator whose terminal ended (its machine restarted, say), or that herdr-core kept
 across its restart with *Keep after restart* (a bare shell, its program gone), stays, marked
 *Stopped*; wherdr never types a message into such a shell, and a message for that coordinator
 starts it again (the shell ended): a tap offers *Resume the conversation* (its last one, with the agent that ran it and

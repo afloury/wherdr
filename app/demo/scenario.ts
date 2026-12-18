@@ -103,10 +103,10 @@ export const jobs = (now: number, pane: string): BackgroundJob[] => pane === WEB
 // The task agents' rows (GET /api/pm/agents): Codex on its task (by address),
 // omp fixing red CI (by its task and role labels, as after a restart).
 export const taskAgents = (): Record<string, TaskAgent> => ({
-  'demo/codex': { task: 'API-12', shown: 'API-12', title: 'Per-key rate limits on the public API', role: 'dev' },
-  'API-13#worker': { task: 'API-13', shown: 'API-13', title: 'Fix the flaky CSV export test', role: 'dev' },
-  'demo/claude-web': { task: 'WEB-7', shown: 'WEB-7', title: 'Dark mode toggle on the settings page', role: 'dev' },
-  'mac-mini/docs': { task: 'DOCS-4', shown: 'DOCS-4', title: 'Search across the guides', role: 'dev' },
+  'demo/codex': { task: 'API-12', shown: 'API-12', title: 'Per-key rate limits on the public API', role: 'dev', step: 'work' },
+  'API-13#worker': { task: 'API-13', shown: 'API-13', title: 'Fix the flaky CSV export test', role: 'dev', step: 'work' },
+  'demo/claude-web': { task: 'WEB-7', shown: 'WEB-7', title: 'Dark mode toggle on the settings page', role: 'dev', step: 'work' },
+  'mac-mini/docs': { task: 'DOCS-4', shown: 'DOCS-4', title: 'Search across the guides', role: 'dev', step: 'work' },
 })
 
 // The notes the agents wrote (GET /api/notes, NotesPanel.vue).
