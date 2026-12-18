@@ -1,6 +1,6 @@
 // The project sheet's tabs (shared/pm/places.ts), and the one a URL asks for (`?tab=`): General by default.
 import { PROJECT_TABS, type ProjectTab } from '../../shared/pm/places'
-import { BAR_ALL, type MachineGroup } from './machineBar'
+import { BAR_ALL, barMachineSelection, type MachineGroup } from './machineBar'
 
 export { PROJECT_TABS, PROJECT_TAB_LABEL, type ProjectTab } from '../../shared/pm/places'
 export const projectTab = (q: unknown): ProjectTab => (PROJECT_TABS as readonly unknown[]).includes(q) ? q as ProjectTab : 'general'
@@ -64,3 +64,18 @@ export function projectFocusKeys(pick: string | null, groups: readonly { id: str
 }
 // A task id's project key (as shown): WEB-7 → WEB.
 export const taskProject = (task?: string | null) => task?.replace(/-\d+$/, '') || undefined
+// The machines the machine tabs show: each machine tab and those of the group
+// tabs; null (every machine) when the row is off or shows no machine.
+export function barShownMachines(shown: readonly string[], groups: readonly MachineGroup[]): string[] | null {
+  const keys = [...new Set(shown.filter(id => id !== BAR_ALL).flatMap(id => barMachineSelection(id, groups) ?? []))]
+  return keys.length ? keys : null
+}
+// The project tabs a machine tab shows: All, the projects it shows
+// (onTab, the coordinators' rule), and the groups holding one of them.
+export function projectTabsOnTab(items: readonly string[], groups: readonly { id: string, projects: readonly string[] }[], onTab: (project: string) => boolean): string[] {
+  return items.filter((id) => {
+    if (id === BAR_ALL) return true
+    const group = groups.find(g => g.id === id)
+    return group ? group.projects.some(onTab) : onTab(id)
+  })
+}

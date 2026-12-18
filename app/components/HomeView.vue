@@ -215,7 +215,7 @@ const barEntries = computed<TabEntry[]>(() => machineBarShown.value.map((id) => 
 }))
 // Project tabs (useProjectBar.ts), above the coordinators: each counts its work on the machine tab.
 const projectEntries = computed<TabEntry[]>(() => projectBarShown.value.map((id) => {
-  const n = countsTotal(tabCounts(...counted(projectFocusKeys(id, projectGroups.value, projectCoordinators.value)), machineBarSelection.value))
+  const n = countsTotal(tabCounts(...counted(projectFocusKeys(id, projectGroupsOnRow.value, projectCoordinators.value)), machineBarSelection.value))
   if (id === BAR_ALL) return { id, label: t('All'), status: null, n, group: false }
   const group = projectGroups.value.find(g => g.id === id)
   const c = projectCoordinators.value.find(x => x.project === id)

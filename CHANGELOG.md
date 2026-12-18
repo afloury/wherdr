@@ -23,6 +23,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **Project tabs follow the machine tab.** The row lists only the projects whose coordinator shows on the current machine tab (on All, those with a machine on the machine tabs), a group only while one of its projects shows, counting only those; a project not shown hides instead of dimming, and a picked project that disappears falls back to All ([Projects as tabs](docs/home.md#projects-as-tabs)).
 - **A swipe on the machine tabs only scrolls them.** A horizontal swipe or two-finger trackpad scroll on the tabs row scrolled the row and also switched to the next tab; it now only scrolls the row, and a swipe under the tabs still switches ([Machines as tabs](docs/home.md#machines-as-tabs)) (#1173).
 - **Home loads as soon as the connection returns.** Reopening the installed app before the network is back no longer shows *Part of the list did not load* for up to a minute: reads that failed while offline show no error, are read again as soon as the live connection comes up or the app wakes, and each first read gives up after 8 seconds instead of hanging ([Home](docs/home.md)).
 
