@@ -74,7 +74,7 @@ let timer: ReturnType<typeof setInterval> | undefined
 // A poll tick skips while a read is still in flight: a slow link never runs two at once.
 onMounted(() => { load(); timer = setInterval(() => { if (!reading) load() }, 10_000) })
 // The board opens at once (skeletons); with project management off or without a project it
-// goes on to Settings › Projects (boardEntry), only while the board is still shown.
+// goes on to Settings › Projects (boardEntry), only if no newer navigation happened meanwhile.
 onMounted(() => {
   const stay = whileHere()
   api<PmOverview>('/api/pm/overview').then((o) => { if (boardEntry(o) !== BOARD_PATH) stay(() => navigateTo(BOARD_SETUP_PATH, { replace: true })) }, () => {})

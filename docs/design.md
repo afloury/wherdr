@@ -77,8 +77,9 @@ sends a user without projects on to Settings › Projects. A navigation that mus
 wait for a request (the conversation of an agent the request starts) keeps the
 clicked control busy meanwhile, and goes through `whileHere()`
 ([whileHere.ts](../app/utils/whileHere.ts)): taken before the `await`, it drops
-the navigation when the user went to another page since, so a late answer never
-moves them away from where they went.
+the navigation once any newer navigation happened (another page, a query change
+such as Settings opened beside a conversation, even a return to the same page),
+so a late answer never moves the user away from where they went.
 
 ## Icons and buttons
 
