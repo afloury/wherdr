@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { BAR_ALL, groupedBarItems, readMachineGroups, barMachineSelection, barItems, barPick, moveBarItem, readBarList, readBarPick, readBarStyle, setBarItemShown } from '../app/utils/machineBar'
+import { BAR_ALL, groupedBarItems, readMachineGroups, readProjectGroups, barMachineSelection, barItems, barPick, moveBarItem, readBarList, readBarPick, readBarStyle, setBarItemShown } from '../app/utils/machineBar'
 import { tabsFit } from '../app/utils/fitTabs'
 
 // The local machine's key is ''.
@@ -97,6 +97,8 @@ describe('saved machine groups', () => {
     expect(readMachineGroups('{}')).toEqual([])
     expect(readMachineGroups(JSON.stringify([null, { id: 'laptop', name: 'Bad', machines: [] }, ...groups, ...groups]))).toEqual(groups)
     expect(readMachineGroups(JSON.stringify([{ id: '*group:x', name: ' X ', machines: ['', '', 4, '*'] }]))).toEqual([{ id: '*group:x', name: 'X', machines: [''] }])
+    // Project groups (the project tabs) list `projects`.
+    expect(readProjectGroups(JSON.stringify([{ id: '*group:p', name: 'Apps', projects: ['ABC', 'ABC', 'TV'] }, { id: '*group:m', name: 'M', machines: [] }]))).toEqual([{ id: '*group:p', name: 'Apps', projects: ['ABC', 'TV'] }])
   })
 })
 

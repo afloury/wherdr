@@ -155,7 +155,9 @@ Their order is yours and follows you to every device: drag a row by the ⠿ hand
 hover (or with the up and down arrows on it), or long press it on a phone, then drag. The menu's
 *Move to hidden* puts a coordinator in the **Hidden** group, as does dropping it on the
 *Drop here to hide* line that shows under the list while you drag; hidden ones are not listed.
-Pick *Move back* in its menu to bring one back. A hidden coordinator still works as usual
+Pick *Move back* in its menu to bring one back. Hidden coordinators are the projects unchecked in
+Settings › Appearance › Home screen › [Project tabs](#projects-as-tabs): checking or unchecking one
+there is the same as *Move back* or *Move to hidden*. A hidden coordinator still works as usual
 (wakes, tasks); when it needs you (a question, a block), its row comes back in the list until
 you answer.
 
@@ -254,6 +256,17 @@ the row; *Picker* always replaces it with one compact **picker**, a selector lik
 its count, a tap listing All, the groups and the machines, one line each with its count on the right; the swipe under it still changes tabs. In **Groups**, create a named selection of machines; groups follow you across
 devices; deleting a group puts the projects shown in it back to Automatic.
 Machines themselves are managed in [Settings › Machines](machines.md#manage-machines).
+
+### Projects as tabs
+
+Settings › Appearance › Home screen › **Project tabs**, right under Machine tabs, sets the
+project tabs above the *COORDINATORS* line the same way: **Show the project tabs** (on by
+default), the **Auto · Tabs · Picker** style (Auto by default), their order (drag the ⠿ handles,
+or the up and down arrows on them), and one checkbox per project. A workspace is one line, with a
+layers icon, and stands for its members. A project you uncheck is a
+[hidden coordinator](#coordinators), and the other way round: *Move to hidden* in a coordinator's
+menu unchecks its project, *Move back* checks it again. **Groups** are named selections of
+projects, each a tab of its own, as machine groups are. These settings follow you across devices.
 
 A project's coordinator and its tasks to review show on the tabs holding one of its machines
 (**All** shows every project); a machine paused for the project counts only while one of its
