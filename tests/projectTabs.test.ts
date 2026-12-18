@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { BAR_ALL, barMachineSelection, barPick, type MachineGroup } from '../app/utils/machineBar'
-import { barShownMachines, countsTotal, projectOnTab, projectsMatching, projectTabMachines, projectTabsOnTab, tabCounts, tabHolds } from '../app/utils/projectTabs'
+import { barShownMachines, countsTotal, projectPickGone, projectOnTab, projectsMatching, projectTabMachines, projectTabsOnTab, tabCounts, tabHolds } from '../app/utils/projectTabs'
 import { readProjectTabs } from '../shared/settings'
 
 const groups: MachineGroup[] = [
@@ -137,11 +137,17 @@ describe('project tabs on a machine tab', () => {
     expect(row(null)).toEqual([BAR_ALL, 'HOME', 'DEV', 'PIN', '*group:a'])
     expect(row(barMachineSelection('devbox', groups))).toEqual([BAR_ALL, 'DEV', 'PIN'])
     expect(row(barMachineSelection('*group:personal', groups))).toEqual([BAR_ALL, 'HOME', 'PIN', '*group:a'])
-    expect(barShownMachines([BAR_ALL], groups)).toBeNull()
+    // Every machine unchecked: only a project pinned to every tab; the row off: every machine.
+    expect(projectTabsOnTab(items, pgroups, p => tabHolds(places.get(p), barShownMachines([BAR_ALL], groups)))).toEqual([BAR_ALL, 'PIN'])
+    expect(barShownMachines([], groups)).toBeNull()
   })
 
   it('a pick the machine tab no longer shows falls back to All', () => {
     expect(barPick('HOME', row(barMachineSelection('devbox', groups)))).toBe(BAR_ALL)
     expect(barPick('DEV', row(barMachineSelection('devbox', groups)))).toBe('DEV')
+    // Kept as All, also when the row hides (a single project left on the tab).
+    expect(projectPickGone('HOME', row(barMachineSelection('devbox', groups)))).toBe(true)
+    expect(projectPickGone('HOME', [BAR_ALL, 'HOME'])).toBe(false)
+    expect(projectPickGone(BAR_ALL, [])).toBe(false)
   })
 })

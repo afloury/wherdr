@@ -65,10 +65,9 @@ export function projectFocusKeys(pick: string | null, groups: readonly { id: str
 // A task id's project key (as shown): WEB-7 → WEB.
 export const taskProject = (task?: string | null) => task?.replace(/-\d+$/, '') || undefined
 // The machines the machine tabs show: each machine tab and those of the group
-// tabs; null (every machine) when the row is off or shows no machine.
+// tabs (none when every machine is unchecked); null (every machine) when the row is off.
 export function barShownMachines(shown: readonly string[], groups: readonly MachineGroup[]): string[] | null {
-  const keys = [...new Set(shown.filter(id => id !== BAR_ALL).flatMap(id => barMachineSelection(id, groups) ?? []))]
-  return keys.length ? keys : null
+  return shown.length ? [...new Set(shown.filter(id => id !== BAR_ALL).flatMap(id => barMachineSelection(id, groups) ?? []))] : null
 }
 // The project tabs a machine tab shows: All, the projects it shows
 // (onTab, the coordinators' rule), and the groups holding one of them.
@@ -79,3 +78,5 @@ export function projectTabsOnTab(items: readonly string[], groups: readonly { id
     return group ? group.projects.some(onTab) : onTab(id)
   })
 }
+// The project picked is not on the row any more (the row hidden included): back to All.
+export const projectPickGone = (saved: string | null, shown: readonly string[]) => saved !== null && saved !== BAR_ALL && !shown.includes(saved)

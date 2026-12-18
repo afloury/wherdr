@@ -4,7 +4,7 @@
 // One notion of hidden: a project taken off the tabs is a hidden coordinator,
 // the Coordinators section's Hidden group (coordinatorsHidden), on both sides.
 import { flag, syncedRef } from './useSyncedSettings'
-import { barShownMachines, projectFocusKeys, projectTabsOnTab, tabHolds } from '~/utils/projectTabs'
+import { barShownMachines, projectFocusKeys, projectPickGone, projectTabsOnTab, tabHolds } from '~/utils/projectTabs'
 import { BAR_ALL, barPick, groupedBarItems, readBarList, readBarPick, readBarStyle, readProjectGroups } from '~/utils/machineBar'
 import { orderKeys } from '#shared/pm/coordinatorOrder'
 import { coordinatorFilterOn, coordinatorOrder, coordinatorsHidden, coordinatorsLoaded, projectCoordinators } from './useCoordinators'
@@ -55,9 +55,10 @@ export const projectBarShown = computed(() => (projectBarOn.value
 export const projectRowShown = computed(() => projectBarShown.value.filter(id => id !== BAR_ALL).length > 1)
 export const projectBarPick = computed(() => (projectRowShown.value ? barPick(projectBarSaved.value, projectBarShown.value) : null))
 // A pick the machine tab no longer shows falls back to All, kept as the
-// device's pick (once the coordinators and machines are known, not while they load).
-watch(projectBarPick, (pick) => {
-  if (pick === BAR_ALL && coordinatorsLoaded.value && herdrState.value.ok && projectBarSaved.value !== BAR_ALL) projectBarSaved.value = BAR_ALL
+// device's pick, also when the row hides (once the coordinators and machines
+// are known, not while they load).
+watch(() => [projectBarShown.value, coordinatorsLoaded.value && herdrState.value.ok] as const, ([shown, loaded]) => {
+  if (loaded && projectBarOn.value && projectPickGone(projectBarSaved.value, shown)) projectBarSaved.value = BAR_ALL
 })
 // The keys the sidebar is focused on (utils/projectTabs.ts), null on All.
 export const projectFocus = computed(() => projectFocusKeys(projectBarPick.value, projectGroupsOnRow.value, projectCoordinators.value))
