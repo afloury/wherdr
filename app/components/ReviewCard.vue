@@ -10,7 +10,7 @@ import type { ToHandle } from '#shared/pm/board'
 
 const all = ref<ToHandle[]>([])
 // Tasks that need the user now have their own card (NeedsYouCard): not counted twice.
-const tasks = computed(() => all.value.filter(x => !x.needsHuman && projectOnBar(x.project) && (x.needsPerson || !taskAgentWorking(x.id))))
+const tasks = computed(() => all.value.filter(x => !x.needsHuman && projectOnBar(x.project) && projectInFocus(x.project) && (x.needsPerson || !taskAgentWorking(x.id))))
 function load() {
   const mark = homeLoadMark('handle')
   return api<ToHandle[]>('/api/pm/handle', undefined, homeReadSignal()).then((v) => { all.value = Array.isArray(v) ? v : []; mark(true) }, () => mark(false))

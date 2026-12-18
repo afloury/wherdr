@@ -7,7 +7,7 @@ import { readBody } from 'h3'
 import CoordinatorsSection from '~/components/CoordinatorsSection.vue'
 import { nextTick } from 'vue'
 import { appConfig, coarse, curPane, desk, herdrState } from '~/composables/useHerdr'
-import { alfred, coordinatorOrder, coordinators, coordinatorsHidden, loadCoordinators, paneCoordinatorName } from '~/composables/useCoordinators'
+import { alfred, coordinatorFilterOn, coordinatorOrder, coordinators, coordinatorsHidden, loadCoordinators, paneCoordinatorName } from '~/composables/useCoordinators'
 import { answerConfirm, confirmState, menuState } from '~/composables/useUi'
 import { reviewFilter, reviewOpen } from '~/composables/useReview'
 import { paneNotificationsMuted } from '~/composables/useNotificationRules'
@@ -35,7 +35,7 @@ const tone = (r: Row) => r.find('[data-testid="coordinator-state"]').classes()
 let w: Awaited<ReturnType<typeof mountSuspended>> | null = null
 // A coordinators read still in flight would answer the next test's first one
 // with this test's views (loadCoordinators shares it): let it end first.
-afterEach(async () => { w?.unmount(); w = null; localStorage.removeItem('coordinatorGroups'); coordinatorOrder.value = []; coordinatorsHidden.value = []; posts.length = 0; navigate.mockReset(); document.body.innerHTML = ''; await loadCoordinators(); coordinators.value = [] })
+afterEach(async () => { w?.unmount(); w = null; coordinatorFilterOn.value = ['active', 'idle']; coordinatorOrder.value = []; coordinatorsHidden.value = []; posts.length = 0; navigate.mockReset(); document.body.innerHTML = ''; await loadCoordinators(); coordinators.value = [] })
 
 it('lists the running project coordinators (Alfred, the main one, has its own row)', async () => {
   herdrState.value = { ok: true, workspaces: [], panes: [pane('w:p1', 'host/t1')] }

@@ -483,6 +483,7 @@ onMounted(() => {
               <USwitch v-model="quotasOn" size="xl" />
             </label>
             <MachineBarSettings />
+            <MachineBarSettings projects />
           </div>
 
           <div data-ui-target="appearance.quotas" class="settings-group">

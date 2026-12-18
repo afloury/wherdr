@@ -14,7 +14,7 @@ export function useHomeSwipe(root: Ref<HTMLElement | null>, ids: () => string[],
     const reduced = matchMedia('(prefers-reduced-motion: reduce)')
     const width = () => viewport.clientWidth
     function indicate(offset = 0) {
-      const bar = el.querySelector<HTMLElement>('.machine-bar'), indicator = el.querySelector<HTMLElement>('.machine-bar-indicator')
+      const bar = el.querySelector<HTMLElement>('.machine-bar-row .machine-bar'), indicator = el.querySelector<HTMLElement>('.machine-bar-row .machine-bar-indicator')
       if (!bar || !indicator) return
       const buttons = Array.from(bar.querySelectorAll<HTMLElement>('.machine-bar-item'))
       const index = ids().indexOf(current() ?? ''), from = buttons[index]
