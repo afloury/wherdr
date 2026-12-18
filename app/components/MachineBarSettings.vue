@@ -13,7 +13,7 @@ const props = defineProps<{ projects?: boolean }>()
 const bar = props.projects ? projectBarModel : machineBarModel
 const { on: barOn, style: barStyle, order: barOrder, hidden: barHidden, groups } = bar
 const TEXT = props.projects
-  ? { title: tl('Project tabs'), show: tl('Show the project tabs'), hint: tl('The project tabs row is not on the home screen yet: these choices are kept for it. Already now, a project unchecked below is a hidden coordinator.'), style: tl('Project tabs style'), id: 'project-bar', members: tl('Check the projects to include. Drag the handles to set their order.'), none: tl('No projects'), reset: tl('Reset: All + every project') }
+  ? { title: tl('Project tabs'), show: tl('Show the project tabs'), hint: tl('Above the coordinators: “All”, then one tab per project. A tap focuses the whole list on that project. A project unchecked below is a hidden coordinator.'), style: tl('Project tabs style'), id: 'project-bar', members: tl('Check the projects to include. Drag the handles to set their order.'), none: tl('No projects'), reset: tl('Reset: All + every project') }
   : { title: tl('Machine tabs'), show: tl('Show the machine tabs'), hint: tl('At the top of the home screen: “All”, then one tab per machine. A tap shows that machine only.'), style: tl('Machine tabs style'), id: 'machine-bar', members: tl('Check the machines to include. Drag the handles to set their order.', 'Cochez les machines à inclure. Glissez les poignées pour définir leur ordre.'), none: tl('No machines', 'Aucune machine'), reset: tl('Reset: All + every machine', 'Rétablir : Toutes + toutes les machines') }
 const styleItems = [
   { label: tl('Auto'), value: 'auto' as const, icon: 'i-lucide-wand-sparkles', description: tl('Tabs while they fit, else the picker.') },
@@ -185,7 +185,7 @@ function onGrab(id: string, e: PointerEvent) {
         <ul class="machine-group-list">
           <li v-for="g in groups" :key="g.id">
             <button type="button" @click="editGroup(g)">
-              <UIcon :name="projects ? 'i-lucide-folders' : 'i-lucide-group'" />
+              <UIcon :name="'i-lucide-group'" />
               <span class="machine-group-summary"><b>{{ g.name }}</b><small>{{ membersOf(g).map(itemLabel).join(' · ') || TEXT.none }}</small></span>
               <UIcon name="i-lucide-chevron-right" />
             </button>
@@ -207,7 +207,7 @@ function onGrab(id: string, e: PointerEvent) {
           >⠿</button>
           <label class="bar-pref-label">
             <input class="agent-pref-check" type="checkbox" :checked="r.shown" @change="setShown(r.id, ($event.target as HTMLInputElement).checked)">
-            <UIcon v-if="r.group" :name="projects ? 'i-lucide-folders' : 'i-lucide-group'" aria-hidden="true" />
+            <UIcon v-if="r.group" :name="'i-lucide-group'" aria-hidden="true" />
             <UIcon v-if="r.workspace" name="i-lucide-layers" aria-hidden="true" />
             <ProjectBadge v-if="r.badge" :text="r.badge.label ?? r.badge.project" :color="r.badge.color" />
             <i v-if="r.status" class="bar-pref-state" :class="r.status" :title="t(STATE[r.status])" aria-hidden="true" />

@@ -4,9 +4,10 @@
 // One notion of hidden: a project taken off the tabs is a hidden coordinator,
 // the Coordinators section's Hidden group (coordinatorsHidden), on both sides.
 import { flag, syncedRef } from './useSyncedSettings'
-import { BAR_ALL, groupedBarItems, readBarList, readBarPick, readBarStyle, readProjectGroups } from '~/utils/machineBar'
+import { projectFocusKeys } from '~/utils/projectTabs'
+import { BAR_ALL, barPick, groupedBarItems, readBarList, readBarPick, readBarStyle, readProjectGroups } from '~/utils/machineBar'
 import { orderKeys } from '#shared/pm/coordinatorOrder'
-import { coordinatorOrder, coordinatorsHidden, projectCoordinators } from './useCoordinators'
+import { coordinatorFilterOn, coordinatorOrder, coordinatorsHidden, projectCoordinators } from './useCoordinators'
 import type { TabBarModel } from './useMachineBar'
 
 const store = {
@@ -36,3 +37,15 @@ export const projectBarModel: TabBarModel = {
   label: id => projectCoordinators.value.find(c => c.project === id)?.name || id,
   reset: resetProjectBar,
 }
+
+// ------------------------------------------------------------ the row
+// Its tabs: those shown in Settings; a hidden project only while HID is on.
+export const projectBarShown = computed(() => (projectBarOn.value
+  ? projectBarItems.value.filter(x => x.shown || (coordinatorFilterOn.value.includes('hidden') && x.id !== BAR_ALL && !projectGroups.value.some(g => g.id === x.id))).map(x => x.id)
+  : []))
+// The row hides when it would show a single project.
+export const projectRowShown = computed(() => projectBarShown.value.filter(id => id !== BAR_ALL).length > 1)
+export const projectBarPick = computed(() => (projectRowShown.value ? barPick(projectBarSaved.value, projectBarShown.value) : null))
+// The keys the sidebar is focused on (utils/projectTabs.ts), null on All.
+export const projectFocus = computed(() => projectFocusKeys(projectBarPick.value, projectGroups.value, projectCoordinators.value))
+export const projectInFocus = (key?: string) => !projectFocus.value || (!!key && projectFocus.value.has(key))

@@ -171,6 +171,9 @@ see fewer (with a toggle changed, drag rows to reorder them among themselves). W
 no coordinator shows, only a *Reset filters* link that turns ACT and IDL back on. A toggle on is
 filled with the accent color, like the active machine tab. Their state is kept on the device.
 
+The [project tabs](#projects-as-tabs) above the section focus it on one project: its row alone,
+under *COORDINATOR*, without the toggles.
+
 Coordinators and **Tasks to review** follow the [machine tab](#machines-as-tabs): a tab shows the
 projects whose allowed machines it holds (a project on machines of several groups shows on each
 of those tabs), **All** shows every project, and Alfred shows on every tab. A workspace shows
@@ -265,18 +268,30 @@ not filtered by tab; the board is, when its picker follows the machine tab.
 
 ### Projects as tabs
 
-Settings › Appearance › Home screen › **Project tabs**, right under Machine tabs, holds the
-settings of the project tabs, built like the machine tabs': **Show the project tabs** (on by
-default), the **Auto · Tabs · Picker** style (Auto by default), their order (drag the ⠿ handles,
-or the up and down arrows on them), one checkbox per project, and **Groups**, named selections
-of projects. A workspace is one line, with a layers icon, and stands for its members. These
-settings follow you across devices.
+A row of **project tabs** sits above the *COORDINATORS* line: **All**, then one tab per project,
+built like the [machine tabs](#machines-as-tabs) (the same cells, overflow arrows, sideways scroll
+and Auto · Tabs · Picker style). A tab shows the project's color square, its name and its count:
+its agents and its running coordinator on the current machine tab. A workspace's tab (a small
+layers icon) covers its members. A project with nothing on the current machine tab is dimmed. The
+row hides when it would show a single project, and it scrolls with the list, as the machine tabs
+do not stick either.
 
-For now, only the checkboxes act: a project you uncheck is a [hidden coordinator](#coordinators),
-and the other way round (*Move to hidden* in a coordinator's menu unchecks its project, *Move
-back* checks it again). The row of project tabs above the *COORDINATORS* line, which picks one
-project and focuses the sidebar on it, is not on the home screen yet: the switch, the style, the
-order and the groups are kept, and take effect once it is.
+A tap on a project **focuses the whole list on it**: its coordinator row (a workspace: its row
+and members), and only its tasks' agents in Your turn, Working and Ready, and in Needs you and
+Tasks to review. Alfred, the agents without a task and the other coordinators hide; the title
+reads *COORDINATOR*, without the ACT · IDL · HID toggles. The machine tabs keep filtering by
+machine: their counts and the counters show only the project's work, and the tabs where it has
+nothing are dimmed. On a machine tab where it has nothing, a line says where it runs, with a
+button to each of those tabs and to All machines. **All** brings back the usual list. The tab you
+picked is kept on the device, like the machine tab.
+
+Settings › Appearance › Home screen › **Project tabs**, right under Machine tabs, sets them the
+same way: **Show the project tabs** (on by default), the **Auto · Tabs · Picker** style (Auto by
+default), their order (drag the ⠿ handles, or the up and down arrows on them), one checkbox per
+project, and **Groups**, named selections of projects, each a tab of its own. A project you
+uncheck is a [hidden coordinator](#coordinators), and the other way round (*Move to hidden* in a
+coordinator's menu unchecks its project, *Move back* checks it again): it gets no tab, unless HID
+is on. These settings follow you across devices.
 
 ### New agents and tabs
 
