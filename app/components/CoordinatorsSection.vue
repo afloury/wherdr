@@ -19,16 +19,17 @@
 // in the Hidden group, not listed; one there that needs the user stays listed.
 // The ACT · IDL · HID toggles on the header (coordinatorFilter.ts) list the union
 // of the groups on, kept on this device: ACT and IDL by default (the list above),
-// none on lists nothing but Reset filters.
+// none on lists nothing but Reset filters. A project tab picked (useProjectBar.ts):
+// its coordinator alone, under COORDINATOR, without the toggles.
 import { canResume, liveCounts, type CoordinatorView } from '#shared/pm/coordinator'
 import type { Pane } from '#shared/types'
 import { HIDDEN_MARK, dropSlots, orderKeys } from '#shared/pm/coordinatorOrder'
 import { paneGroup } from '#shared/spaces'
-import { COORDINATOR_GROUPS, DEFAULT_GROUPS, coordinatorActive, coordinatorGroup, filterByGroups, isDefaultGroups, placeShown, readGroups, type CoordinatorGroup } from '#shared/pm/coordinatorFilter'
+import { COORDINATOR_GROUPS, DEFAULT_GROUPS, coordinatorActive, coordinatorGroup, filterByGroups, isDefaultGroups, placeShown, type CoordinatorGroup } from '#shared/pm/coordinatorFilter'
 
 const busy = ref('')
 const error = ref('')
-const rows = computed(() => projectCoordinators.value.filter(c => (coordinatorPane(c) || coordinatorStopped(c) || coordinatorNotStarted(c)) && projectOnBar(c.project)))
+const rows = computed(() => projectCoordinators.value.filter(c => (coordinatorPane(c) || coordinatorStopped(c) || coordinatorNotStarted(c)) && projectOnBar(c.project) && projectInFocus(c.project)))
 
 // The user's order, and the Hidden group.
 const sorted = computed(() => {
@@ -51,21 +52,18 @@ const FILTERS: { key: CoordinatorGroup, label: string, title: string }[] = [
   { key: 'idle', label: 'IDL', title: 'Idle: nothing running or waiting' },
   { key: 'hidden', label: 'HID', title: 'Hidden: the ones you moved to hidden' },
 ]
-const FILTER_KEY = 'coordinatorGroups'
-const readLocal = () => { try { return localStorage.getItem(FILTER_KEY) } catch { return null } }
-const filterOn = ref<CoordinatorGroup[]>(readGroups(readLocal()))
-watch(filterOn, (v) => { try { localStorage.setItem(FILTER_KEY, JSON.stringify(v)) } catch { /* storage unavailable */ } })
+const filterOn = coordinatorFilterOn
 const toggleGroup = (g: CoordinatorGroup) => {
   filterOn.value = COORDINATOR_GROUPS.filter(x => (x === g) !== filterOn.value.includes(x))
 }
 const resetGroups = () => { filterOn.value = [...DEFAULT_GROUPS] }
-const filtered = computed(() => !isDefaultGroups(filterOn.value))
+const filtered = computed(() => !!projectFocus.value || !isDefaultGroups(filterOn.value))
 const counts = computed(() => {
   const n = { active: 0, idle: 0, hidden: 0 }
   for (const c of sorted.value) n[groupOf(c)]++
   return n
 })
-const shown = computed(() => filterByGroups(sorted.value, filterOn.value, groupOf))
+const shown = computed(() => (projectFocus.value ? sorted.value : filterByGroups(sorted.value, filterOn.value, groupOf)))
 const setHidden = (c: CoordinatorView, on: boolean) => {
   coordinatorsHidden.value = [...coordinatorsHidden.value.filter(k => k !== c.project), ...(on ? [c.project] : [])]
 }
@@ -241,8 +239,8 @@ onUnmounted(() => clearInterval(timer))
 <template>
   <section v-if="rows.length" class="agent-group coord-list" data-testid="coordinators">
     <h2 class="group-title coord-title">
-      <span>{{ tl('Coordinators', 'Coordinateurs') }}</span><span class="count">{{ rows.length }}</span>
-      <span class="coord-filters" role="group" :aria-label="tl('Filter coordinators')">
+      <span>{{ projectFocus ? tl('Coordinator') : tl('Coordinators', 'Coordinateurs') }}</span><span class="count">{{ rows.length }}</span>
+      <span v-if="!projectFocus" class="coord-filters" role="group" :aria-label="tl('Filter coordinators')">
         <button
           v-for="f in FILTERS" :key="f.key" type="button" class="coord-filter" :class="{ on: filterOn.includes(f.key) }" :aria-pressed="filterOn.includes(f.key)"
           :title="tl(f.title)" :aria-label="`${tl(f.title)}: ${counts[f.key]}`" :data-testid="`coordinators-filter-${f.key}`" @click="toggleGroup(f.key)"
@@ -295,7 +293,7 @@ onUnmounted(() => clearInterval(timer))
           @pointerdown.stop="dnd.grab(c.project, $event)" @keydown="dnd.key(c.project, $event)"
         >⠿</button>
       </div>
-      <p v-if="!filterOn.length" class="coord-empty"><button type="button" class="coord-reset" data-testid="coordinators-reset" @click="resetGroups">{{ tl('Reset filters') }}</button></p>
+      <p v-if="!filterOn.length && !projectFocus" class="coord-empty"><button type="button" class="coord-reset" data-testid="coordinators-reset" @click="resetGroups">{{ tl('Reset filters') }}</button></p>
       <p v-else-if="!shown.length" class="coord-empty" data-testid="coordinators-empty">{{ tl('No coordinators match.') }}</p>
       <!-- With the default toggles, shown while dragging: a drop there hides the row. -->
       <div v-if="!filtered" class="coord-hide-drop" :data-order-id="HIDDEN_MARK" :style="{ transform: dnd.shift(HIDDEN_MARK) }" aria-hidden="true" data-testid="coordinators-hide-drop">{{ t('Drop here to hide') }}</div>

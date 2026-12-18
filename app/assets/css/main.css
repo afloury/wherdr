@@ -572,6 +572,18 @@ body.short-bottom { --safe-bottom: 0px; }
 .machine-bar-item.offline .machine-bar-state { background: var(--rose); }
 .machine-bar-count { font: 700 11px/1 var(--mono); letter-spacing: 0; color: var(--text); }
 .machine-bar-item.on .machine-bar-count { color: var(--accent); }
+/* Project tabs (HomeTabRow.vue), above the coordinators in the list: the same
+   cells, the project's color square in place of the state square, the chosen
+   one underlined. A tab with nothing for the current choice is dimmed. */
+.scroll .machine-bar-wrap, .scroll .machine-bar-picker { margin: 0 0 16px; }
+.project-bar-row .machine-bar-item.on { box-shadow: inset 0 -2px 0 var(--accent); }
+.project-tab-color { width: 8px; height: 8px; flex: none; background: var(--key-c, var(--muted)); }
+.machine-bar-item.none:not(.on) { opacity: .45; }
+@media (pointer: coarse) { .machine-bar-item { min-height: 44px; } }
+/* A project picked with nothing on this machine tab: where it runs, a button each. */
+.focus-empty { margin: 0 0 22px; padding: 12px 14px; border: 1px dashed var(--line); color: var(--text-2); font-size: 13px; line-height: 1.45; }
+.focus-empty p { margin: 0 0 10px; overflow-wrap: anywhere; }
+.focus-empty-acts { display: flex; flex-wrap: wrap; gap: 8px; }
 /* Claude quotas not configured on a machine that has Claude agents. */
 /* Claude quota status line per machine (ClaudeQuotaSetup.vue): Settings › Agents, setup guide. */
 .claude-quotas .settings-lead { margin-bottom: 12px; }

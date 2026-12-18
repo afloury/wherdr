@@ -47,3 +47,20 @@ export function projectsMatching<P extends { key: string, name: string, path: st
   const q = query.trim().toLowerCase()
   return q ? projects.filter(p => [p.name, p.key, p.label ?? '', ...(p.aliases ?? []), p.path].some(s => s.toLowerCase().includes(q))) : [...projects]
 }
+
+// The project tabs (#1174): the project keys the sidebar is focused on, null
+// for All. A project's tab is that project, a group's its projects; a
+// workspace covers its members. Each by its fixed and its shown key (task ids
+// start with the shown one).
+type FocusProject = { project: string, label?: string, workspace?: { members: readonly { key: string, label?: string }[] } }
+export function projectFocusKeys(pick: string | null, groups: readonly { id: string, projects: readonly string[] }[], coordinators: readonly FocusProject[]): Set<string> | null {
+  if (pick === null || pick === BAR_ALL) return null
+  const picked = groups.find(g => g.id === pick)?.projects ?? [pick]
+  const keys = new Set(picked)
+  for (const c of coordinators.filter(x => picked.includes(x.project))) {
+    for (const p of [{ key: c.project, label: c.label }, ...(c.workspace?.members ?? [])]) [p.key, p.label].forEach(k => k && keys.add(k))
+  }
+  return keys
+}
+// A task id's project key (as shown): WEB-7 → WEB.
+export const taskProject = (task?: string | null) => task?.replace(/-\d+$/, '') || undefined

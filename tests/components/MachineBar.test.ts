@@ -12,6 +12,9 @@ import { taskAgents } from '~/composables/useTaskAgents'
 import { homeListReady } from '~/composables/useHomeLoad'
 
 import { menuState } from '~/composables/useUi'
+import { coordinatorFilterOn, coordinators, coordinatorsHidden } from '~/composables/useCoordinators'
+import { projectBarSaved } from '~/composables/useProjectBar'
+import type { CoordinatorView } from '#shared/pm/coordinator'
 import { pick, select, selectLabels } from '../helpers/select'
 
 const { navigate } = vi.hoisted(() => ({ navigate: vi.fn() }))
@@ -19,6 +22,8 @@ mockNuxtImport('navigateTo', () => navigate)
 // The list reads its task agents: none, unless a test sets some.
 let taskAnswer: Record<string, TaskAgent> = {}
 registerEndpoint('/api/pm/agents', () => taskAnswer)
+let views: CoordinatorView[] = []
+registerEndpoint('/api/pm/coordinators', () => views)
 
 
 const machine = (key: string, label: string, status: MachineInfo['status'] = 'online'): MachineInfo =>
@@ -415,5 +420,55 @@ describe('a tab showing one machine', () => {
     expect((w.find('.machine-group-name input').element as HTMLInputElement).value).toBe('Solo')
     // Read once: the query goes, the editor stays.
     expect(navigate).toHaveBeenCalledWith({ path: '/settings', query: { section: 'appearance' } }, { replace: true })
+  })
+})
+
+describe('project tabs (#1174)', () => {
+  const view = (project: string, machines: string[], more: Partial<CoordinatorView> = {}): CoordinatorView => ({ project, name: `${project} app`, agent: { program: 'claude' }, machines, color: 'blue', ...more })
+  beforeEach(() => {
+    reset(); setState()
+    views = [view('ABC', ['']), view('TV', ['laptop']), view('APPS', ['', 'laptop'], { workspace: { members: [{ key: 'MOB', name: 'Mobile', working: 0, waiting: [] }], working: 0, waiting: [] } as never })]
+    coordinators.value = views
+    const fix = (task: string) => ({ task, shown: task, title: task, role: 'fix' as const })
+    taskAnswer = { a1: fix('ABC-1'), a2: fix('TV-2'), a3: fix('MOB-3') }
+    taskAgents.value = taskAnswer
+    herdrState.value = { ok: true, workspaces, machines, panes: panes.map(p => ({ ...p, coreAddress: { 'w1:p1': 'a1', 'laptop/w1:p1': 'a2', 'w2:p1': 'a3' }[p.id] })) } as never
+  })
+  afterEach(() => { reset(); views = []; coordinators.value = []; coordinatorsHidden.value = []; coordinatorFilterOn.value = ['active', 'idle']; projectBarSaved.value = null })
+  const tabs = (w: Awaited<ReturnType<typeof mountHome>>, row: string) => w.findAll(`.${row}-row .machine-bar-item`).map(b => `${b.text()}${b.classes('none') ? '·' : ''}`)
+  const cards = (w: Awaited<ReturnType<typeof mountHome>>) => w.findAll('.state-group .card').map(c => c.attributes('data-pane'))
+
+  it('focuses the whole list on a project or a workspace; an empty machine tab says where it runs', async () => {
+    const w = await mountHome()
+    // Each counts its agents (and its running coordinator) on the machine tab; the workspace covers its member.
+    expect(tabs(w, 'project-bar')).toEqual(['All3', 'ABC app1', 'TV app1', 'APPS app1'])
+    await w.find('.project-bar-row [data-bar-id="ABC"]').trigger('click')
+    expect(localStorage.getItem('projectBarPick')).toBe('"ABC"')
+    expect(cards(w)).toEqual(['w1:p1'])
+    expect(w.find('[data-testid="coordinators"] .group-title').text()).toContain('Coordinator1')
+    expect(w.find('[data-testid="coordinators-filter-hidden"]').exists()).toBe(false)
+    expect(tabs(w, 'machine-bar')).toEqual(['All1', 'Server1', 'Laptop0·', 'Devbox0·'])
+    await w.find('.machine-bar-row [data-bar-id="laptop"]').trigger('click')
+    expect(w.find('[data-testid="project-focus-empty"]').text()).toContain('ABC app has nothing on Laptop. It runs on Server.')
+    await w.findAll('[data-testid="project-focus-empty"] button').find(b => b.text() === 'Server')!.trigger('click')
+    expect(machineBarSaved.value).toBe('')
+    await w.find('.project-bar-row [data-bar-id="APPS"]').trigger('click')
+    expect(cards(w)).toEqual(['w2:p1'])
+    await w.find('.project-bar-row [data-bar-id="*"]').trigger('click')
+    // All projects, on the Server tab still.
+    expect(cards(w).sort()).toEqual(['w1:p1', 'w2:p1'])
+  })
+
+  it('a hidden project has a tab only while HID is on; one project alone: no row', async () => {
+    coordinatorsHidden.value = ['TV']
+    const w = await mountHome()
+    expect(tabs(w, 'project-bar').map(t => t.replace(/\d.*/, ''))).toEqual(['All', 'ABC app', 'APPS app'])
+    coordinatorFilterOn.value = ['active', 'idle', 'hidden']
+    await nextTick()
+    expect(tabs(w, 'project-bar')).toHaveLength(4)
+    coordinatorsHidden.value = ['TV', 'APPS']
+    coordinatorFilterOn.value = ['active', 'idle']
+    await nextTick()
+    expect(w.find('.project-bar-row').exists()).toBe(false)
   })
 })

@@ -13,6 +13,9 @@ export const SYNCED_SETTINGS = [
   'theme', 'themeMode', 'customThemes',
   // Machine bar and groups
   'machineBar', 'machineBarStyle', 'machineBarOrder', 'machineBarHidden', 'machineGroups',
+  // Project tabs above the coordinators (useProjectBar.ts): their hidden
+  // projects are the hidden coordinators (coordinatorsHidden)
+  'projectBar', 'projectBarStyle', 'projectBarOrder', 'projectGroups',
   // Which home tab shows each project (see readProjectTabs)
   'projectTabs',
   // Home list (the removed compactList, compactListV2 and showShells are
