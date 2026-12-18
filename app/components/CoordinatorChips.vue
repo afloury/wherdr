@@ -23,10 +23,12 @@ async function measure() {
   if (!box.value) return
   widths = [...box.value.querySelectorAll<HTMLElement>('.wchip')].map(e => e.offsetWidth)
   moreWidth = box.value.querySelector<HTMLElement>('.wmore')?.offsetWidth ?? 0
-  refit()
+  if (!widths.some(w => !w)) refit()
 }
 function refit() {
-  if (!box.value || open.value || !widths.length) return
+  if (!box.value || open.value) return
+  // Measured before it was laid out (a hidden list): measured again now.
+  if (!widths.length || widths.some(w => !w)) { void measure(); return }
   const s = getComputedStyle(box.value)
   const room = box.value.clientWidth - (parseFloat(s.paddingLeft) || 0) - (parseFloat(s.paddingRight) || 0)
   fit.value = chipsThatFit(widths, room, GAP, moreWidth + GAP)
@@ -77,8 +79,8 @@ function go(c: WorkChip) {
 </template>
 
 <style scoped>
-/* Under the row's name, in its box: one line, never a sideways scroll. */
-.wchips { display: flex; flex-wrap: nowrap; align-items: center; gap: 4px; min-width: 0; overflow: hidden; padding: 0 10px 6px 30px; background: var(--bg-2); }
+/* Under the row's name, in its box: one line, never a sideways scroll (its width is the box's, never its chips'). */
+.wchips { display: flex; flex-wrap: nowrap; align-items: center; gap: 4px; min-width: 0; overflow: hidden; contain: inline-size; padding: 0 10px 6px 30px; background: var(--bg-2); }
 .wchips.open { flex-wrap: wrap; }
 .wchips.sel { background: color-mix(in srgb, var(--accent) 9%, var(--bg-2)); }
 .wchip, .wmore { position: relative; display: flex; flex: none; align-items: center; gap: 5px; height: 20px; padding: 0 6px; border: 1px solid var(--line); background: var(--bg); color: var(--muted); font: 500 10px/1 var(--mono); white-space: nowrap; cursor: pointer; -webkit-touch-callout: none; user-select: none; }
