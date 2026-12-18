@@ -23,6 +23,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **The Board opens at once, and a late answer never takes you back.** The Board button waited for the server before opening anything, so *Board* then *Settings* landed on the board a second later. The board now shows at once with its skeleton and only moves on to Settings › Projects, while it is still shown, when project management is off or has no project. Starting Alfred, a coordinator, an agent or a tab likewise no longer pulls you into its conversation when you went elsewhere meanwhile ([Design rules](docs/design.md#instant-interactions)).
 - **A swipe on the machine tabs only scrolls them.** A horizontal swipe or two-finger trackpad scroll on the tabs row scrolled the row and also switched to the next tab; it now only scrolls the row, and a swipe under the tabs still switches ([Machines as tabs](docs/home.md#machines-as-tabs)) (#1173).
 - **Home loads as soon as the connection returns.** Reopening the installed app before the network is back no longer shows *Part of the list did not load* for up to a minute: reads that failed while offline show no error, are read again as soon as the live connection comes up or the app wakes, and each first read gives up after 8 seconds instead of hanging ([Home](docs/home.md)).
 
