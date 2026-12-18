@@ -10,6 +10,10 @@ All notable changes to this project are documented here. The format follows
 
 - **`pi` conversations on `herdr-core`.** Resolves local and remote `~/.pi/agent/sessions/` JSONL trees by terminal PID, argv, and env, renders the active branch (including compaction and branch summary notices), and opens live panes in conversation view with serialized prompt input and a read-only model status badge.
 
+### Fixed
+
+- **The readiness check reads node and npm inside the project's clone.** It ran them in the machine's default directory, so a machine whose clone pins another Node through a per-directory version manager (mise, nvm, asdf, fnm, volta) was refused for a version it does not use there; the check now runs them in the clone ([Project management](docs/project-management.md)).
+
 ### Security
 
 - **The file viewer refuses more agents' logins.** Like Claude's and Codex's credentials, `~/.pi/agent/auth.json`, omp's `~/.omp/agent/agent.db` (and its `-wal`), and the login files of Gemini, Qwen, Cursor, OpenCode, Droid and Amp are never shown, unless *Also show protected files* is on.
