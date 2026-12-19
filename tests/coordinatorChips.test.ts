@@ -1,6 +1,6 @@
-// #1174: the inline chips under an active coordinator row: which show, and how many fit before '+n'.
+// #1174: the inline chips under an active coordinator row: which show, and what their tooltip says (WHR-739).
 import { expect, it } from 'vitest'
-import { chipsThatFit, workChips } from '../app/utils/coordinatorChips'
+import { coordinatorActive, workChips } from '../app/utils/coordinatorChips'
 import type { TaskAgent } from '../shared/pm/taskAgents'
 import type { Pane } from '../shared/types'
 
@@ -18,26 +18,24 @@ const panes = [
   pane('e', 'MOB-7', 'working', 'mac-mini'), pane('f', undefined, 'working'),
 ]
 
-it('one chip per task at work or waiting, waiting first, with its step and machine', () => {
+it('one chip per task at work or waiting, waiting first, with its board column and machine', () => {
   const chips = workChips(panes, new Set(['ABC']), src(null))
-  expect(chips.map(c => [c.shown, c.step, c.machine, c.waiting])).toEqual([['ABC-12', 'work', 'laptop', true], ['ABC-14', 'work', 'build-server', false]])
+  expect(chips.map(c => [c.shown, c.column, c.where, c.waiting])).toEqual([['ABC-12', 'Your turn', 'laptop', true], ['ABC-14', 'Working', 'build-server', false]])
+  // Its reviewer at work: Review.
+  expect(workChips([pane('a', 'ABC-12', 'working'), pane('b', 'ABC-12', 'working', 'laptop', 'reviewer')], new Set(['ABC']), src(null))[0]!.column).toBe('Review')
   expect(chips[0]).toMatchObject({ task: 'ABC-12', title: 'Fix the checkout', pane: 'a' })
   // A workspace's row: its members' tasks too.
   expect(workChips(panes, new Set(['ABC', 'MOB']), src(null)).map(c => c.shown)).toEqual(['ABC-12', 'ABC-14', 'MOB-7'])
 })
 
-it('a machine tab keeps its machines\' tasks and drops the machine part; a group tab keeps it', () => {
-  expect(workChips(panes, new Set(['ABC']), src(['build-server'])).map(c => [c.shown, c.machine, c.where])).toEqual([['ABC-14', '', 'build-server']])
-  expect(workChips(panes, new Set(['ABC']), src(['laptop', 'build-server'])).map(c => c.machine)).toEqual(['laptop', 'build-server'])
+it("a machine tab keeps only its machines' tasks", () => {
+  expect(workChips(panes, new Set(['ABC']), src(['build-server'])).map(c => c.shown)).toEqual(['ABC-14'])
 })
 
 it('an agent with no task known opens its conversation', () => {
-  expect(workChips([pane('z', 'ABC-20', 'working')], new Set(['ABC']), src(null))[0]).toMatchObject({ task: undefined, shown: 'ABC-20', step: 'worker', pane: 'z' })
+  expect(workChips([pane('z', 'ABC-20', 'working')], new Set(['ABC']), src(null))[0]).toMatchObject({ task: undefined, shown: 'ABC-20', column: 'Working', pane: 'z' })
 })
 
-it('all chips when they fit, else as many as leave room for +n, at least one', () => {
-  expect(chipsThatFit([50, 50, 50], 158, 4, 30)).toBe(3)
-  expect(chipsThatFit([50, 50, 50], 157, 4, 30)).toBe(2)
-  expect(chipsThatFit([50, 50, 50], 100, 4, 30)).toBe(1)
-  expect(chipsThatFit([200, 50], 100, 4, 30)).toBe(1)
+it('active: a running agent (working or waiting for the user), a task at work or waiting for the user', () => {
+  expect([{ status: 'working' }, { status: 'blocked' }, { status: 'idle', working: 1 }, { waiting: 2 }, { status: 'idle', working: 0, waiting: 0 }, {}].map(coordinatorActive)).toEqual([true, true, true, true, false, false])
 })

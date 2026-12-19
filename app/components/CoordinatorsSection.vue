@@ -15,38 +15,30 @@
 // Each row is one line (#1174): its state square, key badge and name, then a
 // chevron or a play icon; its agent and state are in its tooltip.
 // Their order is the user's (drag a row by its handle, or long press it on a
-// phone), and Move to hidden (or a drop below the list while dragging) puts one
-// in the Hidden group, not listed; one there that needs the user stays listed.
-// The ACT · IDL · HID toggles on the header (coordinatorFilter.ts) list the union
-// of the groups on, kept on this device: ACT and IDL by default (the list above),
-// none on lists nothing but Reset filters. A project tab picked (useProjectBar.ts):
-// its coordinator alone, under COORDINATOR, without the toggles.
-// An active row lists its tasks at work or waiting for the user as one line of
-// chips under it (CoordinatorChips.vue), on the machine tab's machines.
+// phone). Every coordinator shows (WHR-739): to see fewer, a project tab or a
+// group of projects (useProjectBar.ts, Add to group… in a row's menu) focuses
+// the list, under COORDINATOR for a single project.
+// An active row lists its tasks at work or waiting for the user as chips under
+// it (CoordinatorChips.vue), on the machine tab's machines.
 import { canResume, liveCounts, type CoordinatorView } from '#shared/pm/coordinator'
 import type { Pane } from '#shared/types'
-import { HIDDEN_MARK, dropSlots, orderKeys } from '#shared/pm/coordinatorOrder'
-import { paneGroup } from '#shared/spaces'
-import { workChips } from '~/utils/coordinatorChips'
-import { COORDINATOR_GROUPS, DEFAULT_GROUPS, coordinatorActive, coordinatorGroup, filterByGroups, isDefaultGroups, placeShown, type CoordinatorGroup } from '#shared/pm/coordinatorFilter'
+import { orderKeys, placeShown } from '#shared/pm/coordinatorOrder'
+import { coordinatorActive, workChips } from '~/utils/coordinatorChips'
 
 const busy = ref('')
 const error = ref('')
 const rows = computed(() => projectCoordinators.value.filter(c => (coordinatorPane(c) || coordinatorStopped(c) || coordinatorNotStarted(c)) && projectOnBar(c.project) && projectInFocus(c.project)))
 
-// The user's order, and the Hidden group.
+// The user's order.
 const sorted = computed(() => {
   const by = new Map(rows.value.map(c => [c.project, c]))
   return orderKeys([...by.keys()], coordinatorOrder.value).map(k => by.get(k)!)
 })
-const isHidden = (c: CoordinatorView) => coordinatorsHidden.value.includes(c.project)
-const needsYou = (c: CoordinatorView) => { const p = coordinatorPane(c); return !!p && paneGroup(p) === 'blocked' }
 // Active: its agent at work or waiting for the user, or its project's tasks (a workspace's: its members' too).
 const active = (c: CoordinatorView) => {
   const p = coordinatorPane(c), w = c.workspace ?? c.work, n = w ? liveCounts(w, taskAgentWorking) : undefined
   return coordinatorActive({ status: p && !paneOfflineLabel(p) ? statusKey(p) : undefined, working: n?.working, waiting: n?.waiting.length })
 }
-const groupOf = (c: CoordinatorView) => coordinatorGroup(isHidden(c) && !needsYou(c), active(c))
 // Its chips: active rows only (a workspace's: its members' tasks too).
 const livePanes = computed(() => (herdrState.value?.panes ?? []).filter(p => !paneStale(p)))
 const chipSource = computed(() => ({
@@ -56,42 +48,12 @@ const chipSource = computed(() => ({
   selection: machineBarSelection.value,
 }))
 const chipsOf = (c: CoordinatorView) => (c.main || !active(c) ? [] : workChips(livePanes.value, new Set([c.project, ...(c.workspace?.members.map(m => m.key) ?? [])]), chipSource.value))
-const hiddenRows = computed(() => sorted.value.filter(c => groupOf(c) === 'hidden'))
-
-// The header's toggles: the union of the groups on; ACT and IDL by default.
-const FILTERS: { key: CoordinatorGroup, label: string, title: string }[] = [
-  { key: 'active', label: 'ACT', title: 'Active: a running agent, a task at work or waiting for you' },
-  { key: 'idle', label: 'IDL', title: 'Idle: nothing running or waiting' },
-  { key: 'hidden', label: 'HID', title: 'Hidden: the ones you moved to hidden' },
-]
-const filterOn = coordinatorFilterOn
-const toggleGroup = (g: CoordinatorGroup) => {
-  filterOn.value = COORDINATOR_GROUPS.filter(x => (x === g) !== filterOn.value.includes(x))
-}
-const resetGroups = () => { filterOn.value = [...DEFAULT_GROUPS] }
-const filtered = computed(() => !!projectFocus.value || !isDefaultGroups(filterOn.value))
-const counts = computed(() => {
-  const n = { active: 0, idle: 0, hidden: 0 }
-  for (const c of sorted.value) n[groupOf(c)]++
-  return n
-})
-const shown = computed(() => (projectFocus.value ? sorted.value : filterByGroups(sorted.value, filterOn.value, groupOf)))
-const shownChips = computed(() => shown.value.map(c => ({ c, chips: chipsOf(c) })))
-const setHidden = (c: CoordinatorView, on: boolean) => {
-  coordinatorsHidden.value = [...coordinatorsHidden.value.filter(k => k !== c.project), ...(on ? [c.project] : [])]
-}
+const shownChips = computed(() => sorted.value.map(c => ({ c, chips: chipsOf(c) })))
 const list = ref<HTMLElement | null>(null)
-const dnd = useDragOrder(list, (slots, moved) => {
-  // Filtered: the rows shown swap places among themselves; Hidden is left as it is.
-  if (filtered.value) {
-    const keys = sorted.value.map(c => c.project), saved = coordinatorOrder.value
-    coordinatorOrder.value = placeShown(orderKeys([...new Set([...saved, ...keys])], saved), slots)
-    return
-  }
-  const shownHidden = sorted.value.filter(c => isHidden(c) && needsYou(c)).map(c => c.project)
-  const next = dropSlots(slots, hiddenRows.value.map(c => c.project), { order: coordinatorOrder.value, hidden: coordinatorsHidden.value }, shownHidden, moved)
-  coordinatorOrder.value = next.order
-  coordinatorsHidden.value = next.hidden
+// A drop: the rows shown (a tab may show only some) swap places among themselves.
+const dnd = useDragOrder(list, (slots) => {
+  const keys = sorted.value.map(c => c.project), saved = coordinatorOrder.value
+  coordinatorOrder.value = placeShown(orderKeys([...new Set([...saved, ...keys])], saved), slots)
 })
 
 async function run(c: CoordinatorView, fn: () => Promise<unknown>) {
@@ -185,14 +147,16 @@ const menu = (c: CoordinatorView) => (): MenuItem[] => {
     { label: t('Rename…'), icon: 'i-lucide-pencil', run: () => startRename(c) },
     // The conversation header's mute: a coordinator's exception, kept across its restarts.
     ...(p ? [notificationMenuItem({ ...p, title: coordinatorName(c) }, true)] : []),
-    isHidden(c)
-      ? { label: t('Move back'), icon: 'i-lucide-eye', run: () => setHidden(c, false) }
-      : { label: t('Move to hidden'), icon: 'i-lucide-eye-off', run: () => setHidden(c, true) },
+    { label: tl('Add to group…'), icon: 'i-lucide-group', run: () => { grouping.value = c } },
     { kind: 'separator' },
     { label: tl('Restart with…', 'Relancer avec…'), icon: 'i-lucide-refresh-cw', run: () => choose(c) },
     ...(p ? [{ label: t('Stop the coordinator'), icon: 'i-lucide-square', danger: true, run: () => stop(c, p) }] : []),
   ]
 }
+
+// Add to group…: its project filed in a project group (ProjectGroupSheet.vue).
+const grouping = ref<CoordinatorView | null>(null)
+const groupingOpen = computed({ get: () => !!grouping.value, set: (v) => { if (!v) grouping.value = null } })
 
 // Rename…: its name in place, empty = the project's.
 const renaming = ref('')
@@ -253,12 +217,6 @@ onUnmounted(() => clearInterval(timer))
   <section v-if="rows.length" class="agent-group coord-list" data-testid="coordinators">
     <h2 class="group-title coord-title">
       <span>{{ projectFocus ? tl('Coordinator') : tl('Coordinators', 'Coordinateurs') }}</span><span class="count">{{ rows.length }}</span>
-      <span v-if="!projectFocus" class="coord-filters" role="group" :aria-label="tl('Filter coordinators')">
-        <button
-          v-for="f in FILTERS" :key="f.key" type="button" class="coord-filter" :class="{ on: filterOn.includes(f.key) }" :aria-pressed="filterOn.includes(f.key)"
-          :title="tl(f.title)" :aria-label="`${tl(f.title)}: ${counts[f.key]}`" :data-testid="`coordinators-filter-${f.key}`" @click="toggleGroup(f.key)"
-        >{{ f.label }}<b>{{ counts[f.key] }}</b></button>
-      </span>
     </h2>
     <div ref="list" class="card-list coord-box" :class="{ dragging: !!dnd.drag.value }">
       <div
@@ -271,7 +229,7 @@ onUnmounted(() => clearInterval(timer))
           <UInput v-model="newName" autofocus size="md" class="w-full" maxlength="80" :placeholder="c.name" :aria-label="t('Coordinator name')" @blur="rename(c)" @keydown.esc.prevent="renaming = ''" />
         </form>
         <button
-          v-else type="button" class="coord-row" :class="{ sel: selected(c), aside: groupOf(c) === 'hidden', joined: hasStrip(c) || chips.length }" :aria-current="selected(c) ? 'page' : undefined"
+          v-else type="button" class="coord-row" :class="{ sel: selected(c), joined: hasStrip(c) || chips.length }" :aria-current="selected(c) ? 'page' : undefined"
           :disabled="!!busy" data-testid="coordinator-row" :title="`${tl(`Coordinator of ${c.name}`)} · ${state(c)}`" :aria-label="`${coordinatorName(c)}: ${state(c)}`"
           v-on="rowMenu.on(menu(c), coordinatorName(c))" @click="open(c)"
         >
@@ -284,7 +242,7 @@ onUnmounted(() => clearInterval(timer))
         </button>
         </UContextMenu>
         <template v-if="c.workspace && hasStrip(c)">
-          <div class="ws-strip" :class="{ aside: groupOf(c) === 'hidden', sel: selected(c) }">
+          <div class="ws-strip" :class="{ sel: selected(c) }">
           <button
             v-if="c.workspace.members.length" type="button" class="ws-members" :aria-expanded="membersOpen === c.project"
             :aria-label="tl(`Members of ${coordinatorName(c)}`)" data-testid="workspace-members" @click="toggleMembers(c)"
@@ -301,19 +259,17 @@ onUnmounted(() => clearInterval(timer))
             </li>
           </ul>
         </template>
-        <CoordinatorChips v-if="chips.length" :chips="chips" :sel="selected(c)" :class="{ aside: groupOf(c) === 'hidden' }" />
+        <CoordinatorChips v-if="chips.length" :chips="chips" :sel="selected(c)" @open="open(c)" />
         <button
           type="button" data-grip class="coord-grip" :aria-label="tl(`Move ${coordinatorName(c)}: up and down arrows`)" :title="t('Drag to reorder')"
           @pointerdown.stop="dnd.grab(c.project, $event)" @keydown="dnd.key(c.project, $event)"
         >⠿</button>
       </div>
-      <p v-if="!filterOn.length && !projectFocus" class="coord-empty"><button type="button" class="coord-reset" data-testid="coordinators-reset" @click="resetGroups">{{ tl('Reset filters') }}</button></p>
-      <p v-else-if="!shown.length" class="coord-empty" data-testid="coordinators-empty">{{ tl('No coordinators match.') }}</p>
-      <!-- With the default toggles, shown while dragging: a drop there hides the row. -->
-      <div v-if="!filtered" class="coord-hide-drop" :data-order-id="HIDDEN_MARK" :style="{ transform: dnd.shift(HIDDEN_MARK) }" aria-hidden="true" data-testid="coordinators-hide-drop">{{ t('Drop here to hide') }}</div>
     </div>
     <p v-if="error" class="error coord-error">{{ error }}</p>
   </section>
+
+  <ProjectGroupSheet v-model:open="groupingOpen" :project="grouping?.project ?? ''" :name="grouping ? coordinatorName(grouping) : ''" />
 
   <AppSheet v-model:open="stoppedOpen" :title="stopped ? coordinatorName(stopped) : ''">
     <div class="sheet-form coord-stopped" data-testid="coordinator-stopped">
@@ -342,18 +298,6 @@ onUnmounted(() => clearInterval(timer))
 
 <style scoped>
 .coord-list { display: grid; }
-/* Three square toggles after the count, on the title's line (the mockup's F). */
-.coord-title { min-width: 0; }
-.coord-filters { display: flex; flex: none; align-items: center; gap: 3px; margin: -5px 0 -5px auto; }
-.coord-filter { position: relative; display: flex; align-items: center; gap: 4px; height: 20px; padding: 0 5px; border: 1px solid var(--line); background: none; color: var(--dim); font: 600 9.5px/1 var(--mono); letter-spacing: .06em; text-transform: uppercase; white-space: nowrap; cursor: pointer; }
-.coord-filter b { color: var(--muted); font-weight: 700; letter-spacing: 0; }
-/* The hit area: the whole line's height, 44 px on touch, without changing the line. */
-.coord-filter::after { content: ''; position: absolute; inset: -5px -2px; }
-@media (pointer: coarse) { .coord-filter::after { inset: -12px -2px; } }
-@media (hover: hover) { .coord-filter:hover { border-color: var(--line-strong); color: var(--text); } }
-.coord-filter:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
-.coord-filter.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); }
-.coord-filter.on b { color: var(--accent); }
 /* One line per row, on the panel's background like the agent cards; only the
    open one gets the active machine tab's tone, the accent left bar and text. */
 .coord-row { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; width: 100%; min-height: 30px; padding: 4px 10px 4px 12px; border: 0; background: var(--bg-2); color: var(--text); text-align: left; cursor: pointer; }
@@ -364,22 +308,15 @@ onUnmounted(() => clearInterval(timer))
 .coord-row.sel::before { background: var(--accent); }
 .coord-row.sel .coord-name { color: var(--accent); }
 .coord-item { position: relative; }
-.dragging .coord-item, .dragging .coord-hide-drop { transition: transform .15s; }
+.dragging .coord-item { transition: transform .15s; }
 .coord-item.moving { z-index: 1; transition: none; box-shadow: 0 4px 12px rgb(0 0 0 / .25); }
-.coord-row.aside > :not(.coord-go) { opacity: .7; }
 .coord-grip { position: absolute; left: 0; top: 0; bottom: 0; width: 22px; border: 0; background: var(--surface-2); color: var(--dim); cursor: grab; opacity: 0; touch-action: none; }
 .coord-item:hover .coord-grip, .coord-grip:focus-visible { opacity: 1; }
 .coord-grip:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
 .dragging .coord-grip { cursor: grabbing; }
 @media (hover: none) { .coord-grip { display: none; } }
-.coord-hide-drop { height: 0; overflow: hidden; color: var(--muted); font: 12px/1.4 var(--mono); }
-.dragging .coord-hide-drop { height: auto; padding: 8px 12px; border-top: 1px dashed var(--line); }
-.coord-reset { min-height: 24px; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
-@media (pointer: coarse) { .coord-reset { min-height: 44px; } }
-.coord-reset:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
-.coord-empty { margin: 0; padding: 8px 12px; background: var(--bg-2); color: var(--muted); font: 12px/1.4 var(--mono); }
 @media (prefers-reduced-motion: reduce) {
-  .dragging .coord-item, .dragging .coord-hide-drop, .ws-chevron { transition: none; }
+  .dragging .coord-item, .ws-chevron { transition: none; }
 }
 @media (hover: hover) { .coord-row:hover:not(:disabled, .sel) { background: var(--surface); } }
 .coord-row:disabled { cursor: progress; }
@@ -397,7 +334,6 @@ onUnmounted(() => clearInterval(timer))
 /* A member with a task waiting for the user: a small square on its badge, seen collapsed. */
 .ws-badge { position: relative; display: inline-flex; }
 .ws-badge.waits::after { content: ''; position: absolute; top: -2px; right: -2px; width: 5px; height: 5px; background: var(--blocked); box-shadow: 0 0 0 1px var(--bg-2); }
-.ws-strip.aside, .wchips-host.aside { opacity: .7; }
 @media (hover: hover) { .ws-strip:not(.sel):has(.ws-members:hover) { background: var(--surface); } }
 /* Beside the strip's button, which cannot hold the link. */
 .ws-counts { flex: none; margin-left: auto; padding: 0 10px 6px 8px; line-height: 20px; }

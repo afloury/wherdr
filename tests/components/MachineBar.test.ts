@@ -12,8 +12,8 @@ import { taskAgents } from '~/composables/useTaskAgents'
 import { homeListReady } from '~/composables/useHomeLoad'
 
 import { menuState } from '~/composables/useUi'
-import { coordinatorFilterOn, coordinators, coordinatorsHidden } from '~/composables/useCoordinators'
-import { projectBarSaved } from '~/composables/useProjectBar'
+import { coordinators } from '~/composables/useCoordinators'
+import { projectBarHidden, projectBarSaved } from '~/composables/useProjectBar'
 import type { CoordinatorView } from '#shared/pm/coordinator'
 import { pick, select, selectLabels } from '../helpers/select'
 
@@ -434,7 +434,7 @@ describe('project tabs (#1174)', () => {
     taskAgents.value = taskAnswer
     herdrState.value = { ok: true, workspaces, machines, panes: panes.map(p => ({ ...p, coreAddress: { 'w1:p1': 'a1', 'laptop/w1:p1': 'a2', 'w2:p1': 'a3' }[p.id] })) } as never
   })
-  afterEach(() => { reset(); views = []; coordinators.value = []; coordinatorsHidden.value = []; coordinatorFilterOn.value = ['active', 'idle']; projectBarSaved.value = null })
+  afterEach(() => { reset(); views = []; coordinators.value = []; projectBarHidden.value = []; projectBarSaved.value = null })
   const tabs = (w: Awaited<ReturnType<typeof mountHome>>, row: string) => w.findAll(`.${row}-row .machine-bar-item`).map(b => `${b.text()}${b.classes('none') ? '·' : ''}`)
   const cards = (w: Awaited<ReturnType<typeof mountHome>>) => w.findAll('.state-group .card').map(c => c.attributes('data-pane'))
 
@@ -446,7 +446,6 @@ describe('project tabs (#1174)', () => {
     expect(localStorage.getItem('projectBarPick')).toBe('"ABC"')
     expect(cards(w)).toEqual(['w1:p1'])
     expect(w.find('[data-testid="coordinators"] .group-title').text()).toContain('Coordinator1')
-    expect(w.find('[data-testid="coordinators-filter-hidden"]').exists()).toBe(false)
     expect(tabs(w, 'machine-bar')).toEqual(['All1', 'Server1', 'Laptop0·', 'Devbox0·'])
     // A machine tab without the project: its tab hides and the row falls back to All.
     await w.find('.machine-bar-row [data-bar-id="laptop"]').trigger('click')
@@ -461,15 +460,12 @@ describe('project tabs (#1174)', () => {
     expect(cards(w).sort()).toEqual(['w1:p1', 'w2:p1'])
   })
 
-  it('a hidden project has a tab only while HID is on; one project alone: no row', async () => {
-    coordinatorsHidden.value = ['TV']
+  it('a project unchecked in Project tabs loses only its tab: its coordinator still shows under All; one project alone: no row', async () => {
+    projectBarHidden.value = ['TV']
     const w = await mountHome()
     expect(tabs(w, 'project-bar').map(t => t.replace(/\d.*/, ''))).toEqual(['All', 'ABC app', 'APPS app'])
-    coordinatorFilterOn.value = ['active', 'idle', 'hidden']
-    await nextTick()
-    expect(tabs(w, 'project-bar')).toHaveLength(4)
-    coordinatorsHidden.value = ['TV', 'APPS']
-    coordinatorFilterOn.value = ['active', 'idle']
+    expect(w.findAll('[data-testid="coordinator-name"]').map(n => n.text())).toContain('TV app')
+    projectBarHidden.value = ['TV', 'APPS']
     await nextTick()
     expect(w.find('.project-bar-row').exists()).toBe(false)
   })
