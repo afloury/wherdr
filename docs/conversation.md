@@ -100,7 +100,7 @@ Claude Code, Codex, Devin, Command Code, Antigravity, Hermes Agent and Pi termin
   - A tab of Settings › Conversation: `#/settings?section=conversation&tab=<tab>`, with `display`,
     `dictation` or `read-aloud`.
   - A project's sheet: `#/settings?section=projects&project=KEY&tab=<tab>`, with `general`,
-    `workflow`, `guards`, `automations` or `autopilot` (the coordinator's autopilot panel).
+    `workflow`, `guards`, `automations`, `webhooks` or `autopilot` (the coordinator's autopilot panel).
 - **Task cards**: an agent shows a task where it stands with a code fence labelled `wherdr`, one
   line `task KEY-12` per task. Each line shows the task's row as in the sidebar's Tasks to
   handle: its key, title, step and what to do, read live from the board (every 15 s, and after
