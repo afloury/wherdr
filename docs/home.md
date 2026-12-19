@@ -125,7 +125,8 @@ wrapping onto the next line (five tasks take two lines), never a sideways scroll
 tab lists that machine's tasks only. A tap on a chip opens its task's sheet (an agent whose task is
 not known yet: its conversation); hover, or a long press on a phone, gives its title, its board
 column (*Working*, *Review*, *Your turn*) and its machine. A click anywhere else on the chips' line
-acts as the row: it opens the coordinator. Idle rows get no chips. A coordinator whose terminal ended (its machine restarted, say), or that herdr-core kept
+acts as the row: it opens the coordinator, and a right click or a long press there opens the row's
+menu, the same as on its name (a chip keeps its own tap, long press and no browser menu). Idle rows get no chips. A coordinator whose terminal ended (its machine restarted, say), or that herdr-core kept
 across its restart with *Keep after restart* (a bare shell, its program gone), stays, marked
 *Stopped*; wherdr never types a message into such a shell, and a message for that coordinator
 starts it again (the shell ended): a tap offers *Resume the conversation* (its last one, with the agent that ran it and
