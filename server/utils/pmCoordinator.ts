@@ -25,7 +25,7 @@ import { automationLine, proposalLine, proposeAutomation } from '../../shared/pm
 import type { Template } from '../../shared/pm/workflow'
 import { allowedMachines, machineNamed, taskMachine, type Project } from '../../shared/pm/project'
 import { projectOf, showIds, shownKey, shownTaskId, storedTaskId } from '../../shared/pm/projectKey'
-import { modelRefusal, taskPlan, trustKeys, waitOf, type Task } from '../../shared/pm/run'
+import { effortText, modelRefusal, reviewerPlan, workerPlan, taskPlan, trustKeys, waitOf, type Task } from '../../shared/pm/run'
 import { HerdrError } from './herdr'
 import { AGENT_MODEL_SETTINGS, settingsModel } from './models'
 import { cardNotesMessage, tellCardOutcome } from './cardOutcome'
@@ -174,6 +174,14 @@ const summary = (t: Template | null, task: Task, p?: Project) => {
   return { id: p ? shownTaskId([p], task.id) : task.id, title: task.title, type: task.type, state: task.step?.abandoned ? 'abandoned' : task.step?.done ? 'done' : task.stopped ? 'stopped' : task.state, ...(task.stopped ? { stopped: task.stopped } : {}), step: step?.id, holder: step?.holder, yourTurn: task.step?.yourTurn?.badge, tags: task.tags, links: task.links, ...(task.after ? { after: task.after } : {}), ...(task.parked ? { parked: { on: task.parked.on, need: task.parked.need } } : {}), ...(task.mergeAfter ? { mergeAfter: task.mergeAfter } : {}), ...(task.files ? { files: task.files } : {}), ...(task.sameFiles ? { sameFiles: task.sameFiles } : {}), ...(task.plan?.file ? { planFile: task.plan.file } : {}), ...(task.refs ? { refs: task.refs } : {}), ...(task.planTick ? { planTick: task.planTick } : {}) }
 }
 
+// The reasoning effort of a task's worker and reviewer, when one is set: its
+// level, or that its program ignores it.
+const effortsOf = (t: Template, task: Task, named: Parameters<typeof workerPlan>[2]) => {
+  const at = (r: ReturnType<typeof workerPlan>) => ('program' in r ? effortText(r.program, r.effort) : undefined)
+  const worker = at(workerPlan(t, task, named)), reviewer = at(reviewerPlan(t, task, undefined, named))
+  return worker || reviewer ? { effort: { ...(worker ? { worker } : {}), ...(reviewer ? { reviewer } : {}) } } : {}
+}
+
 // The machine a task runs on, by its name; before its first start, none yet.
 const machineOf = (task: Task, p: Project | undefined, known: { key: string, label: string }[]) => {
   const on = taskRanOn(task, p)
@@ -318,7 +326,7 @@ async function command(deps: Deps, token: unknown, body: CliBody, visit: { on?: 
       // A feature's state is derived from its sub-tasks.
       return { tasks: (cmd.archived ? tasks.sort((a, b) => b.archived! - a.archived!) : boardOrder(tasks)).map(x => ({ ...summary(ts.get(x.project) ?? null, x, projects.find(y => y.key === x.project)), ...(x.kind === 'feature' ? { state: featureState(x, all) } : {}), ...(x.feature ? { feature: x.feature } : {}) })) }
     }
-    case 'show': { const task = await taskOf(cmd.task); return { task: { ...summary(t, task, p), weight: weightText(weightOf(t, task)), machine: machineOf(task, p, deps.machines()), description: task.description, log: task.log ?? [] }, plan: t ? planOf(t, task, p) : [] } }
+    case 'show': { const task = await taskOf(cmd.task); return { task: { ...summary(t, task, p), ...(t ? effortsOf(t, task, await namedAgents()) : {}), weight: weightText(weightOf(t, task)), machine: machineOf(task, p, deps.machines()), description: task.description, log: task.log ?? [] }, plan: t ? planOf(t, task, p) : [] } }
     case 'docs': return readDocs(findDocsDir(), cmd.page)
     case 'plan': return { template: t && { id: t.id, version: t.version }, ...await runsOf(p), workingBranch: workingBranch(p), plans: Object.fromEntries(Object.keys(needPlan().taskTypes).map(type => [type, planSteps(t!, { type }, p?.base)])) }
     case 'template show': return {
