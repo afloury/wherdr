@@ -309,7 +309,8 @@ onUnmounted(() => clearInterval(timer))
 </template>
 
 <style scoped>
-.coord-list { display: grid; }
+/* Never wider than the sidebar: a long member line ellipsizes its name (WHR-755). */
+.coord-list { display: grid; grid-template-columns: minmax(0, 1fr); }
 /* The card (#1174, WHR-755): one box, whatever lines it holds (name, notice,
    members, member list, chips, chip tip), owns every state: the selected tone
    and accent bar over its full height, hover, focus and press. Its lines stay
