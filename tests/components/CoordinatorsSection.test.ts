@@ -65,6 +65,33 @@ it('its chips line acts as the row: a click beside the chips opens the coordinat
   expect(navigate.mock.calls).toEqual([['/a/w%3Ap2']])
 })
 
+it('a right click on its chips line, outside a chip, opens the row menu, dropdown or sheet; on a chip it does not (WHR-746)', async () => {
+  herdrState.value = { ok: true, workspaces: [], panes: [pane('w:p1', 'host/t1'), { ...pane('w:p2', 'host/t2'), task: 'CO-5', status: 'working' }] }
+  views = [view('CO', { terminal: 'host/t1', work: { working: 1, waiting: [] } })]
+  const line = () => w!.find('[data-testid="coordinator-chips-line"]')
+  const chip = () => w!.find('[data-testid="coordinator-chip"]')
+  try {
+    desk.value = true
+    w = await mountSuspended(CoordinatorsSection, { attachTo: document.body })
+    await vi.waitFor(() => expect(chip().exists()).toBe(true))
+    const opened = () => w!.findComponent({ name: 'UContextMenu' }).emitted('update:open')
+    await chip().trigger('contextmenu')
+    await nextTick()
+    expect(opened()).toBeUndefined()
+    await line().trigger('contextmenu', { clientX: 5, clientY: 5 })
+    await vi.waitFor(() => expect(opened()).toEqual([[true]]))
+    w.unmount()
+    desk.value = false
+    w = await mountSuspended(CoordinatorsSection, { attachTo: document.body })
+    await vi.waitFor(() => expect(chip().exists()).toBe(true))
+    await chip().trigger('contextmenu')
+    expect(menuState.open).toBe(false)
+    await line().trigger('contextmenu')
+    expect(menuState.open).toBe(true)
+    expect(menuState.items.map(i => i.label)).toContain('Restart with…')
+  } finally { desk.value = false; menuState.open = false }
+})
+
 it('says Offline · its machine with a dim square while its machine is offline, its place kept (WHR-637)', async () => {
   const remote = { ...pane('mac-mini~w:p1', 'mac-mini/t1'), machine: 'mac-mini', status: 'working' as const }
   const online = { key: '', label: 'host', local: true, status: 'online' as const, error: null }

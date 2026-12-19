@@ -74,6 +74,17 @@ function open(c: CoordinatorView) {
   void run(c, () => openCoordinator(c))
 }
 
+// A right click on the chips line (WHR-746) opens its row's own menu, at the
+// pointer: the dropdown hangs on the name line (UContextMenu), so the line hands
+// it the click. The sheet (touch, narrow) comes from rowMenu.on on the line.
+function menuFromChips(e: MouseEvent) {
+  if (sheetMenus.value) return
+  const row = (e.target as Element).closest('.coord-item')?.querySelector('.coord-row')
+  if (!row) return
+  e.preventDefault()
+  row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: e.clientX, clientY: e.clientY }))
+}
+
 // A stopped conversation: resume it (with the agent that ran it), or a new one.
 const stopped = ref<CoordinatorView | null>(null)
 const stoppedOpen = computed({ get: () => !!stopped.value, set: (v) => { if (!v) stopped.value = null } })
@@ -259,7 +270,7 @@ onUnmounted(() => clearInterval(timer))
             </li>
           </ul>
         </template>
-        <CoordinatorChips v-if="chips.length" :chips="chips" :sel="selected(c)" @open="open(c)" />
+        <CoordinatorChips v-if="chips.length" :chips="chips" :sel="selected(c)" v-on="rowMenu.on(menu(c), coordinatorName(c))" @open="open(c)" @menu="menuFromChips" />
         <button
           type="button" data-grip class="coord-grip" :aria-label="tl(`Move ${coordinatorName(c)}: up and down arrows`)" :title="t('Drag to reorder')"
           @pointerdown.stop="dnd.grab(c.project, $event)" @keydown="dnd.key(c.project, $event)"
