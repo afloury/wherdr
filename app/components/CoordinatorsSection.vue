@@ -358,6 +358,13 @@ onUnmounted(() => clearInterval(timer))
 .ws-member { display: flex; flex: 1; align-items: center; gap: var(--badge-gap); min-width: 0; min-height: 40px; padding: 4px 12px 4px 30px; color: var(--text-2); font-size: 13px; }
 .ws-member > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ws-member:hover { color: var(--text); }
+/* By touch: the members toggle and each member row are 44 px tall, the counts centered beside the toggle. */
+@media (pointer: coarse) {
+  .ws-strip { align-items: center; }
+  .ws-members { min-height: 44px; padding-bottom: 0; }
+  .ws-counts { padding-bottom: 0; }
+  .ws-member { min-height: 44px; }
+}
 .coord-error { margin: 6px 0 0; }
 .coord-stopped { display: grid; gap: 10px; }
 .coord-stopped .coord-note { margin-bottom: 4px; }
