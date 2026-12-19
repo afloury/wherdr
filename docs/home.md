@@ -209,8 +209,8 @@ only when neither is offered). Choices and order follow you on every device.
 Settings › Agents › **Named agents** gives a name to a command on some machines: an
 executable on the machine's PATH (often a wrapper script) and its fixed options, for a second
 account of the same program (a subscription and an API key) or launch options such as
-`--thinking medium`. Each one has a name (`omp-sub`), the program it runs (claude, codex or
-omp: wherdr reads its conversation, choices and status as that program's), the command
+`--thinking medium`. Each one has a name (`omp-sub`), the program it runs (claude, codex,
+omp or opencode: wherdr reads its conversation, choices and status as that program's), the command
 (`omp-sub --thinking medium`) and the machines that have it; *Add named agent*, then edit or
 remove a row. A workflow names it in `prefs.agent`, `reviewAgent` or `reviewFallbackAgent`
 ([Worker and reviewer agents](project-management.md#worker-and-reviewer-agents)). The list
