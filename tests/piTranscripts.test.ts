@@ -453,6 +453,14 @@ describe('piTranscripts', () => {
         // Valid symlink whose canonical target ends in .jsonl still works
         expect((await locatePiSession({ fs, home: root, proc: { argv: ['pi', '--session', alias] } }, base))?.file).toBe(alias)
         expect((await locatePiSession({ fs, home: root, proc: { argv: ['pi'] } }, { ...base, agentSession: alias }))?.file).toBe(alias)
+        // ID-based lookups (--session-id, --session <id prefix>, id-shaped agentSession) also refuse non-.jsonl symlinks
+        expect(await locatePiSession({ fs, home: root, proc: { argv: ['pi', '--session-id', 'evil'] } }, base)).toBeNull()
+        expect(await locatePiSession({ fs, home: root, proc: { argv: ['pi', '--session', 'evi'] } }, base)).toBeNull()
+        expect(await locatePiSession({ fs, home: root, proc: { argv: ['pi'] } }, { ...base, agentSession: 'evil' })).toBeNull()
+        // Valid ID-based lookup skips bad symlinks and still resolves real .jsonl sessions
+        expect((await locatePiSession({ fs, home: root, proc: { argv: ['pi', '--session-id', 'real-id'] } }, base))?.file).toBe(real)
+        expect((await locatePiSession({ fs, home: root, proc: { argv: ['pi', '--session', 'real-i'] } }, base))?.file).toBe(real)
+        expect((await locatePiSession({ fs, home: root, proc: { argv: ['pi'] } }, { ...base, agentSession: 'real-id' }))?.file).toBe(real)
         // SessionDir mtime guess skips a newer non-.jsonl symlink and picks the real .jsonl session
         expect((await locatePiSession({ fs, home: root, proc: { argv: ['pi'] } }, base))?.file).toBe(real)
       }
