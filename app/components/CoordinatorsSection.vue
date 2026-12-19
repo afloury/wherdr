@@ -216,7 +216,7 @@ onUnmounted(() => clearInterval(timer))
 <template>
   <section v-if="rows.length" class="agent-group coord-list" data-testid="coordinators">
     <h2 class="group-title coord-title">
-      <span>{{ projectFocus ? tl('Coordinator') : tl('Coordinators', 'Coordinateurs') }}</span><span class="count">{{ rows.length }}</span>
+      <span>{{ projectFocus && rows.length === 1 ? tl('Coordinator') : tl('Coordinators', 'Coordinateurs') }}</span><span class="count">{{ rows.length }}</span>
     </h2>
     <div ref="list" class="card-list coord-box" :class="{ dragging: !!dnd.drag.value }">
       <div
