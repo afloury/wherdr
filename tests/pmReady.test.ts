@@ -69,7 +69,8 @@ describe('READY_SCRIPT', () => {
       mkdirSync(clone); mkdirSync(bin)
       writeFileSync(join(clone, 'package.json'), '{}')
       writeFileSync(join(clone, '.nvmrc'), '22')
-      // Stand-ins for mise/nvm/asdf shims: the pinned version inside the clone, the global default elsewhere.
+      // Stand-ins for mise/asdf/volta shims: the pinned version inside the clone, the global default elsewhere.
+      // READY_SCRIPT runs here without PATH_SETUP: the check runs in a non-interactive sh -c, so nvm and fnm cd hooks never apply.
       for (const [name, inside, outside] of [['node', 'v22.23.0', 'v26.1.0'], ['npm', '10.9.0', '11.6.0']]) {
         writeFileSync(join(bin, name), `#!/bin/sh\ncase $PWD in "$CLONE"*) echo ${inside};; *) echo ${outside};; esac\n`)
         chmodSync(join(bin, name), 0o755)
