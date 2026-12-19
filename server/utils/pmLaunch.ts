@@ -586,8 +586,8 @@ async function startOnce(deps: PmLaunchDeps, id: unknown, { handover, revive, on
   }
 }
 
-// An OpenCode run's conversation, once found (a run that already has one keeps it).
-async function saveSession(store: PmStore, runId: string, session: string) {
+// An OpenCode run's conversation (worker or reviewer), once found (a run that already has one keeps it).
+export async function saveSession(store: PmStore, runId: string, session: string) {
   const r = (await store.runs()).find(x => x.id === runId)
   if (r && !r.session) await store.saveRun({ ...r, session })
 }

@@ -618,7 +618,7 @@ the task's folder (instructions, `files.txt`, `report.md`, the review files) and
 context folders are allowed up front (`OPENCODE_PERMISSION`), so it writes them with
 no permission prompt; it reports done with `hc label` like the others. Each run gets
 its own local API port and a random password, kept in wherdr's server memory only
-(never in the launch line, a log or the board); wherdr finds the run's conversation
+(never in the launch line, a log or the board); wherdr finds each run's conversation (worker's or reviewer's)
 through that API within its first minute and takes it up again (`--session`) when the
 engine starts the worker again. Like omp, it has no quota reading and opens no login
 incident.
