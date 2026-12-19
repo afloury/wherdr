@@ -59,4 +59,6 @@ function startNew() {
 .pgroup-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pgroup-count { flex: none; color: var(--dim); font: 12px/1 var(--mono); }
 .pgroup-new { display: flex; gap: 8px; align-items: center; padding: 4px 0; }
+/* By touch: Create reaches 44 px, as tall as the field beside it. */
+@media (pointer: coarse) { .pgroup-new { align-items: stretch; } .pgroup-new > button { min-height: 44px; min-width: 44px; justify-content: center; } }
 </style>
