@@ -28,6 +28,10 @@ it('creates a hook (a message hook by default) and shows its token once, until D
   await b.find('[data-testid="hook-name"]').setValue('Health check')
   await b.find('[data-testid="hook-new"]').trigger('submit')
   await vi.waitFor(() => expect(b.find('[data-testid="hook-token"]').text()).toContain('whk_abc_secret'))
+  // Tokens are case-sensitive: shown as they are, never uppercased.
+  const shown = b.find('[data-testid="hook-token-value"]')
+  expect(shown.classes()).not.toContain('mono-label')
+  expect(getComputedStyle(shown.element).textTransform).not.toBe('uppercase')
   expect(posts).toEqual([{ project: 'WEB', create: { name: 'Health check', kind: 'message' } }])
   expect(b.findAll('[data-testid="hook"]')).toHaveLength(1)
   expect(b.find('[data-testid="hook-manual-merge"]').exists()).toBe(false)
