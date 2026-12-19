@@ -2,6 +2,8 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { checkLimit, claudeReset, parseUsageLimit, screenLimit } from '../shared/usageLimit'
 import { codexError } from '../shared/codexError'
+import { createCoreScreens } from '../server/utils/coreScreen'
+import type { Pane, Quotas } from '../shared/types'
 import { parseChoices } from '../server/utils/choices'
 import { classifyScreen } from '../shared/interactiveScreen'
 const fixture = (name: string) => readFileSync(new URL(`./fixtures/claude-limit-${name}.txt`, import.meta.url), 'utf8')
@@ -63,5 +65,22 @@ describe('Pane usage limit (Pane.usageLimit)', () => {
     expect(checkLimit(limit, [q(near + 3_600_000)], morning)).toEqual(limit)
     expect(checkLimit({ ...limit, resetsAt: null }, [q(near, 40), null], morning)).toEqual({ ...limit, resetsAt: null })
     expect(checkLimit({ ...limit, resetsAt: null }, [q(near)], morning).resetsAt).toBe(near)
+  })
+})
+
+describe('Pane.usageLimit through createCoreScreens', () => {
+  const morning = Date.UTC(2026, 11, 21, 9, 0)
+  const at = (h: number, m: number) => Date.UTC(2026, 11, 21, h, m)
+  const account = (key: string, resetsAt: number) => ({ key, machines: [{ key, label: key }], five: { used: 100, resetsAt, minutes: 300 }, week: null, at: morning })
+  const quotas: Quotas = { claude: null, codex: null, claudeAccounts: [account('host-a', at(15, 20)), account('host-b', at(15, 0))] }
+  it('reads the live footer with no core status, and checks only the pane machine\'s account', async () => {
+    const text = fixture('session')
+    const screens = createCoreScreens({ call: async () => ({ text }), viewed: () => true, now: () => morning, quotas: () => quotas })
+    const p = { id: 'host-a~w1:p1', machine: 'host-a', agent: 'claude', status: 'unknown', coreAddress: 'host-a/t1' } as Pane
+    await screens.enrich([p])
+    expect(p.usageLimit).toEqual({ program: 'claude', resetsAt: at(15, 20), automatic: true, source: 'account' })
+    const local = { id: 'w1:p2', agent: 'claude', status: 'idle', coreAddress: 't2' } as Pane
+    await screens.enrich([local])
+    expect(local.usageLimit).toEqual({ program: 'claude', resetsAt: at(15, 0), automatic: true, source: 'screen' })
   })
 })

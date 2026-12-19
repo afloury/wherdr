@@ -1,4 +1,4 @@
-import type { Quota } from './types'
+import type { Quota, Quotas } from './types'
 // Claude Code 2.1.296: the live limit banner is below the input box.
 // Never infer an active wait from an error left in conversation scrollback.
 export interface UsageLimit {
@@ -153,4 +153,17 @@ export function checkLimit(limit: PaneLimit, readings: (Quota | null | undefined
   const full = qs.flatMap(q => [q.limited?.resetsAt, ...[q.five, q.week].map(w => w && w.used >= 100 ? w.resetsAt : null)])
     .filter((t): t is number => typeof t === 'number' && t > now)
   return full.length ? { ...limit, resetsAt: Math.max(...full), source: 'account' } : limit
+}
+
+// The account readings of a machine (key '' = local) for one program: its own
+// account when they differ (claudeAccounts / codexAccounts), else the shared
+// one, unless the accounts table says that machine uses none (API billing).
+export function machineReadings(q: Quotas | null | undefined, program: PaneLimit['program'], machine: string): Quota[] {
+  if (!q) return []
+  const list = program === 'claude' ? q.claudeAccounts : q.codexAccounts
+  if (list) return list.filter(a => a.machines.some(m => m.key === machine))
+  const known = q.accounts?.filter(a => a.program === program)
+  if (known?.length && !known.some(a => a.machines.includes(machine))) return []
+  const one = q[program]
+  return one ? [one] : []
 }

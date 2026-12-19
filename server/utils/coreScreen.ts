@@ -5,7 +5,7 @@
 import type { Choices, ClaudeScreen, OmpActivity, OmpStatus, Pane, Quotas } from '../../shared/types'
 import { classifyScreen, confirmedInput } from '../../shared/interactiveScreen'
 import { codexError } from '../../shared/codexError'
-import { checkLimit, screenLimit, type PaneLimit } from '../../shared/usageLimit'
+import { checkLimit, machineReadings, screenLimit, type PaneLimit } from '../../shared/usageLimit'
 import { hasTranscript } from '../../shared/agentKind'
 import { parseOmpStatus } from '../../shared/ompStatus'
 import { parseChoices, parseOmpPrompt, looseIdentity, callIdentity, pickCall, completeClaudeAsk, type ClaudeAsked } from './choices'
@@ -256,7 +256,7 @@ export function createCoreScreens(deps: CoreScreenDeps) {
         if (c.parsed?.agent !== p.agent || c.parsed.status !== p.status) {
           const error = p.agent === 'codex' ? codexError(c.text) : null
           c.parsed = { agent: p.agent, status: p.status, r: readCoreScreen(c.text, p.agent, p.status),
-            error, limit: p.status === 'unknown' ? null : screenLimit(c.text, p.agent, c.at, error), sendNow: queueSendNow(c.text, p.agent) }
+            error, limit: screenLimit(c.text, p.agent, c.at, error), sendNow: queueSendNow(c.text, p.agent) }
         }
         const parsed = c.parsed
         const r = parsed.r
@@ -272,8 +272,8 @@ export function createCoreScreens(deps: CoreScreenDeps) {
         else delete p.error
         // The limit on screen, its reset checked against the account reading.
         if (parsed.limit) {
-          const q = deps.quotas?.()
-          p.usageLimit = checkLimit(parsed.limit, parsed.limit.program === 'claude' ? [q?.claude, ...(q?.claudeAccounts ?? [])] : [q?.codex, ...(q?.codexAccounts ?? [])], now())
+          // Only the account of the pane's own machine.
+          p.usageLimit = checkLimit(parsed.limit, machineReadings(deps.quotas?.(), parsed.limit.program, p.machine ?? ''), now())
         } else delete p.usageLimit
         const raw = failed.has(p.id) ? 'unknown' : r.interaction
         // Any agent can be caught mid-repaint: only a 'terminal' seen in two
