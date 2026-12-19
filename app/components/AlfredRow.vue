@@ -136,10 +136,13 @@ onUnmounted(() => clearInterval(timer))
 .alfred-open { display: flex; flex: 1; align-items: center; gap: 8px; min-width: 0; min-height: 30px; padding: 4px 10px 4px 12px; color: var(--text); text-align: left; cursor: pointer; }
 /* Touch: the row stays a 44 px target. */
 @media (pointer: coarse) { .alfred-open { min-height: 44px; } }
-/* Hover only where a pointer hovers (a tap leaves it stuck on a phone). */
-@media (hover: hover) { .alfred-card:not(.sel, .banner) .alfred-open:hover:not(:disabled) { background: var(--surface); } }
+/* The card owns its states, as a coordinator card (WHR-755): hover only where a
+   pointer hovers (a tap leaves it stuck on a phone), press, and the focus ring. */
+@media (hover: hover) { .alfred-card:not(.sel, .banner):hover:has(.alfred-open:not(:disabled)) { background: var(--surface); } }
+.alfred-card:not(.banner):active:has(.alfred-open:not(:disabled)) { background: var(--surface-2); }
 .alfred-open:disabled { cursor: progress; }
-.alfred-open:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
+.alfred-open:focus-visible { outline: none; }
+.alfred-card:has(.alfred-open:focus-visible) { outline: 1px solid var(--accent); outline-offset: -1px; }
 .alfred-mark { display: grid; flex: none; place-items: center; width: 18px; height: 18px; border: 1px solid var(--line); background: var(--surface); color: var(--text); }
 .alfred-card:not(.on) .alfred-mark { color: var(--muted); }
 .alfred-card.banner .alfred-mark { width: 32px; height: 32px; }
