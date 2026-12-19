@@ -67,7 +67,7 @@
 ### Alfred
 
 Alfred, wherdr's assistant, is always the first row of the agent list, even
-with no agent and projects off. Its row is one line, in the coordinator rows' order:
+with no agent and projects off, on every machine tab and every project tab. Its row is one line, in the coordinator rows' order:
 its state square as on the agent cards (pulsing violet while working, hollow green when ready,
 hollow grey when not started), lined up with the coordinators' squares, a small emblem (the
 wherdr ram in a bow tie, also in its conversation's header), its name, then a chevron
@@ -276,8 +276,8 @@ do not stick either.
 
 A tap on a project **focuses the whole list on it**: its coordinator row (a workspace: its row
 and members), and only its tasks' agents in Your turn, Working and Ready, and in Needs you and
-Tasks to review. Alfred, the agents without a task and the other coordinators hide; the title
-reads *COORDINATOR*. A group's tab focuses it on the group's projects the same way. The machine tabs keep filtering by
+Tasks to review. Alfred stays at the top; the agents without a task and the other coordinators
+hide; the title reads *COORDINATOR*. A group's tab focuses it on the group's projects the same way. The machine tabs keep filtering by
 machine: their counts and the counters show only the project's work, and the tabs where it has
 nothing are dimmed. On a machine tab where it has nothing, a line says where it runs, with a
 button to each of those tabs and to All machines. **All** brings back the usual list. The tab you
