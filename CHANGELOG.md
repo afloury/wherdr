@@ -17,6 +17,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **A message sent while Claude shows a menu is refused, never typed into it.** With a picker or full-screen menu open (`/resume`, `/model`, `/config`, `/agents`), the message went into the menu's search and was reported sent; the next Enter could even resume an older conversation. wherdr now tells a missing input box from an empty one, looks again a few times, then refuses with *Claude is showing a menu: close it, then send again.*, and never counts a vanished box as a message taken, except after a slash command that opened that menu ([herdr-core](docs/core.md)).
 - **The readiness check reads node and npm inside the project's clone.** It ran them in the machine's default directory, so a machine whose clone pins another Node through a shim-based version manager (mise, asdf or volta shims) was refused for a version it does not use there; the check now runs them in the clone ([Project management](docs/project-management.md)).
 - **`--after` and `--merge-after` across projects.** A coordinator with Read or Act on another project can make a task wait for, or merge after, a task of that project or of its own (`task add`, `task edit`, `feature split`): the engine starts it once that task is done, and the card and task sheet show its project's key badge. A project it does not reach is refused with the setting named; cycles across projects stay refused ([Coordinators on other projects](docs/project-management.md#coordinators-on-other-projects)).
 
