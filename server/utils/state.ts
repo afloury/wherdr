@@ -30,6 +30,7 @@ import { projectCoordinatorName } from '../../shared/pm/project'
 import { createHeld, heldFile } from './coreHeld'
 import { coreInputDeps, coreSend } from './coreInput'
 import { onSubmittingChange } from './submitting'
+import { createPaneModels } from './paneModels'
 
 const fsp = fs.promises
 const hcCall = <T>(method: string, params: object, timeout: number) => coreCall<T>(process.env.HC_SOCKET || '', method, params, timeout)
@@ -180,6 +181,9 @@ export const heldMessages: ReturnType<typeof createHeld> = createHeld((p, q) => 
   coreInputDeps(heldMessages), { pane_id: p.id, text: q.text, client_id: q.id, force: true }, { held: q },
 ), Date.now, heldFile(path.join(DATA_DIR, 'held.json')))
 
+// OpenCode panes' model (paneModels.ts); modelctl imports this file, so it is loaded on use.
+const paneModels = createPaneModels({ read: p => import('./modelctl').then(m => m.currentModel(p)), changed: () => wakeCorePoll() })
+
 // ---------------------------------------------------------------- poll
 export async function poll() {
   lastCorePoll = Date.now()
@@ -196,6 +200,7 @@ export async function poll() {
   notifyScreenQuestions(coreStatus)
   void coreTranscriptsOf().observe(state.panes)
   corePreviews().apply(state.panes)
+  paneModels.apply(state.panes)
   // A task's question or permission gone from its agent leaves Tasks to review now (pmMechanic.ts).
   if (state.ok !== false) { const panes = state.panes; void import('./pmMechanic').then(m => m.clearGoneWaits(pmStore(), panes)).catch(() => {}) }
   const json = JSON.stringify(state)
