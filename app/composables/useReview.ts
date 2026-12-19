@@ -9,7 +9,11 @@ import { syncedRef } from './useSyncedSettings'
 export const REVIEW_FOLLOW = 'follow'
 export const REVIEW_ALL = 'all'
 export const reviewOpen = ref(false)
-export const showReview = (v = true) => { reviewOpen.value = v }
+// focused: opened from Home's card under a project tab, the sheet then follows
+// that tab (projectFocus), like the card; anywhere else (a #/review link, the
+// board, the command menu) it lists every project.
+export const reviewFocused = ref(false)
+export const showReview = (v = true, focused = false) => { reviewOpen.value = v; reviewFocused.value = v && focused }
 // A card the sheet lists (before what it handled itself): the board's To review counts the same, as
 // Home's card and the coordinators' rows do (waitsOnYou): not what the user snoozed or dismissed, nor
 // a task whose agent works.

@@ -8,6 +8,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **Tasks to review follows the project tab.** Opened from Home's card under a project tab (or a group's), the window lists the same tasks as the card, with *N more in other projects · Show* at the bottom to add the others, grouped by project, until it closes. The All tab and `#/review` links still list everything ([Tasks to review](docs/home.md#tasks-to-review), WHR-778).
+
 - **Agent cards show Limit again.** When a Claude or Codex screen says it hit its usage limit, its card shows *Limit*, with the reset time (today, tomorrow or a weekly day, the account reading's exact time when it agrees within 1 h) and whether Claude continues by itself.
 - **Task chips under active coordinators.** Each active coordinator row lists its running tasks as chips, the agent cards' state square and the task id (*ABC-12*), side by side and wrapping (five tasks take two lines). A tap opens the task's sheet; hover or a long press gives its title, its board column and its machine; a click beside the chips opens the coordinator ([Coordinators](docs/home.md#coordinators), #1174).
 - **Make Home.** Settings › Projects › General › Machines offers *Make Home* under another machine of the project once it is online and checked *Ready* (else disabled, with why), and `wherdr alfred project machine home <KEY> <machine>` does the same: after a confirmation, the coordinator's folder (memory, notes) is copied there, a running coordinator starts there in a new session on the same agent, the project's folder becomes that machine's clone and the old Home stays one of its machines. All or nothing, written to the project's log; not for a workspace yet ([General](docs/project-management.md#general)).
