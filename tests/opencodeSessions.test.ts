@@ -94,6 +94,15 @@ describe('opencodeSession', () => {
     expect(await opencodeSession(term({ title: undefined }), select)).toBeNull()
   })
 
+  it('checks every candidate, however many, before taking one', async () => {
+    const many = (count: number, at: (i: number) => number) => Array.from({ length: count }, (_, i) =>
+      ({ id: `ses_${i}`, title: i === 0 || i === count - 1 ? 'Same title' : `Other ${i}`, created: at(i), updated: at(i) }))
+    // 51 fresh sessions, the first and the last showing the same title.
+    expect(await opencodeSession(term({ title: 'OC | Same title' }), fixture(many(51, i => START + 1000 * (i + 1))))).toBeNull()
+    // 1001 older sessions (a switch through /sessions), the newest and the oldest alike.
+    expect(await opencodeSession(term({ title: 'OC | Same title' }), fixture(many(1001, i => START - 60_000 - 1000 * i)))).toBeNull()
+  })
+
   it('finds nothing before the first message', async () => {
     const select = fixture(NOISE)
     expect(await opencodeSession(term(), select)).toBeNull()

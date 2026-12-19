@@ -65,6 +65,19 @@ export interface OpencodeTerminal {
 const SLACK_MS = 2000
 const COLUMNS = 'id, title, time_created, time_updated'
 const ROOTS = `FROM session WHERE parent_id IS NULL AND time_archived IS NULL AND directory = ?`
+// More matching rows than this: the set cannot be checked whole, so no session.
+const MAX_ROWS = 200
+
+// A SQL filter that keeps every row whose shown title can be `shown` (a
+// superset: LIKE ignores ASCII case); fits() then decides exactly.
+function titleFilter(shown: string | undefined): [string, string[]] {
+  const like = (s: string) => s.replace(/[\\%_]/g, c => '\\' + c)
+  if (shown === undefined) return ['', []]
+  if (shown === '') return [` AND (title LIKE 'New session - %' OR title LIKE 'Child session - %')`, []]
+  // A cut title: its first 37 UTF-16 units, without a half surrogate pair.
+  const prefix = shown.length === 38 && shown.endsWith('…') ? shown.slice(0, 37).replace(/[\uD800-\uDBFF]$/, '') : null
+  return prefix === null ? [' AND title = ?', [shown]] : [` AND (title = ? OR title LIKE ? ESCAPE '\\')`, [shown, like(prefix) + '%']]
+}
 
 export async function opencodeSession(term: OpencodeTerminal, select: OpencodeSelect): Promise<string | null> {
   const cwd = term.cwd
@@ -72,7 +85,13 @@ export async function opencodeSession(term: OpencodeTerminal, select: OpencodeSe
   const shown = opencodeScreenTitle(term.title)
   const fits = (r: OpencodeSessionRow) => shown === undefined || shownTitle(r.title) === shown
   const args = term.argvExact === true ? opencodeArgs(term.argv || []) : { session: null, continue: false }
-  const one = (rows: OpencodeSessionRow[]) => (rows.length === 1 ? rows[0]!.id : null)
+  const [byTitle, titleParams] = titleFilter(shown)
+  // The one row that fits among every candidate, or null.
+  const only = async (where: string, params: (string | number)[]) => {
+    const rows = await select(`SELECT ${COLUMNS} ${ROOTS}${where}${byTitle} LIMIT ${MAX_ROWS + 1}`, [cwd, ...params, ...titleParams])
+    const hits = rows.length > MAX_ROWS ? [] : rows.filter(fits)
+    return hits.length === 1 ? hits[0]!.id : null
+  }
 
   let pinned: OpencodeSessionRow | undefined
   if (args.session) pinned = (await select(`SELECT ${COLUMNS} FROM session WHERE id = ? AND parent_id IS NULL`, [args.session]))[0]
@@ -81,14 +100,11 @@ export async function opencodeSession(term: OpencodeTerminal, select: OpencodeSe
 
   // `-c` with nothing to continue starts a new session, as a plain launch does.
   if (!pinned && !args.session && Number.isFinite(term.startedAt)) {
-    const fresh = await select(`SELECT ${COLUMNS} ${ROOTS} AND time_created >= ? ORDER BY time_created LIMIT 50`, [cwd, term.startedAt! - SLACK_MS])
-    const id = one(fresh.filter(fits))
+    const id = await only(' AND time_created >= ?', [term.startedAt! - SLACK_MS])
     if (id) return id
   }
   // Switched in place (/new, /sessions): only a shown title can follow it.
-  if (!shown) return null
-  const named = await select(`SELECT ${COLUMNS} ${ROOTS} ORDER BY time_updated DESC LIMIT 1000`, [cwd])
-  return one(named.filter(fits))
+  return shown ? await only('', []) : null
 }
 
 /**
