@@ -3,6 +3,7 @@ import type { TabLayout } from './layout'
 import type { CodexStatus } from './codexStatus'
 import type { MaxSessionDays } from './sessionLimit'
 import type { PaneLimit } from './usageLimit'
+import type { ResumeShown } from './resumeAtReset'
 import type { ScreenInteraction } from './interactiveScreen'
 
 export type AgentStatus = 'working' | 'blocked' | 'done' | 'idle' | 'unknown'
@@ -173,6 +174,8 @@ export interface Pane {
   // Live usage limit on this pane's screen (server/utils/coreScreen.ts), cross-checked
   // with the account reading; independent of the account-wide quota gauges.
   usageLimit?: PaneLimit
+  // Snooze or resume set for this limit's reset (server/utils/resumeAtReset.ts).
+  resumeAt?: ResumeShown
   // Conservative presentation of the current terminal screen, not a command.
   interaction?: ScreenInteraction
   screen?: WaitScreen
