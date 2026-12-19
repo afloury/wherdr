@@ -345,7 +345,19 @@ its message under the field and keeps what you typed.
   last check (*Not checked yet* before the first); ↻ runs it again. Each machine also
   shows its memory as placement reads it: *5.2 GB free of 16.0 GB*, on macOS
   *pressure normal, ≈8.3 GB available of 18.0 GB*. ✕ removes a machine:
-  new tasks no longer start there, tasks already there stay. Its switch off pauses it
+  new tasks no longer start there, tasks already there stay. **Make Home**
+  under another machine moves the project's Home there, without recreating the
+  project: it is offered once the machine is online and its check reads *Ready*
+  (else it is disabled, with *Check it first*, *Not ready* or *Offline*; not
+  for a workspace yet). After your confirmation the coordinator's folder
+  (`memory.md`, notes and what else it keeps) is copied there and its role files
+  written anew; a running coordinator starts there in a new session on the same
+  agent and the old one stops; the project's folder becomes that machine's
+  clone, and the old Home stays one of its machines, its folder as its clone.
+  Tasks already started stay on their machines; placement, *Shown in:
+  Automatic* and wakes follow the new Home. All or nothing: if the copy or the
+  start fails, the old Home stays and the error says why. The project's log
+  records the move. Its switch off pauses it
   for the project instead, its clone kept ([Pause a machine for a project](machines.md#pause-a-machine-for-a-project)). Alfred does the
   same with `wherdr alfred project machine add|remove` ([Alfred](alfred.md)).
   Each machine's card shows, live (read again every 10 s), what the

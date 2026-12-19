@@ -69,8 +69,8 @@ export type AlfredCommand =
   | { name: 'setting set', propose: boolean, key: SyncedSetting, value: string }
   // A custom theme (the theme file on stdin): a card in the reply, the user applies it.
   | { name: 'theme propose' }
-  // Another machine its tasks may run on (by key or label), with its clone; or no longer.
-  | { name: 'project machine', apply: boolean, propose?: true, key: string, machine: string } & ({ action: 'add', clone: string } | { action: 'remove' })
+  // Another machine its tasks may run on (by key or label), with its clone; or no longer; or its Home (Make Home).
+  | { name: 'project machine', apply: boolean, propose?: true, key: string, machine: string } & ({ action: 'add', clone: string } | { action: 'remove' } | { action: 'home' })
 
 // One table for the parser's usage errors and `help`.
 export const ALFRED_COMMANDS: { usage: string, does: string }[] = [
@@ -98,6 +98,7 @@ export const ALFRED_COMMANDS: { usage: string, does: string }[] = [
   { usage: 'project guards <KEY> [--protect <branch,branch|none>] [--merge-protected user|engine] [--merge-others user|engine] [--contributor-prs off|others|all]', does: 'the project\'s guards: protected branches, who merges into them and into the others (user: the user, engine: wherdr), and whether its coordinator may merge an outside contributor\'s PR after the user\'s yes (others: not into a branch reserved for the user; all: into any); without an option, shown only; a change only with --propose, as a card the user applies (never --apply). A project coordinator never changes them' },
   { usage: 'project machine add <KEY> <machine> --clone <folder>', does: 'let the project\'s tasks run on another machine (its key or label), in its clone of the repo there: ask the user for the path of the repository\'s clone there first; once applied, the machine\'s readiness check runs and its result is in the answer (`ready`): tell the user what it says is missing' },
   { usage: 'project machine remove <KEY> <machine>', does: 'the project\'s tasks no longer start on that machine (tasks already there stay)' },
+  { usage: 'project machine home <KEY> <machine>', does: 'make another of the project\'s machines its Home (online, its readiness check Ready): its coordinator\'s folder (memory, notes) is copied there, a running coordinator starts there in a new session on the same agent, the old Home stays an allowed machine; tasks already started stay on their machines. Not for a workspace' },
   { usage: 'coordinator start <KEY> [--program claude|codex|omp] [--resume]', does: 'start the project\'s coordinator, with its harness\'s default model (a new conversation replaces a running one); --resume takes up its last conversation again, with the agent that ran it' },
   { usage: '<change> --propose', does: 'instead of --apply, any change above (project add, workspace add, template, guards, machine, coordinator start, v2 import): a card in your reply (the change, Show me, Cancel, Apply) the user applies with one click. Only in a turn that comes from the user' },
   { usage: 'setting set <key> <value> [--propose]', does: 'propose a setting change, to one of the values `settings` lists for it: without --propose it only shows the change; with it, a card in your reply (before → after, Show me, Cancel, Apply) the user applies. Only in a turn that comes from the user; you never apply it yourself' },
@@ -221,8 +222,8 @@ function parseWords(argv: unknown): AlfredCommand | { error: string } {
   }
   if (verb === 'project machine') {
     const [machine, more] = rest, { clone } = flags
-    if ((w2 !== 'add' && w2 !== 'remove') || !key(w3) || !machine || more !== undefined) return usage(verb)
-    if (w2 === 'remove') return clone === undefined ? { name: verb, apply, key: key(w3), action: w2, machine } : { error: '--clone is for add only' }
+    if ((w2 !== 'add' && w2 !== 'remove' && w2 !== 'home') || !key(w3) || !machine || more !== undefined) return usage(verb)
+    if (w2 === 'remove' || w2 === 'home') return clone === undefined ? { name: verb, apply, key: key(w3), action: w2, machine } : { error: '--clone is for add only' }
     return clone ? { name: verb, apply, key: key(w3), action: w2, machine, clone } : usage(`${verb} add`)
   }
   if (verb === 'coordinator start') {

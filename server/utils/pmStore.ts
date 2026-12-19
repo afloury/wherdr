@@ -15,7 +15,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import type { UiCard } from '../../shared/uiActions'
-import { cleanProjectInput, isBranch, isGitBranch, machinesOf, isTemplateId, KEY_RE, type PmOverview, type Project, type ProjectUpdate, type TemplateInfo } from '../../shared/pm/project'
+import { allowedMachines, cleanProjectInput, isBranch, isGitBranch, machinesOf, isTemplateId, KEY_RE, type PmOverview, type Project, type ProjectUpdate, type TemplateInfo } from '../../shared/pm/project'
 import { defaultColor, keyClash, projectOf, renamed, showIds, shownKey, storedTaskId } from '../../shared/pm/projectKey'
 import type { RepoVisibility } from '../../shared/pm/visibility'
 import { WEIGHTS, defaultWorkflow, isContextError, isWeight, readContext, startOverFrom, validateTemplate, type Template } from '../../shared/pm/workflow'
@@ -738,6 +738,20 @@ export function createPmStore(dir = path.join(DATA_DIR, 'projects')) {
       }
       list[i] = sinkShared(list[i]!)
       await saveProjects(list)
+      return list[i]!
+    }),
+
+    // Make Home (pmHomeMove.ts): another allowed machine becomes the project's own,
+    // its clone the project's folder; the old Home stays allowed, its folder its clone.
+    // A task started before machines were saved (none of its own) stays on the old Home.
+    setHome: (key: unknown, machine: string) => write(async () => {
+      const { list, i } = await findProject(key)
+      const p = list[i]!, old = p.machine, folder = p.clones?.[machine]
+      if (machine === old || !folder || !allowedMachines(p).includes(machine)) throw new HerdrError('bad_input', 'Not one of the project\'s other machines')
+      const { [machine]: _, ...clones } = p.clones ?? {}
+      list[i] = { ...p, machine, path: folder, machines: [machine, ...allowedMachines(p).filter(m => m !== machine)], clones: { ...clones, [old]: p.path } }
+      await saveProjects(list)
+      for (const t of (await tasks()).filter(x => x.project === p.key && x.run && x.machine === undefined)) await writeTask({ ...t, machine: old })
       return list[i]!
     }),
 
