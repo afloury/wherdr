@@ -5,7 +5,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createPmStore } from '../server/utils/pmStore'
-import { moveHome } from '../server/utils/pmHomeMove'
+import { PACK, moveHome } from '../server/utils/pmHomeMove'
+import { spawnSync } from 'node:child_process'
 import { homeRefusal } from '../shared/pm/homeMove'
 
 const h = vi.hoisted(() => ({ ready: '' as string | undefined, start: vi.fn(), roles: vi.fn() }))
@@ -56,9 +57,11 @@ it('copies the folder, swaps the Home, starts the coordinator there on the same 
 })
 
 it('keeps the old Home when the start or the copy fails', async () => {
-  h.start.mockRejectedValue(new Error('agent missing'))
+  // As startCoordinator does before terminal.run: a new token, the old session dropped from the record.
+  h.start.mockImplementation(async () => { await store.saveCoordinator({ project: 'ABC', tokenHash: 'new' }); throw new Error('agent missing') })
   await expect(moveHome(deps(), 'ABC', 'b', urls, 'the user')).rejects.toThrow('The coordinator did not start there: agent missing. ABC keeps its Home on laptop')
   expect(await store.project('ABC')).toMatchObject({ machine: '', path: '~/project', clones: { b: '~/abc' } })
+  expect(await store.coordinator('ABC')).toEqual({ project: 'ABC', tokenHash: '', terminal: 't1', ran: { program: 'codex' } })
   unpackCode = 1
   await expect(moveHome(deps(), 'ABC', 'b', urls, 'the user')).rejects.toThrow('was not copied: disk full')
   expect(h.start).toHaveBeenCalledTimes(1)
@@ -74,4 +77,14 @@ it('is refused for a machine not checked, offline, not allowed, or a workspace',
   expect(homeRefusal(p, 'c', { status: 'online' }, '')).toBe('Not one of the project\'s machines: add it first')
   expect(homeRefusal({ ...p, kind: 'workspace' }, 'b', { status: 'online' }, '')).toBe('A workspace\'s Home cannot move yet')
   expect(homeRefusal(p, 'b', { status: 'online' }, '')).toBe('')
+})
+
+it('fails the copy when tar cannot read the folder', async () => {
+  const bin = await fs.mkdtemp(path.join(os.tmpdir(), 'pm-tar-'))
+  await fs.writeFile(path.join(bin, 'tar'), '#!/bin/sh\necho "cannot read memory.md" >&2\nexit 2\n', { mode: 0o755 })
+  const r = spawnSync('sh', ['-c', PACK, 'sh', dir], { env: { ...process.env, PATH: `${bin}:${process.env.PATH}` }, encoding: 'utf8' })
+  expect([r.status, r.stdout]).toEqual([2, ''])
+  // The real tar: an archive, status 0.
+  expect(spawnSync('sh', ['-c', PACK, 'sh', dir], { encoding: 'utf8' })).toMatchObject({ status: 0, stdout: expect.stringMatching(/^H4sI/) })
+  await fs.rm(bin, { recursive: true, force: true })
 })

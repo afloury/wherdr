@@ -15,7 +15,8 @@ import { homeRefusal } from '../../shared/pm/homeMove'
 
 type Deps = Parameters<typeof startCoordinator>[0]
 
-const PACK = '[ ! -d "$1" ] || tar -C "$1" -czf - . | base64'
+// tar into a file first: a pipe would give base64's status, hiding a failed read.
+export const PACK = '[ -d "$1" ] || exit 0; t=$(mktemp) || exit 1; tar -C "$1" -czf "$t" . || { rm -f "$t"; exit 2; }; base64 < "$t"; c=$?; rm -f "$t"; exit $c'
 const UNPACK = 'mkdir -p "$1" && base64 -d | tar -C "$1" -xzf -'
 
 const folderOn = async (deps: Deps, on: string | undefined, key: string) => {
@@ -52,7 +53,9 @@ export async function moveHome(deps: Deps, key: unknown, machine: string, urls: 
     if (running) await startCoordinator(deps, p.key, rec!.ran ?? {}, urls)
     else await writeRoleFiles(deps, p.key)
   } catch (e) {
+    // The start issued a new token and dropped the old session from the record: both come back.
     await deps.store.setHome(p.key, old)
+    if (rec) await deps.store.saveCoordinator(rec)
     throw fail(running ? 'The coordinator did not start there' : 'Its role files were not written there', e)
   }
   await deps.store.logProject(p.key, { by, text: `Home moved from ${from.m.label} to ${to.m.label}${running ? ': its coordinator started there' : ''}` })
