@@ -5,6 +5,7 @@ import { coreInputDeps } from './coreInput'
 import type { CoreChooseDeps } from './coreChoose'
 import { corePaint, type CoreDraftDeps } from './coreDraft'
 import { wakeCorePoll } from './state'
+import { cachedQuotas } from './quotas'
 
 let screens: ReturnType<typeof createCoreScreens> | null = null
 // One pending wake at a time: every unconfirmed screen is read by that poll.
@@ -16,6 +17,7 @@ export function coreScreens() {
     asked: p => transcripts.pendingClaudeQuestions(p),
     pending: p => transcripts.pendingTool(p),
     colors: p => corePaint(process.env.HC_SOCKET || '', p.coreAddress || ''),
+    quotas: cachedQuotas,
     wake: (ms) => { wakeTimer ??= setTimeout(() => { wakeTimer = null; wakeCorePoll() }, ms) },
   })
 }

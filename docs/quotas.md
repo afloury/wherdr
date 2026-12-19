@@ -92,6 +92,23 @@ reading without an account key) keeps a block of its own, titled with the machin
   Settings › Agents › Claude quotas), then send a message to any Claude agent there; its quotas
   appear on the home screen.
 
+## An agent at its usage limit
+
+When an agent's own screen says it hit its usage limit, its card shows **Limit**. Hover or
+long-press it for the details, also shown as the card's preview: *Usage limit reached ·
+resets 15:00 · continues automatically*.
+
+- **Claude**: read from the line under its input box (*Usage limit reached · limit resets
+  3pm*). The time is the next one after the screen was read (today or tomorrow), or that day
+  for a weekly reset with a day (*Mon 11pm*, *Dec 24, 11pm*), in the time zone Claude prints
+  above (*(UTC)*). *Continues automatically* means Claude's *Continuing automatically at 3pm*
+  is up: Claude resumes by itself, and wherdr adds no second resume.
+- **Codex**: read from its current *You've hit your usage limit … try again at 6:37 AM* line.
+- A limit left higher up in the conversation, with a reply or a message after it, shows
+  nothing.
+- When the account reading above has a reset within 1 hour of the screen's (or the screen gives
+  no time), the card uses the account's exact time.
+
 ## Refresh Codex quotas on demand
 
 An API client can send `POST /api/quotas/refresh` with `Content-Type: application/json` and a
