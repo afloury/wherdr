@@ -41,7 +41,7 @@ export function processInfo(d: CoreDetail) {
   return { process_info: { foreground_processes: procs } }
 }
 
-const AGENT_PROGRAMS = new Set(['claude', 'codex', 'omp', 'pi', 'devin', 'agy', 'antigravity', 'antigravity-cli', 'hermes'])
+const AGENT_PROGRAMS = new Set(['claude', 'codex', 'omp', 'pi', 'devin', 'agy', 'antigravity', 'antigravity-cli', 'hermes', 'opencode'])
 const baseName = (s: string | undefined) => (s || '').split('/').pop() || ''
 // Programs under the terminal's process, from `ps -e -o pid=,ppid=,args=`: an agent started by a
 // shell, or hosted by a helper, is not the foreground process of the terminal.
@@ -185,7 +185,7 @@ export function createCoreTranscripts(deps: CoreTranscriptDeps) {
       const kids = agentChildren(await psTable(), p.pid!).filter(isDevin).map(k => k.pid!)
       if (kids.length) p.childPids = kids
     }
-    const snapshotNames = new Set(['devin', 'agy', 'antigravity', 'antigravity-cli'])
+    const snapshotNames = new Set(['devin', 'agy', 'antigravity', 'antigravity-cli', 'opencode'])
     const snapshotted = procs.filter(p => names(p).some(n => snapshotNames.has(n)) && Number.isSafeInteger(p.pid) && p.pid! > 0)
     if (snapshotted.length) {
       // Exact argv and a conservative birth bound for Devin and Antigravity
