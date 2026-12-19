@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { validateTaskInput, validateTemplate, type Template } from '../shared/pm/workflow'
 import { agentLine, effortText, modelRefusal, reviewerPlan, workerPlan, type Task } from '../shared/pm/run'
 import { agentChangeRefusal } from '../shared/pm/stop'
-import { parseCommand } from '../shared/pm/coordinator'
+import { commandList, parseCommand } from '../shared/pm/coordinator'
 import { combineGuards, mayMerge } from '../shared/pm/guards'
 
 const template = (): Template => ({
@@ -142,6 +142,8 @@ describe('a model per program', () => {
     expect(parseCommand(['task', 'add', 'Fix it', '--type', 'simple', '--effort', 'high', '--review-effort', 'max'])).toMatchObject({ prefs: { effort: 'high', reviewEffort: 'max' } })
     expect(parseCommand(['task', 'edit', 'WEB-1', '--review-effort', '', '--reason', 'back to the workflow'])).toMatchObject({ prefs: { reviewEffort: '' } })
     expect(parseCommand(['task', 'add', 'Fix it', '--type', 'simple', '--effort', 'xhigh'])).toEqual({ error: '--effort is one of low, medium, high, max' })
+    // The coordinator is told when to pick a level.
+    expect(commandList().find(l => l.includes('wherdr pm task add'))).toMatch(/high or max for delicate work .*spend the account's quota fast.*, low for small text fixes/)
   })
 
   it('gives each agent its effort, nearest level first, and checks the workflow\'s', () => {
