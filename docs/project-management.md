@@ -164,8 +164,8 @@ the Projects header. *Add project* opens the **New** sheet on its *Project* form
 New › Project does; *Open the
 board* goes to the board. Until the list is read, the switch and the rows show
 as grey blocks and both buttons wait; a failed read says why, with *Try again*. A row opens the
-project's sheet, with five tabs: General, Workflow, Guards, Automations and
-Autopilot; on a computer it is a wide window, and its General fields pair up
+project's sheet, with six tabs: General, Workflow, Guards, Automations,
+Webhooks and Autopilot; on a computer it is a wide window, and its General fields pair up
 side by side (name and key, worker and reviewer). Its header has a close cross, and beside it a ⋯ menu that removes the project from wherdr, after a confirmation:
 its folder, branches and task worktrees stay on the machine. Removing is refused,
 with why, while the project has open tasks (finish, abandon or close them first)
@@ -756,7 +756,7 @@ your yes), can change guards: a project coordinator never can.
 A message that sends you to a tab of the project sheet names it as
 *Settings › Projects › KEY › Guards*; an agent also gives its in-app address,
 `#/settings?section=projects&project=KEY&tab=guards` (tabs: `general`,
-`workflow`, `guards`, `automations`, `autopilot`).
+`workflow`, `guards`, `automations`, `webhooks`, `autopilot`).
 
 ### Automations
 
@@ -780,6 +780,38 @@ its next firing and *Run now*. Its last five results form a short timeline,
 newest first: *Fired* with the task it added, *Waits for room*, *Skipped* (the
 [pace](quotas.md#pace) held it) or *Failed* with the reason. *What it does*
 opens the prompt.
+
+### Webhooks
+
+A webhook lets an outside service reach the project when something happens
+outside wherdr (a health check on the host, an external tracker), instead of
+the coordinator checking on a timer. Each webhook has a name and one kind,
+picked when you create it:
+
+- **Message the coordinator**: the service sends a short text that the
+  project's coordinator receives, marked with the webhook's name.
+- **Propose a task**: the service proposes a task (title, description, type),
+  which then goes through the project's workflow.
+
+To create one, type its name, pick its kind and press *Create*. Names have up to
+60 characters, with no quotes or angle brackets, and are unique within the
+project. The tab then shows the webhook's token once, with *Copy*: store it in
+the service right away, because wherdr keeps only a hash of it and cannot show
+it again. Lost it? Revoke the webhook and create another.
+
+A token works only for its own project and its own kind. It gives no access to
+the board, settings, terminals or any other project. *Revoke* (the bin, after a
+confirmation) refuses that token from then on.
+
+**Manual merge approval** (task webhooks only) is on by default: tasks that
+come from that webhook run on their own, but their merge always waits for your
+approval, whatever the workflow says. Turning it off asks first and warns that
+you accept the risk of an outside service's task merging on its own. The
+project's workflow then decides the merge.
+
+Everything that comes through a webhook is treated as untrusted data. The
+endpoint that receives the calls is not available yet: its JSON schema per kind
+and how agents see what it sends will be described here once it ships.
 
 ### Autopilot tab
 
