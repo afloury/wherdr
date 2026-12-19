@@ -801,7 +801,10 @@ it again. Lost it? Revoke the webhook and create another.
 
 A token works only for its own project and its own kind. It gives no access to
 the board, settings, terminals or any other project. *Revoke* (the bin, after a
-confirmation) refuses that token from then on.
+confirmation) refuses that token from then on. Removing the project revokes all
+its webhooks; a new project that reuses the key starts with none, and the old
+tokens open nothing in it. The token is shown exactly as it is, in its own case:
+tokens are case-sensitive.
 
 **Manual merge approval** (task webhooks only) is on by default: tasks that
 come from that webhook run on their own, but their merge always waits for your
