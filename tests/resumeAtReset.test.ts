@@ -42,6 +42,7 @@ describe('the tick\'s decision', () => {
     ['an account reading from before the arm does not count', {}, { readings: [{ at: 0, limited: { resetsAt: RESET + H } }] }, { do: 'fire' }],
     ['a question on screen: waits', {}, { pane: pane({ status: 'blocked' }) }, { do: 'wait' }],
     ['past 6 h after the reset (wherdr was down): expires', {}, { now: RESET + RESUME_DELAY_MS + LATE_MS + 1 }, { do: 'cancel', reason: 'late' }],
+    ['past the reset, the screen re-read a day later: fires', {}, { pane: pane({ usageLimit: limit({ resetsAt: RESET + 24 * H }) }) }, { do: 'fire' }],
     ['being typed: waits for its send', { sending: true }, {}, { do: 'wait' }],
   ])('%s', (_name, a, n, d) => {
     expect(decide(arm(a), at(n))).toEqual(d)
@@ -72,11 +73,11 @@ describe('the store', () => {
     const panes = [pane()]
     r.apply(panes)
     expect(panes[0]!.resumeAt).toEqual({ mode: 'resume', resetsAt: RESET, armedAt: H, text: 'Go on.' })
-    await r.tick([pane()])
+    await r.tick({ panes: [pane()] })
     expect(sent).toEqual([])
     clock.t = RESET + RESUME_DELAY_MS
-    await Promise.all([r.tick([pane()]), r.tick([pane()])])
-    await r.tick([pane()])
+    await Promise.all([r.tick({ panes: [pane()] }), r.tick({ panes: [pane()] })])
+    await r.tick({ panes: [pane()] })
     expect(sent).toEqual([`Go on.|w-r${H.toString(36)}`])
     expect(ended.map(e => e.outcome)).toEqual(['fired'])
     expect(disk.arms).toEqual([])
@@ -87,7 +88,7 @@ describe('the store', () => {
     const { r, sent, ended } = setup(clock, disk)
     r.arm(pane(), 'snooze')
     clock.t = RESET + RESUME_DELAY_MS
-    await r.tick([pane()])
+    await r.tick({ panes: [pane()] })
     expect(sent).toEqual([])
     expect(ended.map(e => [e.arm.mode, e.outcome])).toEqual([['snooze', 'fired']])
   })
@@ -97,8 +98,8 @@ describe('the store', () => {
     const { r, sent, ended } = setup(clock, disk, async () => { throw new Error('timeout') })
     r.arm(pane(), 'resume', 'Go on.')
     clock.t = RESET + RESUME_DELAY_MS
-    await r.tick([pane()])
-    await r.tick([pane()])
+    await r.tick({ panes: [pane()] })
+    await r.tick({ panes: [pane()] })
     expect(sent).toHaveLength(1)
     expect(ended.map(e => e.outcome)).toEqual(['failed'])
   })
@@ -107,18 +108,29 @@ describe('the store', () => {
     const disk = { arms: null as unknown }
     setup({ t: H }, disk).r.arm(pane(), 'resume', 'Go on.')
     const before = setup({ t: 2 * H }, disk)
-    await before.r.tick([pane()])
+    await before.r.tick({ panes: [pane()] })
     expect(before.sent).toEqual([])
     expect(disk.arms).toHaveLength(1)
     const after = setup({ t: RESET + 2 * H }, disk)
-    await after.r.tick([pane()])
+    await after.r.tick({ panes: [pane()] })
+    expect(after.sent).toHaveLength(1)
+  })
+
+  it('herdr-core unreadable (no panes yet after a restart): arms are kept', async () => {
+    const disk = { arms: null as unknown }
+    setup({ t: H }, disk).r.arm(pane(), 'resume', 'Go on.')
+    const after = setup({ t: RESET + 2 * H }, disk)
+    await after.r.tick({ ok: false, panes: [] })
+    expect(after.ended).toEqual([])
+    expect(disk.arms).toHaveLength(1)
+    await after.r.tick({ panes: [pane({ usageLimit: limit({ resetsAt: RESET + 24 * H }) })] })
     expect(after.sent).toHaveLength(1)
   })
 
   it('after a restart: a send it cut is never typed again', async () => {
     const disk = { arms: [{ ...arm(), sending: true }] as unknown }
     const { r, sent, ended } = setup({ t: RESET + 2 * H }, disk)
-    await r.tick([pane()])
+    await r.tick({ panes: [pane()] })
     expect(sent).toEqual([])
     expect(ended.map(e => e.outcome)).toEqual(['unseen'])
     expect(disk.arms).toEqual([])

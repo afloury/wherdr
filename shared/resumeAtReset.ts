@@ -77,8 +77,10 @@ export function decide(a: ResumeArm, n: Now): Decision {
   if (n.wroteAt !== undefined && n.wroteAt > a.armedAt) return { do: 'cancel', reason: 'wrote' }
   if (p.status === 'working') return { do: 'cancel', reason: 'working' }
   if (a.account && n.account && a.account !== n.account) return { do: 'cancel', reason: 'account' }
+  // Only before the reset: past it, a screen read again resolves its bare time
+  // ("3pm") to the next day (claudeReset, codexLimitReset), which is no move.
   const shown = p.usageLimit?.resetsAt
-  if (typeof shown === 'number' && Math.abs(shown - a.resetsAt) > MOVED_MS) return { do: 'cancel', reason: 'moved' }
+  if (n.now < a.resetsAt && typeof shown === 'number' && Math.abs(shown - a.resetsAt) > MOVED_MS) return { do: 'cancel', reason: 'moved' }
   const due = a.resetsAt + RESUME_DELAY_MS
   if (n.now < due) return { do: 'wait' }
   if (n.now > due + LATE_MS) return { do: 'cancel', reason: 'late' }

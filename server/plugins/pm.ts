@@ -78,7 +78,7 @@ export default defineNitroPlugin((nitroApp) => {
   const needsHuman = every('needs-human', 30_000, () => needsHumanTick(pmStore()))
   const automations = every('automations', 30_000, () => automationTick({ ...coreAdminDeps(), store: pmStore() }))
   const summaries = every('summaries', 60_000, () => summaryTick({ store: pmStore() }))
-  const resumes = every('resume-at-reset', 30_000, () => resumeAtReset().tick(getState().panes))
+  const resumes = every('resume-at-reset', 30_000, () => resumeAtReset().tick(getState()))
   const orphans = every('orphans', 300_000, () => sweepOrphans({ ...coreAdminDeps(), store: pmStore() }))
   nitroApp.hooks.hook('close', async () => {
     clearInterval(timer); clearInterval(wakes); clearInterval(mechanic); clearInterval(decisions); clearInterval(needsHuman); clearInterval(automations); clearInterval(summaries); clearInterval(orphans); clearInterval(resumes)

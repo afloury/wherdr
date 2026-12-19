@@ -107,8 +107,10 @@ export function createResumeAtReset(deps: ResumeDeps) {
       }
     },
     // Every 30 s: each arm waits, fires or is cancelled. One pass at a time.
-    async tick(panes: Pane[]) {
-      if (ticking) return
+    // herdr-core unreadable (`ok: false`, no panes at startup): nothing is decided.
+    async tick(state: { ok?: boolean, panes: Pane[] }) {
+      if (ticking || state.ok === false) return
+      const panes = state.panes
       ticking = true
       try {
         const q = deps.quotas()
