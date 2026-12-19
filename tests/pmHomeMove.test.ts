@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createPmStore } from '../server/utils/pmStore'
-import { PACK, moveHome } from '../server/utils/pmHomeMove'
+import { PACK, UNPACK, moveHome } from '../server/utils/pmHomeMove'
 import { spawnSync } from 'node:child_process'
 import { homeRefusal } from '../shared/pm/homeMove'
 
@@ -48,7 +48,7 @@ it('copies the folder, swaps the Home, starts the coordinator there on the same 
   await store.saveTask({ ...legacy, run: 'r1' } as never)
   await expect(moveHome(deps(), 'ABC', 'b', urls, 'the user')).resolves.toMatchObject({ home: 'build-server', was: 'laptop', started: true })
   expect(execs.map(e => [e.on, e.input])).toEqual([[undefined, undefined], ['build-server', 'PACKED']])
-  expect(execs[1]!.script).toContain('tar -C "$1" -xzf')
+  expect(execs[1]!.script).toBe(UNPACK)
   expect(await store.project('ABC')).toMatchObject({ machine: 'b', path: '~/abc', machines: ['b', ''], clones: { '': '~/project' } })
   expect(h.start).toHaveBeenCalledWith(expect.anything(), 'ABC', { program: 'codex' }, urls)
   // A task started before machines were saved stays on the old Home.
@@ -87,4 +87,43 @@ it('fails the copy when tar cannot read the folder', async () => {
   // The real tar: an archive, status 0.
   expect(spawnSync('sh', ['-c', PACK, 'sh', dir], { encoding: 'utf8' })).toMatchObject({ status: 0, stdout: expect.stringMatching(/^H4sI/) })
   await fs.rm(bin, { recursive: true, force: true })
+})
+
+it('replaces the target folder on a move back, and keeps it when the extract fails', async () => {
+  const sh = (script: string, at: string, input?: string) => spawnSync('sh', ['-c', script, 'sh', at], { input, encoding: 'utf8' })
+  const move = (from: string, to: string) => sh(UNPACK, to, sh(PACK, from).stdout)
+  const a = path.join(dir, 'home a', 'ABC'), b = path.join(dir, 'home b', 'ABC')
+  await fs.mkdir(a, { recursive: true })
+  await fs.writeFile(path.join(a, 'memory.md'), 'A'); await fs.writeFile(path.join(a, 'notes-wrong.md'), 'stale')
+  expect(move(a, b).status).toBe(0)
+  await fs.rm(path.join(b, 'notes-wrong.md')); await fs.writeFile(path.join(b, 'memory.md'), 'B')
+  expect(move(b, a).status).toBe(0)
+  expect((await fs.readdir(a)).sort()).toEqual(['memory.md'])
+  expect(await fs.readFile(path.join(a, 'memory.md'), 'utf8')).toBe('B')
+  expect((await fs.readdir(path.dirname(a))).sort()).toEqual(['ABC'])
+  // A broken archive: the target and its parent are as they were.
+  expect(sh(UNPACK, a, 'not an archive').status).not.toBe(0)
+  expect(await fs.readFile(path.join(a, 'memory.md'), 'utf8')).toBe('B')
+  expect((await fs.readdir(path.dirname(a))).sort()).toEqual(['ABC'])
+})
+
+it('puts the old folder back when the swap fails, and stops on a leftover it cannot remove', async () => {
+  const a = path.join(dir, 'home target'), bin = path.join(dir, 'bin')
+  await fs.mkdir(a); await fs.mkdir(bin); await fs.writeFile(path.join(a, 'memory.md'), 'A')
+  const archive = spawnSync('sh', ['-c', PACK, 'sh', a], { encoding: 'utf8' }).stdout
+  // mv fails only when it renames the extracted folder into place.
+  await fs.writeFile(path.join(bin, 'mv'), '#!/bin/sh\ncase "$1" in *.new.*) exit 1 ;; esac\nexec /bin/mv "$@"\n', { mode: 0o755 })
+  const r = spawnSync('sh', ['-c', UNPACK, 'sh', a], { input: archive, env: { ...process.env, PATH: `${bin}:${process.env.PATH}` }, encoding: 'utf8' })
+  expect(r.status).toBe(1)
+  expect((await fs.readdir(dir)).filter(f => f.startsWith('home target'))).toEqual(['home target'])
+  expect(await fs.readdir(a)).toEqual(['memory.md'])
+  // A leftover temp folder that cannot be removed: nothing extracted into it, the target untouched.
+  const stuck = `${a}.new.4242`
+  await fs.mkdir(path.join(stuck, 'locked'), { recursive: true }); await fs.writeFile(path.join(stuck, 'locked', 'x'), '')
+  await fs.chmod(path.join(stuck, 'locked'), 0o500)
+  const script = UNPACK.replace(/\$\$/g, '4242')
+  expect(spawnSync('sh', ['-c', script, 'sh', a], { input: archive, encoding: 'utf8' }).status).toBe(1)
+  expect(await fs.readdir(stuck)).toEqual(['locked'])
+  expect(await fs.readdir(a)).toEqual(['memory.md'])
+  await fs.chmod(path.join(stuck, 'locked'), 0o700)
 })

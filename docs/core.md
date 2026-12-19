@@ -333,7 +333,11 @@ idle, a loaded machine) shows the same screen, and a second message typed behind
 would reach it in the same read, as one message. Nothing is typed when that screen cannot be
 read first. When the screen stays unchanged for those 18 seconds (or the send got no answer),
 the next message waits for Claude to draw again, and is refused (**Not sent**,
-with Retry) if it does not in time. Otherwise wherdr waits up to 18 seconds from the paste for the box to hold that
+with Retry) if it does not in time. A screen with no box at all (a picker or full-screen menu
+such as `/resume`, `/model` or `/config`) is never an empty box: nothing is typed into its
+search, the send is refused with *Claude is showing a menu: close it, then send again.*, and
+after a send a vanished box never counts as taken, unless the message was a slash command
+(it opened that menu itself). Otherwise wherdr waits up to 18 seconds from the paste for the box to hold that
 message alone, each photo as its placeholder (Claude draws the placeholders before the
 text; only their count is compared), presses Enter, and presses it again while the
 message is still there (up to ten times over about 16 seconds). A message with photos ends

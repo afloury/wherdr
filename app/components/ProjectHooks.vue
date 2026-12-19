@@ -105,4 +105,6 @@ const setManual = async (h: Hook, on: boolean) => {
 .ph-id .mono-label { color: var(--accent); }
 .ph-merge { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 10px; }
 .ph-merge span { display: grid; gap: 1px; }
+/* By touch: Create, Copy, Done and Revoke reach 44 × 44 px; the 8 px gaps keep them apart. */
+@media (pointer: coarse) { .ph-new > button, .ph-token-actions > button, .ph-row > button { min-height: 44px; min-width: 44px; justify-content: center; } }
 </style>
