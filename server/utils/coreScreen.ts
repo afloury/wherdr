@@ -2,9 +2,10 @@
 // for Claude Code (no OSC 7501) and never describes a question, so the visible
 // screen (terminal.read) fills in `prompt`, `interaction` and, when core
 // reports nothing, the status. Reads are cached, bounded and never fatal.
-import type { Choices, ClaudeScreen, OmpActivity, OmpStatus, Pane } from '../../shared/types'
+import type { Choices, ClaudeScreen, OmpActivity, OmpStatus, Pane, Quotas } from '../../shared/types'
 import { classifyScreen, confirmedInput } from '../../shared/interactiveScreen'
 import { codexError } from '../../shared/codexError'
+import { checkLimit, screenLimit, type PaneLimit } from '../../shared/usageLimit'
 import { hasTranscript } from '../../shared/agentKind'
 import { parseOmpStatus } from '../../shared/ompStatus'
 import { parseChoices, parseOmpPrompt, looseIdentity, callIdentity, pickCall, completeClaudeAsk, type ClaudeAsked } from './choices'
@@ -113,6 +114,8 @@ export interface CoreScreenDeps extends TranscriptDeps {
   /** Ask for a poll in `ms`: a suppressed 'terminal' wants its second read. */
   wake?: (ms: number) => void
   now?: () => number
+  /** Last account reading (no new read): cross-checks a pane's usage limit. */
+  quotas?: () => Quotas | null
 }
 
 const VIEWED_MS = 1000
@@ -138,7 +141,7 @@ const TURN_START_MS = 3000
 
 // What one screen text says, kept while the text, the agent and core's status
 // stay the same: most polls see the screens they saw before.
-interface Parsed { agent: string | null | undefined, status: string | null | undefined, r: CoreReading, error: ReturnType<typeof codexError>, sendNow: boolean, draft?: ReturnType<typeof readDraft>, claude?: ClaudeScreen | null, verb?: string | null }
+interface Parsed { agent: string | null | undefined, status: string | null | undefined, r: CoreReading, error: ReturnType<typeof codexError>, limit: PaneLimit | null, sendNow: boolean, draft?: ReturnType<typeof readDraft>, claude?: ClaudeScreen | null, verb?: string | null }
 
 export function createCoreScreens(deps: CoreScreenDeps) {
   const now = deps.now ?? Date.now
@@ -251,8 +254,9 @@ export function createCoreScreens(deps: CoreScreenDeps) {
           } else delete p.background
         }
         if (c.parsed?.agent !== p.agent || c.parsed.status !== p.status) {
+          const error = p.agent === 'codex' ? codexError(c.text) : null
           c.parsed = { agent: p.agent, status: p.status, r: readCoreScreen(c.text, p.agent, p.status),
-            error: p.agent === 'codex' ? codexError(c.text) : null, sendNow: queueSendNow(c.text, p.agent) }
+            error, limit: p.status === 'unknown' ? null : screenLimit(c.text, p.agent, c.at, error), sendNow: queueSendNow(c.text, p.agent) }
         }
         const parsed = c.parsed
         const r = parsed.r
@@ -266,6 +270,11 @@ export function createCoreScreens(deps: CoreScreenDeps) {
         const error = parsed.error
         if (error) p.error = error
         else delete p.error
+        // The limit on screen, its reset checked against the account reading.
+        if (parsed.limit) {
+          const q = deps.quotas?.()
+          p.usageLimit = checkLimit(parsed.limit, parsed.limit.program === 'claude' ? [q?.claude, ...(q?.claudeAccounts ?? [])] : [q?.codex, ...(q?.codexAccounts ?? [])], now())
+        } else delete p.usageLimit
         const raw = failed.has(p.id) ? 'unknown' : r.interaction
         // Any agent can be caught mid-repaint: only a 'terminal' seen in two
         // consecutive reads is published (see terms).
