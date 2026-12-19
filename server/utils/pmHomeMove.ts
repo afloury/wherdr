@@ -19,10 +19,12 @@ type Deps = Parameters<typeof startCoordinator>[0]
 export const PACK = '[ -d "$1" ] || exit 0; t=$(mktemp) || exit 1; tar -C "$1" -czf "$t" . || { rm -f "$t"; exit 2; }; base64 < "$t"; c=$?; rm -f "$t"; exit $c'
 // Extract beside the target, then swap it in: the old folder is replaced, not merged
 // into (a file deleted on the other machine stays deleted), and kept until the swap
-// succeeded (a failed extract or move leaves it as it was).
-export const UNPACK = 'd="$1.new.$$"; rm -rf "$d"; { mkdir -p "$d" && base64 -d | tar -C "$d" -xzf -; } || { c=$?; rm -rf "$d"; exit $c; }; '
-  + 'rm -rf "$1.old"; if [ -e "$1" ]; then mv "$1" "$1.old" || { rm -rf "$d"; exit 1; }; fi; '
-  + 'mv "$d" "$1" || { [ -e "$1.old" ] && mv "$1.old" "$1"; rm -rf "$d"; exit 1; }; rm -rf "$1.old"'
+// succeeded (a failed extract or move leaves it as it was). Both sibling names are
+// this shell's own and must be free: a leftover that cannot be removed stops it.
+export const UNPACK = 'd="$1.new.$$"; b="$1.old.$$"; rm -rf "$d" "$b"; [ ! -e "$d" ] && [ ! -e "$b" ] || exit 1; '
+  + '{ mkdir -p "$d" && base64 -d | tar -C "$d" -xzf -; } || { c=$?; rm -rf "$d"; exit $c; }; '
+  + 'if [ -e "$1" ]; then mv "$1" "$b" || { rm -rf "$d"; exit 1; }; fi; '
+  + 'mv "$d" "$1" || { [ ! -e "$b" ] || mv "$b" "$1"; rm -rf "$d"; exit 1; }; rm -rf "$b"; exit 0'
 
 const folderOn = async (deps: Deps, on: string | undefined, key: string) => {
   const home = await homeOf(deps, on)

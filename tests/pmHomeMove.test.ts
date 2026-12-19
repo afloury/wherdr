@@ -106,3 +106,24 @@ it('replaces the target folder on a move back, and keeps it when the extract fai
   expect(await fs.readFile(path.join(a, 'memory.md'), 'utf8')).toBe('B')
   expect((await fs.readdir(path.dirname(a))).sort()).toEqual(['ABC'])
 })
+
+it('puts the old folder back when the swap fails, and stops on a leftover it cannot remove', async () => {
+  const a = path.join(dir, 'home target'), bin = path.join(dir, 'bin')
+  await fs.mkdir(a); await fs.mkdir(bin); await fs.writeFile(path.join(a, 'memory.md'), 'A')
+  const archive = spawnSync('sh', ['-c', PACK, 'sh', a], { encoding: 'utf8' }).stdout
+  // mv fails only when it renames the extracted folder into place.
+  await fs.writeFile(path.join(bin, 'mv'), '#!/bin/sh\ncase "$1" in *.new.*) exit 1 ;; esac\nexec /bin/mv "$@"\n', { mode: 0o755 })
+  const r = spawnSync('sh', ['-c', UNPACK, 'sh', a], { input: archive, env: { ...process.env, PATH: `${bin}:${process.env.PATH}` }, encoding: 'utf8' })
+  expect(r.status).toBe(1)
+  expect((await fs.readdir(dir)).filter(f => f.startsWith('home target'))).toEqual(['home target'])
+  expect(await fs.readdir(a)).toEqual(['memory.md'])
+  // A leftover temp folder that cannot be removed: nothing extracted into it, the target untouched.
+  const stuck = `${a}.new.4242`
+  await fs.mkdir(path.join(stuck, 'locked'), { recursive: true }); await fs.writeFile(path.join(stuck, 'locked', 'x'), '')
+  await fs.chmod(path.join(stuck, 'locked'), 0o500)
+  const script = UNPACK.replace(/\$\$/g, '4242')
+  expect(spawnSync('sh', ['-c', script, 'sh', a], { input: archive, encoding: 'utf8' }).status).toBe(1)
+  expect(await fs.readdir(stuck)).toEqual(['locked'])
+  expect(await fs.readdir(a)).toEqual(['memory.md'])
+  await fs.chmod(path.join(stuck, 'locked'), 0o700)
+})
