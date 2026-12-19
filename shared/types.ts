@@ -2,7 +2,7 @@
 import type { TabLayout } from './layout'
 import type { CodexStatus } from './codexStatus'
 import type { MaxSessionDays } from './sessionLimit'
-import type { UsageLimit } from './usageLimit'
+import type { PaneLimit } from './usageLimit'
 import type { ScreenInteraction } from './interactiveScreen'
 
 export type AgentStatus = 'working' | 'blocked' | 'done' | 'idle' | 'unknown'
@@ -170,8 +170,9 @@ export interface Pane {
   // Ids of the app's messages the server typed there lately (server/utils/delivered.ts).
   delivered?: string[]
   prompt?: Choices
-  // Live wait in this pane, independent of the account-wide quota gauges.
-  usageLimit?: UsageLimit
+  // Live usage limit on this pane's screen (server/utils/coreScreen.ts), cross-checked
+  // with the account reading; independent of the account-wide quota gauges.
+  usageLimit?: PaneLimit
   // Conservative presentation of the current terminal screen, not a command.
   interaction?: ScreenInteraction
   screen?: WaitScreen
