@@ -41,6 +41,7 @@ import { coreFailureKind } from './coreTranscripts'
 import { fmt } from '../../shared/message'
 import { type KnownWeek, type WeekReading, codexWeekWindow } from '../../shared/codexStatus'
 import { limitState, STALE_MS } from '../../shared/quotaLimit'
+import { codexLimitReset } from '../../shared/usageLimit'
 import { decodeCodexLimits, mayRefresh, noteAsked, runCodexLimits } from './codexLimitsRead'
 
 // What a quota reading needs of a machine (core's machines, coreQuotaMachines.ts).
@@ -53,6 +54,8 @@ const coreMachineKeys = async () => coreQuotaMachineKeys((await import('./coreAd
 const TTL = 30000
 let cache: { at: number, q: Quotas } | null = null
 let readVersion = 0
+// Last account reading, without reading again (a pane's live limit cross-checks it).
+export const cachedQuotas = (): Quotas | null => cache?.q ?? null
 
 type Json = Record<string, any> // eslint-disable-line @typescript-eslint/no-explicit-any
 
@@ -118,28 +121,8 @@ export function codexQuota(rl: Json, at: number): Quota | null {
   return quota(five, week, at)
 }
 
-// Reset time written in Codex's "usage limit" message: "try again at 6:37 AM"
-// (today or tomorrow) or "try again at Nov 8th, 2026 2:52 PM". Local time of
-// the machine running wherdr, which is the one Codex formatted it for in the
-// usual case. null if the text carries no readable time.
-const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec']
-export function codexLimitReset(message: string, at: number): number | null {
-  const m = /try again at\s+(?:([A-Za-z]{3,9})\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(?:(\d{4})\s+)?)?(\d{1,2}):(\d{2})\s*([AaPp][Mm])/.exec(message)
-  if (!m) return null
-  let h = Number(m[4]) % 12
-  if (/p/i.test(m[6]!)) h += 12
-  const base = new Date(at || Date.now())
-  if (m[1]) {
-    const mon = MONTHS.indexOf(m[1].slice(0, 3).toLowerCase())
-    if (mon < 0) return null
-    const d = new Date(m[3] ? Number(m[3]) : base.getFullYear(), mon, Number(m[2]), h, Number(m[5]))
-    if (!m[3] && d.getTime() <= base.getTime()) d.setFullYear(d.getFullYear() + 1)
-    return d.getTime()
-  }
-  const d = new Date(base.getFullYear(), base.getMonth(), base.getDate(), h, Number(m[5]))
-  if (d.getTime() <= base.getTime()) d.setDate(d.getDate() + 1)
-  return d.getTime()
-}
+// Moved to shared/usageLimit.ts (also used for a pane's live limit).
+export { codexLimitReset }
 
 // Credits of the account, from `rate_limits.credits` (recent Codex versions:
 // `has_credits`, `unlimited`, `balance` as a string): null without any.
