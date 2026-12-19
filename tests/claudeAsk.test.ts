@@ -305,3 +305,66 @@ describe('AskUserQuestion of Claude Code 2.1.339+', () => {
     expect(parseChoices(fx('claude-plan-2.1.353-typed.txt'))!.options[2]).toMatchObject({ label: 'Tell Claude what to change', hint: 'name it hi.txt', free: true })
   })
 })
+
+// Every screen of the new layout on the first changed version (2.1.339) and the newest one
+// recorded (2.1.353), plain text and ANSI (escapes removed): the same cards.
+describe('Claude Code 2.1.339 and 2.1.353 recordings, plain and ANSI', () => {
+  const FILES: Record<string, Record<string, string>> = {
+    '2.1.339': Object.fromEntries(['question', 'question-multi', 'form', 'form-next', 'form-review', 'plan', 'permission'].map(k => [k, `claude-2.1.339-${k}`])),
+    '2.1.353': {
+      'question': 'core-screens/claude-question-2.1.353', 'question-multi': 'core-screens/claude-question-multi-2.1.353',
+      'form': 'claude-ask-2.1.353-tabs-1', 'form-next': 'claude-ask-2.1.353-tabs-next', 'form-review': 'claude-ask-2.1.353-review',
+      'plan': 'core-screens/claude-plan-2.1.353', 'permission': 'core-screens/claude-permission-2.1.353',
+    },
+  }
+  // eslint-disable-next-line no-control-regex
+  const plain = (ansi: string) => ansi.replace(/\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '')
+  const rows = Object.entries(FILES).flatMap(([version, files]) => Object.entries(files).flatMap(([screen, file]) =>
+    (['txt', 'ansi'] as const).map(ext => ({ version, screen, ext, file }))))
+
+  it.each(rows)('$version $screen ($ext)', ({ screen, ext, file }) => {
+    const text = fx(`${file}.${ext}`)
+    const c = parseChoices(ext === 'ansi' ? plain(text) : text)!
+    const labels = c.options.map(o => o.label)
+    const free = c.options.findIndex(o => o.free)
+    switch (screen) {
+      case 'question':
+      case 'form':
+        expect(c).toMatchObject({ form: true, cursor: 0 })
+        expect(labels.slice(-1)).toEqual([CLAUDE_FREE])
+        expect(keysFor(c, free)).toEqual(Array(free).fill('down'))
+        expect(keysFor(c, 1)).toEqual(['down', 'enter'])
+        if (screen === 'form') expect(c.question).toBe('What is your favourite colour?')
+        break
+      case 'question-multi':
+        expect(c).toMatchObject({ form: true, multi: true, question: 'Which pets do you like?' })
+        expect(labels.slice(-2)).toEqual([CLAUDE_FREE, 'Submit'])
+        expect(keysFor(c, 0)).toEqual(['space'])
+        expect(keysFor(c, free)).toEqual(Array(free).fill('down'))
+        break
+      case 'form-next':
+        expect(c).toMatchObject({ form: true, multi: true, question: 'Which drinks do you like?' })
+        expect(c.options[c.cursor]).toMatchObject({ label: 'Next', n: 5 })
+        expect(c.options[0]!.checked).toBe(true)
+        expect(keysFor(c, c.cursor)).toEqual(['enter'])
+        break
+      case 'form-review':
+        expect(c.question).toBeNull()
+        expect(labels).toEqual(['Submit answers', 'Cancel'])
+        expect(c.options[0]!.hint).toMatch(/^Colour: \w+ · Drinks: Tea$/)
+        expect(keysFor(c, 0)).toEqual(['enter'])
+        break
+      case 'plan':
+        expect(c).toMatchObject({ question: 'Would you like to proceed?', form: true })
+        expect(labels).toEqual(['Yes, and use auto mode', 'Yes, manually approve edits', 'Tell Claude what to change'])
+        expect(keysFor(c, 2)).toEqual(['down', 'down'])
+        break
+      case 'permission':
+        expect(c.question).toBe('Do you want to proceed?')
+        expect(c.detail).toMatchObject({ tool: 'Bash command', command: 'mkdir -p out && date > out/now.txt' })
+        expect(c.detail!.description).toMatch(/^Create out directory and write current date to/)
+        expect(keysFor(c, 3)).toEqual(['down', 'down', 'down', 'enter'])
+        break
+    }
+  })
+})
