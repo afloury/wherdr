@@ -1,0 +1,115 @@
+import { existsSync } from 'node:fs'
+import path from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { databaseSyncCtor, SQLITE_UNSUPPORTED, type DatabaseSyncCtor } from './sqliteDb'
+
+// OpenCode (sst/opencode, 1.19.6): pane → session identity, read-only.
+// Every OpenCode keeps every session of the user in one SQLite file and no
+// file names the session of a process, so the session is picked from the
+// launch arguments, the folder, the start time and the terminal title.
+// Every rule returns null on empty, ambiguous or unknown input: never a guess.
+
+export type OpencodeEnv = Record<string, string | undefined>
+
+/** packages/core/src/database/database.ts path(), release channel. */
+export function opencodeDbPath(env: OpencodeEnv, home: string): string | null {
+  const xdg = env.XDG_DATA_HOME?.trim()
+  const base = xdg && path.isAbsolute(xdg) ? xdg : path.isAbsolute(home) ? path.join(home, '.local/share') : null
+  const override = env.OPENCODE_DB?.trim()
+  if (override === ':memory:') return null
+  if (override && path.isAbsolute(override)) return override
+  return base && path.join(base, 'opencode', override || 'opencode.db')
+}
+
+/** `-s/--session <id>` and `-c/--continue` (packages/opencode/src/cli/cmd/tui.ts). */
+export function opencodeArgs(argv: string[]): { session: string | null, continue: boolean } {
+  let session: string | null = null
+  let cont = false
+  for (let i = 1; i < argv.length && argv[i] !== '--'; i++) {
+    const arg = argv[i]!
+    const id = arg === '-s' || arg === '--session' ? argv[i + 1] : arg.startsWith('--session=') ? arg.slice(10) : undefined
+    if (id !== undefined) session = id && /^ses_[A-Za-z0-9]+$/.test(id) ? id : null
+    else if (arg === '-c' || arg === '--continue') cont = true
+  }
+  return { session, continue: cont }
+}
+
+// The TUI's terminal title (packages/tui/src/app.tsx): `OC | <title>`, cut
+// past 40 characters to 37 plus "…", or `OpenCode` on the home screen and
+// while the session keeps its default title. A string: the shown title; '':
+// untitled or home; undefined: not an OpenCode title (turned off, or unknown).
+export function opencodeScreenTitle(title: string | null | undefined): string | undefined {
+  if (title == null) return undefined
+  if (title === 'OpenCode') return ''
+  return title.startsWith('OC | ') && title.length > 5 ? title.slice(5) : undefined
+}
+const DEFAULT_TITLE = /^(New session - |Child session - )\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/
+const shownTitle = (title: string) => DEFAULT_TITLE.test(title) ? '' : title.length > 40 ? title.slice(0, 37) + '…' : title
+
+export interface OpencodeSessionRow { id: string, title: string, time_created: number, time_updated: number }
+export type OpencodeSelect = (sql: string, params: (string | number)[]) => Promise<OpencodeSessionRow[]>
+
+export interface OpencodeTerminal {
+  argv?: string[]
+  // argv as launched (not cut by the process table).
+  argvExact?: boolean
+  cwd?: string | null
+  // Upper bound on process birth (ms).
+  startedAt?: number
+  // The pane's terminal title.
+  title?: string | null
+}
+
+// The session row is created on the first message, seconds after the start;
+// the slack absorbs the clock tick added to the birth upper bound.
+const SLACK_MS = 2000
+const COLUMNS = 'id, title, time_created, time_updated'
+const ROOTS = `FROM session WHERE parent_id IS NULL AND time_archived IS NULL AND directory = ?`
+
+export async function opencodeSession(term: OpencodeTerminal, select: OpencodeSelect): Promise<string | null> {
+  const cwd = term.cwd
+  if (!cwd || !path.isAbsolute(cwd)) return null
+  const shown = opencodeScreenTitle(term.title)
+  const fits = (r: OpencodeSessionRow) => shown === undefined || shownTitle(r.title) === shown
+  const args = term.argvExact === true ? opencodeArgs(term.argv || []) : { session: null, continue: false }
+  const one = (rows: OpencodeSessionRow[]) => (rows.length === 1 ? rows[0]!.id : null)
+
+  let pinned: OpencodeSessionRow | undefined
+  if (args.session) pinned = (await select(`SELECT ${COLUMNS} FROM session WHERE id = ? AND parent_id IS NULL`, [args.session]))[0]
+  else if (args.continue) pinned = (await select(`SELECT ${COLUMNS} ${ROOTS} ORDER BY time_updated DESC LIMIT 1`, [cwd]))[0]
+  if (pinned && fits(pinned)) return pinned.id
+
+  // `-c` with nothing to continue starts a new session, as a plain launch does.
+  if (!pinned && !args.session && Number.isFinite(term.startedAt)) {
+    const fresh = await select(`SELECT ${COLUMNS} ${ROOTS} AND time_created >= ? ORDER BY time_created LIMIT 50`, [cwd, term.startedAt! - SLACK_MS])
+    const id = one(fresh.filter(fits))
+    if (id) return id
+  }
+  // Switched in place (/new, /sessions): only a shown title can follow it.
+  if (!shown) return null
+  const named = await select(`SELECT ${COLUMNS} ${ROOTS} ORDER BY time_updated DESC LIMIT 1000`, [cwd])
+  return one(named.filter(fits))
+}
+
+/**
+ * Local read-only queries on opencode.db: in place while OpenCode holds the
+ * `-wal` and `-shm` sidecars, otherwise with `immutable=1` (never a copy:
+ * the file holds every session the user ever had).
+ */
+export function localOpencodeSelect(db: string, sqlite?: DatabaseSyncCtor | null): OpencodeSelect {
+  return async (sql, params) => {
+    if (sqlite === null) throw Object.assign(new Error('node:sqlite is not available'), { code: SQLITE_UNSUPPORTED })
+    const Db = sqlite ?? await databaseSyncCtor()
+    const live = () => existsSync(`${db}-wal`) && existsSync(`${db}-shm`)
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (!existsSync(db)) return []
+      const held = live()
+      const conn = new Db(held ? db : `${pathToFileURL(db).href}?mode=ro&immutable=1`, { readOnly: true })
+      let rows: OpencodeSessionRow[]
+      try { rows = conn.prepare(sql).all(...params) as OpencodeSessionRow[] } finally { conn.close() }
+      // An OpenCode started during an immutable read may have changed pages under it.
+      if (held || !live()) return rows
+    }
+    throw new Error('OpenCode database moved during the read')
+  }
+}
