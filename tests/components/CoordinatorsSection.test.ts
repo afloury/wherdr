@@ -7,11 +7,12 @@ import { readBody } from 'h3'
 import CoordinatorsSection from '~/components/CoordinatorsSection.vue'
 import { nextTick } from 'vue'
 import { appConfig, coarse, curPane, desk, herdrState } from '~/composables/useHerdr'
-import { alfred, coordinatorFilterOn, coordinatorOrder, coordinators, coordinatorsHidden, loadCoordinators, paneCoordinatorName } from '~/composables/useCoordinators'
+import { alfred, coordinatorOrder, coordinators, loadCoordinators, paneCoordinatorName } from '~/composables/useCoordinators'
 import { answerConfirm, confirmState, menuState } from '~/composables/useUi'
 import { reviewFilter, reviewOpen } from '~/composables/useReview'
 import { paneNotificationsMuted } from '~/composables/useNotificationRules'
 import { machineBarSaved, machineGroups } from '~/composables/useMachineBar'
+import { projectGroups } from '~/composables/useProjectBar'
 import { MAIN, type CoordinatorView } from '#shared/pm/coordinator'
 import type { Pane } from '#shared/types'
 
@@ -35,7 +36,7 @@ const tone = (r: Row) => r.find('[data-testid="coordinator-state"]').classes()
 let w: Awaited<ReturnType<typeof mountSuspended>> | null = null
 // A coordinators read still in flight would answer the next test's first one
 // with this test's views (loadCoordinators shares it): let it end first.
-afterEach(async () => { w?.unmount(); w = null; coordinatorFilterOn.value = ['active', 'idle']; coordinatorOrder.value = []; coordinatorsHidden.value = []; posts.length = 0; navigate.mockReset(); document.body.innerHTML = ''; await loadCoordinators(); coordinators.value = [] })
+afterEach(async () => { w?.unmount(); w = null; coordinatorOrder.value = []; projectGroups.value = []; posts.length = 0; navigate.mockReset(); document.body.innerHTML = ''; await loadCoordinators(); coordinators.value = [] })
 
 it('lists the running project coordinators (Alfred, the main one, has its own row)', async () => {
   herdrState.value = { ok: true, workspaces: [], panes: [pane('w:p1', 'host/t1')] }
@@ -50,6 +51,18 @@ it('lists the running project coordinators (Alfred, the main one, has its own ro
   await co.trigger('click')
   await vi.waitFor(() => expect(navigate).toHaveBeenCalledWith('/a/w%3Ap1'))
   expect(posts).toEqual([])
+})
+
+it('its chips line acts as the row: a click beside the chips opens the coordinator, a chip its task (WHR-739)', async () => {
+  herdrState.value = { ok: true, workspaces: [], panes: [pane('w:p1', 'host/t1'), { ...pane('w:p2', 'host/t2'), task: 'CO-5', status: 'working' }] }
+  views = [view('CO', { terminal: 'host/t1', work: { working: 1, waiting: [] } })]
+  w = await mountSuspended(CoordinatorsSection)
+  await vi.waitFor(() => expect(w!.findAll('[data-testid="coordinator-chip"]').map(c => c.text())).toEqual(['CO-5']))
+  await w.find('[data-testid="coordinator-chips-line"]').trigger('click')
+  await vi.waitFor(() => expect(navigate).toHaveBeenCalledWith('/a/w%3Ap1'))
+  navigate.mockReset()
+  await w.find('[data-testid="coordinator-chip"]').trigger('click')
+  expect(navigate.mock.calls).toEqual([['/a/w%3Ap2']])
 })
 
 it('says Offline · its machine with a dim square while its machine is offline, its place kept (WHR-637)', async () => {
@@ -205,7 +218,7 @@ it('its menu opens the board, settings and autopilot, renames it inline, mutes i
   await vi.waitFor(() => expect(w!.findAll('[data-testid="coordinator-row"]')).toHaveLength(1))
   const items = () => w!.findComponent({ name: 'UContextMenu' }).props('items').flat() as { label: string, icon: string, description?: string, onSelect: () => void }[]
   const pick = (label: string) => items().find(i => i.label === label)!.onSelect()
-  expect(items().map(i => i.label)).toEqual(['Open the board', 'Project settings', 'Autopilot', 'Rename…', 'Mute notifications', 'Move to hidden', 'Restart with…', 'Stop the coordinator'])
+  expect(items().map(i => i.label)).toEqual(['Open the board', 'Project settings', 'Autopilot', 'Rename…', 'Mute notifications', 'Add to group…', 'Restart with…', 'Stop the coordinator'])
   await vi.waitFor(() => expect(items()[2]).toMatchObject({ icon: 'i-lucide-check', description: 'On' }))
   pick('Open the board')
   pick('Project settings')
@@ -251,9 +264,8 @@ it("titles a coordinator's pane by its name, not its session title (WHR-15)", ()
   expect(paneCoordinatorName(p('w:p3', 'host/t3'))).toBe('')
 })
 
-// WHR-331: the user's order (drag, arrow keys) and the Hidden group.
+// WHR-331: the user's order (drag, arrow keys).
 const names = () => w!.findAll('[data-testid="coordinator-name"]').map(n => n.text())
-const filter = (g: string) => w!.find(`[data-testid="coordinators-filter-${g}"]`)
 async function mountThree(panes = [pane('w:p1', 'host/t1'), pane('w:p2', 'host/t2'), pane('w:p3', 'host/t3')]) {
   herdrState.value = { ok: true, workspaces: [], panes }
   views = [view('AA', { terminal: 'host/t1' }), view('BB', { terminal: 'host/t2' }), view('CC', { terminal: 'host/t3' })]
@@ -261,9 +273,9 @@ async function mountThree(panes = [pane('w:p1', 'host/t1'), pane('w:p2', 'host/t
   await vi.waitFor(() => expect(names()).toHaveLength(3))
 }
 
-it('a drag by the handle saves the new order, a drop on the Hidden group hides it (WHR-331)', async () => {
+it('a drag by the handle saves the new order (WHR-331)', async () => {
   await mountThree()
-  // Each item 48px tall, one under the other (the Hidden mark last).
+  // Each item 48px tall, one under the other.
   const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
     const i = [...document.querySelectorAll('[data-order-id]')].indexOf(this.closest('[data-order-id]')!)
     return { top: i * 48, height: 48, bottom: i * 48 + 48, left: 0, right: 300, width: 300, x: 0, y: i * 48, toJSON: () => ({}) } as DOMRect
@@ -278,53 +290,36 @@ it('a drag by the handle saves the new order, a drop on the Hidden group hides i
     drag(0, 60)
     await vi.waitFor(() => expect(names()).toEqual(['bb app', 'aa app', 'cc app']))
     expect(coordinatorOrder.value).toEqual(['BB', 'AA', 'CC'])
-    // Below the list, on the drop zone: hidden, HID counts it.
-    drag(2, 60)
-    await vi.waitFor(() => expect(names()).toEqual(['bb app', 'aa app']))
-    expect(coordinatorsHidden.value).toEqual(['CC'])
-    expect(filter('hidden').text()).toBe('HID1')
   } finally { rect.mockRestore() }
 })
 
-it('Move to hidden / Move back; the ACT · IDL · HID toggles (ACT and IDL on by default) list the union of the groups on, kept on the device; none on: Reset filters (#1174)', async () => {
+it('every coordinator shows, no filters; Add to group… files its project in a group, or a new one (WHR-739)', async () => {
   desk.value = true
+  projectGroups.value = [{ id: '*group:work', name: 'Work', projects: ['AA'] }]
   try {
-    // AA's project has a task at work: active; BB and CC idle.
     await mountThree()
-    views = [view('AA', { terminal: 'host/t1', work: { working: 1, waiting: [] } }), view('BB', { terminal: 'host/t2' }), view('CC', { terminal: 'host/t3' })]
-    await loadCoordinators()
+    expect(w!.find('[data-testid="coordinators"] .group-title').text()).toBe('Coordinators3')
     const pick = (row: number, label: string) => (w!.findAllComponents({ name: 'UContextMenu' })[row]!.props('items').flat() as { label: string, onSelect: () => void }[]).find(i => i.label === label)!.onSelect()
-    pick(1, 'Move to hidden')
-    await vi.waitFor(() => expect(names()).toEqual(['aa app', 'cc app']))
-    expect(['active', 'idle', 'hidden'].map(g => filter(g).text())).toEqual(['ACT1', 'IDL1', 'HID1'])
-    expect(['active', 'idle', 'hidden'].map(g => filter(g).attributes('aria-pressed'))).toEqual(['true', 'true', 'false'])
-    await filter('idle').trigger('click')
-    expect(names()).toEqual(['aa app'])
-    await filter('hidden').trigger('click')
-    expect(names()).toEqual(['aa app', 'bb app'])
-    expect(w.findAll('[data-testid="coordinator-row"]').map(r => r.classes().includes('aside'))).toEqual([false, true])
-    expect(localStorage.getItem('coordinatorGroups')).toBe('["active","hidden"]')
-    pick(1, 'Move back')
-    await vi.waitFor(() => expect(names()).toEqual(['aa app']))
-    expect(coordinatorsHidden.value).toEqual([])
-    // All off: no coordinator, only Reset filters, which turns ACT and IDL back on.
-    await filter('active').trigger('click')
-    await filter('hidden').trigger('click')
-    expect(names()).toEqual([])
-    await w.find('[data-testid="coordinators-reset"]').trigger('click')
+    const q = (id: string) => document.querySelectorAll<HTMLButtonElement>(`[data-testid="${id}"]`)
+    // AA is in Work already: checked, not offered.
+    pick(0, 'Add to group…')
+    await vi.waitFor(() => expect(q('project-group-pick')[0]?.disabled).toBe(true))
+    pick(1, 'Add to group…')
+    await vi.waitFor(() => expect(q('project-group-pick')[0]?.disabled).toBe(false))
+    q('project-group-pick')[0]!.click()
+    expect(projectGroups.value[0]!.projects).toEqual(['AA', 'BB'])
+    pick(2, 'Add to group…')
+    await vi.waitFor(() => expect(q('project-group-start-new')).toHaveLength(1))
+    q('project-group-start-new')[0]!.click()
+    await vi.waitFor(() => expect(document.querySelector('[data-testid="project-group-new"] input')).not.toBeNull())
+    const input = document.querySelector<HTMLInputElement>('[data-testid="project-group-new"] input')!
+    input.value = 'Docs'
+    input.dispatchEvent(new Event('input'))
+    await nextTick()
+    document.querySelector<HTMLFormElement>('[data-testid="project-group-new"]')!.dispatchEvent(new Event('submit'))
+    expect(projectGroups.value.slice(1)).toMatchObject([{ name: 'Docs', projects: ['CC'] }])
     expect(names()).toEqual(['aa app', 'bb app', 'cc app'])
-    expect(['active', 'idle', 'hidden'].map(g => filter(g).attributes('aria-pressed'))).toEqual(['true', 'true', 'false'])
   } finally { desk.value = false }
-})
-
-it('a hidden coordinator that needs the user shows in the main list (WHR-331)', async () => {
-  coordinatorsHidden.value = ['BB']
-  await mountThree([pane('w:p1', 'host/t1'), { ...pane('w:p2', 'host/t2'), status: 'blocked' }, pane('w:p3', 'host/t3')])
-  expect(names()).toEqual(['aa app', 'bb app', 'cc app'])
-  expect(filter('hidden').text()).toBe('HID0')
-  herdrState.value = { ...herdrState.value, panes: [pane('w:p1', 'host/t1'), pane('w:p2', 'host/t2'), pane('w:p3', 'host/t3')] }
-  await vi.waitFor(() => expect(names()).toEqual(['aa app', 'cc app']))
-  expect(filter('hidden').text()).toBe('HID1')
 })
 
 it("a workspace's row: under its tab group, its members' counts, their badges expanding to the list, its own menu (WHR-384)", async () => {
@@ -353,7 +348,7 @@ it("a workspace's row: under its tab group, its members' counts, their badges ex
     expect(list.findAll('a').map(a => [a.text(), a.attributes('href')])).toEqual([['PApayroll-api', '#/board?project=PA'], ['WAweb-app', '#/board?project=WA']])
     expect(list.findAll('[data-testid="workspace-member"]').map(m => m.find('[data-testid="workspace-counts"]').exists() ? m.find('[data-testid="workspace-counts"]').text() : '')).toEqual(['2 working', '1 waiting for you'])
     const items = () => w!.findComponent({ name: 'UContextMenu' }).props('items').flat() as { label: string }[]
-    expect(items().map(i => i.label)).toEqual(['Open the board', 'Workspace settings', 'Autopilot', 'Rename…', 'Mute notifications', 'Move to hidden', 'Restart with…', 'Stop the coordinator'])
+    expect(items().map(i => i.label)).toEqual(['Open the board', 'Workspace settings', 'Autopilot', 'Rename…', 'Mute notifications', 'Add to group…', 'Restart with…', 'Stop the coordinator'])
   } finally { machineGroups.value = []; machineBarSaved.value = null }
 })
 

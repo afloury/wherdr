@@ -2,8 +2,8 @@
 // Settings › Appearance › Machine tabs, and with `projects` › Project tabs
 // (the same block, useProjectBar.ts): show the tabs or not, their style, their
 // order (drag the ⠿ handle, or arrow keys on it), which ones show, and groups.
-// A machine taken off the tabs still shows under "All"; a project taken off is
-// a hidden coordinator. Kept on the server, so they follow the user across
+// A machine or project taken off the tabs only loses its own tab: it still
+// shows under "All" and in its groups. Kept on the server, so they follow the user across
 // devices (composables/useMachineBar.ts).
 import type { MachineInfo } from '#shared/types'
 import type { TabBarModel } from '~/composables/useMachineBar'
@@ -13,7 +13,7 @@ const props = defineProps<{ projects?: boolean }>()
 const bar = props.projects ? projectBarModel : machineBarModel
 const { on: barOn, style: barStyle, order: barOrder, hidden: barHidden, groups } = bar
 const TEXT = props.projects
-  ? { title: tl('Project tabs'), show: tl('Show the project tabs'), hint: tl('Above the coordinators: “All”, then one tab per project. A tap focuses the whole list on that project. A project unchecked below is a hidden coordinator.'), style: tl('Project tabs style'), id: 'project-bar', members: tl('Check the projects to include. Drag the handles to set their order.'), none: tl('No projects'), reset: tl('Reset: All + every project') }
+  ? { title: tl('Project tabs'), show: tl('Show the project tabs'), hint: tl('Above the coordinators: “All”, then one tab per project. A tap focuses the whole list on that project. A project unchecked below has no tab of its own: it still shows under All and in its groups.'), style: tl('Project tabs style'), id: 'project-bar', members: tl('Check the projects to include. Drag the handles to set their order.'), none: tl('No projects'), reset: tl('Reset: All + every project') }
   : { title: tl('Machine tabs'), show: tl('Show the machine tabs'), hint: tl('At the top of the home screen: “All”, then one tab per machine. A tap shows that machine only.'), style: tl('Machine tabs style'), id: 'machine-bar', members: tl('Check the machines to include. Drag the handles to set their order.', 'Cochez les machines à inclure. Glissez les poignées pour définir leur ordre.'), none: tl('No machines', 'Aucune machine'), reset: tl('Reset: All + every machine', 'Rétablir : Toutes + toutes les machines') }
 const styleItems = [
   { label: tl('Auto'), value: 'auto' as const, icon: 'i-lucide-wand-sparkles', description: tl('Tabs while they fit, else the picker.') },

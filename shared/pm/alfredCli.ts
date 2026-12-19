@@ -12,8 +12,9 @@ import { NOTES_COMMANDS, NOTES_RULE, parseNotes, type NotesCommand } from '../no
 import { THEMES, THEME_MODES } from '../../app/utils/themes'
 
 // The settings Alfred may change, each with the values the app reads (any
-// other value would be ignored by it). Lists (groups, hidden agents, folds…)
-// are changed in wherdr's Settings only.
+// other value would be ignored by it). Lists (groups, hidden agents, the
+// projects with no tab of their own in projectBarHidden, folds…) are changed
+// in wherdr's Settings only.
 const ON_OFF = ['1', '0']
 export const SETTING_VALUES: Partial<Record<SyncedSetting, readonly string[]>> = {
   'theme': THEMES.map(t => t.id), 'themeMode': THEME_MODES,
