@@ -445,6 +445,8 @@ describe('project tabs (#1174)', () => {
     await w.find('.project-bar-row [data-bar-id="ABC"]').trigger('click')
     expect(localStorage.getItem('projectBarPick')).toBe('"ABC"')
     expect(cards(w)).toEqual(['w1:p1'])
+    // Alfred stays at the top on a project tab.
+    expect(w.find('[data-testid="alfred"]').exists()).toBe(true)
     expect(w.find('[data-testid="coordinators"] .group-title').text()).toContain('Coordinator1')
     expect(tabs(w, 'machine-bar')).toEqual(['All1', 'Server1', 'Laptop0·', 'Devbox0·'])
     // A machine tab without the project: its tab hides and the row falls back to All.

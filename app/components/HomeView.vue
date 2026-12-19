@@ -551,7 +551,7 @@ function resetListWidth() {
       <!-- Mounted while hidden: each section reads its data, shown once all have. -->
       <div v-show="listShown && !homeSkeleton" data-testid="home-sections">
       <!-- Reviews first: right under Alfred, above a long Coordinators section. -->
-      <AlfredRow v-if="st.ok && !projectFocus" />
+      <AlfredRow v-if="st.ok" />
       <!-- Project tabs: a tap focuses everything under them on that project. -->
       <HomeTabRow v-if="st.ok && projectRowShown" :entries="projectEntries" :pick="projectBarPick" :bar-style="projectBarStyle" :label="tl('Projects shown')" testid="project-bar" @pick="pickProject" />
       <div v-if="focusEmpty" class="focus-empty" data-testid="project-focus-empty">
