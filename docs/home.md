@@ -119,13 +119,13 @@ project's, unless you named it in the project's General tab (*[WHR] wherdr*; the
 agent cards; a tap opens its conversation, and only that row looks selected while it is open
 (the active machine tab's lighter tone, an accent left bar and accent name). Under an active row
 (its agent working or waiting for you, or a task of its project at work or waiting; a workspace's:
-its members' too), one line of chips names its running tasks: *ABC-12 · work · laptop* (its id, its
-step, its machine, left out on a single machine's tab, which lists that machine's tasks only), with
-the agent cards' state square (pulsing violet while working, amber while waiting for you, those
-first). What does not fit on the line becomes *+n*; a tap on it unfolds the rest onto more lines
-(*Less* folds them back), never a sideways scroll. A tap on a chip opens its task's sheet (an agent
-whose task is not known yet: its conversation); hover, or a long press on a phone, gives its full
-title. Idle rows get no chips. A coordinator whose terminal ended (its machine restarted, say), or that herdr-core kept
+its members' too), chips name its running tasks: each the agent cards' state square (pulsing violet
+while working, amber while waiting for you, those first) and the task's id, *ABC-12*, side by side,
+wrapping onto the next line (five tasks take two lines), never a sideways scroll; a single machine's
+tab lists that machine's tasks only. A tap on a chip opens its task's sheet (an agent whose task is
+not known yet: its conversation); hover, or a long press on a phone, gives its title, its board
+column (*Working*, *Review*, *Your turn*) and its machine. A click anywhere else on the chips' line
+acts as the row: it opens the coordinator. Idle rows get no chips. A coordinator whose terminal ended (its machine restarted, say), or that herdr-core kept
 across its restart with *Keep after restart* (a bare shell, its program gone), stays, marked
 *Stopped*; wherdr never types a message into such a shell, and a message for that coordinator
 starts it again (the shell ended): a tap offers *Resume the conversation* (its last one, with the agent that ran it and
@@ -156,31 +156,18 @@ waiting for you*: its members' and its own features'). A member with a task wait
 orange square on its badge. A tap on the badges lists the members, each opening its board and
 showing its own counts. *n waiting for you* counts what *Tasks to review* lists (not what you snoozed or dismissed; a task whose agent works counts as *working*). It is a link: one task opens its sheet; several open
 the workspace's board, or, on a member's line, *Tasks to review* filtered to that member. Its menu is a coordinator's, with *Workspace settings* for *Project settings*;
-*Open the board* shows the workspace's features and every member's tasks. It reorders and hides
+*Open the board* shows the workspace's features and every member's tasks. It reorders
 like any coordinator.
 
-Their order is yours and follows you to every device: drag a row by the ⠿ handle that shows on
-hover (or with the up and down arrows on it), or long press it on a phone, then drag. The menu's
-*Move to hidden* puts a coordinator in the **Hidden** group, as does dropping it on the
-*Drop here to hide* line that shows under the list while you drag; hidden ones are not listed.
-Pick *Move back* in its menu to bring one back. Hidden coordinators are the projects unchecked in
-Settings › Appearance › Home screen › [Project tabs](#projects-as-tabs): checking or unchecking one
-there is the same as *Move back* or *Move to hidden*. A hidden coordinator still works as usual
-(wakes, tasks); when it needs you (a question, a block), its row comes back in the list until
-you answer.
+Every coordinator shows under **All**; to see fewer, make a [group of projects](#projects-as-tabs)
+and pick its tab. *Add to group…* in a row's menu files its project in one of your project groups,
+or in a new one you name there, without opening Settings.
 
-Three small square toggles on the *COORDINATORS* title line filter the list:
-**ACT n · IDL n · HID n**, each with how many coordinators it holds. *ACT* (active): its agent is
-working or waiting for you, or a task of its project is at work or waiting for you; *IDL* (idle):
-none of that; *HID*: the Hidden group. The list shows the groups whose toggle is on, together, in
-your order. ACT and IDL are on by default, which is the list above: active and idle ones, hidden
-ones left out. Turn HID on to see the hidden ones too, a little muted, or turn ACT or IDL off to
-see fewer (with a toggle changed, drag rows to reorder them among themselves). With all three off
-no coordinator shows, only a *Reset filters* link that turns ACT and IDL back on. A toggle on is
-filled with the accent color, like the active machine tab. Their state is kept on the device.
+Their order is yours and follows you to every device: drag a row by the ⠿ handle that shows on
+hover (or with the up and down arrows on it), or long press it on a phone, then drag.
 
 The [project tabs](#projects-as-tabs) above the section focus it on one project: its row alone,
-under *COORDINATOR*, without the toggles.
+under *COORDINATOR*; a group's tab on its projects.
 
 Coordinators and **Tasks to review** follow the [machine tab](#machines-as-tabs): a tab shows the
 projects whose allowed machines it holds (a project on machines of several groups shows on each
@@ -290,7 +277,7 @@ do not stick either.
 A tap on a project **focuses the whole list on it**: its coordinator row (a workspace: its row
 and members), and only its tasks' agents in Your turn, Working and Ready, and in Needs you and
 Tasks to review. Alfred, the agents without a task and the other coordinators hide; the title
-reads *COORDINATOR*, without the ACT · IDL · HID toggles. The machine tabs keep filtering by
+reads *COORDINATOR*. A group's tab focuses it on the group's projects the same way. The machine tabs keep filtering by
 machine: their counts and the counters show only the project's work, and the tabs where it has
 nothing are dimmed. On a machine tab where it has nothing, a line says where it runs, with a
 button to each of those tabs and to All machines. **All** brings back the usual list. The tab you
@@ -300,9 +287,8 @@ Settings › Appearance › Home screen › **Project tabs**, right under Machin
 same way: **Show the project tabs** (on by default), the **Auto · Tabs · Picker** style (Auto by
 default), their order (drag the ⠿ handles, or the up and down arrows on them), one checkbox per
 project, and **Groups**, named selections of projects, each a tab of its own. A project you
-uncheck is a [hidden coordinator](#coordinators), and the other way round (*Move to hidden* in a
-coordinator's menu unchecks its project, *Move back* checks it again): it gets no tab, unless HID
-is on. These settings follow you across devices.
+uncheck only gets no tab of its own: it still shows under **All**, in its groups (not dimmed) and in
+the [coordinators](#coordinators). These settings follow you across devices.
 
 ### New agents and tabs
 

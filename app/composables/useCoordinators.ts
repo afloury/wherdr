@@ -6,20 +6,15 @@ import type { AlfredProgram } from '#shared/pm/alfred'
 import { projectCoordinatorName } from '#shared/pm/project'
 import type { Pane } from '#shared/types'
 import { readKeys } from '#shared/pm/coordinatorOrder'
-import { readGroups, type CoordinatorGroup } from '#shared/pm/coordinatorFilter'
 import { syncedRef } from './useSyncedSettings'
 
 export const coordinators = ref<CoordinatorView[]>([])
 // The projects' own coordinators: Alfred (the main one) has its own row.
 export const projectCoordinators = computed(() => coordinators.value.filter(c => !c.main))
-// The Coordinators section's order and Hidden group, on every device.
+// The Coordinators section's order, on every device.
 export const coordinatorOrder = syncedRef<string[]>('coordinatorOrder', readKeys, v => (v.length ? JSON.stringify(v) : null), { deep: true })
-export const coordinatorsHidden = syncedRef<string[]>('coordinatorsHidden', readKeys, v => (v.length ? JSON.stringify(v) : null), { deep: true })
-// The ACT · IDL · HID toggles on its title line (coordinatorFilter.ts), kept on this
-// device; HID on also gives the hidden projects their tab (useProjectBar.ts).
-const readFilter = () => { try { return localStorage.getItem('coordinatorGroups') } catch { return null } }
-export const coordinatorFilterOn = ref<CoordinatorGroup[]>(readGroups(readFilter()))
-watch(coordinatorFilterOn, (v) => { try { localStorage.setItem('coordinatorGroups', JSON.stringify(v)) } catch { /* storage unavailable */ } })
+// The removed ACT · IDL · HID toggles kept their state here: forgotten.
+if (import.meta.client) { try { localStorage.removeItem('coordinatorGroups') } catch { /* storage unavailable */ } }
 let loading: Promise<void> | null = null
 // Kept conversations of another agent the user chose to resume: no warning
 // any more, also after a reload (this browser only).

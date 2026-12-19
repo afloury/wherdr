@@ -1,11 +1,11 @@
 // Settings › Project tabs (#1174): the machine tabs' block for projects; a
-// project unchecked there is a hidden coordinator, and the reverse.
+// project unchecked there only has no tab of its own (WHR-739).
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { mockNuxtImport, mountSuspended } from '@nuxt/test-utils/runtime'
 import { nextTick } from 'vue'
 import MachineBarSettings from '~/components/MachineBarSettings.vue'
-import { coordinatorOrder, coordinators, coordinatorsHidden } from '~/composables/useCoordinators'
-import { projectBarOn, projectBarOrder, projectBarSaved, projectBarStyle, projectGroups } from '~/composables/useProjectBar'
+import { coordinatorOrder, coordinators } from '~/composables/useCoordinators'
+import { projectBarHidden, projectBarOn, projectBarOrder, projectBarSaved, projectBarStyle, projectGroups } from '~/composables/useProjectBar'
 import { BAR_ALL } from '~/utils/machineBar'
 import type { CoordinatorView } from '#shared/pm/coordinator'
 
@@ -17,17 +17,16 @@ const box = (id: string) => w!.find(`[data-bar-id="${id}"] input[type="checkbox"
 
 beforeEach(() => {
   coordinators.value = [view('ABC'), view('TV'), view('APPS', { workspace: { members: [], working: 0, waiting: [] } as never })]
-  // Today's hidden coordinators: the same list, so nothing to migrate.
-  coordinatorsHidden.value = ['TV']
+  projectBarHidden.value = ['TV']
   coordinatorOrder.value = ['APPS']
 })
 afterEach(() => {
   w?.unmount(); w = null
-  coordinators.value = []; coordinatorsHidden.value = []; coordinatorOrder.value = []
+  coordinators.value = []; projectBarHidden.value = []; coordinatorOrder.value = []
   projectGroups.value = []; projectBarOrder.value = []; projectBarOn.value = true; projectBarStyle.value = 'auto'; projectBarSaved.value = null
 })
 
-it('lists All and the projects in the coordinators’ order, the hidden ones unchecked; a checkbox hides or shows a coordinator', async () => {
+it('lists All and the projects in the coordinators’ order, those with no tab unchecked; a checkbox gives or takes its tab', async () => {
   w = await mountSuspended(MachineBarSettings, { props: { projects: true } })
   expect(projectBarOn.value).toBe(true)
   expect(projectBarStyle.value).toBe('auto')
@@ -38,11 +37,11 @@ it('lists All and the projects in the coordinators’ order, the hidden ones unc
   expect(w.findAll('[data-bar-id="APPS"] .iconify').length).toBe(1) // the workspace's layers icon
   expect((box('TV').element as HTMLInputElement).checked).toBe(false)
   await box('ABC').setValue(false)
-  expect(coordinatorsHidden.value).toEqual(['TV', 'ABC'])
+  expect(projectBarHidden.value).toEqual(['TV', 'ABC'])
   await box('TV').setValue(true)
-  expect(coordinatorsHidden.value).toEqual(['ABC'])
+  expect(projectBarHidden.value).toEqual(['ABC'])
   await w.find('.bar-pref-reset').trigger('click')
-  expect(coordinatorsHidden.value).toEqual([])
+  expect(projectBarHidden.value).toEqual([])
 })
 
 it('creates a group of projects, a tab of its own after All', async () => {
