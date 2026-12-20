@@ -1496,6 +1496,24 @@ describe('commands of lot 10', () => {
     await refused(cli(['task', 'remove', 'ST-1', '--reason', 'x']), 'Unknown task')
   })
 
+  it('task archive: on the user\'s words in their turn, the agent ended, never in a wake nor while others wait', async () => {
+    expect(parseCommand(['task', 'stop', 'CO-1', '--archive', '--user-said', 'drop it'])).toEqual({ name: 'task archive', task: 'CO-1', userSaid: 'drop it' })
+    expect(parseCommand(['task', 'archive', 'CO-1'])).toMatchObject({ error: '--user-said needs the user\'s words' })
+    const [a, b] = [await store.addTask({ project: 'CO', title: 'Old', type: 'feature' }), await store.addTask({ project: 'CO', title: 'Next', type: 'feature', mergeAfter: 'CO-1' })]
+    await store.saveRun({ id: 'r1', task: a.id, role: 'worker', program: 'claude', model: 'opus', machine: '', worktree: '/w', branch: 'b', instructions: '', terminal: '', attempt: 1, state: 'running', startedAt: 1 })
+    await store.saveTask({ ...a, run: 'r1', state: 'working', step: state(1) })
+    await noteTurn(store, 'CO', 'user', 'Stop CO-1')
+    await refused(cli(['task', 'archive', a.id, '--user-said', 'Stop CO-1']), 'CO-2 waits for CO-1 (after): remove it first')
+    await store.saveTask({ ...b, mergeAfter: undefined })
+    await noteTurn(store, 'CO', 'wake')
+    await refused(cli(['task', 'archive', a.id, '--user-said', 'Stop CO-1']), 'only for a turn that comes from the user')
+    await noteTurn(store, 'CO', 'user', 'Stop CO-1')
+    const done = (await cli(['task', 'stop', a.id, '--archive', '--user-said', 'Stop CO-1', '--reason', 'No longer needed.'])).task
+    expect([done.step.done, done.step.abandoned, done.state]).toEqual([true, true, 'working'])
+    expect((await store.runs()).find(r => r.id === 'r1')?.state).toBe('ended')
+    expect((await store.task(a.id))!.log?.map(l => [l.by, l.text])).toContainEqual(['coordinator CO', 'archived on the user\'s message "Stop CO-1" (No longer needed.); its worktree goes, its branch stays'])
+  })
+
   it('tell: an agent\'s question in a wake; never a permission', async () => {
     const sent: string[] = [], labels: unknown[] = []
     const call = async (method: string, p: { text: string, labels?: unknown }) => { if (method === 'terminal.send') sent.push(p.text); if (method === 'terminal.label') labels.push(p.labels); return {} }
