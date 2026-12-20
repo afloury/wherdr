@@ -313,6 +313,8 @@ ${DELETE_REF}`,
 // Scripts that push or merge get 300 s, not exec's 60: a slow remote, a big push.
 export const SLOW_SECS = 300
 export const SLOW = new Set<string>([SCRIPT.land, SCRIPT.push, SCRIPT.pr, SCRIPT.catchUp, SCRIPT.merge])
+// Scripts that only read GitHub: one already running with the same arguments is joined (ghBudget.ts).
+export const GH_READS = new Set<string>([SCRIPT.prInfo, SCRIPT.prClosed, SCRIPT.ghRuns, SCRIPT.ghFailed, SCRIPT.failedLog])
 
 export interface Check { name?: string, context?: string, status?: string, conclusion?: string, state?: string }
 // merged: no PR open, this one of the branch is merged already and holds the

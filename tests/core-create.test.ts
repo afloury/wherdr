@@ -34,7 +34,7 @@ function setup(reply: (method: string, params: any) => unknown = () => ({})) {
     if (script.includes('$HOME"') && script.startsWith('printf')) return { code: 0, stdout: b64('/home/u') }
     if (script.startsWith('test -d')) return { code: params.argv[4] === '/home/u/missing' ? 1 : 0, stdout: '' }
     if (script.startsWith('test -e')) return { code: 0, stdout: '' }
-    if (script.includes('command -v')) return { code: 0, stdout: b64('claude\ncodex\n') }
+    if (script.includes('command -v')) return { code: 0, stdout: b64('claude\ncodex\nopencode\n') }
     return { code: 0, stdout: b64('g api\nd docs\n') }
   }
   return { deps, calls, runs: () => calls.filter(c => c[0] === 'terminal.run') }
@@ -90,6 +90,20 @@ describe('core creation', () => {
     expect(p.labels['wherdr-request']).toMatch(/^[0-9a-f]{16}$/)
     expect(r).toMatchObject({ pane_id: 'w1:p1', workspace_id: 'w1', name: null })
   })
+  it('starts a new terminal at the viewer\'s size only on a core whose terminal.run takes one', async () => {
+    const withSize = { ...core17.discover, methods: core17.discover.methods.map(m => m.name === 'terminal.run' ? { ...m, params: [...m.params, { name: 'size' }] } : m) }
+    for (const [discover, want] of [[core17.discover, undefined], [withSize, { cols: 120, rows: 40 }]] as const) {
+      const t = setup(method => method === 'rpc.discover' ? discover : { address: 't3' })
+      await coreCreate(t.deps, { kind: 'shell', cwd: '/home/u', size: { cols: 120, rows: 40 } })
+      expect(t.runs()[0]![1].size).toEqual(want)
+    }
+    // No size or an invalid one: core is not even asked, and nothing is refused.
+    const t = setup(method => method === 'rpc.discover' ? withSize : { address: 't3' })
+    await coreCreate(t.deps, { kind: 'shell', cwd: '/home/u' })
+    await coreCreate(t.deps, { kind: 'shell', cwd: '/home/u', size: { cols: 9000, rows: 40 } })
+    expect(t.runs().map(r => r[1].size)).toEqual([undefined, undefined])
+    expect(t.calls.some(c => c[0] === 'rpc.discover')).toBe(false)
+  })
   it('starts an installed agent CLI through the machine shell, not an uninstalled one', async () => {
     const t = setup(() => ({ address: 't3' }))
     expect(await coreCreate(t.deps, { kind: 'claude', cwd: '/home/u' })).toMatchObject({ pane_id: 'w2:p2', name: 'claude' })
@@ -118,6 +132,17 @@ describe('core creation', () => {
     const lost = setup((method) => method === 'terminal.run' ? new CoreError('timeout', 'x') : { terminals: [] })
     await expect(coreCreate(lost.deps, { kind: 'shell', cwd: '/home/u' })).rejects.toMatchObject({ code: 'uncertain' })
     expect(lost.runs()).toHaveLength(1)
+  })
+  it('an unavailable answer whose terminal runs all the same (registry not saved): that terminal, never a second run', async () => {
+    let labels = {}
+    const t = setup((method, params) => {
+      if (method === 'terminal.run') { labels = params.labels; return new CoreError('unavailable', 'x') }
+      return { terminals: [{ address: 't3', state: 'running', labels }] }
+    })
+    expect(await coreCreate(t.deps, { kind: 'shell', cwd: '/home/u' })).toMatchObject({ pane_id: 'w2:p2' })
+    expect(t.runs()).toHaveLength(1)
+    const none = setup(method => method === 'terminal.run' ? new CoreError('unavailable', 'x') : { terminals: [] })
+    await expect(coreCreate(none.deps, { kind: 'shell', cwd: '/home/u' })).rejects.toMatchObject({ code: 'unreachable' })
   })
   it('maps core refusals', async () => {
     const t = setup(() => new CoreError('name_taken', 'x'))
@@ -193,6 +218,13 @@ describe('resume and first message', () => {
     t = setup(() => ({ address: 't3' }))
     await coreCreate(t.deps, { kind: 'claude', cwd: '/home/u' })
     expect(t.runs()[0]![1].line).toMatch(/exec claude$/)
+  })
+  it('gives OpenCode its first message on its command line (--prompt), after -c for a resume', async () => {
+    const t = setup(idle())
+    const r = await coreCreate(t.deps, { kind: 'opencode', cwd: '/home/u', resume: true, prompt: ' it\'s me ' })
+    expect(t.runs()[0]![1].line).toMatch(/exec opencode -c --prompt 'it'\\''s me'$/)
+    expect(r.first_message).toBe('sent')
+    expect(t.calls.some(c => c[0] === 'terminal.send')).toBe(false)
   })
   it('sends the first message once, after the answer, when the agent is idle', async () => {
     const t = setup(idle())

@@ -1,14 +1,16 @@
-// The slash commands and skills an omp or Claude Code terminal really has, asked of the agent
+// The slash commands and skills an omp, Claude Code or OpenCode terminal really has, asked of the agent
 // itself: which skills it loaded (user and project folders, imported Claude folders, plugins),
 // which commands, MCP prompts and built-ins it offers is only known to the agent that runs.
 //  - omp: `omp --mode rpc` answers the `get_available_commands` request;
 //  - Claude Code: `claude -p --input-format stream-json` answers the `initialize` control
-//    request (the listing its SDK reads).
-// Neither is a model call: no turn, no cost, no conversation file. Both run on the terminal's
+//    request (the listing its SDK reads);
+//  - OpenCode: `opencode serve` started for a moment answers `GET /command` (its commands, MCP
+//    prompts and skills; a TUI without --port listens on nothing, so the running one cannot be asked).
+// None is a model call: no turn, no cost, no conversation file. Both run on the terminal's
 // machine (machine.exec, so a remote machine answers for itself), in the terminal's folder
 // (its project skills and commands count), with the PATH the machine's terminals have.
 // What the agent keeps to its own screen (omp's /new, /resume, /settings…, Claude's /resume,
-// /permissions, /help…) is in neither listing: a short hand-kept list (agentBuiltins.ts) follows
+// /permissions, /help…, OpenCode's /models, /sessions, /undo…) is in no listing: a short hand-kept list (agentBuiltins.ts) follows
 // the agent's own, which wins on a clash. Not covered: a project's file-based commands when
 // the folder is gone.
 import type { Pane } from '../../shared/types'
@@ -43,6 +45,7 @@ const REQUEST_ID = 'cmds'
 const REQUEST: Record<Agent, string> = {
   omp: `{"id":"${REQUEST_ID}","type":"get_available_commands"}\n`,
   claude: `{"type":"control_request","request_id":"${REQUEST_ID}","request":{"subtype":"initialize"}}\n`,
+  opencode: '',
 }
 
 // The terminal's PATH (the one its agent was found on), mise's shims after it. The terminal's
@@ -65,6 +68,20 @@ const SCRIPT: Record<Agent, string> = {
 DISABLE_AUTOUPDATER=1 omp --mode rpc --no-session --no-extensions 2>/dev/null | grep -a '"type":"response"'`,
   claude: `${HEAD}command -v claude >/dev/null 2>&1 || exit 127
 DISABLE_AUTOUPDATER=1 claude -p --input-format stream-json --output-format stream-json --verbose --no-session-persistence --settings '{"disableAllHooks":true}' --strict-mcp-config 2>/dev/null | grep -a '"type":"control_response"'`,
+  opencode: `${HEAD}command -v opencode >/dev/null 2>&1 || exit 127
+command -v curl >/dev/null 2>&1 || exit 4
+pw=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \\n')
+out=$(mktemp) || exit 3
+OPENCODE_DISABLE_AUTOUPDATE=1 OPENCODE_SERVER_PASSWORD="$pw" opencode serve --pure --port 0 </dev/null >"$out" 2>/dev/null &
+pid=$!
+url=; i=0
+while [ $i -lt 200 ]; do
+  url=$(grep -o 'http://[0-9.:]*' "$out" | head -n 1); [ -n "$url" ] && break
+  kill -0 $pid 2>/dev/null || break
+  sleep 0.1; i=$((i+1))
+done
+[ -n "$url" ] && curl -s --max-time 15 -u "opencode:$pw" "$url/command"; echo
+kill $pid 2>/dev/null; rm -f "$out"`,
 }
 
 const objects = (stdout: string): Record<string, unknown>[] => stdout.split('\n').flatMap((line) => {
@@ -146,7 +163,27 @@ export function parseClaudeCommands(stdout: string): SlashCommand[] | null {
   return null
 }
 
-const PARSE: Record<Agent, (stdout: string) => SlashCommand[] | null> = { omp: parseOmpCommands, claude: parseClaudeCommands }
+// OpenCode: `GET /command` answers `[{name,description,source:"command"|"mcp"|"skill",hints,
+// template…}]`, one line. A hint of a template that takes all that is typed ("$ARGUMENTS") says
+// nothing; positional ones ("$1", "$2") are shown.
+export function parseOpencodeCommands(stdout: string): SlashCommand[] | null {
+  for (const line of stdout.split('\n')) {
+    if (!line.startsWith('[')) continue
+    let list: unknown
+    try { list = JSON.parse(line) } catch { return null }
+    if (!Array.isArray(list)) return null
+    return finish(list.flatMap((entry): SlashCommand[] => {
+      const c = asRecord(entry)
+      if (!c || !validName(c.name)) return []
+      const kind: SlashKind = c.source === 'skill' ? 'skill' : c.source === 'mcp' ? 'prompt' : 'command'
+      const hints = Array.isArray(c.hints) ? c.hints.filter((h): h is string => typeof h === 'string' && h !== '$ARGUMENTS') : []
+      return [{ name: c.name, kind, aliases: undefined, desc: text(c.description), hint: text(hints.join(' '), 60) }]
+    }))
+  }
+  return null
+}
+
+const PARSE: Record<Agent, (stdout: string) => SlashCommand[] | null> = { omp: parseOmpCommands, claude: parseClaudeCommands, opencode: parseOpencodeCommands }
 
 async function ask(exec: ShellExec, agent: Agent, cwd: string): Promise<SlashList> {
   const r = await exec(SCRIPT[agent], [cwd], { input: Buffer.from(REQUEST[agent]), timeoutMs: TIMEOUT_MS, maxBytes: MAX_BYTES })

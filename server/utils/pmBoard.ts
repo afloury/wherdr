@@ -274,10 +274,10 @@ async function stepActionOf(deps: CoreAdminDeps & { store: PmStore }, task: Task
     // The user merged on their host before a task it merges after was done: accepted, with a warning.
     const early = act.action.kind === 'git.verify-merged' ? mergeWaits(task, all) : []
     await store.saveTask({ ...task, step: state }) // checking, before the action runs
-    const run = await workerRun(store, task.id)
+    const run = await workerRun(store, task.id), actBy = approved || heldClick ? 'user' : by
     let result: ActionResult = run
-      ? await runAction({ store, sh: actionShell(deps, runOn(deps, run)) }, {
-          task, shown: shownTaskId(p ? [p] : [], task.id), ...messageOf(p, task), step: act.step, attempt: act.attempt, action: act.action, by: approved || heldClick ? 'user' : by, guards: taskGuards(t, task.type), worktree: run.worktree, branch: run.branch,
+      ? await runAction({ store, sh: actionShell(deps, runOn(deps, run), actBy === 'user' ? 'user' : undefined) }, {
+          task, shown: shownTaskId(p ? [p] : [], task.id), ...messageOf(p, task), step: act.step, attempt: act.attempt, action: act.action, by: actBy, guards: taskGuards(t, task.type), worktree: run.worktree, branch: run.branch,
           reviewed: reviewedCommit(plan, state), ...(approved && state.approved!.commit ? { approved: state.approved!.commit } : {}),
           halted: async () => !!(await store.task(task.id))?.stopped,
         }).catch((e: Error) => ({ ok: false, error: thrownReason(e) }))

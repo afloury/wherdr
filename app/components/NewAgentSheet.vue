@@ -13,6 +13,7 @@ import type { MachineConfig, Pane, QueuedMessage } from '#shared/types'
 import { shortHome, type ProjectDraft } from '#shared/pm/newProject'
 import { machineOf } from '#shared/ids'
 import { selectedAgentKind, visibleAgentKinds } from '~/utils/agentChoices'
+import { newTerminalSize } from '~/utils/viewerGrid'
 import type { SplitResult } from '~/composables/useSpaces'
 
 const open = newAgentOpen
@@ -41,7 +42,7 @@ watch(canCoordinate, (can) => { if (!can && !newProjectOpen.value) coordinator.v
 // Settings › Agents: the offered agents of this machine, in the user's order (the first is the default).
 const kinds = computed(() => visibleAgentKinds(machineCfg.value?.kinds || appConfig.value.kinds || [], hiddenAgents.value, agentOrder.value))
 const shell = computed(() => kind.value === 'shell')
-const canResume = computed(() => kind.value === 'claude' || kind.value === 'codex')
+const canResume = computed(() => kind.value === 'claude' || kind.value === 'codex' || kind.value === 'opencode')
 
 // ------------------------------------------------------------ tab to create
 const targetWs = computed(() => (newTabSpace.value ? herdrState.value.workspaces.find(w => w.id === newTabSpace.value) : undefined))
@@ -181,6 +182,7 @@ async function launch() {
       ...(beside ? { beside: beside.id } : {}),
       prompt: prompt.value,
       resume: resume.value && canResume.value,
+      ...newTerminalSize(beside ? 'right' : undefined),
     })
     afterFirstMessage(r, sent)
     resetForm()

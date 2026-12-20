@@ -214,13 +214,15 @@ a row by its ⠿ handle (or use its arrows) to reorder: the first is the default
 in every picker. Programs only: each starts with its own default model, changed inside the
 agent. Alfred runs with any of Claude, Codex, OMP, Pi, OpenCode, Kimi, Gemini CLI, Qwen Code,
 Copilot, Amp and Droid (other programs are left out of its picker: wherdr knows no instructions
-file they read). A project's coordinator runs with Claude, Codex or omp only: those are the ones that
+file they read). A project's coordinator runs with Claude, Codex, omp or OpenCode only: those are the ones that
 can be kept out of the project's repository. wherdr does it for Claude (a deny rule) and Codex (the
 sandbox). omp is kept out by its tool list: it starts without an edit tool (and without
-`ast_edit`, `eval`, `task`, `debug` and `lsp`; the `write` tool left only reaches omp's internal devices, not files), but its shell can still write, as Claude's can. So omp
-is offered for a project's coordinator but never picked for you: with no explicit choice, the first
-offered Claude or Codex is the default, even when omp is first in your order (omp is the default
-only when neither is offered). Choices and order follow you on every device.
+`ast_edit`, `eval`, `task`, `debug` and `lsp`; the `write` tool left only reaches omp's internal devices, not files), but its shell can still write, as Claude's can. OpenCode is kept out the same way: it starts with
+its edit permission denied (no edit or write tool), may read the repository without a prompt, and
+its shell can still write. So omp and OpenCode
+are offered for a project's coordinator but never picked for you: with no explicit choice, the first
+offered Claude or Codex is the default, even when omp or OpenCode is first in your order (the first
+of them is the default only when neither is offered). Choices and order follow you on every device.
 
 ### Named agents
 
@@ -322,7 +324,8 @@ the [coordinators](#coordinators). These settings follow you across devices.
   in Settings › Agents, in the order set there: the first is preselected) or
   a plain terminal, the machine (the current machine tab's first online machine; on **All**, or
   when none is online, the host), a folder (recent folders, a folder browser, Git detection), a
-  name, **resume** the last conversation, and an optional first message. The terminal is started
+  name, **resume** the last conversation (Claude, Codex, OpenCode), and an optional first message
+  (typed once the agent is ready; OpenCode gets it on its command line, `--prompt`). The terminal is started
   by core in that folder; it joins the space whose folder holds it, else a new space.
 - The **folder browser** (New sheet, project and workspace forms) shows the machine's folders as a
   tree under its home, opened on the current folder with its parents expanded; a folder's
