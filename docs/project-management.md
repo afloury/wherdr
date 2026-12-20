@@ -902,8 +902,8 @@ time); a link to the autopilot setting (`project.autopilot`) opens Settings.
   task the autopilot started (Keep the board busy, a wake; never yours);
   yesterday's below, in the same scroll.
 
-**Settings**: the agent that answers the coordinator (applied at once; Alfred's
-window has only this and *Open*, no tabs), then the autopilot's settings in four
+**Settings**: the agent that answers the coordinator (saved with the rest; Alfred's
+window has only this and *Open*, no tabs, and applies it at once), then the autopilot's settings in four
 groups the form saves together. A bar pinned at the bottom of the tab, visible
 while you scroll, says *Unsaved changes* and holds *Cancel* (back to the saved
 values) and *Save* (enabled once something changed). Leaving the tab or closing
@@ -936,7 +936,7 @@ works from the board; **When it wakes**: *Every* (empty or `off`: no timed
   then the default, had them turned off once). A question, a choice after
   review rounds and a block the engine gave up on always wake it. Then
   *Look for new work* (scheduled wakes even with nothing to do,
-  with its own *New tasks / day*); **Limits**: *Tasks / day* (up to 1000,
+  with its own *New tasks / day*, its default 3 when left empty); **Limits**: *Tasks / day* (up to 1000,
   empty for no daily limit), *At once* (empty is *Auto*, as many as the
   project's machines have room for; both empty for a new project, while a
   project that kept the older defaults, 10 a day and 2 at once, keeps them,
@@ -944,7 +944,9 @@ works from the board; **When it wakes**: *Every* (empty or `off`: no timed
   task whose step holds no agent, such as a PR or merge waiting for checks or
   the queue, or a step of yours, takes no slot) and **Keep the board busy**
   (see below); **Hours**: *From* and *To*, local hours for automatic work
-  (*To* excluded; *22* to *6* spans midnight; empty: all day).
+  (*To* excluded; *22* to *6* spans midnight; both empty: all day, *From*
+  alone runs to midnight, *To* alone starts at 0). A value refused shows
+  under its own field.
 
 Automatic work (the autopilot, automations) waits while an account is ahead of
 its [pace](quotas.md#pace) (a machine whose account waits is skipped) or no
@@ -991,9 +993,9 @@ Any other answer is a message to you and shows in full, under the row, like any
 message: one with a `wherdr` block (choices, task, status, action), a link,
 more than one line, or a question is never folded. Consecutive routine wakes (no incident, nothing changed: no file edit
 nor `wherdr pm` command beyond `ack`, `read`, `list`, `show`, `incidents`,
-`help`; a one-line answer that asks nothing) fold into one row, *3 routine checks ·
-last: "WHR-12 merged"*, 08:00–11:00, with the first line of the last answer in
-it, that opens on tap. The fold holds only the wakes and their own turns. A message of yours that Claude took in the same turn as a wake (sent at the same moment) stays your own bubble, with its photos, beside the wake's row, in the order Claude got them; that turn's answer is yours too and shows in full. wherdr does not send a wake while your message is still being typed into the coordinator. An incident, or a wake whose answer asks you
+`help`; a one-line answer that asks nothing) fold into one row, *3 checks ✓ 1 merged WHR-12 ◯ 2 quiet*, 08:00–11:00: the
+number of wakes, then each kind with its count and task chips, and their time
+span; it opens on tap. The fold holds only the wakes and their own turns. A message of yours that Claude took in the same turn as a wake (sent at the same moment) stays your own bubble, with its photos, beside the wake's row, in the order Claude got them; that turn's answer is yours too and shows in full. wherdr does not send a wake while your message is still being typed into the coordinator. An incident, or a wake whose answer asks you
 something, keeps its row (in its stronger colour); an answer that asks you
 stays a full reply, with its answer buttons:
 

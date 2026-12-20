@@ -168,7 +168,8 @@ Claude Code, Codex, Devin, Command Code, Antigravity, Hermes Agent, OpenCode and
   row, marked *sent when it finishes*, with Claude's **Send now** under it: never a bubble, never
   a **Send now** with no message.
   While that agent does not run, nothing is typed: its next start's first message lists what you
-  applied or cancelled since.
+  applied or cancelled since, as the same *From the card* row (at Alfred's start too, beside its
+  collapsed start instructions).
 - **Files and screenshots beside the conversation**: an agent can show you a file of its own
   folder (`wherdr pm ui show file docs/plan.md`, a path relative to its folder: never `~`, `..`
   or a path outside it), a coordinator also a file of one of its project's tasks' folders (its

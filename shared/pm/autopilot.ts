@@ -103,7 +103,8 @@ export function cleanAutopilot(raw: unknown): { autopilot: Autopilot } | { error
   if (!events.every(e => (AUTOPILOT_EVENTS as readonly unknown[]).includes(e))) return { error: `events: ${AUTOPILOT_EVENTS.join(', ')}` }
   // Tasks / day left empty: no daily limit (null).
   const perDay = o.perDay === null || o.perDay === '' ? null : int(o.perDay, MAX_PER_DAY), atOnce = o.atOnce === null ? null : int(o.atOnce, 20)
-  if ((perDay === null && o.perDay !== null && o.perDay !== '') || (atOnce === null && o.atOnce !== null)) return { error: `perDay (0-${MAX_PER_DAY}, or null for no limit) and atOnce (0-20, or null for Auto) are whole numbers` }
+  if (perDay === null && o.perDay !== null && o.perDay !== '') return { error: `perDay: a whole number, 0-${MAX_PER_DAY}, or null for no limit` }
+  if (atOnce === null && o.atOnce !== null) return { error: 'atOnce: a whole number, 0-20, or null for Auto' }
   const lookPerDay = o.lookPerDay === undefined ? undefined : int(o.lookPerDay, 20)
   if (lookPerDay === null) return { error: 'lookPerDay: a whole number, 0-20' }
   const h = o.hours as { from?: unknown, to?: unknown } | undefined
