@@ -12,6 +12,7 @@ import { readProjectTabs } from '../../shared/settings'
 import type { Project } from '../../shared/pm/project'
 import type { MachineInfo } from '../../shared/types'
 import { DATA_DIR } from './env'
+import { syncDirAsync, writeSynced } from './atomicWrite'
 import { HerdrError } from './herdr'
 import { loadSettings, readSettings } from './settings'
 
@@ -36,12 +37,17 @@ export function notesStore(folder = path.join(DATA_DIR, 'notes')) {
   const write = async (rel: string, text: string, fresh = false) => {
     const full = at(rel), tmp = `${full}.${randomUUID()}.tmp`
     await fs.mkdir(path.dirname(full), { recursive: true })
-    await fs.writeFile(tmp, text)
+    // Flushed to disk before it replaces the note, the folder after (atomicWrite.ts).
+    await writeSynced(tmp, text, 0o666)
     try {
-      if (!fresh) { await fs.rename(tmp, full); return true }
-      try { await fs.link(tmp, full); return true }
-      catch (e) { if ((e as NodeJS.ErrnoException).code === 'EEXIST') return false; throw e }
+      if (!fresh) await fs.rename(tmp, full)
+      else {
+        try { await fs.link(tmp, full) }
+        catch (e) { if ((e as NodeJS.ErrnoException).code === 'EEXIST') return false; throw e }
+      }
     } finally { await fs.rm(tmp, { force: true }) }
+    await syncDirAsync(path.dirname(full))
+    return true
   }
   const exists = (rel: string) => fs.access(at(rel)).then(() => true, () => false)
   const log = async (by: string, action: string, what: string) => {
