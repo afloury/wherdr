@@ -117,6 +117,8 @@ if git ls-remote -q --exit-code --heads origin "$t" >/dev/null; then
 fi
 git push -q origin "HEAD:refs/heads/$t" 2>"$_e" || { cat "$_e"; exit 1; }
 git rev-parse HEAD`,
+  // The reset time (epoch seconds) of a spent GitHub quota, REST or GraphQL; none spent: nothing.
+  rateReset: `gh api rate_limit --jq '[.resources.core, .resources.graphql | select(.remaining == 0) | .reset] | max // empty' 2>/dev/null`,
   push: `${IN} ${CLEAN} git push -q origin "HEAD:refs/heads/$1" 2>"$_e" || { cat "$_e"; exit 1; }; git rev-parse HEAD`,
   // Opens the PR, or puts an open one back on the right base. Body on stdin.
   // A PR of the branch already merged (by hand, or a merge GitHub did but
@@ -127,13 +129,15 @@ git rev-parse HEAD`,
   // before the new PR's link, and the engine follows it (pmBoard.ts).
   // A run that rotated the branch but failed after (gh pr create): the worktree
   // is on that new branch already, which the next run takes up again.
+  // Its PR found by REST (GitHub's secondary limit bites GraphQL first), by
+  // head first: a run cut after gh pr create takes that PR, never a second one.
   pr: `${IN} ${CLEAN} b=$1 base=$2 h=$(git rev-parse HEAD) || exit 1
 r=$(git config "branch.$b.wherdrroot") || r=$b; c=$(git symbolic-ref -q --short HEAD)
 if [ -n "$c" ] && [ "$c" != "$b" ] && [ "$(git config "branch.$c.wherdrroot")" = "$r" ]; then b=$c; printf 'branch %s\\n' "$b"; fi
-cur=$(gh pr list --head "$b" --state open --json url,baseRefName -q '.[] | .baseRefName+" "+.url' 2>"$_e") || { cat "$_e"; exit 1; }
+cur=$(gh api "repos/{owner}/{repo}/pulls?head={owner}:$b&state=open" --jq '.[] | .base.ref+" "+.html_url' 2>"$_e") || { cat "$_e"; exit 1; }
 cur=$(printf '%s\\n' "$cur" | head -1)
 if [ -z "$cur" ]; then
-  m=$(gh pr list --head "$b" --state merged --json headRefOid,url -q '.[] | .headRefOid+" "+.url' 2>"$_e") || { cat "$_e"; exit 1; }
+  m=$(gh api "repos/{owner}/{repo}/pulls?head={owner}:$b&state=closed" --jq '.[] | select(.merged_at) | .head.sha+" "+.html_url' 2>"$_e") || { cat "$_e"; exit 1; }
   if [ -n "$m" ]; then
     while read -r p u; do ${HOLDS} && { printf '%s\\n' "$u"; exit 0; }; done <<EOF
 $m
@@ -410,6 +414,20 @@ const TRANSIENT = [
 export const isTransient = (code: number | null, out: string) =>
   code === null || code === CODE.NOT_YET || (code !== CODE.SEND_BACK && code !== CODE.NOT_MERGED && TRANSIENT.some(r => r.test(out)))
 export const RETRY_MS = [60_000, 120_000, 240_000, 480_000]
+
+// GitHub's rate limits. A secondary one (many calls at once) passes in a few
+// minutes whatever the quota says; a primary one, when the quota's reset time
+// comes (SCRIPT.rateReset). A wait GitHub states (Retry-After) comes first.
+export const RATE_LIMITED = /rate limit/i
+export const SECONDARY_LIMIT = /secondary rate limit|abuse detection/i
+const MAX_WAIT_MS = 60 * 60_000
+// The wait before try i+1 (RETRY_MS): GitHub's own when it gives one, never
+// shorter than the usual step, at most an hour. reset: a spent quota's reset (epoch seconds).
+export function retryWait(i: number, text: string, now: number, reset?: number) {
+  const after = /retry[- ]after:?\s*(\d+)/i.exec(text)?.[1]
+  const until = after ? Number(after) * 1000 : reset ? reset * 1000 - now + 5_000 : 0
+  return Math.min(Math.max(RETRY_MS[i]!, until), MAX_WAIT_MS)
+}
 
 // Protected branches that hold the task's commit although nothing allowed it:
 // no step the user ended and no guarded engine action put it there.

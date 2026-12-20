@@ -89,7 +89,7 @@ export const PREF_KEYS = ['agent', 'model', 'reviewAgent', 'reviewModel', 'revie
 export type TextPref = typeof PREF_KEYS[number]
 
 // Agents the engine knows how to start with a pinned model and a first message.
-export const PROGRAMS = ['claude', 'codex', 'omp'] as const
+export const PROGRAMS = ['claude', 'codex', 'omp', 'opencode'] as const
 export type Program = typeof PROGRAMS[number]
 // Reasoning effort levels, and how each program takes one (checked against each
 // one's own help: claude --help `--effort low|medium|high|xhigh|max`; omp --help
@@ -126,11 +126,14 @@ export function modelProgram(model: string): 'claude' | 'codex' | undefined {
 // fix: where to set another one, for the reason.
 export function modelMisfit(program: string, model: string, fix: string): string | undefined {
   const of = modelProgram(model)
+  // OpenCode takes any provider's model, always named provider/model (anthropic/claude-sonnet-4-5).
+  if (program === 'opencode') return OPENCODE_MODEL_RE.test(model) ? undefined : `model ${model} is ${of ? `a ${programName(of)} model` : 'not a provider/model id'}; opencode needs a provider/model id such as anthropic/claude-sonnet-4-5: set ${fix}`
   if (!of || of === program || (program !== 'claude' && program !== 'codex')) return
   return `model ${model} is a ${programName(of)} model; ${program} needs a ${programName(program)} model: set ${fix}`
 }
+const OPENCODE_MODEL_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9]/
 // As the interface names it (KIND_LABEL in app/utils/format.ts): omp is "OMP".
-export const programName = (program: string) => (program === 'omp' ? 'OMP' : `${program.charAt(0).toUpperCase()}${program.slice(1)}`)
+export const programName = (program: string) => (program === 'omp' ? 'OMP' : program === 'opencode' ? 'OpenCode' : `${program.charAt(0).toUpperCase()}${program.slice(1)}`)
 
 // A reviewer's agent and model (`field` asked for it): another model than the
 // worker's, or "same" with the worker's program. agent: a program or a named
