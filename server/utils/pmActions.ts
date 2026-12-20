@@ -326,7 +326,9 @@ async function perform(deps: ActionDeps, job: ActionJob, resumed = false): Promi
         const ready = prReady(pr, head.trim(), a.checks)
         if (!ready.ok) return { ok: false, error: `merge: ${ready.why}`, ...(ready.later ? { later: true } : {}) }
         if (await job.halted?.()) return { ok: false, error: 'merge: the task was stopped' }
-        const m = await run(deps, SCRIPT.merge, [wt, pr!.url, head.trim(), a.method ?? '', job.message ?? ''], undefined, true)
+        // Stopped or archived while it waits to try again (a rate limit): no new merge call.
+        const m = await run(deps, SCRIPT.merge, [wt, pr!.url, head.trim(), a.method ?? '', job.message ?? ''], undefined, true, job.halted)
+        if (!m) return { ok: false, error: 'merge: the task was stopped' }
         // Timed out: it may have merged. The PR is read again before any new try.
         if (m.code === null && cut++ < RESUMES) continue
         if (m.code === 0) return { ok: true, link: pr!.url, commit: head.trim(), base: pr!.baseRefName, reached: [pr!.baseRefName], ...keptNote(kept) }
@@ -363,8 +365,10 @@ async function bitbucketMerged(deps: ActionDeps, wt: string, branch: string, tar
 // Bitbucket gives a commit's first 12 characters.
 async function bitbucketMerge(deps: ActionDeps, job: ActionJob, fail: (r: ShellResult) => ActionResult): Promise<Done> {
   const { action: a, worktree: wt, branch } = job
+  // The merge's POST: no new try once the task is stopped or archived during a wait.
   const api = async <T>(method: string, path: string, arg: string) => {
-    const r = await run(deps, SCRIPT.bitbucket, [wt, method, path, arg])
+    const r = method === 'POST' ? await run(deps, SCRIPT.bitbucket, [wt, method, path, arg], undefined, false, job.halted) : await run(deps, SCRIPT.bitbucket, [wt, method, path, arg])
+    if (!r) return { error: { ok: false, error: 'merge: the task was stopped' } }
     if (r.code !== 0) return { error: fail(r) }
     const lines = r.out.trim().split('\n'), status = Number(lines.pop())
     try { return { status, body: JSON.parse(lines.pop() || '{}') as T & { error?: { message?: string } } } }
