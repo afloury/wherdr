@@ -187,10 +187,18 @@ describe('core creation', () => {
     const t = setup()
     await coreRenameMachine(t.deps, { key: '7667', name: 'box' })
     expect(t.calls.at(-1)).toEqual(['machine.rename', { machine: 'vps', new_name: 'box' }])
+    // Then everything kept under the old key follows it to the new one (hex of the name).
+    const moved: string[][] = []
+    await coreRenameMachine(t.deps, { key: '7667', name: 'box' }, async (from, to) => { moved.push([from, to]) })
+    expect(moved).toEqual([['7667', '626f78']])
+    await expect(coreRenameMachine(t.deps, { key: '7667', name: 'box' }, async () => { throw new Error('disk full') }))
+      .rejects.toMatchObject({ code: 'rename_partial', message: expect.stringContaining('disk full') })
     await expect(coreRenameMachine(t.deps, { key: '7667', name: 'Bad Name' })).rejects.toMatchObject({ code: 'bad_name' })
     await expect(coreRenameMachine(t.deps, { key: '', name: 'box' })).rejects.toMatchObject({ code: 'bad_machine' })
     const taken = setup(() => new CoreError('name_taken', 'x'))
-    await expect(coreRenameMachine(taken.deps, { key: '7667', name: 'off' })).rejects.toMatchObject({ code: 'name_taken' })
+    const never = vi.fn()
+    await expect(coreRenameMachine(taken.deps, { key: '7667', name: 'off' }, never)).rejects.toMatchObject({ code: 'name_taken' })
+    expect(never).not.toHaveBeenCalled()
   })
   it('forgets a remote machine only and reports the core status', async () => {
     const t = setup(m => m === 'server.status' ? { version: '0.1.17', pid: 4, uptime_ms: 5000, live: 2, finished: 0, core: { name: 'me' } } : {})
