@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } fro
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { createAgentCommands, parseClaudeCommands, parseOmpCommands } from '../server/utils/agentCommands'
+import { createAgentCommands, parseClaudeCommands, parseOmpCommands, parseOpencodeCommands } from '../server/utils/agentCommands'
 import { CoreError } from '../server/utils/core'
 import { HerdrError } from '../server/utils/herdr'
 import type { Pane } from '../shared/types'
@@ -47,9 +47,24 @@ const claudeOutput = jsonl(
   { type: 'system', subtype: 'hook_response', outcome: 'cancelled' },
 )
 
+// OpenCode 1.19.6: `GET /command` of `opencode serve`, run in a folder with a command file and a
+// skill (templates shortened, the MCP prompt in the shape its source gives).
+const OPENCODE_COMMANDS = [
+  { name: 'init', description: 'guided AGENTS.md setup', source: 'command', template: 'Create or update `AGENTS.md`…\n$ARGUMENTS', hints: ['$ARGUMENTS'] },
+  { name: 'review', description: 'review changes [commit|branch|pr], defaults to uncommitted', source: 'command', template: '…', subtask: true, hints: ['$ARGUMENTS'] },
+  { name: 'deploy', description: 'Ship the current branch', agent: 'build', model: null, source: 'command', template: 'Deploy $ARGUMENTS', subtask: null, hints: ['$ARGUMENTS'] },
+  { name: 'pick', description: 'Pick between two', source: 'command', template: 'Pick $1 or $2', hints: ['$1', '$2'] },
+  { name: 'customize-opencode', description: 'Use ONLY when the user is editing or creating opencode\'s own configuration.', source: 'skill', template: '…', hints: [] },
+  { name: 'release-notes', description: 'Draft release notes from merged pull requests.', source: 'skill', template: 'Write notes.', hints: [] },
+  { name: 'acme:lint_report', description: 'Summarize lint findings', source: 'mcp', template: '', hints: [] },
+  { name: 'two words', source: 'command', template: '' },
+]
+const opencodeOutput = `${JSON.stringify(OPENCODE_COMMANDS)}\n`
+
 // The hand-kept built-ins (agentBuiltins.ts) that follow the stand-in's own list: /compact is in it.
 const OMP_SCREEN_ONLY = ['clear', 'new', 'resume', 'restart', 'settings', 'help', 'hotkeys', 'exit']
 const CLAUDE_SCREEN_ONLY = ['clear', 'resume', 'help', 'permissions', 'config', 'rewind', 'status', 'exit']
+const OPENCODE_SCREEN_ONLY = ['new', 'sessions', 'models', 'variants', 'agents', 'compact', 'undo', 'redo', 'fork', 'rename', 'timeline', 'copy', 'export', 'mcps', 'status', 'help', 'exit']
 
 describe('omp command listing', () => {
   it('reads the answer to get_available_commands', () => {
@@ -98,6 +113,26 @@ describe('Claude Code command listing', () => {
   })
 })
 
+describe('OpenCode command listing', () => {
+  it('reads the answer to GET /command', () => {
+    expect(parseOpencodeCommands(opencodeOutput)).toEqual([
+      { name: 'init', kind: 'command', desc: 'guided AGENTS.md setup', hint: undefined, aliases: undefined },
+      { name: 'review', kind: 'command', desc: 'review changes [commit|branch|pr], defaults to uncommitted', hint: undefined, aliases: undefined },
+      { name: 'deploy', kind: 'command', desc: 'Ship the current branch', hint: undefined, aliases: undefined },
+      { name: 'pick', kind: 'command', desc: 'Pick between two', hint: '$1 $2', aliases: undefined },
+      { name: 'customize-opencode', kind: 'skill', desc: 'Use ONLY when the user is editing or creating opencode\'s own configuration.', hint: undefined, aliases: undefined },
+      { name: 'release-notes', kind: 'skill', desc: 'Draft release notes from merged pull requests.', hint: undefined, aliases: undefined },
+      { name: 'acme:lint_report', kind: 'prompt', desc: 'Summarize lint findings', hint: undefined, aliases: undefined },
+    ])
+  })
+
+  it('has nothing without a list', () => {
+    expect(parseOpencodeCommands('\n')).toBeNull()
+    expect(parseOpencodeCommands('[not json\n')).toBeNull()
+    expect(parseOpencodeCommands('{"name":"UnauthorizedError"}\n')).toBeNull()
+  })
+})
+
 interface ExecParams { argv: string[], on?: string, input?: string, timeout: number }
 interface ExecReply { code: number, stdout: string, stderr: string }
 
@@ -118,7 +153,7 @@ function fakeCore() {
     writeFileSync(path.join(bin, agent), `#!/bin/sh
 pwd > "$HOME/${agent}.folder"
 echo "$*" > "$HOME/${agent}.args"
-env | grep -E '^(HERDR|HC)_|^CLAUDECODE=|^DISABLE_AUTOUPDATER=' | sort > "$HOME/${agent}.env"
+env | grep -E '^(HERDR|HC)_|^CLAUDECODE=|^DISABLE_AUTOUPDATER=|^OPENCODE_DISABLE_AUTOUPDATE=' | sort > "$HOME/${agent}.env"
 cat > "$HOME/${agent}.input"
 cat "$HOME/${agent}.out"
 `, { mode: 0o755 })
@@ -189,6 +224,27 @@ describe('what a terminal’s agent offers after "/"', () => {
     expect(JSON.parse(ran.input)).toEqual({ type: 'control_request', request_id: 'cmds', request: { subtype: 'initialize' } })
     // The identity of the terminal (herdr's hooks would report this run as its session) never reaches it.
     expect(ran.env).toEqual(['DISABLE_AUTOUPDATER=1'])
+  })
+
+  it('asks a short-lived `opencode serve` in the terminal’s folder, with a password, and stops it', async () => {
+    const project = folder()
+    const { core, commands } = setup([pane('w1:p4', 't4', 'opencode', project)])
+    core.install('opencode', 'opencode server listening on http://127.0.0.1:4097\n')
+    core.install('curl', opencodeOutput)
+    const list = await commands.list('w1:p4')
+    expect(list.agent).toBe('opencode')
+    expect(list.error).toBeUndefined()
+    expect(list.commands.map(c => c.name)).toEqual(['init', 'review', 'deploy', 'pick', 'customize-opencode', 'release-notes', 'acme:lint_report', ...OPENCODE_SCREEN_ONLY])
+    expect(list.commands.find(c => c.name === 'exit')!.aliases).toEqual(['quit', 'q'])
+    const server = core.ran('opencode')
+    expect(server.folder).toBe(project)
+    expect(server.args).toBe('serve --pure --port 0')
+    expect(server.env).toEqual(['OPENCODE_DISABLE_AUTOUPDATE=1'])
+    const asked = core.ran('curl').args.split(' ')
+    expect(asked.slice(0, 3)).toEqual(['-s', '--max-time', '15'])
+    expect(asked[3]).toBe('-u')
+    expect(asked[4]).toMatch(/^opencode:[0-9a-f]{32}$/)
+    expect(asked[5]).toBe('http://127.0.0.1:4097/command')
   })
 
   it('starts in the home folder when the terminal’s folder is gone or unknown', async () => {

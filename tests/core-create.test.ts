@@ -133,6 +133,17 @@ describe('core creation', () => {
     await expect(coreCreate(lost.deps, { kind: 'shell', cwd: '/home/u' })).rejects.toMatchObject({ code: 'uncertain' })
     expect(lost.runs()).toHaveLength(1)
   })
+  it('an unavailable answer whose terminal runs all the same (registry not saved): that terminal, never a second run', async () => {
+    let labels = {}
+    const t = setup((method, params) => {
+      if (method === 'terminal.run') { labels = params.labels; return new CoreError('unavailable', 'x') }
+      return { terminals: [{ address: 't3', state: 'running', labels }] }
+    })
+    expect(await coreCreate(t.deps, { kind: 'shell', cwd: '/home/u' })).toMatchObject({ pane_id: 'w2:p2' })
+    expect(t.runs()).toHaveLength(1)
+    const none = setup(method => method === 'terminal.run' ? new CoreError('unavailable', 'x') : { terminals: [] })
+    await expect(coreCreate(none.deps, { kind: 'shell', cwd: '/home/u' })).rejects.toMatchObject({ code: 'unreachable' })
+  })
   it('maps core refusals', async () => {
     const t = setup(() => new CoreError('name_taken', 'x'))
     await expect(coreCreate(t.deps, { kind: 'shell', cwd: '/home/u', name: 'a' })).rejects.toMatchObject({ code: 'name_taken' })
