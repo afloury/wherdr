@@ -16,7 +16,7 @@ import type { Run, Task } from '../../shared/pm/run'
 import { machineOn } from './coreCreate'
 import { HerdrError } from './herdr'
 import { limitOf, readAccounts, type IncidentDeps } from './pmIncidents'
-import { exec, startTask, type PmLaunchDeps } from './pmLaunch'
+import { exec, sessionNow, startTask, type PmLaunchDeps } from './pmLaunch'
 import { killTerminal } from './pmProcs'
 import { paceOf, placeFor } from './pmPlace'
 import { forgetMemory } from './pmMemory'
@@ -167,7 +167,8 @@ export async function resumeInterrupted(deps: IncidentDeps, now = Date.now()) {
     const { plan } = await load(deps, t.id)
     // After a login incident, one message sets it going again: Claude's resumed conversation's first, else its handover's next step (as tell --fix).
     const said = r.cause === 'login' ? loginRestartText('worker') : undefined
-    const session = worker.program === 'claude' && worker.session ? { session: worker.session, text: said ?? resumeText(r, worker.instructions) } : undefined
+    const id = worker.program === 'claude' ? await sessionNow(deps, worker) : undefined
+    const session = id ? { session: id, text: said ?? resumeText(r, worker.instructions) } : undefined
     const handover = handoverText({ ...fresh, stopped: { by: 'the engine', why: interruptedWhy(r), at: now } }, plan, worker.branch)
       + (said && !session ? `\nWhat to do now:\n\n${said}\n` : '')
     const res = await startTask(deps, t.id, { handover, ...(session ? { resume: session } : {}) }).catch(async (e: Error) => {
