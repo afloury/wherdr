@@ -3,11 +3,11 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createPmStore } from '../server/utils/pmStore'
-import { board, stepAction, userStep } from '../server/utils/pmBoard'
+import { board, liveCards, stepAction, userStep } from '../server/utils/pmBoard'
 import { SCRIPT } from '../shared/pm/actions'
 import { company, wherdr } from '../shared/pm/examples'
 import type { Template } from '../shared/pm/workflow'
-import { cardOf, cardStatus, linkLabel, mergeGoesNow, prNow, requiredChecks, shownTexts, statusText } from '../shared/pm/board'
+import { cardOf, cardStatus, linkLabel, mergeGoesNow, prNow, requiredChecks, shownTexts, statusText, toHandle } from '../shared/pm/board'
 import { planSteps } from '../shared/pm/steps'
 import { runsNow } from '../shared/pm/advance'
 import type { CoreAdminDeps } from '../server/utils/coreCreate'
@@ -272,4 +272,25 @@ it('a workspace\'s types on the board are its feature alone', async () => {
   const { projects } = await board(store)
   expect(projects.find(p => p.key === 'WS')!.types).toEqual([{ id: 'feature', plan: '' }])
   expect(projects.find(p => p.key === 'CO')!.types.length).toBeGreaterThan(1)
+})
+
+it('each card reads only its own task\'s runs, and Tasks to handle builds only the live tasks\' cards', async () => {
+  dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pm-board-'))
+  const store = createPmStore(dir)
+  await store.setEnabled(true)
+  await store.saveTemplate(wherdr)
+  await fs.writeFile(store.files.projects, JSON.stringify({ v: 1, projects: [{ key: 'WH', name: 'wherdr', machine: '', path: '/src/wh', template: 'wherdr', addedAt: 1 }] }))
+  const turn = { at: 2, started: true, proofs: {}, rounds: {}, yourTurn: { reason: 'action', badge: 'pr: failed', error: 'failed' } } as const
+  const ids: string[] = []
+  for (const [i, over] of [{}, { step: { ...turn, done: true } }, { archived: 5 }, {}].entries()) {
+    const t = await store.addTask({ project: 'WH', title: `T${i}`, type: 'simple' })
+    await store.saveTask({ ...t, state: 'working', step: turn, ...over })
+    await store.saveRun({ id: `r${i}`, task: t.id, role: 'worker', program: 'claude', model: 'm', machine: '', worktree: '/w', branch: `task/${t.id}`, instructions: '/i', terminal: `host/t${i}`, attempt: 1, state: 'running', startedAt: i + 1 })
+    ids.push(t.id)
+  }
+  const { cards } = await board(store)
+  expect(Object.fromEntries(cards.map(c => [c.id, [c.agents?.worker, c.branch]]))).toEqual(Object.fromEntries(ids.map((id, i) => [id, [`host/t${i}`, `task/${id}`]])))
+  const live = await liveCards(store)
+  expect(live.map(c => c.id)).toEqual([ids[0], ids[3]])
+  expect(toHandle(live)).toEqual(toHandle(cards.filter(c => !c.archived)))
 })
