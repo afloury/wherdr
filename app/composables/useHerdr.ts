@@ -32,22 +32,10 @@ import { flag, settingsSync, syncedRef } from './useSyncedSettings'
 import type { SettingsMap } from '#shared/settings'
 import type { QuotaDisplay } from '~/utils/quotas'
 import type { ContentWidth } from '~/utils/contentWidth'
+import { safeStorage } from '~/utils/safeStorage'
 import { PHONE_KEY_HIDDEN_KEY, PHONE_KEY_ORDER_KEY, readHiddenKeys, readKeyOrder, writeHiddenKeys, writeKeyOrder, type PhoneKeyId } from '~/utils/keybarOrder'
 
-const ls = {
-  get(k: string) {
-    try { return localStorage.getItem(k) }
-    catch { return null }
-  },
-  set(k: string, v: string) {
-    try { localStorage.setItem(k, v) }
-    catch { /* stockage indisponible */ }
-  },
-  remove(k: string) {
-    try { localStorage.removeItem(k) }
-    catch { /* storage unavailable */ }
-  },
-}
+const ls = safeStorage
 
 export const herdrState = shallowRef<HerdrState>({ ok: false, workspaces: [], panes: [] })
 let fullState: HerdrState = herdrState.value

@@ -13,8 +13,7 @@ const all = ref<ToHandle[]>([])
 // Tasks that need the user now have their own card (NeedsYouCard): not counted twice.
 const tasks = computed(() => all.value.filter(x => !x.needsHuman && projectOnBar(x.project) && projectInFocus(x.project) && (x.needsPerson || !taskAgentWorking(x.id))))
 function load() {
-  const mark = homeLoadMark('handle')
-  return api<ToHandle[]>('/api/pm/handle', undefined, homeReadSignal()).then((v) => { all.value = Array.isArray(v) ? v : []; mark(true) }, () => mark(false))
+  return homeRead<ToHandle[]>('handle', '/api/pm/handle', (v) => { all.value = Array.isArray(v) ? v : [] })
 }
 let timer: ReturnType<typeof setInterval> | undefined
 // Read while the card is on screen: a hidden page waits for the next tick it is shown.
