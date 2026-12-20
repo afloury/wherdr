@@ -92,6 +92,42 @@ reading without an account key) keeps a block of its own, titled with the machin
   Settings › Agents › Claude quotas), then send a message to any Claude agent there; its quotas
   appear on the home screen.
 
+## An agent at its usage limit
+
+When an agent's own screen says it hit its usage limit, its card shows **Limit**. Hover or
+long-press it for the details, also shown as the card's preview: *Usage limit reached ·
+resets 15:00 · continues automatically*.
+
+- **Claude**: read from the line under its input box (*Usage limit reached · limit resets
+  3pm*). The time is the next one after the screen was read (today or tomorrow), or that day
+  for a weekly reset with a day (*Mon 11pm*, *Dec 24, 11pm*), in the time zone Claude prints
+  above (*(UTC)*). *Continues automatically* means Claude's *Continuing automatically at 3pm*
+  is up: Claude resumes by itself, and wherdr adds no second resume.
+- **Codex**: read from its current *You've hit your usage limit … try again at 6:37 AM* line.
+- A limit left higher up in the conversation, with a reply or a message after it, shows
+  nothing.
+- When the account reading above has a reset within 1 hour of the screen's (or the screen gives
+  no time), the card uses the account's exact time.
+
+### Snooze or resume at the reset
+
+The server can hold one *snooze* or *resume* per conversation at its limit (the buttons come in a
+later release). It is set with `POST /api/resume-at-reset` `{"pane_id", "mode": "snooze" | "resume",
+"text"}` and cancelled with `DELETE /api/resume-at-reset?pane_id=…`. It needs a live limit with a
+known reset time and an idle agent; a *resume* also needs a text to send, and is refused while
+Claude shows *Continuing automatically* (Claude resumes by itself). A new one replaces the old one.
+
+- **Snooze** sends nothing: it ends when the limit lifts.
+- **Resume** types its text once, 1 minute after the reset, through the same path as the
+  composer, if the terminal is still there, the agent is idle, nothing was written there since
+  (composer, key bar or terminal), the account is the same and no reading moves the reset. A
+  question on screen makes it wait.
+- It is cancelled when you write in that conversation, the agent starts working or exits, the
+  reset moves by more than 5 minutes or the account changes.
+- Kept across restarts (`resume-at-reset.json` in the data folder). wherdr down at the reset: it
+  fires on return within 6 hours, else expires. A send cut by a restart, or a failed send, is
+  never tried again.
+
 ## Refresh Codex quotas on demand
 
 An API client can send `POST /api/quotas/refresh` with `Content-Type: application/json` and a

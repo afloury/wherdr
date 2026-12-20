@@ -62,7 +62,7 @@ const setManual = async (h: Hook, on: boolean) => {
     </form>
     <div v-if="fresh" class="settings-card ph-token" role="status" data-testid="hook-token">
       <p>{{ tl(`Token for ${fresh.name}: copy it now, it is not shown again.`) }}</p>
-      <code class="mono-label">{{ fresh.token }}</code>
+      <code class="ph-token-value" data-testid="hook-token-value">{{ fresh.token }}</code>
       <div class="ph-token-actions">
         <UButton size="lg" icon="i-lucide-copy" data-testid="hook-copy" @click="copy">{{ tl('Copy') }}</UButton>
         <UButton color="neutral" variant="ghost" size="lg" data-testid="hook-token-done" @click="fresh = null">{{ tl('Done') }}</UButton>
@@ -96,7 +96,7 @@ const setManual = async (h: Hook, on: boolean) => {
 .ph-new { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px; }
 @media (max-width: 599px) { .ph-new { grid-template-columns: minmax(0, 1fr); } }
 .ph-token { display: grid; gap: 6px; }
-.ph-token code { overflow-wrap: anywhere; user-select: all; color: var(--text); }
+.ph-token-value { font-family: var(--mono); overflow-wrap: anywhere; user-select: all; color: var(--text); }
 .ph-token-actions { display: flex; gap: 8px; }
 .ph-list { list-style: none; margin: 0; padding: 0; }
 .ph-list > li { display: grid; gap: 6px; padding: 6px 0 10px; border-top: 1px solid var(--line-soft); min-width: 0; }
@@ -105,4 +105,6 @@ const setManual = async (h: Hook, on: boolean) => {
 .ph-id .mono-label { color: var(--accent); }
 .ph-merge { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 10px; }
 .ph-merge span { display: grid; gap: 1px; }
+/* By touch: Create, Copy, Done and Revoke reach 44 × 44 px; the 8 px gaps keep them apart. */
+@media (pointer: coarse) { .ph-new > button, .ph-token-actions > button, .ph-row > button { min-height: 44px; min-width: 44px; justify-content: center; } }
 </style>
