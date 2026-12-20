@@ -136,7 +136,7 @@ export interface Run {
   id: string
   task: string
   role: 'worker' | 'reviewer'
-  program: string // claude, codex or omp
+  program: string // claude, codex, omp or opencode
   agent?: string // the named agent (Settings › Agents) that started it
   model: string // pinned at launch
   machine: string // herdr-core machine key, '' = the wherdr host
@@ -151,7 +151,7 @@ export interface Run {
   endedAt?: number // when the engine released it (release.ts)
   idleLimit?: ReleaseIdle // the limit it was released at (release.ts); absent: the default 10 minutes
   peakMb?: number // the most its worktree's processes took, sampled each tick (peaks.ts)
-  session?: string // Claude's conversation id, pinned at launch (Codex's, once found to take it up again): a resume takes it up again
+  session?: string // Claude's conversation id, pinned at launch (Codex's and OpenCode's, once found to take it up again): a resume takes it up again
   context?: ContextFolder[] // the read-only context folders it was given (context.ts): cleanup keeps them while its task is not done
 }
 
@@ -210,10 +210,25 @@ export const taskPaths = (home: string, id: string, branch = `task/${id}`, pm = 
 // machine's /tmp (often small, in memory, and shared by every agent): ignored
 // by git, removed with the worktree, kept when the agents are released.
 export const TMP_DIR = '.wherdr-tmp'
-export const agentEnv = (worktree: string) => {
+// opencode: an OpenCode run's local API password (server-side only, never in
+// the line, a log or the board) and the folders outside its worktree it may
+// write without a permission prompt (opencodeAllow).
+export const agentEnv = (worktree: string, opencode?: { password: string, allow: string[] }) => {
   const tmp = `${worktree}/${TMP_DIR}`
-  return { DISABLE_AUTOUPDATER: '1', TMPDIR: tmp, CLAUDE_CODE_TMPDIR: tmp, NODE_COMPILE_CACHE: tmp }
+  return { DISABLE_AUTOUPDATER: '1', TMPDIR: tmp, CLAUDE_CODE_TMPDIR: tmp, NODE_COMPILE_CACHE: tmp, ...(opencode ? opencodeEnv(opencode.password, opencode.allow) : {}) }
 }
+// OpenCode asks before it touches a folder outside its project (external_directory):
+// these are allowed up front, each with what is in it.
+const opencodeEnv = (password: string, allow: string[]) => ({
+  OPENCODE_DISABLE_AUTOUPDATE: '1',
+  OPENCODE_SERVER_USERNAME: 'opencode',
+  OPENCODE_SERVER_PASSWORD: password,
+  OPENCODE_PERMISSION: JSON.stringify({ external_directory: Object.fromEntries(allow.flatMap(d => [[d, 'allow'], [`${d}/*`, 'allow']])) }),
+})
+// The folders an OpenCode run works in beside its worktree: its task's folder
+// (instructions, files.txt, report.md, the review files) and its context folders.
+export const opencodeAllow = (instructions: string, dirs: string[] = []) =>
+  [instructions.slice(0, instructions.lastIndexOf('/')), ...dirs].filter(Boolean)
 // Below this, the machine's /tmp would make the agent's shell commands fail.
 export const MIN_TMP_FREE_KB = 500 * 1024
 // The temp folder script's output: the KB free in /tmp. Unknown: no refusal.
@@ -234,13 +249,18 @@ const quote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`
 // options first, then the program's usual arguments.
 // session.resume: the conversation taken up again with that first message,
 // or (true) with none, costing no model turn until the user writes.
-// extra: options after the program's own (Claude's --settings for its resume reporter, programResume.ts).
+// extra: options after the program's own (Claude's --settings for its resume reporter, programResume.ts;
+// OpenCode's --port for its local API).
 // agent.effort: its reasoning effort, passed the way its program takes it (effortArgs).
+// OpenCode: its first message goes with --prompt, its conversation is taken up
+// again with --session (its id is never pinned at launch: opencodeApi.ts finds it).
 export function agentLine(agent: string | AgentRef & { effort?: string }, model: string, instructions: string, session?: { id: string, resume?: string | true }, then?: string, dirs: string[] = [], extra: string[] = []) {
   const { program, command, effort } = typeof agent === 'string' ? { program: agent, command: undefined, effort: undefined } : agent
   const own = program === 'claude' && session ? (session.resume ? ['--resume', session.id] : ['--session-id', session.id])
-    : program === 'codex' && session?.resume ? ['resume', session.id] : []
-  const first = !session?.resume || !own.length ? [`Read ${instructions} and follow it.${then ? ` ${then}` : ''}`] : session.resume === true ? [] : [session.resume]
+    : program === 'codex' && session?.resume ? ['resume', session.id]
+      : program === 'opencode' && session?.resume ? ['--session', session.id] : []
+  const said = !session?.resume || !own.length ? [`Read ${instructions} and follow it.${then ? ` ${then}` : ''}`] : session.resume === true ? [] : [session.resume]
+  const first = program === 'opencode' && said.length ? ['--prompt', ...said] : said
   const [exe, ...options] = command ? commandWords(command) : [program]
   return ['exec', exe!, ...options, ...(program === 'codex' ? CODEX_NO_UPDATE : []), ...dirArgs(program, dirs), ...extra, '--model', model, ...effortArgs(program, effort), ...own, ...first].map((s, i) => (i < 2 ? s : quote(s))).join(' ')
 }
