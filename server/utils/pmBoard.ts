@@ -7,6 +7,7 @@ import type { MergeBy, Template } from '../../shared/pm/workflow'
 import { addShot, isImage, needsShots, POINTED_SHOTS, SHOT_FILE_RE, SHOT_TOKEN_HEADER, SHOT_TYPES, shotUrl, type Shot } from '../../shared/pm/shots'
 import { randomUUID, timingSafeEqual } from 'node:crypto'
 import { taskPlan, type Run, type Task } from '../../shared/pm/run'
+import { waitedOn } from '../../shared/pm/stop'
 import { boardOrder } from '../../shared/pm/boardOrder'
 import { weightOf, weightText } from '../../shared/pm/weight'
 import { allowedMachines, type Project } from '../../shared/pm/project'
@@ -60,6 +61,7 @@ const machinesOf = (p: Project, known: MachineInfo[]): BoardMachine[] | undefine
 // Each task's runs and project looked up once: O(tasks + runs), however many tasks were ever started.
 async function cardsOf(store: PmStore, tasks: Task[], known: MachineInfo[]): Promise<Card[]> {
   const [projects, templates, all] = [await store.projects(), await templatesOf(store, new Set(tasks.map(t => t.project))), await store.runs()]
+  const waited = waitedOn(await store.tasks())
   const runsOf = new Map<string, Run[]>(tasks.map(t => [t.id, []]))
   for (const r of all) runsOf.get(r.task)?.push(r)
   const projectAt = new Map<string, Project>()
@@ -68,7 +70,7 @@ async function cardsOf(store: PmStore, tasks: Task[], known: MachineInfo[]): Pro
     const p = projectAt.get(task.project), runs = runsOf.get(task.id) ?? []
     // A project with several machines: the card names the one its task went to.
     const on = task.machine !== undefined && p && allowedMachines(p).length > 1 ? known.find(m => m.key === task.machine)?.label ?? (task.machine || localMachineLabel()) : undefined
-    return withPr({ ...shownTexts(projects, cardOf(task, planOf(templates.get(task.project) ?? null, task, p), runs)), shown: shownTaskId(projects, task.id), ...(p?.color ? { color: p.color } : {}), ...(on ? { machine: on } : {}), ...(task.sameFiles && task.state === 'todo' ? { sameFiles: shownTaskId(projects, task.sameFiles) } : {}) })
+    return withPr({ ...shownTexts(projects, cardOf(task, planOf(templates.get(task.project) ?? null, task, p), runs, Date.now(), waited)), shown: shownTaskId(projects, task.id), ...(p?.color ? { color: p.color } : {}), ...(on ? { machine: on } : {}), ...(task.sameFiles && task.state === 'todo' ? { sameFiles: shownTaskId(projects, task.sameFiles) } : {}) })
   })
 }
 
