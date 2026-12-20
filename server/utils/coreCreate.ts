@@ -239,6 +239,25 @@ async function besideLabels(deps: CoreAdminDeps, m: MachineInfo, paneId: string)
   return split.labels
 }
 
+// The live terminal that carries all these labels, or undefined (none, or the list failed).
+export async function labelled(call: CoreAdminDeps['call'], labels: Record<string, string>) {
+  const r = await call<{ terminals: { address: string, state?: string, labels?: Record<string, string> }[] }>('terminal.list', { labels }, 8000).catch(() => null)
+  return r?.terminals.find(t => t.state !== 'finished' && Object.entries(labels).every(([k, v]) => t.labels?.[k] === v))?.address
+}
+
+// terminal.run, its address. herdr-core 0.1.22+ answers `unavailable` while the program
+// already runs when it could not save its registry (a full disk): the terminal is looked
+// up by its labels before that answer is taken as a refusal, so it is never started twice.
+export async function runTerminal(call: CoreAdminDeps['call'], params: { labels: Record<string, string>, [k: string]: unknown }, ms = 30000) {
+  try {
+    return (await call<{ address: string }>('terminal.run', params, ms)).address
+  } catch (e) {
+    const found = e instanceof CoreError && e.kind === 'unavailable' ? await labelled(call, params.labels) : undefined
+    if (!found) throw e
+    return found
+  }
+}
+
 // Creates a terminal ('shell') or an agent CLI in a folder. The result is only
 // "uncertain" (never a blind second launch) when core did not answer in time and the
 // correlation label finds nothing in the inventory.
@@ -271,13 +290,12 @@ export async function coreCreate(deps: CoreAdminDeps, body: CreateBody) {
   }
   let address: string
   try {
-    address = (await deps.call<{ address: string }>('terminal.run', params, 30000)).address
+    address = await runTerminal(deps.call, params)
   } catch (e) {
     const kindOf = e instanceof CoreError ? e.kind : ''
     if (!['timeout', 'disconnected', 'protocol'].includes(kindOf)) return failure(e)
     // The program may exist: look for the request's label before saying anything.
-    const found = await deps.call<{ terminals: { address: string, labels?: Record<string, string> }[] }>('terminal.list', {}, 8000)
-      .then(r => r.terminals.find(t => t.labels?.[REQUEST_LABEL] === request)?.address, () => undefined)
+    const found = await labelled(deps.call, { [REQUEST_LABEL]: request })
     if (!found) throw new HerdrError('uncertain', 'herdr-core did not confirm: check the list before creating it again')
     address = found
   }
