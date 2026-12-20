@@ -223,8 +223,8 @@ only when neither is offered). Choices and order follow you on every device.
 Settings › Agents › **Named agents** gives a name to a command on some machines: an
 executable on the machine's PATH (often a wrapper script) and its fixed options, for a second
 account of the same program (a subscription and an API key) or launch options such as
-`--thinking medium`. Each one has a name (`omp-sub`), the program it runs (claude, codex or
-omp: wherdr reads its conversation, choices and status as that program's), the command
+`--thinking medium`. Each one has a name (`omp-sub`), the program it runs (claude, codex,
+omp or opencode: wherdr reads its conversation, choices and status as that program's), the command
 (`omp-sub --thinking medium`) and the machines that have it; *Add named agent*, then edit or
 remove a row. A workflow names it in `prefs.agent`, `reviewAgent` or `reviewFallbackAgent`
 ([Worker and reviewer agents](project-management.md#worker-and-reviewer-agents)). The list
@@ -297,6 +297,13 @@ machine: their counts and the counters show only the project's work, and the tab
 nothing are dimmed. On a machine tab where it has nothing, a line says where it runs, with a
 button to each of those tabs and to All machines. **All** brings back the usual list. The tab you
 picked is kept on the device, like the machine tab.
+
+Each project tab (a group's tab and **All** too) **remembers the last conversation** you opened
+while it was picked, a coordinator, an agent or Alfred, and picking it again on a computer shows
+that conversation at once, as the machine tabs do. An open conversation the new tab also holds
+stays open (Alfred belongs to every tab); one it does not hold gives way to the tab's last one, or
+to the empty screen when it has none, or when that one is gone or no longer in the tab. Like the
+machine tabs' memory, it is kept on the device. On a phone the list stays first.
 
 Settings › Appearance › Home screen › **Project tabs**, right under Machine tabs, sets them the
 same way: **Show the project tabs** (on by default), the **Auto · Tabs · Picker** style (Auto by
