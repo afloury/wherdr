@@ -74,6 +74,16 @@ function redChecks(pr: PrState) {
 export const ciOf = (pr: PrState | undefined, head: string | undefined): NonNullable<Task['ci']> | undefined =>
   pr && head && !pr.merged ? { head, red: pr.headRefOid === head && redChecks(pr).length > 0, ...(checksRun(pr) ? { running: true as const } : {}) } : undefined
 
+// How long a task's PR read may serve before GitHub is asked again (WHR-796,
+// as sheprd's refresh pace, Apache-2.0, idea only): each tick while checks run,
+// GitHub is still computing or the PR head is not the task's commit; 5 min
+// when quiet; 30 min once merged. ±25% so tasks do not all ask at once.
+export const QUIET_MS = 5 * 60_000, MERGED_MS = 30 * 60_000
+export function prPace(pr: PrState | undefined, head: string | undefined, rnd = Math.random()) {
+  const base = !pr ? 0 : pr.merged ? MERGED_MS : checksRun(pr) || pr.headRefOid !== head || !pr.mergeStateStatus || pr.mergeStateStatus === 'UNKNOWN' ? 0 : QUIET_MS
+  return base * (0.75 + rnd / 2)
+}
+
 // The next mechanical move for a task and its key, or undefined.
 export function nextMove(f: MechFacts): { move: Move, key: string } | undefined {
   const { task, plan, guards, pr, head } = f

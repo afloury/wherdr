@@ -325,6 +325,16 @@ whose size and modification time have not moved since a read made at least
 1.5 s after they were first seen spare starting OpenCode again (a later write
 within a whole-second mtime would not show in them).
 
+Alfred or a project's coordinator on OpenCode starts as
+`opencode [-m <provider/model>] [-c] --prompt '<first message>'`, with
+`OPENCODE_DISABLE_AUTOUPDATE=1`: its first message on the command line, `-c` to take up
+the last session of its own folder (a resume types any message once it is ready). A
+project's coordinator also gets `OPENCODE_PERMISSION` with `edit` denied (OpenCode then
+offers no edit or write tool; its shell can still write) and its repository allowed as an
+`external_directory`, so reading it asks nothing; a plain folder keeps edits. The New
+sheet's OpenCode takes `-c` for *Resume the last conversation* and its first message as
+`--prompt`.
+
 An OpenCode started by hand has no API port, so its questions and permission
 requests are read from its screen (`parseOpencodePrompt`). A single question
 with one answer becomes a choices card, each option answered by its digit key
@@ -351,6 +361,23 @@ never another one), and no key reaches the terminal. A task's one-tap allow or
 deny replies to its oldest permission request the same way. Several questions,
 checkboxes, an API that does not answer, or a wherdr restart (the password is
 gone) fall back to the screen as for one started by hand.
+
+Gemini CLI (`gemini`) is being added in steps and does not open in Conversation
+view yet. Its process is recognised also as the node child it relaunches
+(`node --max-old-space-size=N …/bin/gemini`). Each session is one JSONL file,
+`~/.gemini/tmp/<project>/chats/session-<time>-<id>.jsonl` (`$GEMINI_CLI_HOME/.gemini`
+when set), written from the TUI's start; the folder is the one
+`~/.gemini/projects.json` gives the terminal's folder, else the one whose
+`.project_root` names it. `server/utils/geminiSessions.ts` picks the terminal's
+file, read-only and never by a guess: the one `--session-id` or `-r <id>` names;
+with `-r latest`, the one older session written since the terminal started (or,
+with none, the newest); else the session created since the terminal started.
+Sessions created since then (one per `/clear`) are followed only while each one
+was left before the next began: two at work at once give none, nor do two
+created within two seconds of the start without a `--session-id` (two Geminis
+started together in one folder), and `-r <n>` gives none. A session switched
+to with `/resume` is not followed yet, and a Gemini started later in the same
+folder, while the first one sits idle, reads as a `/clear`.
 
 Pi (`pi`, `pi-coding-agent`) is read on `herdr-core` from its tree-branched JSONL sessions under `~/.pi/agent/sessions/<encoded-cwd>/` (or `--agent-dir` / `--session-dir` and `/proc/<pid>/environ` allowlisted exclusively to `PI_CODING_AGENT_DIR` and `PI_CODING_AGENT_SESSION_DIR`). Session matching checks the running `pi` process (including `MainThread` and ancestor shell wrappers) for `--no-session`, `--session`, `--session-id`, and `-c`/`--continue`/`-r`/`--resume`, never guessing past the creation-time slack when no resume flag is present. Transcript reads follow the `id`/`parentId` tree to the latest leaf via an incremental branch index so abandoned branches never leak into messages, search, model, or pending tools, and `compaction` / `branch_summary` entries render as conversation notices. Settings, keys, prompts (`auth.json`, `models.json`, `settings.json`, `prompts/`), and `~/.omp/agent/blobs/` are never accessed; live `pi` panes open in Conversation view with a read-only model status badge and serialized prompt input.
 
@@ -576,7 +603,7 @@ the other hc clients:
   `rpc.discover`: terminal.run's `keep` names OSC 7577, herdr-core after 0.1.22). A Claude or Codex
   worker's line starts a small reporter beside the agent: once its conversation id is known, and
   again each time it changes (Claude's `/clear` or `/resume`, read from a SessionStart hook added
-  with `--settings` for that launch only; Codex's conversation, fresh or `/new`, from the rollout
+  with `--settings` for that launch only, on any core: wherdr's own resumes read it too; Codex's conversation, fresh or `/new`, from the rollout
   file it keeps open), it reports how to resume it with herdr-core's Program Resume Protocol
   (`ESC ] 7577 ; pid=…:time=…:argv=…:cwd=…:mac=… BEL`, signed with the terminal's
   `OSC7577_TOKEN`), and keeps its terminal once it has. After a reboot, a crash or a core stop, herdr-core

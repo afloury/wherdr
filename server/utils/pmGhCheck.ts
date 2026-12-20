@@ -29,7 +29,7 @@ export async function checkOnGithub(deps: CoreAdminDeps & { store: PmStore }, id
   const url = taskPr(plan, s)!
   const run = (await store.runs()).filter(x => x.task === task.id && x.role === 'worker').sort((a, b) => b.startedAt - a.startedAt)[0]
   if (!run) throw new HerdrError('refused', 'The task never started')
-  const r = await actionShell(deps, runOn(deps, run))(`gh pr view "$1" --json ${PR_VIEW_FIELDS}`, [url])
+  const r = await actionShell(deps, runOn(deps, run), 'user')(`gh pr view "$1" --json ${PR_VIEW_FIELDS}`, [url])
   let pr: PrView | undefined
   try { pr = JSON.parse(r.out.split('\n').find(l => l.startsWith('{')) ?? '') as PrView } catch {}
   if (r.code !== 0 || !pr) throw new HerdrError('failed', `gh pr view: ${errorText(r).trim().split('\n').pop()?.slice(0, 300) || 'no answer'}`)
@@ -72,7 +72,7 @@ export async function markDone(deps: CoreAdminDeps & { store: PmStore }, id: unk
   if (!url) return userClose(store, task.id)
   const run = (await store.runs()).filter(x => x.task === task.id && x.role === 'worker').sort((a, b) => b.startedAt - a.startedAt)[0]
   if (!run) throw new HerdrError('refused', `Could not read its PR ${url}: the task never started here`)
-  const r = await actionShell(deps, runOn(deps, run))('gh pr view "$1" --json state', [url])
+  const r = await actionShell(deps, runOn(deps, run), 'user')('gh pr view "$1" --json state', [url])
   let state: PrView['state'] | undefined
   try { state = (JSON.parse(r.out.split('\n').find(l => l.startsWith('{')) ?? '') as Pick<PrView, 'state'>).state } catch {}
   if (r.code !== 0 || !state) throw new HerdrError('failed', `Could not read its PR: ${errorText(r).trim().split('\n').pop()?.slice(0, 300) || 'no answer'}`)

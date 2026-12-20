@@ -280,6 +280,8 @@ export async function coreCreate(deps: CoreAdminDeps, body: CreateBody) {
   const run = kind === 'shell' && typeof body.run === 'string' ? body.run.trim() : ''
   if (run.length > 4096 || /[\0\n\r]/.test(run)) throw new HerdrError('bad_command', 'Invalid command')
   const request = crypto.randomBytes(8).toString('hex')
+  // OpenCode submits its first message itself (--prompt): nothing to type once it is up.
+  const onLine = kind === 'opencode' && first !== ''
   const placement = body.beside ? await besideLabels(deps, m, String(body.beside)) : creationLabels(deps, m, cwd, body.workspace)
   // Started at the viewer's size when core takes one (0.1.18+): the first paint is at the
   // right width, not 200×120 then a resize. Not asked when no size came.
@@ -287,7 +289,7 @@ export async function coreCreate(deps: CoreAdminDeps, body: CreateBody) {
   const size = asked && (await coreCaps(deps))?.runSize ? asked : null
   const params = {
     cwd, ...(size ? { size } : {}), ...(on ? { on } : {}), ...(name ? { name } : {}), no_parent: true, wait: false,
-    labels: { [REQUEST_LABEL]: request, ...placement }, ...(kind === 'shell' ? (run ? { line: `${PATH_SETUP}; "\${SHELL:-/bin/sh}" -lc ${shq(run)}; exec "\${SHELL:-/bin/sh}" -l` } : {}) : { line: `${PATH_SETUP}; ${launchLine(kind, body.resume === true ? RESUME_ARGS[kind] || [] : [])}` }),
+    labels: { [REQUEST_LABEL]: request, ...placement }, ...(kind === 'shell' ? (run ? { line: `${PATH_SETUP}; "\${SHELL:-/bin/sh}" -lc ${shq(run)}; exec "\${SHELL:-/bin/sh}" -l` } : {}) : { line: `${PATH_SETUP}; ${launchLine(kind, [...(body.resume === true ? RESUME_ARGS[kind] || [] : []), ...(onLine ? ['--prompt', shq(first)] : [])])}` }),
   }
   let address: string
   try {
@@ -309,7 +311,8 @@ export async function coreCreate(deps: CoreAdminDeps, body: CreateBody) {
   // typed. A failure here must not undo the creation.
   let sent: 'sent' | 'skipped' | 'queued' | 'uncertain' | null = null
   let queued: QueuedMessage | undefined
-  if (first) {
+  if (onLine) sent = 'sent'
+  else if (first) {
     const r = await sendFirstMessage(deps, address, first).catch(() => 'skipped' as const)
     sent = r === 'dialog' || r === 'installing' ? 'queued' : r
     // Codex installing: held on the server, listed in the conversation, back into the field if Codex exits.

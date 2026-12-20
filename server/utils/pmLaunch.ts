@@ -10,7 +10,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { CoreError } from './core'
 import { HerdrError } from './herdr'
 import { PATH_SETUP, coreCaps, homeOf, kindsOf, launchFailure, machineOn, runTerminal, type CoreAdminDeps } from './coreCreate'
-import { CLAUDE_HOOK, ID, idArg, resumable, withResume } from '../../shared/pm/programResume'
+import { CLAUDE_HOOK, ID, SESSION_VAR, idArg, resumable, withResume } from '../../shared/pm/programResume'
 import { resumeText } from '../../shared/pm/recovery'
 import type { PmStore } from './pmStore'
 import { noteBack } from './pmStall'
@@ -326,6 +326,19 @@ export function wherdrBase(machine: string, origin = '', appUrl = process.env.AP
 // machine. Throws when that machine is unknown or unreachable.
 export const runOn = (deps: CoreAdminDeps, run: Pick<Run, 'machine'>) => machineOn(deps, run.machine).on
 
+// Where a Claude worker's SessionStart hook (CLAUDE_HOOK) writes the conversation it is in.
+export const sessionFile = (run: Pick<Run, 'worktree' | 'id'>) => `${run.worktree}/${TMP_DIR}/session-${run.id}`
+// The conversation a resume takes up: a Claude worker's current one, read on its
+// machine (after /clear or /resume it is no longer the one pinned at launch);
+// the pinned one when there is none to read, or for another program.
+export async function sessionNow(deps: CoreAdminDeps, run: Run): Promise<string | undefined> {
+  if (run.program !== 'claude') return run.session
+  // An unknown or unreachable machine (runOn throws): the pinned one.
+  const r = await Promise.resolve().then(() => exec(deps, runOn(deps, run), 'cat "$1" 2>/dev/null', [sessionFile(run)])).catch(() => undefined)
+  const id = r?.code === 0 ? r.out.trim() : ''
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id) ? id : run.session
+}
+
 // The task and role of each agent being started now: a second start of the
 // same one, from anywhere (user, coordinator, the engine's chain, a held start,
 // a revive), is refused while the first runs, never run beside it; a start
@@ -541,8 +554,9 @@ async function startOnce(deps: PmLaunchDeps, id: unknown, { handover, revive, on
   const program = plan.program
   const coreResumes = resumable(program) && (await coreCaps(deps))?.programResume === true
   const dirs = ctx.folders.map(f => f.dir)
-  // Claude's SessionStart hook writes down the conversation it is in (/clear, /resume): the reporter reports it.
-  const extra = coreResumes && program === 'claude' ? ['--settings', CLAUDE_HOOK] : []
+  // Claude's SessionStart hook writes down the conversation it is in (/clear, /resume): the reporter
+  // reports it, and wherdr's own resumes take it up (sessionNow).
+  const extra = program === 'claude' ? ['--settings', CLAUDE_HOOK] : []
   for (;;) {
     await store.saveRun(run) // the receipt, before the terminal exists
     await store.saveTask({ ...task, state: 'working', waiting: undefined, waitKind: undefined, stopped: undefined, held: undefined, sameFiles: undefined, machineWait: undefined, run: run.id, step, base, branch: paths.branch, branchStart: task.branchStart ?? paths.branch, ...(shotToken ? { shotToken } : {}) })
@@ -552,14 +566,14 @@ async function startOnce(deps: PmLaunchDeps, id: unknown, { handover, revive, on
     const start = agentLine(plan, plan.model, paths.instructions, run.session ? { id: run.session, ...(taken && run.attempt === 1 ? { resume: taken.text ?? true } : {}) } : undefined, undefined, dirs, own)
     // A fresh Codex's id is found by the reporter once Codex opens its conversation.
     const kept = coreResumes
-      ? withResume({ program, setup: PATH_SETUP, start, cwd: paths.worktree, sessionFile: `${paths.worktree}/${TMP_DIR}/session-${run.id}`, ...(run.session ? { id: run.session } : {}),
+      ? withResume({ program, setup: PATH_SETUP, start, cwd: paths.worktree, sessionFile: sessionFile(run), ...(run.session ? { id: run.session } : {}),
           resume: idArg(agentLine(plan, plan.model, paths.instructions, { id: ID, resume: resumeText({ cause: 'restart' }, paths.instructions) }, undefined, dirs, extra)) })
       : undefined
     let address: string
     try {
       address = await runTerminal(deps.call, {
         cwd: paths.worktree, ...(on ? { on } : {}), no_parent: true, wait: false,
-        env: { ...agentEnv(paths.worktree, oc && { password: oc.password, allow: opencodeAllow(paths.instructions, dirs) }), ...kept?.env }, labels: runLabels(install, run),
+        env: { ...agentEnv(paths.worktree, oc && { password: oc.password, allow: opencodeAllow(paths.instructions, dirs) }), ...(program === 'claude' ? { [SESSION_VAR]: sessionFile(run) } : {}), ...kept?.env }, labels: runLabels(install, run),
         line: kept?.line ?? `${PATH_SETUP}; ${start}`,
       })
     } catch (e) {
