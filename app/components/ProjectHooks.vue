@@ -16,10 +16,18 @@ const fresh = ref<{ name: string, token: string } | null>(null)
 const KIND_LABEL: Record<HookKind, string> = { message: 'Message the coordinator', task: 'Propose a task' }
 const kindItems = computed(() => (Object.keys(KIND_LABEL) as HookKind[]).map(k => ({ value: k, label: tl(KIND_LABEL[k]) })))
 
+// Only the newest read lands: an older answer never undoes a later action.
+let seq = 0
 async function load() {
+  const mine = ++seq
   if (!loaded.value) error.value = ''
-  try { ({ hooks: list.value } = await api<{ hooks: Hook[] }>(`/api/pm/hooks?project=${encodeURIComponent(props.project)}`)); loaded.value = true }
-  catch (e) { error.value = (e as Error).message }
+  try {
+    const { hooks } = await api<{ hooks: Hook[] }>(`/api/pm/hooks?project=${encodeURIComponent(props.project)}`)
+    if (mine !== seq) return
+    list.value = hooks
+    loaded.value = true
+  }
+  catch (e) { if (mine === seq) error.value = (e as Error).message }
 }
 onMounted(load)
 

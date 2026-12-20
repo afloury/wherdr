@@ -391,6 +391,19 @@ describe('what a task waits for', () => {
     expect(refusedModelOf('There\'s an issue with the selected model (opus-9). It may not exist or you may not have access to it.')).toBe('opus-9')
     expect(refusedModelOf('Model "gpt-9" not found')).toBe('gpt-9')
     expect(refusedModelOf('Working on the model list')).toBeUndefined()
+    // The agent's own error line, above its prompt box and footer (Claude, omp).
+    const box = '╭────╮\n│ >  │\n╰────╯\n  ? for shortcuts'
+    expect(refusedModelOf(`> Read the instructions\n  ⎿  There's an issue with the selected model (opus-9). It may not exist or you may not have access to it.\n${box}`)).toBe('opus-9')
+    expect(refusedModelOf(`Error: Model "gpt-9" not found\n${box}`)).toBe('gpt-9')
+    expect(refusedModelOf(`■ unexpected status 400 Bad Request: {"detail":"The 'gpt-9' model is not supported when using Codex with a ChatGPT account."}\n›\n  ? for shortcuts`)).toBe('gpt-9')
+    // Text about models in a diff, code or a test shown, or long scrolled away: not the agent's (WHR-831).
+    for (const shown of [
+      '  12 +    expect(refusedModelOf(\'Model "x" not found\')).toBe(\'x\')',
+      '│ -  // Claude: "There\'s an issue with the selected model (x)."',
+      '+ const why = `The \'x\' model is not supported`',
+      '    expect(refusedModelOf(\'There\\\'s an issue with the selected model (opus-9).\')).toBe(\'opus-9\')',
+      `Model "x" not found\n${'line\n'.repeat(15)}`,
+    ]) expect(refusedModelOf(`${shown}\n${box}`), shown).toBeUndefined()
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pm-mech-'))
     try {
       const store = createPmStore(dir)
@@ -400,12 +413,14 @@ describe('what a task waits for', () => {
       const t = await store.addTask({ project: 'CO', title: 'Fix', type: 'feature' })
       await store.saveRun({ id: 'r4', task: t.id, role: 'worker', program: 'codex', model: 'sonnet', machine: '', worktree: '/w', branch: 'b', instructions: '', terminal: 'h/t6', attempt: 1, state: 'running', startedAt: Date.now() })
       await store.saveTask({ ...t, state: 'working', run: 'r4' })
-      const call = async (method: string) => {
-        if (method === 'terminal.list') return { terminals: [{ address: 'h/t6', status: { state: 'idle' } }] }
-        if (method === 'terminal.read') return { text: '› Read the instructions\n■ The \'sonnet\' model is not supported when using Codex with a ChatGPT account.\n›' }
-        return {}
-      }
+      const screen = '› Read the instructions\n■ The \'sonnet\' model is not supported when using Codex with a ChatGPT account.\n›'
+      // Working, its screen showing a refusal's wording: not flagged (WHR-831).
+      let state = 'working'
+      const call = async (method: string) => method === 'terminal.list' ? { terminals: [{ address: 'h/t6', status: { state } }] } : method === 'terminal.read' ? { text: screen } : {}
       const deps = { store, call } as unknown as Parameters<typeof syncWaits>[0]
+      await syncWaits(deps)
+      expect(await store.task(t.id)).toMatchObject({ state: 'working' })
+      state = 'idle'
       await syncWaits(deps)
       await syncWaits(deps)
       const why = 'The agent refused model sonnet (codex): start it again with another model.'
