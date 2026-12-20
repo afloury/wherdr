@@ -1,11 +1,15 @@
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPmStore } from '../server/utils/pmStore'
 import { startTask, type PmLaunchDeps } from '../server/utils/pmLaunch'
 import { mechanicTick } from '../server/utils/pmMechanic'
 import { sentinelTick } from '../server/utils/pmSentinel'
+import { actionRunning, actionsSettled, startAction } from '../server/utils/pmBoard'
+import { resetGhBudget } from '../server/utils/ghBudget'
+import { cardOf, cardStatus } from '../shared/pm/board'
+import { taskPlan } from '../shared/pm/run'
 import { READ_HOLD, SENTINEL_MS } from '../shared/pm/sentinel'
 import type { Task } from '../shared/pm/run'
 import type { Template } from '../shared/pm/workflow'
@@ -103,5 +107,47 @@ describe('engine liveness', () => {
       expect(after.log!.at(-1)!.text).toContain('cleared its running mark (running its action again failed: refused)')
     }
     expect((await store.task('WH-2'))!.step!.tries?.merge).toBe(1)
+  })
+
+  it('leaves a merge waiting out a long GitHub rate limit alone past its 30-minute hold: no wake, no rerun, the card says when it goes on', async () => {
+    resetGhBudget()
+    let limited = true
+    const merged = `abc\n${JSON.stringify([{ url: 'https://pr/1', baseRefName: 'v3', headRefOid: 'abc', merged: true }])}`
+    const { store, deps, at } = await setup(() => (limited ? { code: 1, text: 'You have exceeded a secondary rate limit. Retry-After: 2400' } : { code: 0, text: merged }))
+    await at('WH-2', { state: 'waiting', waiting: 'asked' })
+    await at('WH-1', { step: { ...(await store.task('WH-1'))!.step!, acting: true } })
+    // The store's writes are real (fsync): each fake millisecond leaves them a few real ones.
+    const realTimeout = globalThis.setTimeout
+    const until = async (done: () => Promise<boolean> | boolean) => {
+      for (let i = 0; i < 1000 && !await done(); i++) { await new Promise(r => realTimeout(r, 5)); await vi.advanceTimersByTimeAsync(1) }
+    }
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    try {
+      const t0 = Date.now()
+      startAction(deps, 'WH-1')
+      // Asleep once the limit is on its card (its save done).
+      await until(async () => !!(await store.task('WH-1'))!.step!.limited)
+      await until(() => vi.getTimerCount() > 0)
+      await vi.advanceTimersByTimeAsync(31 * 60_000)
+      expect(actionRunning('WH-1')).toBe(true)
+      const woken: string[] = []
+      expect(await sentinelTick(deps, Date.now() + SENTINEL_MS, { wake: async (_t, why) => { woken.push(why); return ['c'] } })).toEqual([])
+      await mechanicTick(deps)
+      const task = (await store.task('WH-1'))!
+      expect(task.held).toBeUndefined()
+      expect(task.step!.limited! - t0).toBeGreaterThanOrEqual(2_400_000)
+      expect(task.step!.limited! - t0).toBeLessThan(2_460_000)
+      expect(cardStatus(cardOf(task, taskPlan(flow, task), []))?.text).toMatch(/^GitHub is limiting requests: the merge goes on by itself at \d\d:\d\d$/)
+      // The limit over: it goes on by itself and ends merged, the card's line gone.
+      limited = false
+      await vi.advanceTimersByTimeAsync(10 * 60_000)
+      let settled = false
+      void actionsSettled().then(() => { settled = true })
+      await until(() => settled)
+      const done = (await store.task('WH-1'))!
+      expect(done.step!.at).toBe(4)
+      expect(done.step!.limited).toBeUndefined()
+      expect(woken).toEqual([])
+    } finally { vi.useRealTimers() }
   })
 })
