@@ -9,7 +9,8 @@ import CoreMachines from '~/components/CoreMachines.vue'
 let hostPort: boolean | null = true
 let added: unknown[] = []
 let failWith = ''
-registerEndpoint('/api/machine/core', () => ({ version: '0.1.16', pid: 1, uptimeMs: 60000, live: 0, finished: 0, name: null, hostPort }))
+let lingerOff: string | undefined
+registerEndpoint('/api/machine/core', () => ({ version: '0.1.16', pid: 1, uptimeMs: 60000, live: 0, finished: 0, name: null, hostPort, lingerOff }))
 registerEndpoint('/api/machine/add', { method: 'POST', handler: async (event) => {
   if (failWith) { setResponseStatus(event, 400); return { error: failWith } }
   added.push(await readBody(event))
@@ -17,7 +18,7 @@ registerEndpoint('/api/machine/add', { method: 'POST', handler: async (event) =>
 } })
 
 let mounted: { unmount: () => void } | null = null
-afterEach(() => { mounted?.unmount(); mounted = null; hostPort = true; added = []; failWith = ''; document.body.innerHTML = '' })
+afterEach(() => { mounted?.unmount(); mounted = null; hostPort = true; added = []; failWith = ''; lingerOff = undefined; document.body.innerHTML = '' })
 async function mount() {
   const w = await mountSuspended(CoreMachines, { attachTo: document.body })
   mounted = w
@@ -30,6 +31,13 @@ it('shows this machine as a card, not in rename mode', async () => {
   const w = await mount()
   expect(w.find('[data-testid="local-machine"] .machine-state').text()).toBe('Host')
   expect(w.find('.rename-form').exists()).toBe(false)
+})
+// Soft minimum 0.1.23 next to the version; linger off: a warning with the command to copy.
+it('notes a core older than 0.1.23 and warns when agents stop at logout', async () => {
+  lingerOff = 'alice'
+  const w = await mount()
+  expect(w.find('[data-testid="core-old"]').text()).toContain('older than 0.1.23')
+  expect(w.find('[data-testid="local-machine"] [data-testid="machine-linger"] code').text()).toBe('loginctl enable-linger alice')
 })
 // The Add machine sheet is teleported to the body.
 const $ = <T extends Element = HTMLElement>(sel: string) => document.body.querySelector<T>(sel)

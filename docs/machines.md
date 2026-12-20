@@ -33,7 +33,9 @@ On the machine to add:
 
 ## Manage machines
 
-**Settings › Machines** shows the core's version and uptime and one card per machine, this
+**Settings › Machines** shows the core's version and uptime (with *older than 0.1.23, update it*
+for an older herdr-core: it still works, as wherdr reads what each core supports, but 0.1.23 fixes
+dropped output, slow reads and a send stall) and one card per machine, this
 machine first. Each card has the same columns: the name, its state (*Host*, *Connected*,
 *Connecting…* or *Offline*), then the keep awake, rename and forget buttons at the right edge (a
 button that does not apply leaves its place empty, so the buttons line up across cards). Under
@@ -51,7 +53,13 @@ and the machine's memory settings (side by side on a computer, stacked on a phon
   wherdr never accepts a `via` command. Adding can fail with: the name is taken, the machine is
   already added, it cannot be reached over SSH, herdr-core is not installed there, or its
   herdr-core version is incompatible.
-- **Reconnect** an offline machine (`machine.connect`).
+- **Reconnect** an offline machine (`machine.connect`). A machine where herdr-core waits for an
+  SSH login (herdr-core 0.1.21+ retries after 2, 5, then every 10 minutes) shows *Needs a login*
+  instead of *Offline*: fix the SSH key, then **Reconnect** tries at once.
+- **Agents stop at logout.** When herdr-core reports that a machine's programs end with its user's
+  session (systemd linger off, herdr-core 0.1.21+), its card warns that agents, task workers
+  included, stop at logout, with the command to run once there (`loginctl enable-linger <user>`)
+  and a button to copy it.
 - **Rename** (`machine.rename`): the new name follows the same rules. Only this core's name
   changes; links that use the old name stop working.
 - **Forget** (`machine.rm`): this core drops the machine, but its terminals keep running there,

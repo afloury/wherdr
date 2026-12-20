@@ -18,6 +18,7 @@ import { fmt } from '../../shared/message'
 import { placementLabels, splitLabels } from '../../shared/coreLayout'
 import { codexInstalling, codexLine } from '../../shared/codexLaunch'
 import { coreCapabilities, hasPort, type CoreCapabilities } from '../../shared/coreCapabilities'
+import { lingerOff } from '../../shared/coreState'
 import type { ChatItem, DirEntry, DirListing, MachineConfig, MachineInfo, Pane, QueuedMessage, Workspace } from '../../shared/types'
 
 export interface CoreAdminDeps {
@@ -360,11 +361,11 @@ export async function coreForgetMachine(deps: CoreAdminDeps, key: unknown) {
 export async function coreStatus(deps: CoreAdminDeps) {
   try {
     const [s, caps] = await Promise.all([
-      deps.call<{ version: string, pid: number, uptime_ms: number, live: number, finished: number, core?: { name?: string } }>('server.status', {}, 8000),
+      deps.call<{ version: string, pid: number, uptime_ms: number, live: number, finished: number, core?: { name?: string }, keeps_running_after_logout?: boolean, logout_linger_user?: string }>('server.status', {}, 8000),
       coreCaps(deps),
     ])
     // hostPort: null when unknown (Add machine then lets the core answer).
-    return { version: s.version, pid: s.pid, uptimeMs: s.uptime_ms, live: s.live, finished: s.finished, name: s.core?.name ?? null, hostPort: caps?.hostPort ?? null }
+    return { version: s.version, pid: s.pid, uptimeMs: s.uptime_ms, live: s.live, finished: s.finished, name: s.core?.name ?? null, hostPort: caps?.hostPort ?? null, ...lingerOff(s) }
   } catch (e) { return failure(e) }
 }
 
