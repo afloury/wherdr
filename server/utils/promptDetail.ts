@@ -282,7 +282,14 @@ function claudeScreen(lines: string[], q: number): PromptDetail | null {
   const title = block[0]!.trim()
   if (title.length > 60) return null
   const rest = trimBlank(block.slice(1))
-  if (rest.some(l => DASHED.test(l)) || /\bfile\b/i.test(title)) {
+  // Claude Code 2.1.339+: "Bash command", its description, then the command between dashed rules.
+  const dashes = rest.flatMap((l, i) => (DASHED.test(l) ? [i] : []))
+  if (/\bcommand$/i.test(title) && dashes.length === 2) {
+    const description = rest.slice(0, dashes[0]).map(l => l.trim()).filter(Boolean).join(' ')
+    const cmd = trimBlank(dedent(rest.slice(dashes[0]! + 1, dashes[1])))
+    return { tool: title, ...(description ? { description } : {}), ...(cmd.length ? body(cmd.join('\n')) : {}) }
+  }
+  if (dashes.length || /\bfile\b/i.test(title)) {
     // File: path then diff excerpt (line numbers, +/-).
     const content = rest.filter(l => !DASHED.test(l))
     const fi = content.findIndex(l => l.trim() && !/\s{2}/.test(l.trim()) && !/^\s*\d+\s/.test(l))

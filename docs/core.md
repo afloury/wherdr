@@ -93,7 +93,7 @@ after each reply and have a three-second deadline and a 16 MiB reply limit.
 
 ## Conversations
 
-Claude Code, Codex, Devin, Command Code, Antigravity, Hermes Agent and Pi terminals open in conversation mode, as in v2, with the same
+Claude Code, Codex, Devin, Command Code, Antigravity, Hermes Agent, OpenCode (local machine only for now) and Pi terminals open in conversation mode, as in v2, with the same
 conversation view, search, queued messages and quotas. The conversation file is found
 the way v2 does for Herdr panes, from what core gives: `terminal.get` supplies the
 foreground process and pid (Claude Code's `~/.claude/sessions/<pid>.json` names its
@@ -284,8 +284,9 @@ gets sidecars: it opens read-only in place only while Hermes' gateway holds
 (Node 22.13 or later); on another machine the same read runs there through
 Hermes' own Python, without copying the database.
 
-OpenCode (`opencode`, 1.19.6 and later) is being added in steps and does not
-open in Conversation view yet. Its sessions live in one SQLite file for every
+OpenCode (`opencode`, 1.19.6 and later) opens in Conversation view on the local
+machine; on another machine its Conversation view says *Conversation unavailable
+for this agent* with *View terminal*, for now. Its sessions live in one SQLite file for every
 project (`$XDG_DATA_HOME/opencode/opencode.db`, or `OPENCODE_DB`), and no file
 names the session of a process, so the terminal's session is picked, read-only,
 by `server/utils/opencodeSessions.ts`, never by a guess: the session `-s`
@@ -296,7 +297,15 @@ whose title matches the terminal title (`OC | <title>`, cut past 40 characters;
 is followed only through a title that names exactly one root session of the
 folder. Two untitled sessions in one folder give none. The database opens as
 Hermes' does: in place while OpenCode holds its sidecars, otherwise with
-`immutable=1`, never copied.
+`immutable=1`, never copied. `server/utils/opencodeTranscripts.ts` reads the
+session's `message` rows and their `part` rows in one statement: text,
+reasoning (folded), tool calls with their output or error (a `question` tool
+with its answers), compaction and an assistant error as a
+notice; one page step per message. The session's own row count and last
+update say whether it changed, so other OpenCode sessions writing to the same
+file do not cause a re-read. The default database path is used
+(`~/.local/share/opencode/opencode.db`); `OPENCODE_DB` or `XDG_DATA_HOME` set
+only for the OpenCode process are not followed yet.
 
 An OpenCode started by hand has no API port, so its questions and permission
 requests are read from its screen (`parseOpencodePrompt`). A single question
