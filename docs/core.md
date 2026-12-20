@@ -533,8 +533,11 @@ the other hc clients:
   task ([Project management](project-management.md#the-engine-resumes-the-work)).
 - **Answers** to a question (one-tap or typed) re-read the screen first; a question that changed
   meanwhile is refused instead of answered blindly. A choice is sent with `terminal.keys`.
-- **Attachments** (photos and files) are copied to the agent's machine with `terminal.put`,
-  8 MB per file at most.
+- **Attachments** (photos and files) are copied to the agent's machine, 8 MB per file at most.
+  A core that lists `terminal.put_begin` in `rpc.discover` (0.1.22+) takes the file in pieces
+  (`terminal.put_begin`, `_chunk`, `_finish` on a framed connection, `_abort` on a failure), so a
+  big file sent to another machine no longer stalls the link for its other terminals; an older
+  core gets a single `terminal.put`.
 - **Files**: the agent's folder is read on this machine, or with `machine.exec` on a core machine
   ([Files](files.md)).
 
