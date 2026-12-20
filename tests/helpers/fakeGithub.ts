@@ -137,6 +137,13 @@ export class FakeGithub {
     if (cmd === 'pr' && sub === 'edit') { this.prs.find(p => p.url === argv[2])!.base = flag('--base')!; return ok('') }
     if (cmd === 'pr' && sub === 'merge') return this.merge(argv[2]!, flag('--match-head-commit')!)
     if (cmd === 'repo' && sub === 'view') return ok(flag('--json') === 'defaultBranchRef' ? 'main' : 'merge')
+    // The PR script's REST lookup by head: open, or closed (merged ones only, as its jq keeps).
+    const rest = cmd === 'api' && /\/pulls\?/.test(sub ?? '') ? new URLSearchParams(sub!.split('?')[1]) : undefined
+    if (rest) {
+      const head = rest.get('head')!.split(':').pop(), open = rest.get('state') === 'open'
+      const prs = this.prs.filter(p => p.head === head && (open ? !p.merged : !!p.merged))
+      return ok(prs.map(p => (open ? `${p.base} ${p.url}` : `${p.merged} ${p.url}`)))
+    }
     if (cmd === 'api') return ok('false')
     if (cmd === 'run') return ok('')
     return { code: 1, out: `fake gh: unknown call ${argv.join(' ')}` }
