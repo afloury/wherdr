@@ -110,10 +110,10 @@ export async function opencodeSession(term: OpencodeTerminal, select: OpencodeSe
 /**
  * Local read-only queries on opencode.db: in place while OpenCode holds the
  * `-wal` and `-shm` sidecars, otherwise with `immutable=1` (never a copy:
- * the file holds every session the user ever had).
+ * the file holds every session the user ever had). No database: no rows.
  */
-export function localOpencodeSelect(db: string, sqlite?: DatabaseSyncCtor | null): OpencodeSelect {
-  return async (sql, params) => {
+export function localOpencodeQuery(db: string, sqlite?: DatabaseSyncCtor | null) {
+  return async <T = Record<string, unknown>>(sql: string, params: (string | number)[]): Promise<T[]> => {
     if (sqlite === null) throw Object.assign(new Error('node:sqlite is not available'), { code: SQLITE_UNSUPPORTED })
     const Db = sqlite ?? await databaseSyncCtor()
     const live = () => existsSync(`${db}-wal`) && existsSync(`${db}-shm`)
@@ -121,11 +121,15 @@ export function localOpencodeSelect(db: string, sqlite?: DatabaseSyncCtor | null
       if (!existsSync(db)) return []
       const held = live()
       const conn = new Db(held ? db : `${pathToFileURL(db).href}?mode=ro&immutable=1`, { readOnly: true })
-      let rows: OpencodeSessionRow[]
-      try { rows = conn.prepare(sql).all(...params) as OpencodeSessionRow[] } finally { conn.close() }
+      let rows: T[]
+      try { rows = conn.prepare(sql).all(...params) as T[] } finally { conn.close() }
       // An OpenCode started during an immutable read may have changed pages under it.
       if (held || !live()) return rows
     }
     throw new Error('OpenCode database moved during the read')
   }
+}
+export const localOpencodeSelect = (db: string, sqlite?: DatabaseSyncCtor | null): OpencodeSelect => {
+  const query = localOpencodeQuery(db, sqlite)
+  return (sql, params) => query<OpencodeSessionRow>(sql, params)
 }
