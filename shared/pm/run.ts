@@ -192,7 +192,8 @@ export const isLoginPrompt = (text: string) => /please run \/login|login reached
 // Only the agent's own error line counts: one of the screen's last lines (below
 // it, only the prompt and the footer), never a line of a diff, of code or of a
 // quote shown above (a `+`/`-`, numbered or comment gutter, or a quote,
-// backtick or bracket just before the wording: WHR-831).
+// backtick or bracket just before the wording: WHR-831), except Codex's API
+// error body ('■ unexpected status 400 Bad Request: {"detail":"The 'x' model…').
 const REFUSAL = /The '([^']+)' model is not supported|issue with the selected model \(([^)]+)\)|\bModel "([^"]+)" not found|(model list doesn't include)/i
 const REFUSAL_TAIL = 12 // non-empty lines: Claude's error, its prompt box and footer fit
 export function refusedModelOf(text: string): string | undefined {
@@ -201,7 +202,7 @@ export function refusedModelOf(text: string): string | undefined {
     if (!m) continue
     const before = line.slice(0, m.index).replace(/^[\s│┃|]*/, '')
     if (/^(?:[+-]|\d+\s*[+-]?\s|\/\/|#|\*)/.test(before) || /[(=,]\s*['"`]|`/.test(before)
-      || /['"([{=<:]\s*$/.test(before) && !/error:\s*$/i.test(before)) continue
+      || /['"([{=<:]\s*$/.test(before) && !/(?:error:|\{\s*"(?:detail|message)"\s*:\s*")\s*$/i.test(before)) continue
     return m[1] ?? m[2] ?? m[3] ?? ''
   }
 }

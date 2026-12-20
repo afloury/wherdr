@@ -395,6 +395,7 @@ describe('what a task waits for', () => {
     const box = '╭────╮\n│ >  │\n╰────╯\n  ? for shortcuts'
     expect(refusedModelOf(`> Read the instructions\n  ⎿  There's an issue with the selected model (opus-9). It may not exist or you may not have access to it.\n${box}`)).toBe('opus-9')
     expect(refusedModelOf(`Error: Model "gpt-9" not found\n${box}`)).toBe('gpt-9')
+    expect(refusedModelOf(`■ unexpected status 400 Bad Request: {"detail":"The 'gpt-9' model is not supported when using Codex with a ChatGPT account."}\n›\n  ? for shortcuts`)).toBe('gpt-9')
     // Text about models in a diff, code or a test shown, or long scrolled away: not the agent's (WHR-831).
     for (const shown of [
       '  12 +    expect(refusedModelOf(\'Model "x" not found\')).toBe(\'x\')',
