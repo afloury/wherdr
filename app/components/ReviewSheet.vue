@@ -30,16 +30,27 @@
 // server (POST /api/pm/review-hide), so the counts and every device follow. A
 // snooze ends at its time; a dismissal until something new happens on the task.
 // Under the filter, "N hidden: Show" brings them all back.
+// Follow tab (the default) lists what Home's card counts: the machine tab's
+// projects and, opened from that card, the project tab's (reviewShows). On All
+// done, "N more in other projects: Show" adds the others after them, grouped
+// by project, until it closes.
+// Opens at once: skeletons until the board is read.
 import { linkLabel, mayAccept, prLink, taskRow, type Board, type Card, type ToHandle } from '#shared/pm/board'
 import { reviewLine, reviewNote, workerNote } from '#shared/pm/report'
 import { shotMode } from '#shared/pm/shots'
 import type { MenuItem } from '~/composables/useUi'
 import { projectOption, type ProjectOption } from '~/utils/projectOption'
+import { focusSplit } from '~/utils/projectTabs'
 
 const emit = defineEmits<{ closed: [] }>()
 const open = ref(true)
 const data = ref<Board | null>(null)
-const load = () => api<Board>('/api/pm/board').then((b) => { data.value = b }, () => {})
+// Only the newest read lands: an older answer arriving late never replaces it.
+let reads = 0
+function load() {
+  const n = ++reads
+  return api<Board>('/api/pm/board').then((b) => { if (n === reads) data.value = b }, () => {})
+}
 let timer: ReturnType<typeof setInterval> | undefined
 onMounted(() => { load(); timer = setInterval(() => { if (!document.hidden) load() }, 10_000); addEventListener('keydown', onKey) })
 onBeforeUnmount(() => { clearInterval(timer); removeEventListener('keydown', onKey) })
@@ -51,7 +62,7 @@ const projects = computed(() => data.value?.projects ?? [])
 const counted = (o: ProjectOption) => ({ ...o, count: waiting.value.filter(c => reviewShows(o.value, c.project)).length })
 const busyFirst = (os: ProjectOption[]) => [...os.filter(o => o.count), ...os.filter(o => !o.count)]
 const filterItems = computed(() => [
-  counted({ label: tl('Follow group tab'), value: REVIEW_FOLLOW }),
+  counted({ label: tl('Follow tab'), value: REVIEW_FOLLOW }),
   counted({ label: tl('All'), value: REVIEW_ALL }),
   ...busyFirst(machineGroups.value.map(g => counted({ label: g.name, value: g.id }))),
   ...busyFirst(projects.value.map(p => counted(projectOption(p, `p:${p.key}`)))),
@@ -68,9 +79,19 @@ const fixing = ref<Record<string, string>>({})
 let acted = ''
 // Tasks that need the user now (a login, a payment… NeedsYouCard) come first, the rest keep the board's order.
 const waiting = computed(() => (data.value?.cards ?? []).filter(c => reviewWaits(c) && !handled.value.includes(c.id) && fixing.value[c.id] !== c.yourTurn).sort((a, b) => +!!b.needsHuman - +!!a.needsHuman))
-const live = computed(() => waiting.value.filter(c => reviewShows(filter.value, c.project)))
+// The project tab's focus, read live: a tab changed while open applies at once.
+const focus = computed(() => (reviewFocused.value ? projectFocus.value : null))
+const showOthers = ref(false)
+// Only Follow tab has others: a group or a project picked shows just that.
+const follows = computed(() => filter.value === REVIEW_FOLLOW)
+const shows = (project: string) => reviewShows(filter.value, project) || (follows.value && showOthers.value)
+const split = computed(() => (follows.value
+  ? focusSplit(waiting.value, c => reviewShows(REVIEW_FOLLOW, c.project), c => c.project)
+  : { focused: waiting.value.filter(c => reviewShows(filter.value, c.project)), others: [] }))
+const live = computed(() => (showOthers.value ? [...split.value.focused, ...split.value.others] : split.value.focused))
+const otherProject = computed(() => (card.value && follows.value && !reviewShows(REVIEW_FOLLOW, card.value.project) ? projects.value.find(p => p.key === card.value!.project)?.name ?? card.value.project : ''))
 // What the user hid under this filter (Card.hidden): off the list and the counts, one tap to bring back.
-const hiddenCards = computed(() => (data.value?.cards ?? []).filter(c => c.yourTurn && !c.state?.done && c.hidden && reviewShows(filter.value, c.project)))
+const hiddenCards = computed(() => (data.value?.cards ?? []).filter(c => c.yourTurn && !c.state?.done && c.hidden && shows(c.project)))
 // The list while the sheet is open, in a stable order (the board's again once
 // closed): a task that arrives goes at the end, one that leaves drops out, but
 // the one on screen stays, as last read, with its Handled elsewhere line until
@@ -102,7 +123,9 @@ const card = computed<Card | undefined>(() => held.value ?? items.value[index.va
 // What happened to the one on screen, once it left the list elsewhere.
 const gone = computed(() => (card.value && !held.value && !live.value.some(c => c.id === card.value!.id) ? handledElsewhere(card.value, data.value?.cards.find(c => c.id === card.value!.id)) : ''))
 // Another filter, or another home tab followed: the list again, from its first one.
-watch([filter, machineBarPick], () => { order.value = []; at.value = 0; sync() })
+// The focus by its keys: projectFocus is a new Set each time the coordinators reload (every 30 s).
+const focusKey = computed(() => (focus.value ? [...focus.value].sort().join(' ') : null))
+watch([filter, machineBarPick, focusKey], () => { order.value = []; at.value = 0; showOthers.value = false; sync() })
 const dir = ref(1)
 const go = (step: number) => {
   if (done.value) return
@@ -264,6 +287,7 @@ function onKey(e: KeyboardEvent) {
           <SpaceMenu v-if="!gone" :items="snoozeItems" :title="tl('Snooze')" icon="i-lucide-alarm-clock" :label="tl('Snooze')" size="lg" data-testid="review-snooze" />
           <UButton v-if="!gone" icon="i-lucide-eye-off" color="neutral" variant="ghost" size="lg" class="icon-btn" :disabled="hiding" :aria-label="tl('Dismiss')" :title="tl('Dismiss until something new happens')" data-testid="review-dismiss" @click="hide({ dismiss: true })" />
         </header>
+        <p v-if="otherProject" class="muted review-other" data-testid="review-other-project">{{ tl(`Other project: ${otherProject}`) }}</p>
         <p v-if="gone" class="muted review-gone" data-testid="review-gone">{{ tl(`Handled elsewhere: ${gone}`) }}</p>
         <p v-if="card.needsHuman" class="review-needs" data-testid="review-needs">
           <b>{{ tl(`Needs you now: ${card.needsHuman.kind}`) }}</b>
@@ -297,6 +321,15 @@ function onKey(e: KeyboardEvent) {
         <p><b>{{ tl('All done') }}</b></p>
         <p class="muted">{{ items.length ? tl(`${items.length} passed over, still in the list.`) : tl('The engine takes over: approved tasks merge in their own order.') }}</p>
         <UButton v-if="items.length" color="neutral" variant="outline" size="xl" icon="i-lucide-rotate-ccw" data-testid="review-restart" @click="at = 0">{{ tl('Back to the first') }}</UButton>
+        <p v-if="split.others.length && !showOthers" class="muted review-more" data-testid="review-more">
+          <span>{{ tl(`${split.others.length} more in other projects`) }}</span>
+          <UButton color="neutral" variant="link" size="lg" data-testid="review-show-others" @click="showOthers = true">{{ tl('Show') }}</UButton>
+        </p>
+      </div>
+
+      <div v-else key="loading" class="review-loading" aria-hidden="true" data-testid="review-loading">
+        <USkeleton class="review-skel-head" />
+        <USkeleton class="review-skel-body" />
       </div>
         </Transition>
       </div>
@@ -346,7 +379,12 @@ function onKey(e: KeyboardEvent) {
 .review-head h3 { flex: 1; min-width: 0; margin: 0; font: 600 16px/1.3 var(--display); overflow-wrap: anywhere; }
 .review-gone { font: 12px/1.4 var(--mono); }
 .review-head .icon-btn { flex: none; }
-@media (pointer: coarse) { .review-head .icon-btn { width: 44px; height: 44px; } .review-hidden button { min-height: 44px; min-width: 44px; } }
+@media (pointer: coarse) { .review-head .icon-btn { width: 44px; height: 44px; } .review-hidden button, .review-more button { min-height: 44px; min-width: 44px; } }
+.review-other { font: 12px/1.4 var(--mono); }
+.review-loading { display: grid; gap: 10px; }
+.review-skel-head { height: 24px; width: 60%; }
+.review-skel-body { height: 160px; }
+.review-more { display: flex; align-items: center; justify-content: center; gap: 8px; font: 12px/1.4 var(--mono); }
 .review-hidden { display: flex; align-items: center; justify-content: space-between; gap: 8px; font: 12px/1.4 var(--mono); }
 .review-meta { display: flex; flex-wrap: wrap; gap: 4px 12px; color: var(--muted); font: 12px/1.4 var(--mono); }
 .review-needs { display: flex; flex-wrap: wrap; gap: 4px 12px; min-width: 0; color: var(--blocked); font: 12px/1.4 var(--mono); overflow-wrap: anywhere; }

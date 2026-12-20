@@ -24,6 +24,9 @@ import { createAgyTranscripts } from './agyTranscripts'
 import { agySession } from './agySessions'
 import { type HermesLoc, createHermesTranscripts, locateHermes } from './hermesTranscripts'
 import { createPiTranscripts } from './piTranscripts'
+import { type OpencodeLoc, createOpencodeTranscripts } from './opencodeTranscripts'
+import { isSqliteUnsupported } from './sqliteDb'
+import { opencodeDbPath, opencodeSelect, opencodeSession } from './opencodeSessions'
 import { readParsedJobs } from './claudeJobs'
 
 const PREVIEW_BYTES = 256 * 1024 // card previews read this much first (latestReply)
@@ -38,8 +41,9 @@ export interface TranscriptPane {
   title?: string | null
 }
 
-export interface Loc { file: string, session: string, guessed?: boolean, python?: string }
+export interface Loc { file: string, session: string, guessed?: boolean, python?: string, pid?: number }
 const hermesLoc = (loc: Loc): HermesLoc => ({ db: loc.file, session: loc.session, ...(loc.python ? { python: loc.python } : {}) })
+const opencodeLoc = (loc: Loc): OpencodeLoc => ({ db: loc.file, session: loc.session, ...(loc.pid ? { pid: loc.pid } : {}) })
 interface CodexRollout { file: string, id: string, ts: number, mtimeMs: number }
 // Window in which a Codex's conversation is created around its appearance.
 const CODEX_BIRTH_BEFORE = 5000
@@ -1530,6 +1534,9 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
   const cmd = createCommandCodeState({ fs })
   const agy = createAgyTranscripts({ home, fs, now })
   const hermes = createHermesTranscripts({ fs })
+  const opencode = createOpencodeTranscripts({ fs })
+  // OpenCode panes whose machine cannot read OpenCode (no binary, no node:sqlite).
+  const opencodeUnsupported = new Set<string>()
   const pi = createPiTranscripts({ home, fs, herdr, parse: (lines, h, cwd) => parseOmp(lines, h, [], cwd, 'pi') })
   // File -> state (size, generation) and when this server first saw it, for
   // whole-second mtimes (see SETTLE_MS); `file|size|gen` -> checksum of the
@@ -1923,6 +1930,20 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
         const screen = async () => String((await herdr('pane.screen', { pane_id: pane.id }, 4000)).text || '')
         const h = proc ? await locateHermes(fs, home, proc, screen) : null
         if (h) loc = { file: h.db, session: h.session, ...(h.python ? { python: h.python } : {}) }
+      } else if (pane.agent === 'opencode') {
+        // The session the terminal shows, never a guess; on another machine,
+        // read by the pane's own OpenCode binary.
+        const db = opencodeDbPath({}, home)
+        const proc = db ? await paneProcess(pane.id, 'opencode') : null
+        const pid = fs !== localFs && Number.isSafeInteger(proc?.pid) ? proc!.pid as number : undefined
+        try {
+          const id = proc && db ? await opencodeSession({ argv: proc.argv, argvExact: proc.argvExact, cwd: proc.cwd || pane.cwd, startedAt: proc.startedAt, title: pane.title }, opencodeSelect(fs, db, pid)) : null
+          if (id) loc = { file: db!, session: id, ...(pid ? { pid } : {}) }
+          opencodeUnsupported.delete(pane.id)
+        } catch (e) {
+          if (!isSqliteUnsupported(e)) throw e
+          opencodeUnsupported.add(pane.id)
+        }
       } else if (pane.agent === 'codex') loc = await locateCodexPane(pane)
       else if (pane.agent === 'pi') loc = await pi.locate(pane, true)
       else if (pane.agentSession) {
@@ -2279,6 +2300,7 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
     if (pane.agent === 'devin') return devin.search({ ...pane, agentSession: loc.session }, query, deadline)
     if (pane.agent === 'agy') return agy.search({ ...pane, agentSession: loc.session }, query, deadline)
     if (pane.agent === 'hermes') return hermes.search(hermesLoc(loc), query, deadline)
+    if (pane.agent === 'opencode') return opencode.search(opencodeLoc(loc), query, deadline)
     if (pane.agent === 'pi') return pi.search(loc, query, deadline)
     // The transcript path tells the real kind (closed agent mislabeled).
     const kind = transcriptKind(loc.file) || pane.agent
@@ -2331,7 +2353,7 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
       if (history) return history
     }
     const loc = await locate(pane, Boolean(opts.fresh))
-    if (!loc) return { available: false, reason: 'not_found' }
+    if (!loc) return { available: false, reason: pane.agent === 'opencode' && opencodeUnsupported.has(pane.id) ? 'unsupported' : 'not_found' }
     if (pane.agent === 'devin') {
       const r = await devin.chat({ ...pane, agentSession: loc.session }, opts)
       for (const item of r.items || []) if (item.role === 'assistant' && item.ref) replyKeys.set(item, `devin:${r.session}:${item.ref}`)
@@ -2345,6 +2367,11 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
     if (pane.agent === 'hermes') {
       const r = await hermes.chat(hermesLoc(loc), opts)
       for (const item of r.items || []) if (item.role === 'assistant' && item.ref) replyKeys.set(item, `hermes:${r.session}:${item.ref}`)
+      return r
+    }
+    if (pane.agent === 'opencode') {
+      const r = await opencode.chat(opencodeLoc(loc), opts)
+      for (const item of r.items || []) if (item.role === 'assistant' && item.ref) replyKeys.set(item, `opencode:${r.session}:${item.ref}`)
       return r
     }
     if (pane.agent === 'pi') {
@@ -2497,7 +2524,7 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
     // Command Code previews come from the guarded chat itself until the
     // short-preview path carries generation evidence.
     if (pane.agent === 'cmd') return null
-    if (pane.agent === 'agy' || pane.agent === 'hermes' || pane.agent === 'pi') return null // SQLite or branched tree, not linear JSONL.
+    if (pane.agent === 'agy' || pane.agent === 'hermes' || pane.agent === 'opencode' || pane.agent === 'pi') return null // SQLite or branched tree, not linear JSONL.
     if (!hasTranscript(pane.agent)) return null
     const loc = await locate(pane)
     if (!loc) return null
@@ -2540,7 +2567,7 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
     if (!loc || path.basename(loc.file) !== fileId) return null
     if (pane.agent === 'devin') return devin.image({ ...pane, agentSession: loc.session }, fileId, ref, index)
     if (pane.agent === 'agy') return agy.image({ ...pane, agentSession: loc.session }, fileId, ref, index)
-    if (pane.agent === 'hermes') return null
+    if (pane.agent === 'hermes' || pane.agent === 'opencode') return null
     const m = /^(\d+):(\d+)$/.exec(String(ref || ''))
     if (!m) return null
     const off = Number(m[1])
@@ -2596,6 +2623,10 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
     if (pane.agent === 'hermes') {
       const loc = await locate(pane)
       return loc ? hermes.model(hermesLoc(loc)) : null
+    }
+    if (pane.agent === 'opencode') {
+      const loc = await locate(pane)
+      return loc ? opencode.model(opencodeLoc(loc)) : null
     }
     if (pane.agent === 'pi') {
       const loc = await locate(pane)
@@ -2752,6 +2783,7 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
     const last = lastLoc.get(paneId)
     if (last) agy.forgetFile(last.file)
     pi.forget(paneId)
+    opencodeUnsupported.delete(paneId)
     locCache.delete(paneId)
     lastLoc.delete(paneId)
     selections.delete(paneId)

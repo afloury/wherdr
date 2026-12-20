@@ -41,7 +41,12 @@ describe('terminal fallback after native recognition', () => {
     expect(confirmedInput(text)).toBe(true)
     expect(classifyScreen({ text, agent })).toBe('input')
   })
-  it.each(['gemini', 'opencode', 'kimi', null])('does not infer a menu from an unsupported agent %s', agent => {
+  it('confirms the OpenCode 1.19.6 field, and nothing without its footer', () => {
+    const field = ['  ┃', '  ┃  Say hi', '  ┃', '  ┃  Build · Big Pickle OpenCode', '  ╹' + '▀'.repeat(60), '   ~/project       7.1K (4%)  ctrl+p commands']
+    expect(classifyScreen({ text: ['  ┃  Earlier message', '', '     Hi there.', '', ...field].join('\n'), agent: 'opencode', status: 'idle' })).toBe('input')
+    expect(classifyScreen({ text: ['  ┃  Earlier message', '', '     Hi there.'].join('\n'), agent: 'opencode', status: 'idle' })).toBe('terminal')
+  })
+  it.each(['gemini', 'kimi', null])('does not infer a menu from an unsupported agent %s', agent => {
     expect(classifyScreen({ text: 'A normal reply without a known input marker', agent })).toBe('unknown')
   })
   it.each([

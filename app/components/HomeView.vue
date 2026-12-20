@@ -58,12 +58,12 @@ useNotificationRekey()
 // Counters follow the selected machine or group; unreachable machines stay out.
 const baseOfPane = (p: Pane) => { const m = machineInfo(p.machine); return m ? m.baseKey ?? m.key : p.machine || '' }
 // First load (WHR-329, useHomeLoad): skeletons until every section's first read
-// is in, then the whole list in one paint; never back to skeletons after. A
+// has ended, then the whole list in one paint; never back to skeletons after. A
 // short load shows none (useDelayedFlag); herdr-core down shows its notice. A
-// failed read, or one pending past the deadline, shows an error and Try again.
+// failed read, or one pending past the deadline, opens the list too, with an
+// error naming that section and Try again above it (WHR-783).
 // The state kept on this device lacks those sections: shown alone only while
 // the network is down, without opening the gate.
-watchEffect(() => { if (!homeListReady.value && st.value.ok && !offlineView.value && homeSectionsLoaded()) homeListReady.value = true })
 const homeLate = ref(false)
 let homeDeadline: ReturnType<typeof setTimeout> | undefined
 const armHomeDeadline = () => { clearTimeout(homeDeadline); homeLate.value = false; homeDeadline = setTimeout(() => { homeLate.value = true }, HOME_LOAD_DEADLINE) }
@@ -73,7 +73,9 @@ onBeforeUnmount(() => clearTimeout(homeDeadline))
 const listShown = computed(() => homeListReady.value || (offlineView.value && netDown.value))
 // Only with the live link up: a read failed while the network was still down
 // (a reloaded page, the state kept offline) keeps the skeletons, not the error.
-const homeLoadError = computed(() => !listShown.value && linkShown.value && st.value.ok && (homeLoadFailed() || homeLate.value))
+// Shown while a section never loaded; its next successful read (a poll, a wake) clears it.
+const homeLoadError = computed(() => linkShown.value && st.value.ok && !homeSectionsLoaded() && (homeLoadEnded() || homeLate.value))
+watchEffect(() => { if (!homeListReady.value && st.value.ok && !offlineView.value && (homeSectionsLoaded() || homeLoadError.value)) homeListReady.value = true })
 function retryHomeLoad() {
   resetHomeLoad()
   armHomeDeadline()
@@ -84,12 +86,12 @@ function retryHomeLoad() {
   if (p.quotas !== 'ok') reloadQuotas()
   homeRetryTick.value++
 }
-// Until the list is ready, every section not in yet (failed, or still pending:
-// a read sent offline may fail only later) reads again when the live link
-// comes up and on every wake (visible, pageshow, online, focus): no Try again
-// and no wait for the next poll once the network is back.
+// Every section not in yet (failed, or still pending: a read sent offline may
+// fail only later) reads again when the live link comes up and on every wake
+// (visible, pageshow, online, focus): no Try again and no wait for the next
+// poll once the network is back.
 watch([linkShown, socketWake], ([up]) => {
-  if (up && homeShown.value && !homeListReady.value && !homeSectionsLoaded()) retryHomeLoad()
+  if (up && homeShown.value && !homeSectionsLoaded()) retryHomeLoad()
 })
 const homeSkeleton = useDelayedFlag(computed(() => !listShown.value && !homeLoadError.value && !(linkShown.value && !st.value.ok && !!st.value.error)))
 const counts = computed(() => tabCounts(...counted(projectFocus.value), machineBarSelection.value))
@@ -221,10 +223,13 @@ const projectEntries = computed<TabEntry[]>(() => projectBarShown.value.map((id)
   const label = group?.name ?? c?.name ?? id
   return { id, label, title: label, status: null, n, group: !!group, color: c?.color, workspace: !!c?.workspace, none: !n }
 }))
+// Each project tab reopens its last conversation, like the machine tabs (useMachineConversation.ts).
+const switchProjectConversation = useProjectConversation()
 function pickProject(id: string) {
   if (id === projectBarPick.value) homeScroll.value?.scrollTo({ top: 0 })
   haptic()
   projectBarSaved.value = id
+  switchProjectConversation()
 }
 // The project picked has nothing on this machine tab: where it runs instead.
 const projectHere = (id: string) => [...projectFocus.value ?? []].some(k => projectTabPlaces.value.has(k) && projectOnBarItem(k, id))
@@ -546,7 +551,7 @@ function resetListWidth() {
       <MachineQuotaBlocks v-if="!oneMachine" :blocks="machineQuotaBlocks" />
       </template>
 
-      <SettingsSkeleton v-if="homeLoadError" error="Part of the list did not load." @retry="retryHomeLoad" />
+      <SettingsSkeleton v-if="homeLoadError" :error="homeLoadErrorText()" @retry="retryHomeLoad" />
       <HomeSkeleton v-else-if="homeSkeleton" />
       <!-- Mounted while hidden: each section reads its data, shown once all have. -->
       <div v-show="listShown && !homeSkeleton" data-testid="home-sections">
