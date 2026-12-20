@@ -2291,7 +2291,9 @@ An agent that refuses its model in its first minutes and stays at its prompt
 with the selected model*, omp's *Model "…" not found*) puts the task in *Your
 turn* with *The agent refused model sonnet (codex)*, and its coordinator is
 woken once with that reason (its autopilot on). wherdr does not start it again
-with the same model: give the task another one.
+with the same model: give the task another one. Only the agent's own error,
+at rest above its prompt, counts: a working agent, or one whose screen shows
+that wording in a diff, code or a test, is never flagged.
 
 When wherdr hands the worker work of its own (a catch-up with the base branch,
 a CI fix), the task leaves *Your turn* and its card says *the agent is
