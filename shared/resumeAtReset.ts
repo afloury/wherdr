@@ -19,9 +19,9 @@ export interface ResumeArm {
   account: string | null // account key when armed (null: unknown)
   armedAt: number
   // The conversation it was set on (WHR-813): core reuses addresses, and a new
-  // program can start in the same terminal. `pane`: its id; `born`: the
-  // terminal's creation time; `pid`: its program's process (core's terminal.get).
-  pane?: string
+  // program can start in the same terminal. `born`: the terminal's creation
+  // time; `pid`: its program's process (core's terminal.get). Not the pane id:
+  // it follows the terminal's space or tab (shared/coreState.ts), not its conversation.
   born?: number
   pid?: number
   // Being typed: a restart finds it so and never types it again ('unseen').
@@ -73,7 +73,7 @@ export type CancelReason = 'user' | 'wrote' | 'working' | 'gone' | 'moved' | 'ac
 export const SILENT: readonly CancelReason[] = ['user', 'wrote', 'working', 'gone']
 
 export interface Now {
-  pane?: Pick<Pane, 'id' | 'agent' | 'status' | 'usageLimit'> // the pane at that terminal, if any
+  pane?: Pick<Pane, 'agent' | 'status' | 'usageLimit'> // the pane at that terminal, if any
   identity?: Identity | null // core's terminal.get there (null: unread)
   account: string | null
   readings: { limited?: { resetsAt: number | null }, at: number }[] // the account readings of that machine
@@ -86,11 +86,11 @@ export function decide(a: ResumeArm, n: Now): Decision {
   const p = n.pane
   if (a.sending) return { do: 'wait' } // typing now: the store settles it
   if (!p || p.agent !== a.program) return { do: 'cancel', reason: 'gone' }
-  // Another conversation at that address: another pane, terminal or program run.
+  // Another conversation at that address: another terminal or program run.
   // A resume set before identities were kept (no born/pid) is not typed either.
   const id = n.identity
   const differs = (k: keyof Identity) => a[k] !== undefined && id?.[k] !== undefined && id[k] !== a[k]
-  if ((a.pane && p.id !== a.pane) || differs('born') || differs('pid')) return { do: 'cancel', reason: 'gone' }
+  if (differs('born') || differs('pid')) return { do: 'cancel', reason: 'gone' }
   if (a.mode === 'resume' && (a.born === undefined || a.pid === undefined)) return { do: 'cancel', reason: 'gone' }
   if (p.status === 'working') return { do: 'cancel', reason: 'working' }
   if (a.account && n.account && a.account !== n.account) return { do: 'cancel', reason: 'account' }

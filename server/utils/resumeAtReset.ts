@@ -88,7 +88,7 @@ export function createResumeAtReset(deps: ResumeDeps) {
       const a: ResumeArm = {
         terminal: p.coreAddress, mode, program: l.program, resetsAt: l.resetsAt!, armedAt: t,
         account: accountOf(deps.quotas(), l.program, p.machine ?? ''),
-        pane: p.id, ...(id?.born !== undefined ? { born: id.born } : {}), ...(id?.pid !== undefined ? { pid: id.pid } : {}),
+        ...(id?.born !== undefined ? { born: id.born } : {}), ...(id?.pid !== undefined ? { pid: id.pid } : {}),
         ...(mode === 'resume' ? { text } : {}),
       }
       arms.set(a.terminal, a)

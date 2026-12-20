@@ -10,7 +10,7 @@ const limit = (extra = {}) => ({ program: 'codex' as const, resetsAt: RESET, aut
 const pane = (extra: Partial<Pane> = {}) => ({ id: 'p1', coreAddress: 't1', agent: 'codex', status: 'idle', title: null, cwd: '/w', agentSession: null, machine: '', usageLimit: limit(), ...extra }) as Pane
 // The conversation as core identifies it (terminal.get): creation time, program's process.
 const ID = { born: 5, pid: 42 }
-const arm = (extra: Partial<ResumeArm> = {}): ResumeArm => ({ terminal: 't1', mode: 'resume', text: 'Go on.', program: 'codex', resetsAt: RESET, account: 'a', armedAt: H, pane: 'p1', ...ID, ...extra })
+const arm = (extra: Partial<ResumeArm> = {}): ResumeArm => ({ terminal: 't1', mode: 'resume', text: 'Go on.', program: 'codex', resetsAt: RESET, account: 'a', armedAt: H, ...ID, ...extra })
 const at = (extra: Partial<Now> = {}): Now => ({ pane: pane(), identity: ID, account: 'a', readings: [], now: RESET + RESUME_DELAY_MS, ...extra })
 
 describe('arming at a limit\'s reset', () => {
@@ -39,7 +39,7 @@ describe('the tick\'s decision', () => {
     ['its limit gone from the screen (plainly ready): fires', {}, { pane: pane({ usageLimit: undefined }) }, { do: 'fire' }],
     ['terminal gone', {}, { pane: undefined }, { do: 'cancel', reason: 'gone' }],
     ['agent exited (a shell now)', {}, { pane: pane({ agent: null as never }) }, { do: 'cancel', reason: 'gone' }],
-    ['another pane at that address now', {}, { pane: pane({ id: 'p2' }) }, { do: 'cancel', reason: 'gone' }],
+    ['the same conversation moved to another space or tab (another pane id): fires', {}, { pane: pane({ id: 's7332:p1' }) }, { do: 'fire' }],
     ['another terminal took the address (created later)', {}, { identity: { ...ID, born: 9 } }, { do: 'cancel', reason: 'gone' }],
     ['the program started again in the same terminal', {}, { identity: { ...ID, pid: 43 } }, { do: 'cancel', reason: 'gone' }],
     ['identity unread at the reset: a resume waits', {}, { identity: null }, { do: 'wait' }],
@@ -81,7 +81,7 @@ describe('the store', () => {
     const clock = { t: H }, disk = { arms: null as unknown }
     const { r, sent, ended } = setup(clock, disk)
     const a = await r.arm(pane(), 'resume', 'Go on.')
-    expect(a).toMatchObject({ account: 'a', resetsAt: RESET, text: 'Go on.', pane: 'p1', ...ID })
+    expect(a).toMatchObject({ account: 'a', resetsAt: RESET, text: 'Go on.', ...ID })
     const panes = [pane()]
     r.apply(panes)
     expect(panes[0]!.resumeAt).toEqual({ mode: 'resume', resetsAt: RESET, armedAt: H, text: 'Go on.' })
