@@ -111,8 +111,23 @@ resets 15:00 · continues automatically*.
 
 ### Snooze or resume at the reset
 
-The server can hold one *snooze* or *resume* per conversation at its limit (the buttons come in a
-later release). It is set with `POST /api/resume-at-reset` `{"pane_id", "mode": "snooze" | "resume",
+While a conversation shows its limit, a card above the message field says why sending fails now
+(*Usage limit reached · resets 15:00*) and offers, while the agent is idle:
+
+- **Snooze**: nothing is sent; you are told when the limit lifts.
+- **Resume at reset…**: a window shows exactly what will be typed at the reset: *Continue where
+  you left off.* (editable), or **My draft**, the message field's text copied when you pick it
+  (it leaves the field, so it is not sent twice). Typing in the field afterwards cancels it.
+- When Claude shows *Continuing automatically*, the card mirrors it (*Claude continues by itself
+  at 15:01*) and its **Cancel** presses Esc in Claude's terminal; no second resume is offered.
+- With no known reset time there is no timer: **Check limits** (Codex: reads the account's limits)
+  and **Dismiss**.
+
+Once set, the card shows *Resumes at 15:01* (with the text and when it was set) or *Snoozed until
+15:01*, with **Cancel**, and the agent's card on the home shows the time on an accent pill instead
+of *Limit*.
+
+The server holds one *snooze* or *resume* per conversation. It is set with `POST /api/resume-at-reset` `{"pane_id", "mode": "snooze" | "resume",
 "text"}` and cancelled with `DELETE /api/resume-at-reset?pane_id=…`. It needs a live limit with a
 known reset time and an idle agent; a *resume* also needs a text to send, and is refused while
 Claude shows *Continuing automatically* (Claude resumes by itself). A new one replaces the old one.
