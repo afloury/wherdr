@@ -6,7 +6,7 @@
 // another added later with the same key never sees, nor opens, the old hooks.
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import path from 'node:path'
-import { HOOK_KINDS, HOOKS_PER_PROJECT_MAX, hookName, type Hook, type HookKind } from '../../shared/pm/hooks'
+import { HOOK_KINDS, HOOK_PER_DAY, HOOK_PER_DAY_MAX, HOOKS_PER_PROJECT_MAX, hookName, type Hook, type HookKind } from '../../shared/pm/hooks'
 import { readJsonOrMissing, writeJsonAtomic } from './atomicWrite'
 import { DATA_DIR } from './env'
 import { HerdrError } from './herdr'
@@ -86,6 +86,22 @@ export function createHookStore(file = path.join(DATA_DIR, 'projects', 'hooks.js
       const h = find(f, project, id)
       if (on) delete h.manualMerge
       else h.manualMerge = false
+      return pub(h)
+    }),
+    // Its daily cap (1-HOOK_PER_DAY_MAX; its kind's default is kept as missing).
+    setPerDay: (project: string, id: string, n: unknown) => change((f) => {
+      if (!Number.isInteger(n) || (n as number) < 1 || (n as number) > HOOK_PER_DAY_MAX) throw new HerdrError('bad_input', `perDay: a whole number, 1-${HOOK_PER_DAY_MAX}`)
+      const h = find(f, project, id)
+      if (n === HOOK_PER_DAY[h.kind]) delete h.perDay
+      else h.perDay = n as number
+      return pub(h)
+    }),
+    // Task kind: its tasks start without the user's Start. Off is the default.
+    setAutoStart: (project: string, id: string, on: boolean) => change((f) => {
+      const h = find(f, project, id)
+      if (h.kind !== 'task') throw new HerdrError('bad_input', 'autoStart: task webhooks only')
+      if (on) h.autoStart = true
+      else delete h.autoStart
       return pub(h)
     }),
     // The hook a bearer token opens, if any (the inbound endpoint then checks its project and kind).

@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { mockNuxtImport, mountSuspended, registerEndpoint } from '@nuxt/test-utils/runtime'
 import { getQuery, getRequestHeader, readBody, sendNoContent, setResponseHeader } from 'h3'
 import BoardView from '~/components/BoardView.vue'
-import { desk, herdrState } from '~/composables/useHerdr'
+import { desk, herdrState, listDocked } from '~/composables/useHerdr'
 import { answerConfirm, confirmState, menuState } from '~/composables/useUi'
 import { boardColumns, cardOf, type Board } from '#shared/pm/board'
 import { boardTagPart, summaryOf } from '#shared/pm/boardSummary'
@@ -179,6 +179,54 @@ it('To review counts what Tasks to review lists and opens it; neutral when nothi
   await vi.waitFor(() => expect(empty.findAll('[data-testid="board-card"]')).toHaveLength(2))
   expect(empty.find('[data-testid="board-review"]').text()).toBe('To review')
   expect(empty.find('[data-testid="board-review-n"]').exists()).toBe(false)
+})
+
+it('To review hides beside the docked sidebar, whose Tasks to review card does it', async () => {
+  listDocked.value = true
+  try {
+    const w = await mount()
+    expect(w.find('[data-testid="board-review"]').exists()).toBe(false)
+  }
+  finally { listDocked.value = false }
+})
+
+it('a header too narrow for its filters keeps one line: one Filters button with the count of filters on, which opens them', async () => {
+  // No layout in jsdom: a 390 px header, each control 100 px wide.
+  const spies = [vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(390), vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(100), vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(300)]
+  try {
+    const w = await mount()
+    const button = () => w.find('[data-testid="board-filters-button"]')
+    await vi.waitFor(() => expect(button().text()).toBe('Filters'))
+    await pick(w, 'board-tag', 'client')
+    expect(button().text()).toBe('Filters · 1')
+    await pick(w, 'board-project', 'CO')
+    expect(button().text()).toBe('Filters · 2')
+    await button().trigger('click')
+    const sheet = w.findAllComponents({ name: 'AppSheet' }).find(c => c.props('title') === 'Filters')!
+    await vi.waitFor(() => expect(sheet.props('open')).toBe(true))
+    // Teleported: found as components.
+    expect(sheet.findAllComponents({ name: 'USelect' }).map(c => c.vm.$attrs['data-testid'])).toEqual(['board-filter-project', 'board-filter-tag'])
+    expect(sheet.findAllComponents({ name: 'UButton' }).map(c => c.text())).toContain('Machines')
+  }
+  finally { spies.forEach(s => s.mockRestore()) }
+})
+
+it('a setup button arriving after the board measures the header again: the filters go behind Filters', async () => {
+  // No layout in jsdom: a 390 px header, each control 60 px, the filters 100 px: they fit until the setup button comes.
+  const spies = [vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(390), vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(60), vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(100)]
+  let late!: () => void
+  const held = new Promise<void>((resolve) => { late = resolve })
+  const answer = () => late()
+  overview = () => held.then(pmOn)
+  try {
+    const w = await mount()
+    expect(w.find('[data-testid="setup-button"]').exists()).toBe(false)
+    expect(w.find('[data-testid="board-filters-button"]').exists()).toBe(false)
+    answer()
+    await vi.waitFor(() => expect(w.find('[data-testid="setup-button"]').exists()).toBe(true))
+    await vi.waitFor(() => expect(w.find('[data-testid="board-filters-button"]').exists()).toBe(true))
+  }
+  finally { spies.forEach(s => s.mockRestore()) }
 })
 
 it('the project picker: All projects without groups; Follow machine tab once groups exist, in step with the home tab; the pick is kept', async () => {

@@ -6,7 +6,8 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Quotas } from '../shared/types'
 import { createPmStore } from '../server/utils/pmStore'
-import { alfredView, answerProposal, coordinatorsView, issueToken, noteTurn, runCommand, setCoordinatorAgent, startCoordinator, takeUpdateNotice, userMessageTo } from '../server/utils/pmCoordinator'
+import { alfredView, answerProposal, coordinatorsView, issueToken, runCommand, setCoordinatorAgent, startCoordinator, takeUpdateNotice, userMessageTo } from '../server/utils/pmCoordinator'
+import { noteTurn } from '../server/utils/coordinatorTurn'
 import { CoreError } from '../server/utils/core'
 import { REMOTE_SCRIPT } from '../server/utils/pmVisibility'
 import { inTurn } from '../server/utils/terminalTurns'
@@ -62,7 +63,8 @@ beforeEach(async () => {
   ] }))
   token = await issueToken(store, 'CO')
 })
-afterEach(() => fs.rm(dir, { recursive: true, force: true }))
+// A start's last background write (its greeting delivered) may land while the folder is removed: retried.
+afterEach(() => fs.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }))
 
 describe('the token', () => {
   it('works for its own project only, and a new one replaces it', async () => {

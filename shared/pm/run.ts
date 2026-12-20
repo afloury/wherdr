@@ -2,7 +2,7 @@
 // wherdr.* labels on herdr-core, so the engine finds it again after a restart.
 import type { NeedsHuman } from './needsHuman'
 import type { Project } from './project'
-import { checkPrefs, effortArgs, modelMisfit, modelProgram, programName, reviewerCheck, validModel, type ContextSpec, type Program, type TextPref, type WorkflowError, type Prefs, type Step, type Template, type Weight } from './workflow'
+import { checkPrefs, effortArgs, modelMisfit, modelProgram, programName, reviewerCheck, validModel, type ContextSpec, type Program, type TextPref, type WorkflowError, type Prefs, type Step, type Template, type Weight, type Guards } from './workflow'
 import { commandWords, resolveAgent, type AgentRef, type NamedAgent } from './namedAgents'
 import type { ContextFolder } from './context'
 import { fillBase, planSteps, type StepState } from './steps'
@@ -23,8 +23,8 @@ import type { RepliedMark } from './elsewhere'
 import type { ReleaseIdle } from './releaseIdle'
 
 // Who made a task: the user (the board, their turn), the coordinator in a
-// wake, an automation, a mission.
-export type TaskOrigin = 'user' | 'coordinator' | 'automation' | 'mission'
+// wake, an automation, a mission, a project's webhook.
+export type TaskOrigin = 'user' | 'coordinator' | 'automation' | 'mission' | 'webhook'
 
 export interface Task {
   id: string // <project key>-<n>
@@ -81,6 +81,10 @@ export interface Task {
   autopilot?: true // started or added by the coordinator in a wake: its autopilot's own
   auto?: string // the automation that added it
   origin?: TaskOrigin // who made it: only automatic work is held by the pace (pace.ts)
+  // The webhook that added it (shared/pm/hooks.ts): manualMerge, its merge is the user's whatever the
+  // workflow says (taken from the hook when added); setAside, why the light check held it for the user;
+  // userStart, its hook does not start tasks automatically: only the user's Start does.
+  hook?: { id: string, name: string, manualMerge?: true, setAside?: string, userStart?: true }
   addedBy?: string // who added it: 'user', 'automation', or a coordinator's key (MAIN for the main one)
   held?: string // an automatic start waits for memory on its machine (memory.ts): the engine starts it once memory is back
   machineWait?: string // the engine's start found this machine (key) unreachable: held, it starts once a machine that fits is back (startHeld, startChained)
@@ -189,9 +193,22 @@ export const isLoginPrompt = (text: string) => /please run \/login|login reached
 // Codex: "The 'sonnet' model is not supported when using Codex with a ChatGPT account." or "model list doesn't include";
 // Claude: "There's an issue with the selected model (x). It may not exist or you may not have access to it.";
 // omp: 'Model "x" not found'. undefined: no refusal.
+// Only the agent's own error line counts: one of the screen's last lines (below
+// it, only the prompt and the footer), never a line of a diff, of code or of a
+// quote shown above (a `+`/`-`, numbered or comment gutter, or a quote,
+// backtick or bracket just before the wording: WHR-831), except Codex's API
+// error body ('■ unexpected status 400 Bad Request: {"detail":"The 'x' model…').
+const REFUSAL = /The '([^']+)' model is not supported|issue with the selected model \(([^)]+)\)|\bModel "([^"]+)" not found|(model list doesn't include)/i
+const REFUSAL_TAIL = 12 // non-empty lines: Claude's error, its prompt box and footer fit
 export function refusedModelOf(text: string): string | undefined {
-  const m = /The '([^']+)' model is not supported|issue with the selected model \(([^)]+)\)|\bModel "([^"]+)" not found|(model list doesn't include)/i.exec(text)
-  return m ? (m[1] ?? m[2] ?? m[3] ?? '') : undefined
+  for (const line of text.split('\n').filter(l => l.trim()).slice(-REFUSAL_TAIL).reverse()) {
+    const m = REFUSAL.exec(line)
+    if (!m) continue
+    const before = line.slice(0, m.index).replace(/^[\s│┃|]*/, '')
+    if (/^(?:[+-]|\d+\s*[+-]?\s|\/\/|#|\*)/.test(before) || /[(=,]\s*['"`]|`/.test(before)
+      || /['"([{=<:]\s*$/.test(before) && !/(?:error:|\{\s*"(?:detail|message)"\s*:\s*")\s*$/i.test(before)) continue
+    return m[1] ?? m[2] ?? m[3] ?? ''
+  }
 }
 export const isAuthFailure = (text: string) => /not logged in|log ?in again|please (run )?\/?login|authenticat|unauthori[sz]ed|invalid api key|\b401\b/i.test(text)
 export { effortText, programName } from './workflow'
@@ -312,8 +329,12 @@ export const startMissing = (start: string, why: string) => why
   : `Branch \`${start}\`, which this task type starts from, is not on the remote (nor in the clone, without one): push it, then start the task again`
 
 // A task's planned steps, with its working branch.
-export const taskPlan = (t: Template, task: Pick<Task, 'type' | 'prefs' | 'base'>, p?: Pick<Project, 'base'>) =>
-  planSteps(t, { type: task.type, ...(task.prefs ? { prefs: task.prefs } : {}) }, taskBase(task, p))
+export const taskPlan = (t: Template, task: Pick<Task, 'type' | 'prefs' | 'base' | 'hook'>, p?: Pick<Project, 'base'>) =>
+  planSteps(t, { type: task.type, ...(task.prefs ? { prefs: task.prefs } : {}), ...(hookGuards(task) ? { guards: hookGuards(task) } : {}) }, taskBase(task, p))
+
+// A webhook's task with manual merge approval: only the user merges, into any branch.
+export const hookGuards = (task: Pick<Task, 'hook'>): Guards | undefined =>
+  task.hook?.manualMerge ? { merge: { protected: 'user', others: 'user' } } : undefined
 
 export const typeSteps = (t: Template, type: string): Step[] =>
   (t.taskTypes[type]?.steps ?? []).map(s => (typeof s === 'string' ? t.steps?.[s] : s)).filter((s): s is Step => !!s)
