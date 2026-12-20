@@ -5,6 +5,7 @@
 // An arm fires once, RESUME_DELAY_MS after the reset, after the checks of
 // `decide`; anything that makes it unsafe cancels it. The store and the tick
 // are in server/utils/resumeAtReset.ts.
+import type { NotificationEvent } from './notificationRules'
 import type { Pane, Quotas } from './types'
 import { limitEnds } from './quotaLimit'
 
@@ -101,4 +102,34 @@ export function restored(list: unknown): { arms: ResumeArm[], unseen: ResumeArm[
     !!a && typeof a.terminal === 'string' && (a.mode === 'snooze' || a.mode === 'resume')
     && typeof a.resetsAt === 'number' && typeof a.armedAt === 'number' && (a.program === 'claude' || a.program === 'codex'))
   return { arms: ok.filter(a => !a.sending), unseen: ok.filter(a => a.sending) }
+}
+
+// The push for an arm that ended (null: none). The limit lifted, a cancel the
+// person must know of, a failed or cut send: 'needs-you'; typed: 'finished'.
+// Never one when arming nor for a silent cancel.
+export function endPush(a: Pick<ResumeArm, 'mode' | 'text'>, outcome: 'fired' | CancelReason): { event: NotificationEvent, title: string, body: string } | null {
+  if (outcome === 'fired') {
+    return a.mode === 'snooze'
+      ? { event: 'needs-you', title: 'Usage limit lifted', body: 'You can write to this conversation again.' }
+      : { event: 'finished', title: 'Resumed at the reset', body: `Sent: ${(a.text ?? '').trim().slice(0, 120)}` }
+  }
+  if (SILENT.includes(outcome)) return null
+  const what = a.mode === 'snooze' ? 'Snooze' : 'Resume at reset'
+  const body: Record<string, string> = {
+    moved: 'The limit\'s reset time moved: set it again.',
+    account: 'The conversation uses another account now: set it again.',
+    late: 'wherdr was not running at the reset.',
+    unseen: 'wherdr restarted while typing the message: it may have been sent, and is not sent again.',
+    failed: 'The message could not be typed, and is not tried again.',
+  }
+  return { event: 'needs-you', title: outcome === 'unseen' ? `${what}: may have been sent` : outcome === 'failed' ? `${what} failed` : `${what} cancelled`, body: body[outcome]! }
+}
+
+// A coordinator's wakes wait (server/utils/pmWakes.ts) while its pane shows a
+// limit whose reset is ahead, or an arm waits on it: a wake typed then would
+// hit the limit, and its turn would cancel the arm ('working'). An unknown
+// reset holds nothing: no end to wait for.
+export const wakeHeld = (p: Pick<Pane, 'usageLimit'> | undefined, armed: boolean, now: number) => {
+  const r = p?.usageLimit?.resetsAt
+  return armed || (typeof r === 'number' && r + RESUME_DELAY_MS > now)
 }

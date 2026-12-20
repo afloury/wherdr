@@ -127,6 +127,15 @@ Claude shows *Continuing automatically* (Claude resumes by itself). A new one re
 - Kept across restarts (`resume-at-reset.json` in the data folder). wherdr down at the reset: it
   fires on return within 6 hours, else expires. A send cut by a restart, or a failed send, is
   never tried again.
+- **Notifications** follow that conversation's notification settings (none while you have it
+  open, none when it is set): *Usage limit lifted* at a snooze's end and *Resume at reset
+  cancelled* (the reset moved, another account, wherdr down at the reset), *may have been sent*
+  or *failed* count as **Needs you**; *Resumed at the reset* counts as **Finished**. Nothing when
+  you set it, cancel it, write, or the agent starts working or exits.
+- **Coordinators**: a coordinator (or Alfred) on its usage limit gets no wake from the engine
+  until its reset has passed and any snooze or resume on it has ended: a wake typed then would
+  hit the limit, and would cancel the resume. Its wakes are delivered afterwards, as usual. A
+  limit with no known reset holds nothing.
 
 ## Refresh Codex quotas on demand
 

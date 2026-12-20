@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { armRefusal, decide, LATE_MS, RESUME_DELAY_MS, type Now, type ResumeArm } from '../shared/resumeAtReset'
+import { armRefusal, decide, endPush, LATE_MS, RESUME_DELAY_MS, wakeHeld, type Now, type ResumeArm } from '../shared/resumeAtReset'
+import { enqueue, tickWakes } from '../shared/pm/wakes'
 import { createResumeAtReset, type ResumeEnd } from '../server/utils/resumeAtReset'
 import type { Pane, Quotas } from '../shared/types'
 
@@ -146,5 +147,38 @@ describe('the store', () => {
     expect(r.cancel('t1')).toBe(false)
     expect(ended.map(e => e.outcome)).toEqual(['user'])
     expect(() => r.arm(pane({ usageLimit: undefined }), 'snooze')).toThrow('no usage limit')
+  })
+})
+
+describe('pushes and coordinator wakes', () => {
+  it('pushes the limit lifted, resumed, a cancel to know of and a failed send; nothing for a silent cancel', () => {
+    const ev = (mode: 'snooze' | 'resume', o: Parameters<typeof endPush>[1]) => endPush({ mode, text: 'Go on.' }, o)?.event ?? null
+    expect([ev('snooze', 'fired'), ev('resume', 'fired'), ev('resume', 'moved'), ev('snooze', 'account'), ev('resume', 'late'), ev('resume', 'unseen'), ev('resume', 'failed')])
+      .toEqual(['needs-you', 'finished', 'needs-you', 'needs-you', 'needs-you', 'needs-you', 'needs-you'])
+    expect([ev('resume', 'user'), ev('resume', 'wrote'), ev('resume', 'working'), ev('snooze', 'gone')]).toEqual([null, null, null, null])
+    expect(endPush({ mode: 'resume', text: 'Go on.' }, 'fired')?.body).toBe('Sent: Go on.')
+  })
+
+  it('a coordinator\'s wake is held while it is on the limit, never cancels the arm, and is delivered after the resume', async () => {
+    const clock = { t: H }, sent: string[] = []
+    const r = createResumeAtReset({ send: async (_p, t) => { sent.push(t) }, quotas: () => null, wroteAt: () => undefined, now: () => clock.t })
+    r.arm(pane(), 'resume', 'Go on.')
+    let q = [enqueue([], 'CO', ['Step check'], H, 'w1')]
+    const wakeTick = () => {
+      const res = tickWakes(q, 'CO', { status: 'idle', now: clock.t, held: wakeHeld(pane(), !!r.get('t1'), clock.t) })
+      q = [...q.filter(w => !res.changed.some(c => c.id === w.id)), ...res.changed]
+      return res.deliver?.id
+    }
+    clock.t = 2 * H
+    expect(wakeTick()).toBeUndefined()
+    await r.tick({ panes: [pane()] })
+    expect(r.get('t1')).toBeDefined()
+    clock.t = RESET + RESUME_DELAY_MS
+    expect(wakeTick()).toBeUndefined()
+    await r.tick({ panes: [pane()] })
+    expect(sent).toEqual(['Go on.'])
+    expect(wakeTick()).toBe('w1')
+    // An unknown reset holds nothing.
+    expect(wakeHeld(pane({ usageLimit: limit({ resetsAt: null }) }), false, H)).toBe(false)
   })
 })
