@@ -22,6 +22,10 @@ interface Row { mid: string, mdata: string, pdata: string | null }
 interface Doc { steps: PageStep[], size: number, gen: string, model: string | null }
 
 const CACHE_ENTRIES = 8
+// A remote stat stamp stands for the read only once it has held this long:
+// with whole-second (or coarse) mtimes a write later in the same tick, at the
+// same WAL size, leaves the stamp unchanged (as SETTLE_MS in transcripts.ts).
+const SETTLE_MS = 1500
 type Query = ReturnType<typeof opencodeQuery>
 
 // Remote pages: rows up to PAGE_BYTES of data (the JSON reply escapes it, at
@@ -142,13 +146,16 @@ export function opencodeSteps(rows: Row[]): { steps: PageStep[], model: string |
   return { steps, model }
 }
 
-export function createOpencodeTranscripts({ fs = localFs, sqlite }: {
+export function createOpencodeTranscripts({ fs = localFs, sqlite, now = Date.now }: {
   fs?: MachineFs
+  now?: () => number
   // The DatabaseSync class (tests); `null` simulates a Node without node:sqlite.
   sqlite?: DatabaseSyncCtor | null
 } = {}) {
   const docs = new Map<string, { stamp: string, seen: string, doc: Doc }>()
   const lastGood = new Map<string, string>()
+  // Remote stat stamp of each database and when this server first saw it.
+  const observed = new Map<string, { seen: string, at: number }>()
   function remember<T>(cache: Map<string, T>, key: string, value: T) {
     cache.delete(key)
     cache.set(key, value)
@@ -161,14 +168,17 @@ export function createOpencodeTranscripts({ fs = localFs, sqlite }: {
     const remote = fs !== localFs
     const query = opencodeQuery(fs, loc.db, loc.pid, sqlite)
     const key = `${loc.db}|${loc.session}`
-    // Remotely, a database and WAL that have not moved since the last read
-    // spare starting OpenCode again.
+    // Remotely, a database and WAL that have not moved since a read made
+    // after their stamp settled spare starting OpenCode again.
     let seen = ''
     if (remote) {
       const st = await fs.statMany([loc.db, `${loc.db}-wal`]).catch(() => [])
-      seen = st[0]?.isFile ? st.map(s => (s ? `${s.size}:${s.mtimeMs}` : '-')).join('|') : ''
+      const stamp = st[0]?.isFile ? st.map(s => (s ? `${s.size}:${s.mtimeMs}` : '-')).join('|') : ''
       const hit = docs.get(key)
-      if (seen && hit?.seen === seen) return hit.doc
+      if (stamp && hit?.seen === stamp) return hit.doc
+      const first = observed.get(loc.db)
+      if (first?.seen !== stamp) remember(observed, loc.db, { seen: stamp, at: now() })
+      else if (stamp && now() - first.at >= SETTLE_MS) seen = stamp
     }
     const [head] = await query<{ s: number, m: string, p: string }>(`SELECT
       (SELECT count(*) FROM session WHERE id = ?) AS s,

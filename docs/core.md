@@ -315,8 +315,9 @@ migrations and a passive WAL checkpoint), so it is not a pure read. Messages
 and parts are read in pages after a `rowid` cursor, each up to 1.5 MiB of data
 so every reply stays under the 4 MiB exec limit; a part over 64 KiB keeps only
 what the view shows, cut where the local read cuts it. A database and WAL
-whose size and modification time have not moved spare starting OpenCode
-again.
+whose size and modification time have not moved since a read made at least
+1.5 s after they were first seen spare starting OpenCode again (a later write
+within a whole-second mtime would not show in them).
 
 Pi (`pi`, `pi-coding-agent`) is read on `herdr-core` from its tree-branched JSONL sessions under `~/.pi/agent/sessions/<encoded-cwd>/` (or `--agent-dir` / `--session-dir` and `/proc/<pid>/environ` allowlisted exclusively to `PI_CODING_AGENT_DIR` and `PI_CODING_AGENT_SESSION_DIR`). Session matching checks the running `pi` process (including `MainThread` and ancestor shell wrappers) for `--no-session`, `--session`, `--session-id`, and `-c`/`--continue`/`-r`/`--resume`, never guessing past the creation-time slack when no resume flag is present. Transcript reads follow the `id`/`parentId` tree to the latest leaf via an incremental branch index so abandoned branches never leak into messages, search, model, or pending tools, and `compaction` / `branch_summary` entries render as conversation notices. Settings, keys, prompts (`auth.json`, `models.json`, `settings.json`, `prompts/`), and `~/.omp/agent/blobs/` are never accessed; live `pi` panes open in Conversation view with a read-only model status badge and serialized prompt input.
 

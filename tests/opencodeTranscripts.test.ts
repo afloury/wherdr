@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterAll, expect, it } from 'vitest'
-import { type ShellExec, createShellFs } from '../server/utils/fsx'
+import { type MachineFs, type ShellExec, createShellFs, localFs } from '../server/utils/fsx'
 import { createOpencodeTranscripts } from '../server/utils/opencodeTranscripts'
 import { createTranscripts } from '../server/utils/transcripts'
 
@@ -151,3 +151,34 @@ it('reads a remote OpenCode through its own `opencode db`, in pages under the ex
   expect(await without.chat(pane)).toEqual({ available: false, reason: 'unsupported' })
   expect(sql).toHaveLength(1)
 })
+
+it('trusts an unchanged remote stat only once it has held past its mtime tick', async () => {
+  const fx = fixture()
+  let runs = 0
+  let t = 0
+  // Whole-second mtimes: a write in the same second at the same WAL size changes nothing stat shows.
+  const remote: MachineFs = {
+    ...localFs,
+    statMany: async () => [{ size: 4096, mtimeMs: 1_000, isFile: true, isDir: false }, { size: 8192, mtimeMs: 1_000, isFile: true, isDir: false }],
+    run: async (_script, args) => {
+      runs++
+      const conn = new DatabaseSync(fx.file, { readOnly: true })
+      try { return Buffer.from(JSON.stringify(conn.prepare(args[1]!).all())) } finally { conn.close() }
+    },
+  }
+  const reader = createOpencodeTranscripts({ fs: remote, now: () => t })
+  const loc = { db: fx.file, session: 'ses_a', pid: 42 }
+  await reader.chat(loc)
+  const db = new DatabaseSync(fx.file)
+  add(db, 'ses_a', ...reply([{ type: 'text', text: 'Last reply of the turn' }]))
+  db.close()
+  t = 500
+  expect(texts(await reader.chat(loc))?.at(-1)).toBe('assistant:Last reply of the turn')
+  t = 2_000
+  await reader.chat(loc)
+  runs = 0
+  t = 3_000
+  expect(texts(await reader.chat(loc))?.at(-1)).toBe('assistant:Last reply of the turn')
+  expect(runs).toBe(0)
+})
+
