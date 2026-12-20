@@ -14,7 +14,10 @@ import { optionLetter, questionsReply, readQuestionsReply, SKIP, splitNote, type
 const props = defineProps<{ items: WherdrQuestion[], live: boolean, given: string | null }>()
 const emit = defineEmits<{ send: [text: string] }>()
 // Sent from here: no second Send while the reply reaches the conversation.
+// Once the view says otherwise (the reply queued, cancelled, or its send
+// failed), the view decides again.
 const sent = ref(false)
+watch(() => [props.live, props.given], () => { sent.value = false })
 const live = computed(() => props.live && !sent.value)
 const root = ref<HTMLElement | null>(null)
 const mine = ref<QuestionPick[]>(props.items.map(() => null))
