@@ -29,16 +29,23 @@ import type { RepoVisibility } from '#shared/pm/visibility'
 import { PROJECT_TABS, PROJECT_TAB_LABEL as TAB_LABEL, type ProjectTab } from '~/utils/projectTabs'
 import { projectTarget, uiTarget } from '#shared/uiTargets'
 import { showHalo, waitForElement } from '~/utils/uiHalo'
+import type { RouteLocationNormalized } from 'vue-router'
 
 // projects: every project, for the other projects its coordinator may act on (ProjectReach).
 const props = defineProps<{ project: Project, tab: ProjectTab, review?: boolean, projects?: Project[] }>()
 const emit = defineEmits<{ tab: [tab: ProjectTab], close: [], changed: [] }>()
+const route = useRoute()
 const shown = ref(true)
 // Unsaved autopilot settings (CoordinatorAutopilot): asked before the sheet closes or the tab changes.
 const autopilot = ref<{ leave: () => Promise<boolean> }>()
 const keep = async () => !(props.tab === 'autopilot' && autopilot.value && !(await autopilot.value.leave()))
 const open = computed({ get: () => shown.value, set: async (v: boolean) => { if (v || (await keep())) shown.value = v } })
 const pickTab = async (k: ProjectTab) => { if (k !== props.tab && (await keep())) emit('tab', k) }
+// Any other way off the Autopilot tab (its PartHead link to Workflow, Pace of every
+// account, the browser's back) asks too; once asked, the form is saved or reset, so never twice.
+// A router guard, not onBeforeRouteUpdate: the sheet also shows in Settings opened beside a conversation.
+const stays = (to: RouteLocationNormalized, from: RouteLocationNormalized) => to.path === from.path && to.query.project === from.query.project && to.query.tab === from.query.tab
+onBeforeUnmount(useRouter().beforeEach((to, from) => stays(to, from) || keep()))
 const p = computed(() => props.project)
 
 const workflow = ref<Template | null>(null)
@@ -235,7 +242,6 @@ const coordinator = computed(() => projectCoordinators.value.find(c => c.project
 const reviewOpen = ref(!!props.review)
 // A project target (`&target=project.guards`, shared/uiTargets.ts): its tab's
 // part, highlighted once shown (utils/uiHalo.ts).
-const route = useRoute()
 const sheet = ref<HTMLElement | null>(null)
 let endHalo = () => {}
 watch(() => `${props.tab}|${route.query.target}|${!!sheet.value}`, async () => {
