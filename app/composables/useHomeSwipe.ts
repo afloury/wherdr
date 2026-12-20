@@ -1,10 +1,15 @@
-import { gestureAxis, gestureCommits, gestureOffset, gestureTarget, swipeBlocked, wheelGesture } from '~/utils/tabGesture'
+import { gestureAxis, gestureCommits, gestureOffset, gestureTarget, swipeBlocked, swipeRowAt, wheelGesture } from '~/utils/tabGesture'
+
+// A tabs row a swipe can switch: its HomeTabRow testid, its tab ids, its pick.
+export interface SwipeRow { testid: string, ids: () => string[], current: () => string | null, commit: (id: string) => void }
 
 // Touch previews the current panel; Vue completes the release transition.
-export function useHomeSwipe(root: Ref<HTMLElement | null>, ids: () => string[], current: () => string | null, commit: (id: string) => void) {
+// A swipe switches the row right above where it starts (swipeRowAt).
+export function useHomeSwipe(root: Ref<HTMLElement | null>, rows: SwipeRow[]) {
   const direction = ref(-1)
-  watch(current, (next, previous) => {
-    direction.value = ids().indexOf(next ?? '') > ids().indexOf(previous ?? '') ? -1 : 1
+  watch(() => rows.map(r => r.current()), (next, previous) => {
+    const i = next.findIndex((id, n) => id !== previous[n]), ids = rows[i]?.ids()
+    if (ids) direction.value = ids.indexOf(next[i] ?? '') > ids.indexOf(previous[i] ?? '') ? -1 : 1
   })
   let cleanup = () => {}
   onMounted(() => {
@@ -13,40 +18,60 @@ export function useHomeSwipe(root: Ref<HTMLElement | null>, ids: () => string[],
     const viewport = el.querySelector<HTMLElement>('.home-content')!
     const reduced = matchMedia('(prefers-reduced-motion: reduce)')
     const width = () => viewport.clientWidth
-    function indicate(offset = 0) {
-      const bar = el.querySelector<HTMLElement>('.machine-bar-row .machine-bar'), indicator = el.querySelector<HTMLElement>('.machine-bar-row .machine-bar-indicator')
+    // A row's shown element: its tabs or its picker, not the copy in a leaving panel.
+    const rowEl = (testid: string) => Array.from(el.querySelectorAll<HTMLElement>(`[data-testid="${testid}"]:not(.measure), [data-testid="${testid}-picker"]`))
+      .find(n => !n.closest('[inert]') && n.getClientRects().length) ?? null
+    // The row a swipe starting at y switches (-Infinity, outside the list: the first row shown).
+    function rowAt(y: number) {
+      return rows[swipeRowAt(y, rows.map(r => rowEl(r.testid)?.getBoundingClientRect().bottom ?? null))] ?? null
+    }
+    const watched = new Set<Element>()
+    function indicate(row: SwipeRow, offset = 0) {
+      const bar = rowEl(row.testid)?.querySelector<HTMLElement>('.machine-bar'), indicator = bar?.querySelector<HTMLElement>('.machine-bar-indicator')
       if (!bar || !indicator) return
+      // A row shown late (the list loads) or in a new panel: measured once laid out.
+      if (!watched.has(bar)) { watched.add(bar); resize.observe(bar) }
       const buttons = Array.from(bar.querySelectorAll<HTMLElement>('.machine-bar-item'))
-      const index = ids().indexOf(current() ?? ''), from = buttons[index]
+      const index = row.ids().indexOf(row.current() ?? ''), from = buttons[index]
       const to = buttons[gestureTarget(index, buttons.length, offset)]
       if (!from || !to) return
       const progress = Math.min(1, Math.abs(offset) / width())
+      // A new indicator takes its place at once rather than sliding in from the left.
+      const fresh = !indicator.style.transform
+      if (fresh) indicator.style.transition = 'none'
       indicator.style.transform = `translateX(${from.offsetLeft + (to.offsetLeft - from.offsetLeft) * progress}px)`
       indicator.style.width = `${from.offsetWidth + (to.offsetWidth - from.offsetWidth) * progress}px`
+      if (fresh) { void indicator.offsetWidth; indicator.style.transition = '' }
     }
-    const stopIndicator = watch(() => [current(), ...ids()], () => indicate(), { flush: 'post' })
-    const resize = new ResizeObserver(() => indicate())
+    function indicateAll() {
+      for (const n of watched) if (!n.isConnected) { watched.delete(n); resize.unobserve(n) }
+      for (const row of rows) indicate(row)
+    }
+    const resize = new ResizeObserver(() => indicateAll())
+    const stopIndicator = watch(() => rows.flatMap(r => [r.current(), ...r.ids()]), () => indicateAll(), { flush: 'post' })
     resize.observe(el)
-    indicate()
+    indicateAll()
+    let active: SwipeRow | null = null
     function preview(offset: number) {
       viewport.classList.add('home-dragging')
       viewport.style.setProperty('--home-touch', `${offset}px`)
-      indicate(offset)
+      if (active) indicate(active, offset)
     }
     function reset(animate = true) {
       viewport.classList.toggle('home-returning', animate && viewport.classList.contains('home-dragging'))
       viewport.classList.remove('home-dragging')
-      indicate()
+      indicateAll()
     }
     let dx = 0, swallowed = -Infinity
     let start: { x: number, y: number, at: number, lastX: number, lastAt: number, velocity: number } | null = null
     let axis: string | null = null
-    function select(offset: number) {
-      const items = ids(), index = items.indexOf(current() ?? '')
-      const target = gestureTarget(index, items.length, offset)
+    function select(row: SwipeRow | null, offset: number) {
+      if (!row) return false
+      const ids = row.ids(), index = ids.indexOf(row.current() ?? '')
+      const target = gestureTarget(index, ids.length, offset)
       if (index >= 0 && target !== index) {
         viewport.style.setProperty('--home-release', start && !reduced.matches ? viewport.style.getPropertyValue('--home-touch') : '0px')
-        commit(items[target]!)
+        row.commit(ids[target]!)
         return true
       }
       return false
@@ -57,6 +82,8 @@ export function useHomeSwipe(root: Ref<HTMLElement | null>, ids: () => string[],
       if (e.touches.length !== 1) { cancel(); return }
       const t = e.touches[0]!
       if (t.clientX < 24 || t.clientX > innerWidth - 24 || excluded(e.target as HTMLElement)) return
+      active = rowAt(t.clientY)
+      if (!active) return
       const at = performance.now()
       start = { x: t.clientX, y: t.clientY, at, lastX: t.clientX, lastAt: at, velocity: 0 }
       viewport.classList.remove('home-returning')
@@ -77,14 +104,14 @@ export function useHomeSwipe(root: Ref<HTMLElement | null>, ids: () => string[],
       e.preventDefault()
       start.velocity = (t.clientX - start.lastX) / Math.max(1, now - start.lastAt)
       start.lastX = t.clientX; start.lastAt = now
-      const index = ids().indexOf(current() ?? '')
-      if (!reduced.matches) preview(gestureOffset(index, ids().length, dx, width()))
+      const ids = active!.ids(), index = ids.indexOf(active!.current() ?? '')
+      if (!reduced.matches) preview(gestureOffset(index, ids.length, dx, width()))
     }
     function up() {
       let changed = false
       if (start && axis === 'x') {
         swallowed = performance.now()
-        if (gestureCommits(dx, performance.now() - start.lastAt < 100 ? start.velocity : 0, width())) changed = select(dx)
+        if (gestureCommits(dx, performance.now() - start.lastAt < 100 ? start.velocity : 0, width())) changed = select(active, dx)
       }
       start = null
       reset(!changed)
@@ -110,7 +137,7 @@ export function useHomeSwipe(root: Ref<HTMLElement | null>, ids: () => string[],
         return
       }
       e.preventDefault()
-      if (state.step) select(state.step)
+      if (state.step) select(rowAt(hit.closest('#home') ? e.clientY : -Infinity), state.step)
     }
     el.addEventListener('touchstart', down, { passive: true })
     el.addEventListener('touchmove', move, { passive: false })
