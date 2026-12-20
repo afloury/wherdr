@@ -20,8 +20,8 @@ describe('project webhooks store', () => {
     expect(hook).toMatchObject({ project: 'WEB', name: 'Health check', kind: 'message' })
     expect(manualMergeOn(hook)).toBe(true)
     const raw = await fs.readFile(file, 'utf8')
-    // The secret is base64url, which may hold '_' itself: everything after whk_<id>_.
-    expect(raw).not.toContain(token.slice(`whk_${hook.id}_`.length))
+    // The whole secret after whk_<id>_ (base64url: it may hold a _ itself).
+    expect(raw).not.toContain(token.slice('whk_000000000000_'.length))
     expect((await fs.stat(file)).mode & 0o777).toBe(0o600)
     expect(await s.list('WEB')).toEqual([hook])
     expect(await s.list('OTHER')).toEqual([])
