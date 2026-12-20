@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createPmStore } from '../server/utils/pmStore'
-import { startTask, type PmLaunchDeps } from '../server/utils/pmLaunch'
+import { sessionNow, startTask, type PmLaunchDeps } from '../server/utils/pmLaunch'
 import { releaseIdle, reviveWorker, wakeReleased } from '../server/utils/pmRelease'
 import { chatPolled, forgetTalk, userWrote } from '../server/utils/pmTalk'
 import { advanceTick } from '../server/utils/pmAdvance'
@@ -246,6 +246,14 @@ describe('release and restart on the server', () => {
     const line = String(calls.filter(c => c[0] === 'terminal.run')[1]![1].line)
     expect(line.endsWith(`'--resume' '${cleared}'`)).toBe(true)
     expect(t.log!.at(-1)!.text).toBe('started the worker again in its worktree: the user opened its conversation')
+  })
+
+  it('a worker\'s machine out of reach: the conversation pinned at its start, never a throw', async () => {
+    const { store, deps } = await setup()
+    const run = (await store.runs())[0]!
+    const offline = { ...deps, machines: () => [{ key: 'm1', label: 'm1', local: false, status: 'offline' }] } as unknown as PmLaunchDeps
+    await expect(sessionNow(offline, run)).resolves.toBe(run.session)
+    await expect(sessionNow(deps, { ...run, machine: 'gone' })).resolves.toBe(run.session)
   })
 
   it('a step timeout in Your turn goes once its agent is seen working, even if it was never seen idle', async () => {

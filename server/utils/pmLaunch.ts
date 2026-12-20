@@ -333,7 +333,8 @@ export const sessionFile = (run: Pick<Run, 'worktree' | 'id'>) => `${run.worktre
 // the pinned one when there is none to read, or for another program.
 export async function sessionNow(deps: CoreAdminDeps, run: Run): Promise<string | undefined> {
   if (run.program !== 'claude') return run.session
-  const r = await exec(deps, runOn(deps, run), 'cat "$1" 2>/dev/null', [sessionFile(run)]).catch(() => undefined)
+  // An unknown or unreachable machine (runOn throws): the pinned one.
+  const r = await Promise.resolve().then(() => exec(deps, runOn(deps, run), 'cat "$1" 2>/dev/null', [sessionFile(run)])).catch(() => undefined)
   const id = r?.code === 0 ? r.out.trim() : ''
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id) ? id : run.session
 }
