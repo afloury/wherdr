@@ -1624,10 +1624,14 @@ takes the board's order.
 
 Anything else that waits (a failure, a decision, another
 step of yours such as *Create these tasks*) shows the answers of its To do tab
-(its choices, *Try again* for a failed action), and *Open the task*. A block its
-worker could fix has **Ask the agent to fix it** first (*Try again* then
-secondary; a failure outside the code, such as herdr-core or the network, has
-only *Try again*): *The agent is fixing it* for a moment, then it leaves the list, back
+(its choices), and *Open the task*. A block (a failed action, a model refusal)
+shows a **Blocked** label, then one plain sentence saying what happened and
+what to do (*GitHub did not answer properly: try again in a minute.*), the raw
+text under a small *Details*, and only the buttons that can end it, the
+recommended one first: a GitHub or engine hiccup has **Try again** and *Open the
+PR*; a block its worker could fix (red checks, a conflict) has **Ask the agent
+to fix it** first, then *Try again*; a model refusal has **Continue with the same
+model**. Asked to fix it: *The agent is fixing it* for a moment, then it leaves the list, back
 at its end only with the agent's question or the fix's new failure; *Open the
 agent* works again once its worker runs. Every
 task, whatever its step, also has *Open the agent*, as on the [task
@@ -1716,13 +1720,17 @@ it follows you across devices like the Board's picker.
   recording a verdict): one sentence says so, and **Restart the review** ends
   the reviewer if it is still there and starts a new one on the PR's latest
   commit, from the start. The step's time limit starts again.
-- **A refused merge or a blocked task**: the reason in plain words, and what you
-  can do (start it, open its agent). A failed action step (a merge GitHub
-  refused) has *Try again* at the top of the sheet, which runs it again and
+- **A refused merge or a blocked task**: a *Blocked* label, the reason in one
+  plain sentence (the raw text under *Details*), and only the buttons that can
+  end it, the recommended one first (start it, open its agent). A failed action
+  step (a merge GitHub refused) has *Try again*, which runs it again and
   writes its result in the task's History each time, even when it fails the
   same way. PR details that come back unreadable are read again (1, 2, 4 and
   8 minutes later), then the error ends with the last lines of the output,
-  private parts masked. An action herdr-core refuses because 16 commands
+  private parts masked. An answer from GitHub that is not JSON (gh's *invalid
+  character 'S' looking for beginning of value*, often an error page under load)
+  is read as a secondary rate limit: the machine's GitHub calls wait a minute and
+  the action is tried again, so a PR step no longer stops on it. An action herdr-core refuses because 16 commands
   already run on the machine (*16 execs are running already*) is tried again
   in the same way, and a pipeline watch polls again later. wherdr's own
   background reads run at most 8 at a time on each machine; a read that waits
@@ -2291,7 +2299,10 @@ An agent that refuses its model in its first minutes and stays at its prompt
 with the selected model*, omp's *Model "…" not found*) puts the task in *Your
 turn* with *The agent refused model sonnet (codex)*, and its coordinator is
 woken once with that reason (its autopilot on). wherdr does not start it again
-with the same model: give the task another one.
+with the same model: give the task another one. The refusal can be false (the
+words on screen while the agent had done its work): **Continue with the same
+model** (task sheet, Tasks to review) lets the task go on where it stands, and
+if its agent had reported done, the next step runs.
 
 When wherdr hands the worker work of its own (a catch-up with the base branch,
 a CI fix), the task leaves *Your turn* and its card says *the agent is

@@ -90,7 +90,7 @@ it('counts what waits on Home and reviews it one by one: Approve, Reject, the ot
   lightboxSrc.value = null
   // Anything else that waits shows its To do answers: a failed merge, Try again.
   expect([q('review-approve'), !!q('task-todo'), q('review-answer')?.textContent]).toEqual([null, true, 'Open the task'])
-  q('review-retry')!.click()
+  q('todo-retry')!.click()
   await expect.poll(shown).toBe('done') // answered, read again: it left Your turn
   expect(accepted).toEqual(['HO-2', 'HO-3'])
   expect(q('review-done')!.textContent).toContain('1 passed over, still in the list.')
@@ -275,7 +275,7 @@ it('asks the agent to fix a blocked merge: it leaves at once, and comes back on 
   await expect.poll(shown).toBe('HO-F')
   // Ask the agent to fix it first; Try again stays, secondary.
   expect(q('todo-fix')?.textContent).toBe('Ask the agent to fix it')
-  expect(q('review-retry')?.className).not.toContain('bg-primary')
+  expect(q('todo-retry')?.className).not.toContain('bg-primary')
   q('todo-fix')!.click()
   await expect.poll(() => q('review-fixing')?.textContent).toBe('The agent is fixing it')
   await expect.poll(shown, { timeout: 3000 }).toBe('HO-2') // off the list, even before the board says so
@@ -293,14 +293,39 @@ it('a merge refused outside the code (herdr-core, the network) has Try again fir
   reviewOpen.value = true
   const w = await mountSuspended(Home)
   await expect.poll(shown).toBe('HO-C')
-  expect(q('review-retry')?.className).toContain('bg-primary')
+  expect(q('todo-retry')?.className).toContain('bg-primary')
   expect(q('todo-fix')).toBeNull()
   // Failed for a reason nobody knows: Try again first, the agent second.
   cards = [card('HO-C', 'home', { yourTurn: 'Merge: merge: exit code 1', state: { at: 2, started: true, proofs: {}, rounds: {}, yourTurn: { reason: 'action', badge: 'Merge: merge: exit code 1', error: 'merge: exit code 1' } } })]
   taskSheetTick.value++
   await expect.poll(() => !!q('todo-fix')).toBe(true)
   expect(q('todo-fix')?.className).not.toContain('bg-primary')
-  expect(q('review-retry')?.className).toContain('bg-primary')
+  expect(q('todo-retry')?.className).toContain('bg-primary')
+  w.unmount()
+})
+
+it('says a block in plain words under a Blocked label, with only the buttons that end it, the recommended one first', async () => {
+  const error = "pr: invalid character 'S' looking for beginning of value", badge = `PR: ${error}`
+  const why = 'The agent refused model x (codex): start it again with another model.'
+  cards = [card('HO-G', 'home', { yourTurn: badge, state: { at: 2, started: true, proofs: {}, rounds: {}, yourTurn: { reason: 'action', badge, error } } }),
+    card('HO-M', 'home', { yourTurn: why, holder: 'reviewer', userLabel: undefined, terminal: 'h/t1', state: { at: 1, started: true, proofs: {}, rounds: {} } })]
+  const continued: string[] = []
+  registerEndpoint('/api/pm/model-continue', { method: 'POST', handler: async (e) => { continued.push((await readBody(e) as { id: string }).id); return { task: {} } } })
+  reviewOpen.value = true
+  const w = await mountSuspended(Home)
+  await expect.poll(shown).toBe('HO-G')
+  const acts = () => [...document.querySelectorAll<HTMLElement>('[data-act]')].map(b => [b.dataset.act, b.className.includes('bg-primary')])
+  // A GitHub hiccup: Try again first, then Open the PR; no Ask the agent to fix it, the raw text under Details.
+  expect(q('task-badge')?.textContent).toBe('GitHub did not answer properly: try again in a minute.')
+  expect(q('todo-block')?.textContent).toContain('Blocked')
+  expect(q('todo-block-detail')?.textContent).toContain(error)
+  expect(acts()).toEqual([['retry', true], ['pr', false]])
+  // A model refusal: Continue with the same model, first.
+  q('review-next')!.click()
+  await expect.poll(shown).toBe('HO-M')
+  expect(acts()).toEqual([['continue', true]])
+  q('todo-continue')!.click()
+  await expect.poll(() => continued).toEqual(['HO-M'])
   w.unmount()
 })
 

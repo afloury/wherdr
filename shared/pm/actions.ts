@@ -406,11 +406,16 @@ export function keepsBranch(g: ResolvedGuards, branch: string, bases: (string | 
 // a branch policy not yet updated, a server error, the network, herdr-core
 // refusing a command while it already runs as many as it can.
 export const CORE_BUSY = /execs are running already/i
+// gh's words when GitHub's answer is not JSON (an error page, often under load):
+// `gh api --jq` reads the body as JSON and drops the HTTP status, so a PR step
+// stopped on "invalid character 'S' looking for beginning of value". Read as a
+// secondary rate limit: tried again, the machine's GitHub calls held a minute (ghBudget.ts).
+export const NOT_JSON = /invalid character '.{1,4}' looking for beginning of value|unexpected end of JSON input/i
 const TRANSIENT = [
   CORE_BUSY,
   /commit_refs/i, /base branch policy prohibits the merge/i, /HTTP 5\d\d/, /\b50[234]\b/, /bad gateway|service unavailable/i,
   /could not resolve host/i, /connection (reset|refused|timed out)/i, /operation timed out/i, /remote end hung up/i,
-  /RPC failed|early EOF/i, /cannot lock ref/i, /rate limit/i,
+  /RPC failed|early EOF/i, /cannot lock ref/i, /rate limit/i, NOT_JSON,
 ]
 // code null = the command timed out. A send-back or not-merged answer is
 // final, whatever its text (a file named 502.vue).
@@ -421,8 +426,8 @@ export const RETRY_MS = [60_000, 120_000, 240_000, 480_000]
 // GitHub's rate limits. A secondary one (many calls at once) passes in a few
 // minutes whatever the quota says; a primary one, when the quota's reset time
 // comes (SCRIPT.rateReset). A wait GitHub states (Retry-After) comes first.
-export const RATE_LIMITED = /rate limit/i
-export const SECONDARY_LIMIT = /secondary rate limit|abuse detection/i
+export const RATE_LIMITED = new RegExp(`rate limit|${NOT_JSON.source}`, 'i')
+export const SECONDARY_LIMIT = new RegExp(`secondary rate limit|abuse detection|${NOT_JSON.source}`, 'i')
 const MAX_WAIT_MS = 60 * 60_000
 // The wait before try i+1 (RETRY_MS): GitHub's own when it gives one, never
 // shorter than the usual step, at most an hour. reset: a spent quota's reset (epoch seconds).

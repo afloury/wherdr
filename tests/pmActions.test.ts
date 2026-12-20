@@ -942,6 +942,12 @@ esac
     u.limit(1, 'You have exceeded a secondary rate limit. Please wait a few minutes before you try again.')
     expect(await u.go()).toEqual({ ok: true, link: 'https://pr/9' })
     expect(u.f.sleeps).toEqual([60_000])
+    // GitHub answers the PR lookup with a page that is not JSON: gh api --jq says only
+    // this (as `gh api zen --jq .` does, WHR-844); tried again like a secondary limit.
+    const j = setup('pr-not-json')
+    j.limit(1, "invalid character 'S' looking for beginning of value")
+    expect(await j.go()).toEqual({ ok: true, link: 'https://pr/9' })
+    expect([j.f.sleeps, j.creates()]).toEqual([[60_000], 1])
     // Limited past every try: goes to the user, no PR.
     const v = setup('pr-limited-out')
     v.limit(9, 'You have exceeded a secondary rate limit.')

@@ -11,6 +11,7 @@ import { addSkip, wakesFor } from '../../shared/pm/wakes'
 import { MAIN } from '../../shared/pm/coordinator'
 import { inMergeQueue, mergeAfterWake, mergeOrder, ordinal, queueOut } from '../../shared/pm/mergeQueue'
 import { awaitsHolder } from '../../shared/pm/blocked'
+import { MODEL_REFUSED, modelRefusal } from '../../shared/pm/refusal'
 import { caughtUpSettled, onEvent, reviewedCommit, waitsToMerge, type PlannedStep, type StepEvent } from '../../shared/pm/steps'
 import { LABEL, hookGuards, isLoginPrompt, refusedModelOf, linkedPr, prLink, taskPlan, trustKeys, waitOf, type LabelledTerminal, type Run, type Task } from '../../shared/pm/run'
 import { PATH_SETUP } from './coreCreate'
@@ -156,10 +157,20 @@ async function refusedModel(deps: PmLaunchDeps, task: Task, run: Run, now = Date
   if (named === undefined) return false
   refused.add(run.id)
   const model = named || run.model || 'its default model'
-  const why = `The agent refused model ${model} (${run.program}): start it again with another model.`
+  const why = modelRefusal(model, run.program)
   const woken = await wakeCoordinators(deps, task, showIds(await deps.store.projects(), `${task.id} (${task.title}): ${why}`), now)
   await deps.store.logTask({ ...task, state: 'waiting', waiting: why, waitKind: undefined }, 'engine', `${why} ${woken.length ? `Woke ${woken.join(' and ')}.` : 'In Your turn.'}`)
   return true
+}
+
+// The user's Continue with the same model on a model refusal (often a false
+// one: the agent had done its work): the task works again where it stands, its
+// run never flagged again; a report it left is read as usual, so the next step runs.
+export async function continueModel(store: PmStore, id: string): Promise<Task> {
+  const task = await store.task(id)
+  if (!task || task.state !== 'waiting' || !MODEL_REFUSED.test(task.waiting ?? '')) throw new HerdrError('refused', 'The task does not wait on a model refusal')
+  if (task.run) refused.add(task.run)
+  return store.logTask({ ...task, state: 'working', waiting: undefined }, 'user', 'continued with the same model')
 }
 
 // A task with "after" starts once those tasks are done, within its
