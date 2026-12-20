@@ -3,6 +3,7 @@ import type { TabLayout } from './layout'
 import type { CodexStatus } from './codexStatus'
 import type { MaxSessionDays } from './sessionLimit'
 import type { PaneLimit } from './usageLimit'
+import type { ResumeShown } from './resumeAtReset'
 import type { ScreenInteraction } from './interactiveScreen'
 
 export type AgentStatus = 'working' | 'blocked' | 'done' | 'idle' | 'unknown'
@@ -26,8 +27,8 @@ export interface PromptDetail {
 }
 // `multi`: checkboxes (omp); a choice checks or unchecks, Enter moves on.
 // `typing`: omp's free-text answer field is open (single option: `free`).
-// `form`: read from omp's HTML-form ask: a free row (Other, a text field) takes its text where the
-// cursor stands, no Enter before it.
+// `form`: read from omp's HTML-form ask, or Claude Code 2.1.339+'s question box and plan approval:
+// a free row (Other, a text field) takes its text where the cursor stands, no Enter before it.
 // `tabs`: tabs of omp's multi-question "Ask" box (the last one is Submit),
 // `tab` the one shown; ←/→ move between them.
 export interface Choices { identity?: string, unavailable?: boolean, question: string | null, cursor: number, options: ChoiceOption[], kind?: 'self-update', detail?: PromptDetail, multi?: boolean, typing?: boolean, form?: boolean, tabs?: string[], tab?: number }
@@ -173,6 +174,8 @@ export interface Pane {
   // Live usage limit on this pane's screen (server/utils/coreScreen.ts), cross-checked
   // with the account reading; independent of the account-wide quota gauges.
   usageLimit?: PaneLimit
+  // Snooze or resume set for this limit's reset (server/utils/resumeAtReset.ts).
+  resumeAt?: ResumeShown
   // Conservative presentation of the current terminal screen, not a command.
   interaction?: ScreenInteraction
   screen?: WaitScreen

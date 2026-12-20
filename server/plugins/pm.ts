@@ -3,7 +3,8 @@
 // leftover worktrees of done tasks go (pmCleanup.ts; again in poller.ts), and
 // done tasks still marked as the user's turn leave it (pmStop.ts), and
 // the running coordinators get this version's role files. Then,
-// every 30 s, the coordinators' wake queue ticks (pmWakes.ts), and every
+// every 30 s, the coordinators' wake queue ticks (pmWakes.ts) and so do the
+// snoozes and resumes at a limit's reset of plain conversations (resumeAtReset.ts), and every
 // minute the engine makes its mechanical moves (pmMechanic.ts), its step actions
 // started outside the tick (pmBoard.ts startAction). Every 30 s,
 // one grouped push for what newly waits for the user (pmDecisions.ts), and the projects'
@@ -31,6 +32,7 @@ import { summaryTick } from '../utils/pmSummary'
 import { Holds } from '../utils/pmHold'
 import { runOnState } from '../utils/pmOnState'
 import { resumeFirst } from '../utils/coordinatorFirst'
+import { resumeAtReset } from '../utils/resumeAtReset'
 
 // Under Nitro's 30 s shutdown and the updater's wait before it kills the server.
 const MERGE_WAIT_MS = 20_000
@@ -76,9 +78,10 @@ export default defineNitroPlugin((nitroApp) => {
   const needsHuman = every('needs-human', 30_000, () => needsHumanTick(pmStore()))
   const automations = every('automations', 30_000, () => automationTick({ ...coreAdminDeps(), store: pmStore() }))
   const summaries = every('summaries', 60_000, () => summaryTick({ store: pmStore() }))
+  const resumes = every('resume-at-reset', 30_000, () => resumeAtReset().tick(getState()))
   const orphans = every('orphans', 300_000, () => sweepOrphans({ ...coreAdminDeps(), store: pmStore() }))
   nitroApp.hooks.hook('close', async () => {
-    clearInterval(timer); clearInterval(wakes); clearInterval(mechanic); clearInterval(decisions); clearInterval(needsHuman); clearInterval(automations); clearInterval(summaries); clearInterval(orphans)
+    clearInterval(timer); clearInterval(wakes); clearInterval(mechanic); clearInterval(decisions); clearInterval(needsHuman); clearInterval(automations); clearInterval(summaries); clearInterval(orphans); clearInterval(resumes)
     await mergesSettled(MERGE_WAIT_MS)
   })
 })
