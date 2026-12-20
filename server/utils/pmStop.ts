@@ -2,7 +2,7 @@
 // stay), takes a stopped one up again, and removes one never started. Never
 // merges, never deletes a branch; Archive removes the worktree (pmCleanup.ts).
 import { HerdrError } from './herdr'
-import { startTask, type PmLaunchDeps } from './pmLaunch'
+import { sessionNow, startTask, type PmLaunchDeps } from './pmLaunch'
 import { cleanTask } from './pmCleanup'
 import { onEvent } from '../../shared/pm/steps'
 import { archivedStep, doneTurnRepair, stepShapeRepair, handoverText, removeRefusal, resumeRefusal, stopRefusal, stoppedTask, type Resume, type Stopper } from '../../shared/pm/stop'
@@ -107,7 +107,8 @@ export async function resumeTask(deps: PmLaunchDeps, id: unknown, how: Resume, b
   const handover = plan[s.at]?.holder === 'worker' && worker ? handoverText(paused ?? task, plan, worker.branch, worker) : undefined
   // Paused, not stopped: still working, its worker started again (the same conversation when it can).
   if (paused) await store.saveTask(going)
-  let started = await startTask(deps, task.id, { handover, by: logBy, ...(paused ? { revive: true as const, ...(worker?.session ? { resume: { session: worker.session, text: roomResumeText(room!), program: worker.program } } : {}) } : {}) })
+  const session = paused && worker ? await sessionNow(deps, worker) : undefined
+  let started = await startTask(deps, task.id, { handover, by: logBy, ...(paused ? { revive: true as const, ...(session ? { resume: { session, text: roomResumeText(room!), program: worker!.program } } : {}) } : {}) })
   if (paused && started.state !== 'working') started = await store.saveTask({ ...started, parked: room })
   // It could not start: now a failure of its own, no longer the stop.
   if (started.stopped) started = await store.saveTask({ ...started, stopped: undefined })
