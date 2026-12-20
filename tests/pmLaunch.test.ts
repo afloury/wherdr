@@ -13,6 +13,7 @@ import { dueText } from '../shared/pm/advance'
 import { startFileWaits } from '../server/utils/pmFiles'
 import { startHeld } from '../server/utils/pmMechanic'
 import { interruptTask, resumeInterrupted } from '../server/utils/pmRecovery'
+import { KEPT_WAIT_MS } from '../shared/pm/programResume'
 import { loginRestartText } from '../shared/pm/recovery'
 import { CoreError } from '../server/utils/core'
 import { PROBE_SCRIPT } from '../server/utils/pmFolder'
@@ -416,6 +417,28 @@ describe('startTask', () => {
     await interruptTask(deps, (await store.task('WEB-1'))!, i!)
     list = [{ address: worker.terminal, labels: { 'wherdr.install': await store.install(), 'wherdr.run': worker.id }, state: 'live', reason: null, foreground: { argv: ['bash'] }, status: null }]
     expect((await resumeInterrupted(deps)).resumed).toEqual(['WEB-1'])
+    expect(killed).toEqual([worker.terminal])
+    expect(runs).toHaveLength(2)
+  })
+
+  it('a kept terminal herdr-core never respawns (a bare shell, the restart\'s reason still set) is killed after a few minutes, and the worker starts again', async () => {
+    const { store, deps, runs, machine } = await setup()
+    const call = deps.call, killed: string[] = []
+    let list: unknown[] = []
+    deps.call = (async (m: string, p: Record<string, unknown>) => m === 'terminal.list' ? { terminals: list }
+      : m === 'terminal.kill' ? (killed.push(p.terminal as string), {}) : call(m, p)) as never
+    await startTask(deps, 'WEB-1')
+    const worker = (await store.runs())[0]!
+    const now = Date.now()
+    const [i] = await store.addIncidents([{ at: now, machine, label: machine, cause: 'restart', evidence: [], tasks: ['WEB-1'], runs: [worker.id] }])
+    await store.saveRun({ ...worker, state: 'ended', endedBy: 'lost' })
+    await interruptTask(deps, (await store.task('WEB-1'))!, i!, now)
+    list = [{ address: worker.terminal, labels: { 'wherdr.install': await store.install(), 'wherdr.run': worker.id }, state: 'live', reason: 'stopped_by_restart', foreground: { argv: ['bash'] }, status: null }]
+    // The wait counts from the first tick that sees it, not from the incident (a machine back after hours gets its few minutes too).
+    const later = now + 3600_000
+    for (const at of [later, later + 60_000]) expect((await resumeInterrupted(deps, at)).resumed).toEqual([])
+    expect([killed, runs.length]).toEqual([[], 1])
+    expect((await resumeInterrupted(deps, later + KEPT_WAIT_MS)).resumed).toEqual(['WEB-1'])
     expect(killed).toEqual([worker.terminal])
     expect(runs).toHaveLength(2)
   })
