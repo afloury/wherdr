@@ -36,7 +36,10 @@ const cards = computed(() => [
 onMounted(loadMemory)
 watch(() => machines.value.map(m => m.key).join(), (_now, before) => { if (before !== undefined) loadMemory() })
 
+// Each opening of the Add sheet: a slow Add from a sheet since closed never closes or marks the one opened after it.
+let openSeq = 0
 function openAdd() {
+  openSeq++
   target.value = ''
   name.value = ''
   step.value = 'form'
@@ -53,14 +56,15 @@ async function add() {
   adding.value = true
   addError.value = ''
   const before = new Set(machines.value.map(m => m.key))
+  const run = openSeq
   try {
     await api('/api/machine/add', { target: target.value.trim(), ...(name.value.trim() ? { name: name.value.trim() } : {}) })
     toast(t('Connected'))
-    addOpen.value = false
+    if (run === openSeq) addOpen.value = false
     await loadConfig()
     fresh.value = machines.value.find(m => !before.has(m.key))?.key ?? ''
     setTimeout(() => { fresh.value = '' }, 6000)
-  } catch (err) { addError.value = (err as Error).message }
+  } catch (err) { if (run === openSeq) addError.value = (err as Error).message }
   finally { adding.value = false }
 }
 const renaming = ref('')
