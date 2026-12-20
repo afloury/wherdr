@@ -18,3 +18,15 @@ it.each([
   for (const s of selectors) expect(rule).toContain(s)
   expect(rule).toMatch(/min-height: 44px; min-width: 44px;/)
 })
+
+// Settings' mouse-sized controls keep their desktop size by touch and get an
+// invisible hit area of at least 44 × 44 px instead (main.css, `.hit-44`).
+it('main.css: Settings controls reach 44 × 44 px by a hit area, not a bigger box', () => {
+  const css = readFileSync(join(__dirname, '../app/assets/css/main.css'), 'utf8')
+  const block = css.slice(css.indexOf('/* .hit-44:'))
+  const rule = /@media \(pointer: coarse\) \{([\s\S]*?)\n\}/.exec(block)?.[1] || ''
+  for (const s of ['.hit-44', '.settings-top .icon-btn', '.machine-actions', '.add-machine', '.bar-pref-grip', '.key-order-step', '.settings-stepper button', '.settings-tabs > button', '.settings-action'])
+    expect(rule).toContain(s)
+  expect(rule).toMatch(/\)::before \{\s*content: ''; position: absolute; left: 50%; top: 50%; width: max\(100%, 44px\); height: max\(100%, 44px\);/)
+  expect(rule).not.toMatch(/min-(height|width)|[^-]width: 44px|height: 44px/)
+})
