@@ -1,0 +1,104 @@
+// Resume a plain conversation at its usage limit's reset (WHR-750, task 2):
+// the pure rules. The person arms a pane that shows a live limit
+// (Pane.usageLimit) either to be told when it lifts ('snooze', sends nothing)
+// or to have one message typed at the reset ('resume', the text they confirmed).
+// An arm fires once, RESUME_DELAY_MS after the reset, after the checks of
+// `decide`; anything that makes it unsafe cancels it. The store and the tick
+// are in server/utils/resumeAtReset.ts.
+import type { Pane, Quotas } from './types'
+import { limitEnds } from './quotaLimit'
+
+export type ResumeMode = 'snooze' | 'resume'
+export interface ResumeArm {
+  terminal: string // core address
+  mode: ResumeMode
+  text?: string // 'resume': exactly what is typed
+  program: 'claude' | 'codex'
+  resetsAt: number
+  account: string | null // account key when armed (null: unknown)
+  armedAt: number
+  // Being typed: a restart finds it so and never types it again ('unseen').
+  sending?: true
+}
+// What the app shows on the pane (Pane.resumeAt).
+export type ResumeShown = Pick<ResumeArm, 'mode' | 'text' | 'resetsAt' | 'armedAt'>
+
+export const RESUME_DELAY_MS = 60_000
+// A reset moved by more than this cancels the arm: the person confirms again.
+export const MOVED_MS = 5 * 60_000
+// wherdr down at the reset: fired on return within this window, else expired.
+export const LATE_MS = 6 * 3_600_000
+export const RESUME_TEXT = 'Continue where you left off.'
+const MAX_TEXT = 16 * 1024
+
+export type ArmRefusal = 'no-limit' | 'no-reset' | 'passed' | 'automatic' | 'busy' | 'empty'
+// Why an arm can not be set on this pane now (null: it can). Claude continuing
+// by itself ("Continuing automatically at …") takes no second resume: snooze only.
+export function armRefusal(p: Pick<Pane, 'usageLimit' | 'status'>, mode: ResumeMode, text: string | undefined, now: number): ArmRefusal | null {
+  const l = p.usageLimit
+  if (!l) return 'no-limit'
+  if (l.resetsAt === null) return 'no-reset'
+  if (l.resetsAt <= now) return 'passed'
+  if (p.status === 'working' || p.status === 'blocked') return 'busy'
+  if (mode === 'resume') {
+    if (l.automatic) return 'automatic'
+    if (!text?.trim() || text.length > MAX_TEXT) return 'empty'
+  }
+  return null
+}
+
+// The account a machine's program uses now (key from the quota readings), null when unknown.
+export function accountOf(q: Quotas | null | undefined, program: ResumeArm['program'], machine: string): string | null {
+  return q?.accounts?.find(a => a.program === program && a.machines.includes(machine))?.key ?? null
+}
+
+// Cancelled silently: 'user' (Cancel), 'wrote' (a message or terminal input
+// since the arm), 'working', 'gone' (terminal or agent gone). With a push to
+// the person: 'moved' (reset moved), 'account' (another account), 'late'
+// (wherdr was down past LATE_MS), 'unseen' (a send a restart cut: may have
+// been typed, never again), 'failed' (the send failed: never retried).
+export type CancelReason = 'user' | 'wrote' | 'working' | 'gone' | 'moved' | 'account' | 'late' | 'unseen' | 'failed'
+export const SILENT: readonly CancelReason[] = ['user', 'wrote', 'working', 'gone']
+
+export interface Now {
+  pane?: Pick<Pane, 'agent' | 'status' | 'usageLimit'> // the pane at that terminal, if any
+  wroteAt?: number // the person's last message or terminal input there (pmTalk.ts)
+  account: string | null
+  readings: { limited?: { resetsAt: number | null }, at: number }[] // the account readings of that machine
+  now: number
+}
+export type Decision = { do: 'wait' } | { do: 'fire' } | { do: 'cancel', reason: CancelReason }
+
+// The tick's decision for one arm, the rows in order.
+export function decide(a: ResumeArm, n: Now): Decision {
+  const p = n.pane
+  if (a.sending) return { do: 'wait' } // typing now: the store settles it
+  if (!p || p.agent !== a.program) return { do: 'cancel', reason: 'gone' }
+  if (n.wroteAt !== undefined && n.wroteAt > a.armedAt) return { do: 'cancel', reason: 'wrote' }
+  if (p.status === 'working') return { do: 'cancel', reason: 'working' }
+  if (a.account && n.account && a.account !== n.account) return { do: 'cancel', reason: 'account' }
+  // Only before the reset: past it, a screen read again resolves its bare time
+  // ("3pm") to the next day (claudeReset, codexLimitReset), which is no move.
+  const shown = p.usageLimit?.resetsAt
+  if (n.now < a.resetsAt && typeof shown === 'number' && Math.abs(shown - a.resetsAt) > MOVED_MS) return { do: 'cancel', reason: 'moved' }
+  const due = a.resetsAt + RESUME_DELAY_MS
+  if (n.now < due) return { do: 'wait' }
+  if (n.now > due + LATE_MS) return { do: 'cancel', reason: 'late' }
+  // An account reading taken after the arm that still puts the end well past it.
+  const later = n.readings.some((q) => {
+    const end = limitEnds(q)
+    return q.at > a.armedAt && end !== null && end > a.resetsAt + MOVED_MS && end > n.now
+  })
+  if (later) return { do: 'cancel', reason: 'moved' }
+  // A question or menu on screen: never typed into; waits (until 'late').
+  if (p.status === 'blocked') return { do: 'wait' }
+  return { do: 'fire' }
+}
+
+// Restored after a restart: an arm whose send was cut may have been typed.
+export function restored(list: unknown): { arms: ResumeArm[], unseen: ResumeArm[] } {
+  const ok = (Array.isArray(list) ? list : []).filter((a): a is ResumeArm =>
+    !!a && typeof a.terminal === 'string' && (a.mode === 'snooze' || a.mode === 'resume')
+    && typeof a.resetsAt === 'number' && typeof a.armedAt === 'number' && (a.program === 'claude' || a.program === 'codex'))
+  return { arms: ok.filter(a => !a.sending), unseen: ok.filter(a => a.sending) }
+}
