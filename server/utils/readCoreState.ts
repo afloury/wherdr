@@ -22,7 +22,7 @@ export const staleCoreDocs = () => { generation++; cache = null; clearCoreDocs()
 export async function readCoreState(previous: HerdrState): Promise<HerdrState> {
   try {
     const endpoint = process.env.HC_SOCKET
-    if (!endpoint) throw new Error('Missing core endpoint')
+    if (!endpoint) return { ...previous, ok: false, ready: true, error: 'HC_SOCKET is not set', errorKind: 'configuration' }
     const held = session?.snapshot() ?? null
     const terminals = held ?? [...liveTerminals((await coreCall<CoreInventory>(endpoint, 'terminal.list')).terminals).values()]
     const gen = generation
@@ -34,7 +34,7 @@ export async function readCoreState(previous: HerdrState): Promise<HerdrState> {
     }
     return coreState(terminals, cache.machines, cache.docs, localMachineLabel())
   } catch {
-    return { ...previous, ok: false, ready: true, error: 'Cannot read herdr-core inventory',
+    return { ...previous, ok: false, ready: true, error: 'Cannot read herdr-core inventory', errorKind: undefined,
       machines: previous.machines?.map(m => ({ ...m, status: 'offline' })) }
   }
 }
