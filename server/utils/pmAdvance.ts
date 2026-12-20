@@ -18,7 +18,7 @@ import type { Quotas } from '../../shared/types'
 import { reviewAccount, reviewCap, reviewTurn, reviewerOut, runningReviews } from '../../shared/pm/reviewQueue'
 import { policyIn, readPolicies } from './pacingPolicies'
 import { showIds } from '../../shared/pm/projectKey'
-import { PATH_SETUP, launchFailure } from './coreCreate'
+import { PATH_SETUP, launchFailure, runTerminal } from './coreCreate'
 import { WRITE_SCRIPT, contextFolders, exec, linkSkills, oneStart, prepareTmp, runOn, saveSession, unconfirmed, workspaceFiles, type PmLaunchDeps } from './pmLaunch'
 import { bindOpencodeTerminal, forgetOpencodeAccess, newOpencodeAccess, trackOpencodeSession } from './opencodeApi'
 import { contextSection } from '../../shared/pm/context'
@@ -358,10 +358,10 @@ async function reviewer(deps: PmLaunchDeps, { task, p, t, on }: Ctx, text: strin
   // OpenCode: its local API on a port of its own, with a password of its own (opencodeApi.ts).
   const oc = plan.program === 'opencode' ? newOpencodeAccess(run.id) : undefined
   try {
-    address = (await deps.call<{ address: string }>('terminal.run', {
+    address = await runTerminal(deps.call, {
       cwd: worker.worktree, ...(on ? { on } : {}), no_parent: true, wait: false, env: agentEnv(worker.worktree, oc && { password: oc.password, allow: opencodeAllow(files.review, dirs) }),
       labels: runLabels(await store.install(), run), line: `${PATH_SETUP}; ${agentLine(plan, plan.model, files.review, undefined, said, dirs, oc ? ['--port', String(oc.port)] : [])}`,
-    }, 30000)).address
+    })
   } catch (e) {
     // Unconfirmed: it may run anyway; the watchdog finds it by its labels, or ends the run (staleStarts).
     if (unconfirmed(e)) return
