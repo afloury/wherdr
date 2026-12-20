@@ -28,6 +28,7 @@ export class FakeGithub {
   prs: Pr[] = []
   merged: string[] = [] // head branches, in merge order
   conflicts = new Set<string>() // head branches GitHub ever read DIRTY
+  calls = 0 // gh calls answered, for the calls per minute (WHR-796)
   private seen = new Map<string, number>()
   private hung: http.ServerResponse[] = []
   private server = http.createServer((req, res) => {
@@ -35,6 +36,7 @@ export class FakeGithub {
     req.on('data', (c) => { body += c })
     req.on('end', () => {
       const [, ...argv] = body.split('\x1f')
+      this.calls++
       let a: Answer
       try { a = this.answer(argv.slice(0, -1)) } catch (e) { a = { code: 1, out: (e as Error).message } }
       if (a) res.end(`${a.code}\n${a.out}`)
