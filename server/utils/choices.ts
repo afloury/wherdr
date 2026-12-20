@@ -37,6 +37,24 @@
 // first/last one when more are hidden ("↑ 2.", "↓ 3."), the numbering then has
 // gaps ("❯ 1." … "5. Chat about this"). The full question and options come
 // from the transcript (pendingClaudeAsk, completeClaudeAsk).
+//
+// Claude Code 2.1.339+ draws it under an "Ask" header, with no "│" bar, no
+// separator and no "Chat about this": the free answer is the last option,
+// typed in place (Enter on it empty does nothing), and a multiSelect question
+// in a form of several ends with "Next" instead of "Submit":
+//
+//   Ask · Fruit                                 Ask  Colour ✔   Drinks   Submit
+//                                               (several questions: the tabs)
+//   Which fruit do you prefer?
+//   ❯ 1. Apple
+//        Crisp and refreshing
+//     2. Pear
+//        …
+//     4. Type something else
+//
+//   ↑/↓ to navigate · enter to select · esc to cancel
+//
+// Its last step lists the answers ("Colour:  Red") above "1. Submit answers".
 import { createHash } from 'node:crypto'
 import type { ChoiceOption, Choices, PromptDetail } from '../../shared/types'
 import { isPermissionQuestion, screenDetail, type PendingCall } from './promptDetail'
@@ -118,11 +136,20 @@ interface RawOption { n: number | null, label: string, hint: string | null, line
 // option below the separator.
 export const CLAUDE_FREE = 'Type something.'
 export const CLAUDE_CHAT = 'Chat about this'
-// Claude's multiSelect questions: "[ ] Cat", "[✔] Dog", then Submit.
+// Claude's multiSelect questions: "[ ] Cat", "[✔] Dog", then Submit (Next in
+// a 2.1.339+ form of several questions).
 const CHECKBOX = /^\[([ ✔✓x×])\]\s+/
 const SUBMIT = 'Submit'
+const SUBMIT_ROW = /^(?:Submit|Next)$/
 // Free answer among checkboxes: no final dot there.
 const CLAUDE_FREE_BOX = 'Type something'
+// Claude Code 2.1.339+: the free answer's placeholder and the box's header
+// ("Ask · Fruit", or the tabs "Ask  Colour   Drinks   Submit").
+const CLAUDE_FREE_ELSE = 'Type something else'
+const CLAUDE_ASK_HEAD = /^\s*Ask(?: · \S| {2,}\S.*\sSubmit\s*$)/
+// Its plan approval: "Tell Claude what to change", a free answer typed in place.
+const PLAN_CHANGE = 'Tell Claude what to change'
+const PLAN_CHANGE_HINT = 'shift+tab to approve with this feedback'
 
 // `strict`: only accept numbered lists. Used when Herdr does not see
 // the agent as blocked (Codex's trust screen passes for "idle"):
@@ -152,7 +179,7 @@ export function parseChoices(text: string | null | undefined, { strict = false, 
   // Cursor on the "Submit" line of Claude's checkboxes: the list is read from
   // the numbered option just above.
   let anchor = c
-  if (cursorText === SUBMIT) {
+  if (SUBMIT_ROW.test(cursorText)) {
     for (let i = c - 1; i >= Math.max(0, c - 40) && anchor === c; i--) if (NUMBERED.test(lines[i]!)) anchor = i
   }
   const col = textColumn(lines[anchor]!, gt)
@@ -176,9 +203,9 @@ export function parseChoices(text: string | null | undefined, { strict = false, 
       const m = line.match(NUMBERED)
       if (m && textColumn(line, gt) === col) {
         options.push({ n: Number(m[2]), label: m[3]!, hint: null, line: i, end: i })
-      } else if (options.length && !submit && /^\s*(?:❯\s+)?Submit$/.test(line) && textColumn(line, gt) > col) {
-        // Claude's checkboxes: "Submit" below them, unnumbered.
-        submit = { n: null, label: SUBMIT, hint: null, line: i, end: i }
+      } else if (options.length && !submit && /^\s*(?:❯\s+)?(?:Submit|Next)$/.test(line) && textColumn(line, gt) > col) {
+        // Claude's checkboxes: "Submit" (or "Next") below them, unnumbered.
+        submit = { n: null, label: line.replace(/^\s*(?:❯\s+)?/, ''), hint: null, line: i, end: i }
       } else if (options.length && line.trim() && !RULE.test(line) && textColumn(line, gt) > col) {
         // More indented lines just below an option: its description.
         const o = options[options.length - 1]!
@@ -195,7 +222,7 @@ export function parseChoices(text: string | null | undefined, { strict = false, 
     if (submit && !options.some(o => CHECKBOX.test(o.label))) {
       // Not a list of checkboxes after all: a description.
       const o = [...options].reverse().find(x => x.line < submit!.line)
-      if (o && o.end === submit.line - 1 && !o.hint) o.hint = SUBMIT
+      if (o && o.end === submit.line - 1 && !o.hint) o.hint = submit.label
       submit = null
     }
     for (let i = 0; i < options.length; i++) {
@@ -251,6 +278,13 @@ export function parseChoices(text: string | null | undefined, { strict = false, 
     if (!nearest) nearest = { t, i }
   }
   question = question || asks || nearest
+  // Claude Code 2.1.339+'s question box, and its last step (the answers, then Submit answers).
+  const head = lastMatch(lines.slice(0, top), CLAUDE_ASK_HEAD)
+  const ask = head >= 0 && top - head <= 12
+  const answers = ask && options[0]!.label === 'Submit answers'
+    ? lines.slice(head + 1, top).map(l => l.match(/^\s*([^\s:][^:]*):\s+(\S.*?)\s*$/)).filter(Boolean).map(m => `${m![1]}: ${m![2]}`)
+    : []
+  if (answers.length) question = null
 
   const out: Choices = {
     question: question ? (/\?\s*$/.test(question.t) ? joinQuestion(lines, question.i) : question.t).replace(/^[☐☒✔●◆▸•│\s]+/, '').slice(0, full ? undefined : 300) : null,
@@ -271,10 +305,20 @@ export function parseChoices(text: string | null | undefined, { strict = false, 
       if (!m) return o
       const label = o.label.slice(m[0].length)
       if (o.n !== free) return { ...o, label, checked: m[1] !== ' ' }
-      const typed = label === CLAUDE_FREE_BOX ? null : [label, o.hint].filter(Boolean).join(' ')
+      const typed = label === CLAUDE_FREE_BOX || label === CLAUDE_FREE_ELSE ? null : [label, o.hint].filter(Boolean).join(' ')
       return { ...o, label: CLAUDE_FREE, hint: typed, checked: m[1] !== ' ', free: true }
     })
-  } else markClaudeFree(out.options)
+  } else markClaudeFree(out.options, ask && !answers.length && !options.some(o => /^\s*↓/.test(lines[o.line]!)))
+  // 2.1.339+: the free answer takes its text where the cursor stands.
+  if (ask && out.options.some(o => o.free)) out.form = true
+  if (answers.length) out.options[0] = { ...out.options[0]!, hint: answers.join(' · ').slice(0, full ? undefined : 300) }
+  // Plan approval (2.1.339+): its last option is a feedback typed in place.
+  const change = out.options.findIndex(o => o.n && o.hint === PLAN_CHANGE_HINT)
+  if (change >= 0) {
+    const o = out.options[change]!
+    out.options[change] = { ...o, label: PLAN_CHANGE, hint: o.label === PLAN_CHANGE ? null : o.label, free: true }
+    out.form = true
+  }
   // Last step of several questions ("Review your answers", "● question",
   // "→ answer", then "Ready to submit your answers?"): the answers under Submit.
   const review = lastMatch(lines.slice(0, top), /^\s*Review your answers\s*$/)
@@ -313,14 +357,16 @@ function joinQuestion(lines: string[], at: number): string {
 
 // AskUserQuestion: "Type something." (or the text already typed there, which
 // replaces its label) is the free answer, just above "Chat about this".
-function markClaudeFree(options: ChoiceOption[]) {
+// 2.1.339+ (`last`: its box, every option shown): "Type something else", the last option.
+function markClaudeFree(options: ChoiceOption[], last = false) {
   const chat = options.findIndex(o => o.label === CLAUDE_CHAT && o.n)
   for (let i = 0; i < options.length; i++) {
     const o = options[i]!
     if (!o.n) continue
-    const typed = chat >= 0 && o.n === options[chat]!.n! - 1
-    if (o.label !== CLAUDE_FREE && !typed) continue
-    options[i] = { ...o, label: CLAUDE_FREE, hint: o.label === CLAUDE_FREE ? null : [o.label, o.hint].filter(Boolean).join(' '), free: true }
+    const typed = (chat >= 0 && o.n === options[chat]!.n! - 1) || (last && i === options.length - 1)
+    const placeholder = o.label === CLAUDE_FREE || o.label === CLAUDE_FREE_ELSE
+    if (!placeholder && !typed) continue
+    options[i] = { ...o, label: CLAUDE_FREE, hint: placeholder ? null : [o.label, o.hint].filter(Boolean).join(' '), free: true }
   }
 }
 
@@ -930,10 +976,13 @@ export function completeClaudeAsk(choices: Choices, asked: ClaudeAsked[], checks
   if (!asked.length || choices.options.some(o => !o.n)) return choices
   const cur = choices.options[choices.cursor]!
   const multi = Boolean(choices.multi)
+  // 2.1.339+ (`form`): no "Chat about this", and Submit may read Next.
+  const submit = choices.options.find(o => SUBMIT_ROW.test(o.label) && !o.free && o.checked === undefined)?.label ?? SUBMIT
+  const after = choices.form ? [] : [CLAUDE_CHAT]
   const fits = (q: ClaudeAsked) => {
     const k = q.options.length
     if (q.multi !== multi || !k) return false
-    const tail = multi ? [SUBMIT, CLAUDE_CHAT] : [CLAUDE_CHAT]
+    const tail = multi ? [submit, ...after] : after
     return choices.options.every(o => (o.n! <= k
       ? !o.free && sameLabel(o.label, q.options[o.n! - 1]!.label)
       : o.n === k + 1 ? Boolean(o.free) : o.label === tail[o.n! - k - 2] && !o.free && o.checked === undefined))
@@ -948,7 +997,7 @@ export function completeClaudeAsk(choices: Choices, asked: ClaudeAsked[], checks
     const options: ChoiceOption[] = [
       ...q.options.map((o, i) => ({ label: o.label.slice(0, 200), hint: o.description ? o.description.slice(0, 600) : null, n: i + 1 })),
       { label: CLAUDE_FREE, hint: free ? free.hint : null, free: true, n: k + 1 },
-      { label: CLAUDE_CHAT, hint: null, n: k + 2 },
+      ...after.map(label => ({ label, hint: null, n: k + 2 })),
     ]
     return { ...choices, question: q.question, cursor: cur.n! - 1, options }
   }
@@ -960,8 +1009,8 @@ export function completeClaudeAsk(choices: Choices, asked: ClaudeAsked[], checks
   const options: ChoiceOption[] = [
     ...q.options.map((o, i) => ({ label: o.label.slice(0, 200), hint: o.description ? o.description.slice(0, 600) : null, n: i + 1, checked: box(choices.options.find(s => s.n === i + 1)?.label ?? o.label) })),
     { label: CLAUDE_FREE, hint: free ? free.hint : seen(CLAUDE_FREE)?.hint ?? null, free: true, n: k + 1, checked: free ? Boolean(free.checked) : Boolean(seen(CLAUDE_FREE)?.checked) },
-    { label: SUBMIT, hint: null, n: k + 2 },
-    { label: CLAUDE_CHAT, hint: null, n: k + 3 },
+    { label: submit, hint: null, n: k + 2 },
+    ...after.map(label => ({ label, hint: null, n: k + 3 })),
   ]
   return { ...choices, question: q.question, cursor: cur.n! - 1, options }
 }
