@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it, vi } from 'vitest'
 import { deliverFirst, queuedFirst, resendFirst, resumeFirst, startTurn, type FirstDeps } from '../server/utils/coordinatorFirst'
+import { FIRST_REPLY } from '../shared/pm/coordinator'
 import type { CoordinatorRecord } from '../server/utils/pmStore'
 import { CoreError } from '../server/utils/core'
 
@@ -66,6 +67,13 @@ describe('first messages of coordinators', () => {
     await expect.poll(() => g.sent).toEqual([['D2', 'hello']])
     await expect.poll(() => g.recs.get('D')!.undelivered).toBeUndefined()
     await expect(resendFirst(g.deps, 'D', restarted)).rejects.toThrow('No first message')
+  })
+
+  it('Send again into a running session records the start proposal as the user\'s turn', async () => {
+    const f = fake({ P: 0 })
+    f.recs.set('P', { project: 'P', tokenHash: '', terminal: 'P', turn: { kind: 'wake', at: 1 }, undelivered: { texts: [FIRST_REPLY], why: 'x', at: 1 } })
+    expect(await resendFirst(f.deps, 'P', async () => {})).toEqual({ queued: 1 })
+    expect(f.recs.get('P')!.turn).toMatchObject({ kind: 'user', said: FIRST_REPLY })
   })
 
   it('a send core did not confirm is never typed again: not delivered, left to Send again', async () => {
