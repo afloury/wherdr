@@ -3733,3 +3733,28 @@ a.board-chip { color: var(--accent); text-decoration: none; }
 .chat-status-open { max-width: 100%; min-width: 0; }
 .chat-status-job { display: flex; min-width: 0; white-space: pre; }
 .chat-status-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+
+/* .hit-44: by touch, a control drawn smaller than 44 × 44 px gets an invisible
+   hit area of at least 44 × 44 px centred on it; the drawn box stays as on the
+   desktop (docs/design.md). Settings' mouse-sized controls use it: the Back
+   button, a machine's icons and Reconnect, Add buttons, New group and Reset,
+   the ⠿ handles and arrows, A− / A+, Install and Copy command, the Conversation
+   tabs, Add this device. ::before, as some of them draw with ::after. */
+@media (pointer: coarse) {
+  .hit-44, .settings-top .icon-btn,
+  :is(.machine-actions, .machine-sub, .pm-actions, .claude-quotas-actions) > :is(button, a),
+  :is(.add-machine, .named-agent-add, .new-machine-group, .bar-pref-reset, .bar-pref-grip, .key-order-step, .settings-action),
+  .settings-stepper button, .settings-tabs > button { position: relative; }
+  :is(.hit-44, .settings-top .icon-btn,
+  :is(.machine-actions, .machine-sub, .pm-actions, .claude-quotas-actions) > :is(button, a),
+  :is(.add-machine, .named-agent-add, .new-machine-group, .bar-pref-reset, .bar-pref-grip, .key-order-step, .settings-action),
+  .settings-stepper button, .settings-tabs > button)::before {
+    content: ''; position: absolute; left: 50%; top: 50%; width: max(100%, 44px); height: max(100%, 44px); transform: translate(-50%, -50%);
+  }
+  /* A segmented choice's cells touch each other: a narrow end cell reaches
+     outwards to 44 px instead (its ::after already gives the height). */
+  .hw-seg [data-slot="item"]:first-child::after { left: min(0px, calc(100% - 44px)); }
+  .hw-seg [data-slot="item"]:last-child::after { right: min(0px, calc(100% - 44px)); }
+  .phone-other { position: relative; }
+  .phone-other::after { content: ''; position: absolute; inset: -14px 0; }
+}
