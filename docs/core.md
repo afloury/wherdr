@@ -534,7 +534,11 @@ evidence.
 
 New opens the usual sheet. A terminal or an agent CLI (Claude, Codex…) is started with
 `terminal.run` in the chosen folder, on this machine or on a core machine (`on`), with no
-inherited parent, `wait: false` and a request label. Agents run through the machine's shell
+inherited parent, `wait: false` and a request label. On a core whose `terminal.run` takes a
+`size` (it says so in `rpc.discover`, herdr-core 0.1.18+), New, "+" and the splits start it at
+the grid of the last terminal this browser fitted (half of it for a split), so its first screen
+is drawn at the right width instead of core's headless 200×120 then resized; an older core, or a
+browser that has shown no terminal yet, keeps core's default. A task's worker gets none. Agents run through the machine's shell
 with the usual user bin folders on `PATH`. Home, folders (browser, Git detection) and
 installed agents of any machine come from `machine.exec`; folders must stay under the
 machine's home. When core does not answer in time, the inventory is searched for the label:
