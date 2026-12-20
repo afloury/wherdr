@@ -1904,13 +1904,18 @@ the mechanical blocks itself and wakes it only when that fails:
   you or for its turn in the queue; as after a catch-up, a merge the engine
   makes has the new head reviewed again;
 - **a PR or merge action interrupted** (a restart of wherdr, an update): run
-  again by itself, twice at most, then it goes to you. The PR step first looks
-  for its branch's PR on GitHub and takes it, never opening a second one; a
-  merge first reads its PR: merged meanwhile, it is recorded as merged; still
-  open, it is merged again. Past those tries it goes to you, in words with
-  what to check: *The merge was interrupted 3 times: check the PR, then Try
-  again*, *Opening the PR was interrupted 3 times: check whether the PR is
-  open, then Try again*. Another action interrupted goes to you at once:
+  again by itself. The PR step first looks for its branch's PR on GitHub and
+  takes it, never opening a second one; run again twice at most, then it goes
+  to you: *Opening the PR was interrupted 3 times: check whether the PR is
+  open, then Try again*. A GitHub merge is never given up on a count: most
+  restarts come while it only waits (a rate limit, its checks, GitHub showing
+  a fresh push), and each costs nothing. It first reads its PR: merged
+  meanwhile, it is recorded as merged; still open, it goes on (checks, then
+  the merge), so a merge whose request left without an answer is never sent
+  again blindly; only a PR it cannot read goes to you: *merge: interrupted,
+  and GitHub's answer about its PR could not be read (…): look at the PR on
+  GitHub, then try again*. A merge started again while it still runs joins
+  it. A Bitbucket merge is run again twice at most. Another action interrupted goes to you at once:
   *Landing the branch was interrupted before wherdr knew its result: check
   whether the branch is in its target, then Try again*, *The push was
   interrupted …: check whether the branch is on the remote, then Try again*,
@@ -1918,8 +1923,11 @@ the mechanical blocks itself and wakes it only when that fails:
   30-minute hold ran out during the waits) joins the run under way;
 - **a GitHub rate limit**: tried again after the wait GitHub states
   (Retry-After), else at the reset time of a spent quota, never sooner than
-  1, 2, 4 then 8 minutes and at most an hour apart; after four tries it goes
-  to you. The PR step finds its PR through GitHub's REST API, which GitHub's
+  1, 2, 4 then 8 minutes and at most an hour apart, as many tries as the
+  limit lasts (primary or secondary): it goes on by itself, with no wake and
+  nothing in Tasks to review. A merge limited for more than 30 minutes says so
+  on its card: *GitHub is limiting requests: the merge goes on by itself at
+  14:05*. The PR step finds its PR through GitHub's REST API, which GitHub's
   secondary limit on GraphQL does not hold up. A limit blocks GitHub for
   every task of that machine at once, per quota (REST, GraphQL, search):
   until the reset, no task runs `gh` (each waits instead of failing), and all

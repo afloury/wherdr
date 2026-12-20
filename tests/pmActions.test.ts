@@ -2,7 +2,7 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterAll, describe, expect, it } from 'vitest'
+import { afterAll, describe, expect, it, vi } from 'vitest'
 import { RETRY_MS, SCRIPT, commandState, endsMerged, guardAction, isTransient, leaks, prReady, runsState, taskGuards, type Receipt } from '../shared/pm/actions'
 import { dropMergedBranch, runAction, watch, type ActionDeps, type ActionJob } from '../server/utils/pmActions'
 import { START_BRANCH_SCRIPT, WORKTREE_SCRIPT } from '../server/utils/pmLaunch'
@@ -211,15 +211,38 @@ describe('a merge interrupted by a restart', () => {
     expect(f.calls[2]).toEqual(['/w', 'https://pr/1', 'abc', '', ''])
   })
 
-  it('is run again twice at most, then goes to the user', async () => {
-    const once = cut([], { resumes: 1 })
-    once.deps.sh = async () => { throw new Error('restarted') }
-    await expect(once.go()).rejects.toThrow('restarted')
-    expect(once.receipts.get('A-1.1.merge')).toMatchObject({ state: 'pending', resumes: 2 })
-    const f = cut([], { resumes: 2 })
-    expect(await f.go()).toEqual({ ok: false, error: 'github.merge was interrupted 3 times: check by hand, then try again' })
-    expect(f.receipts.get('A-1.1.merge')?.state).toBe('uncertain')
-    expect(f.calls).toEqual([])
+  it('never gives up on a count: cut however often while it waited, its PR read first decides', async () => {
+    const again = cut([], { resumes: 1 })
+    again.deps.sh = async () => { throw new Error('restarted') }
+    await expect(again.go()).rejects.toThrow('restarted')
+    expect(again.receipts.get('A-1.1.merge')).toMatchObject({ state: 'pending', resumes: 2 })
+    // Its PR still open: goes on and merges.
+    const open = cut([pr(), { code: 0, out: 'same' }, { code: 0, out: 'https://pr/1' }, { code: 0, out: 'origin/dev' }], { resumes: 3 })
+    expect(await open.go()).toEqual({ ok: true, link: 'https://pr/1', base: 'dev', commit: 'abc' })
+    expect(open.receipts.get('A-1.1.merge')?.state).toBe('done')
+    // Merged meanwhile: done.
+    const merged = cut([pr({ merged: true }), { code: 0, out: 'origin/dev' }], { resumes: 5 })
+    expect(await merged.go()).toMatchObject({ ok: true, note: 'merged before the restart' })
+    // Its PR cannot be read: the user, in plain words, nothing sent.
+    const lost = cut(Array(5).fill({ code: 0, out: 'garbage' }), { resumes: 3 })
+    expect(await lost.go()).toEqual({ ok: false, error: 'merge: interrupted, and GitHub\'s answer about its PR could not be read (garbage): look at the PR on GitHub, then try again' })
+    expect(lost.calls).toHaveLength(5)
+  })
+
+  it('waits out a long secondary rate limit by itself: no uncertain, the card says when it goes on', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      const limit = { code: 1, out: 'You have exceeded a secondary rate limit. Retry-After: 900' }
+      const f = fakeDeps([...Array(6).fill(limit), pr(), { code: 0, out: 'same' }, { code: 0, out: 'https://pr/1' }, { code: 0, out: 'origin/dev' }])
+      const said: (number | undefined)[] = [], t0 = Date.now()
+      f.deps.sleep = async (ms) => { f.sleeps.push(ms); vi.setSystemTime(Date.now() + ms) }
+      f.deps.limited = (until) => { said.push(until && until - t0) }
+      expect(await runAction(f.deps, job({ step: 'merge', action: merge }))).toEqual({ ok: true, link: 'https://pr/1', base: 'dev', commit: 'abc' })
+      expect(f.sleeps).toEqual(Array(6).fill(900_000))
+      expect(f.receipts.get('A-1.1.merge')?.state).toBe('done')
+      // Past 30 minutes: when it goes on (45, 60, 75, 90 min), cleared once over.
+      expect(said).toEqual([45, 60, 75, 90].map(m => m * 60_000).concat(undefined as never))
+    } finally { vi.useRealTimers() }
   })
 })
 
@@ -942,12 +965,12 @@ esac
     u.limit(1, 'You have exceeded a secondary rate limit. Please wait a few minutes before you try again.')
     expect(await u.go()).toEqual({ ok: true, link: 'https://pr/9' })
     expect(u.f.sleeps).toEqual([60_000])
-    // Limited past every try: goes to the user, no PR.
-    const v = setup('pr-limited-out')
+    // Limited past every usual try: still waited out, one PR.
+    const v = setup('pr-limited-long')
     v.limit(9, 'You have exceeded a secondary rate limit.')
-    expect(await v.go()).toMatchObject({ ok: false, error: 'pr: You have exceeded a secondary rate limit.' })
-    expect(v.f.sleeps).toHaveLength(4)
-    expect(v.creates()).toBe(0)
+    expect(await v.go()).toEqual({ ok: true, link: 'https://pr/9' })
+    expect(v.f.sleeps).toHaveLength(9)
+    expect(v.creates()).toBe(1)
   })
 
   it('cut after GitHub opened the PR: takes it, never a second one; started again meanwhile: joins the run', async () => {

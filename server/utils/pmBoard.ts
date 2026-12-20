@@ -284,7 +284,7 @@ async function stepActionOf(deps: CoreAdminDeps & { store: PmStore }, task: Task
     await store.saveTask({ ...task, step: state }) // checking, before the action runs
     const run = await workerRun(store, task.id), actBy = approved || heldClick ? 'user' : by
     let result: ActionResult = run
-      ? await runAction({ store, sh: actionShell(deps, runOn(deps, run), actBy === 'user' ? 'user' : undefined) }, {
+      ? await runAction({ store, sh: actionShell(deps, runOn(deps, run), actBy === 'user' ? 'user' : undefined), limited: until => limitedFor(store, task.id, until).catch(() => {}) }, {
           task, shown: shownTaskId(p ? [p] : [], task.id), ...messageOf(p, task), step: act.step, attempt: act.attempt, action: act.action, by: actBy, guards: taskGuards(t, task.type, hookGuards(task)), worktree: run.worktree, branch: run.branch,
           reviewed: reviewedCommit(plan, state), ...(approved && state.approved!.commit ? { approved: state.approved!.commit } : {}),
           halted: async () => !!(await store.task(task.id))?.stopped,
@@ -304,7 +304,7 @@ async function stepActionOf(deps: CoreAdminDeps & { store: PmStore }, task: Task
     const evidence = { ...(result.link ? { link: result.link } : {}), ...(result.commit ? { commit: result.commit } : {}), ...(result.report ? { report: result.report } : {}) }
     const catchUp = result.catchUp && result.commit ? { catchUp: { base: result.catchUp, head: result.commit } } : {}
     const back = onEvent(plan, state, { kind: 'action-result', ok: result.ok, ...(result.later ? { later: true } : {}), ...(result.detail ? { detail: result.detail } : {}), ...(result.error ? { error: result.error } : {}), ...(result.review ? { review: result.review } : {}), ...(result.unapproved ? { unapproved: result.unapproved } : {}), ...catchUp, evidence }, Date.now())
-    state = back.state
+    state = { ...back.state, limited: undefined } // a long rate limit said on the card is over
     mergedInto = result.ok ? result.base : undefined
     // Try again on a failed action: its result in the log, even when it fails the same way.
     if (by === 'user' && cur.yourTurn?.reason === 'action') await store.logTask({ ...(await fresh()), step: state }, 'user', `${act.step}: tried again: ${result.ok ? 'done' : result.error ?? 'failed'}`)
@@ -346,6 +346,12 @@ async function askWhy(deps: CoreAdminDeps & { store: PmStore }, p: Project, id: 
   const { run, released } = tellTarget(await deps.store.runs(), id, 'worker')
   if (run) return deps.call('terminal.send', { terminal: run.terminal, text: showIds([p], text) }, 30000)
   if (released) await (await import('./pmRelease')).reviveWorker(deps, id, 'asked why the approval was dropped', showIds([p], text))
+}
+
+// A merge waiting out a long GitHub rate limit: on its card until it goes on (runAction's limited).
+async function limitedFor(store: PmStore, id: string, until: number | undefined) {
+  const t = await store.task(id)
+  if (t?.step?.acting && t.step.limited !== until) await store.saveTask({ ...t, step: { ...t.step, limited: until } })
 }
 
 const workerRun = async (store: PmStore, id: string) =>

@@ -402,6 +402,11 @@ export function cardStatus(c: Pick<Card, 'plan' | 'state' | 'stopped' | 'prNow' 
   const updating = prUpdating(c)
   if (s.agent) return { text: retriesAction(c.plan, s) ? 'the agent is fixing it' : updating ?? 'the agent is updating the PR', tone: 'wait', ...(s.approved ? { approved: s.approved.at } : {}) }
   const kind = c.plan[s.at]?.action?.kind
+  // A long GitHub rate limit: waited out, the merge goes on by itself.
+  if (s.acting && s.limited && kind && MERGES.includes(kind)) {
+    const d = new Date(s.limited), hh = (n: number) => String(n).padStart(2, '0')
+    return { text: `GitHub is limiting requests: the merge goes on by itself at ${hh(d.getHours())}:${hh(d.getMinutes())}`, tone: 'wait' }
+  }
   const failed = s.yourTurn?.reason === 'action' ? s.yourTurn.error ?? '' : undefined
   if (kind === 'pipeline.watch' && s.acting) return { text: s.watch?.warning ?? 'watching the pipeline', tone: 'wait' }
   if (kind === 'github.pr') return s.acting ? { text: 'opening the PR', tone: 'wait' } : failed !== undefined ? refused(failed) : undefined
