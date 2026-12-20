@@ -160,4 +160,21 @@ describe('watching another screen\'s size', () => {
       expect(resizes(ws)).toEqual(['119x16', 'take'])
     } finally { ctl.dispose(); wrapper.unmount() }
   })
+
+  it('typing under the banner after a turn resizes once, to the new size, before the keys', async () => {
+    const { ctl, watchOther, wrapper, banner } = setup()
+    try {
+      const ws = await watchOther()
+      state.fit = { cols: 119, rows: 14 }
+      ctl.fitNow(true)
+      state.fit = { cols: 119, rows: 16 }
+      ctl.sendTerm({ type: 'terminal.input', text: 'a' })
+      ctl.sendTerm({ type: 'keys', keys: ['Enter'] })
+      expect(banner()).toBeNull()
+      await nextTick()
+      const order = ws.sent.filter(m => ['terminal.resize', 'terminal.input', 'keys'].includes(m.type as string))
+        .map(m => m.type === 'terminal.resize' ? `${m.cols}x${m.rows}` : m.type)
+      expect(order).toEqual(['119x16', 'terminal.input', 'keys'])
+    } finally { ctl.dispose(); wrapper.unmount() }
+  })
 })

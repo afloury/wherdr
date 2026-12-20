@@ -184,13 +184,21 @@ export function createTerminal(paneId: string, opts: { setBanner: (b: Banner | n
     sizeBanner = {
       text: tl('Shown at the size of another screen.', 'Affiché à la taille d’un autre écran.'),
       btn: tl('Fit to this screen', 'Adapter à cet écran'),
-      // Fit to the full height once the banner is gone, then take control: the
-      // program is resized once, to its final size. `watching` keeps that fit
-      // from offering the banner again before control is taken.
-      fn: () => { sizeBanner = null; opts.setBanner(null); nextTick(() => { watching = true; fitNow(true); takeControl() }) },
+      fn: () => fitThenControl(takeControl),
     }
     opts.setBanner(sizeBanner)
   }
+  // Taking control from under the banner (Fit to this screen, typing, a key of
+  // the keybar): fit to the full height once the banner is gone, then take
+  // control, so the program is resized once, to its final size. `watching`
+  // keeps that fit from offering the banner again before control is taken.
+  function fitThenControl(take: () => void) {
+    sizeBanner = null
+    opts.setBanner(null)
+    nextTick(() => { watching = true; fitNow(true); take() })
+  }
+  // Typing under the banner waits for that fit, in order.
+  let heldInput: unknown[] | null = null
 
   const wsBase = () => `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}`
 
@@ -374,8 +382,19 @@ export function createTerminal(paneId: string, opts: { setBanner: (b: Banner | n
   })
 
   function sendTerm(obj: unknown): boolean {
+    const typing = ['terminal.input', 'paste', 'keys'].includes((obj as { type?: string })?.type || '')
+    if (typing && heldInput) { heldInput.push(obj); return true }
+    if (typing && sizeBanner && tws?.readyState === 1) {
+      heldInput = [obj]
+      fitThenControl(() => {
+        const held = heldInput || []
+        heldInput = null
+        for (const o of held) sendTerm(o)
+      })
+      return true
+    }
     if ((obj as { type?: string })?.type === 'paste') clearVirtualModifiers()
-    if (['terminal.input', 'paste', 'keys'].includes((obj as { type?: string })?.type || '')) { watching = false; resumeWatching = false }
+    if (typing) { watching = false; resumeWatching = false }
     if (smoothTouchScrolling.value && ['terminal.input', 'paste'].includes((obj as { type?: string })?.type || '')) {
       scrollInputVersion.value++
       cancelTouchScroll()
