@@ -8,5 +8,5 @@ export default defineApi(async (_event, b) => {
   if (!p?.coreAddress) throw new HerdrError('not_found', 'Terminal not found')
   const mode = b.mode === 'resume' ? 'resume' : b.mode === 'snooze' ? 'snooze' : null
   if (!mode) throw new HerdrError('bad_mode', 'Unknown mode')
-  return { ok: true, arm: resumeAtReset().arm(p, mode, typeof b.text === 'string' ? b.text : undefined) }
+  return { ok: true, arm: await resumeAtReset().arm(p, mode, typeof b.text === 'string' ? b.text : undefined) }
 })
