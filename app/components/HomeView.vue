@@ -273,7 +273,11 @@ const listApi = computed(() => topApi.value || Boolean(oneMachine.value?.api))
 const machineQuotaBlocks = computed(() => quotaBlocks(onlineMachines.value.map(c => ({ key: c.m.key, name: c.name, quotas: c.quotas, api: c.api }))))
 const homeRoot = ref<HTMLElement | null>(null)
 const homeScroll = ref<HTMLElement | null>(null)
-const swipeDirection = useHomeSwipe(homeRoot, () => barEntries.value.map(b => b.id), () => machineBarPick.value, id => pickBar(id))
+// A swipe switches the tabs row right above where it starts: machines, or projects under their row.
+const swipeDirection = useHomeSwipe(homeRoot, [
+  { testid: 'machine-bar', ids: () => barEntries.value.map(b => b.id), current: () => machineBarPick.value, commit: id => pickBar(id) },
+  { testid: 'project-bar', ids: () => projectEntries.value.map(b => b.id), current: () => projectBarPick.value, commit: pickProject },
+])
 function retireHomeContent(el: Element) {
   ;(el as HTMLElement).inert = true
   el.setAttribute('aria-hidden', 'true')
@@ -536,8 +540,9 @@ function resetListWidth() {
     <AwakePending />
     <HomeTabRow v-if="barShown" :entries="barEntries" :pick="machineBarPick" :bar-style="machineBarStyle" :label="tl('Machines shown', 'Machines affichées')" testid="machine-bar" :menu="barMenuItems" @pick="pickBar" />
     <div class="home-content">
+    <!-- A new machine or project tab slides a new panel in. -->
     <Transition :name="swipeDirection < 0 ? 'home-next' : 'home-prev'" @before-leave="retireHomeContent">
-    <div :key="machineBarPick ?? BAR_ALL" ref="homeScroll" class="scroll">
+    <div :key="`${machineBarPick ?? BAR_ALL}|${projectBarPick ?? BAR_ALL}`" ref="homeScroll" class="scroll">
       <OfflineNote v-if="(offlineView && cachedAt) || netDown" class="home-offline" :label="offlineView && cachedAt ? t('Last known state') : undefined" :at="cachedAt" date-style="medium" />
       <div v-if="linkShown && !st.ok" class="notice">
         {{ t('herdr-core is not responding') }}{{ st.error ? tl(`: ${t(st.error)}`, ` : ${t(st.error)}`) : '' }}.<br>
