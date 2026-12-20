@@ -13,6 +13,7 @@ import type { WebglAddon } from '@xterm/addon-webgl'
 import { loadWebgl, loadXterm } from '~/utils/xtermLoader'
 import { offerNewBuild } from '~/composables/useAppVersion'
 import { proposeTerminalSize, terminalPixelWidth } from '~/utils/terminalSize'
+import { noteViewerGrid } from '~/utils/viewerGrid'
 import { writeTerminalFrame } from '~/utils/terminalFrame'
 import { guardWebglCanvasSize, MAX_WEBGL_PIXELS, webglBufferOf, webglBufferUnusable } from '~/utils/terminalRenderer'
 import { bindTerminalSelection } from '~/utils/terminalSelection'
@@ -444,6 +445,7 @@ export function createTerminal(paneId: string, opts: { setBanner: (b: Banner | n
     // pane keeps its size, and the close fits back to it as a no-op. Typing
     // into the terminal itself still resizes: the prompt must stay visible.
     const covered = kbOpen.value && !kbdOn.value && d.cols === lastSize.cols
+    if (!covered) noteViewerGrid(d.cols, d.rows)
     if (!coreStream && !covered && (d.cols !== term.cols || d.rows !== term.rows)) {
       term.resize(d.cols, d.rows)
       scheduleRepaint()
