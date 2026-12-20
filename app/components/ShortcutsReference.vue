@@ -2,11 +2,11 @@
 // Shared keyboard shortcut reference: those of the table
 // (utils/shortcuts.ts) and those a component owns, grouped by place.
 // `editable` (Settings › Shortcuts): Change / Reset per row of the table.
-import { type ShortcutId, FIXED_SHORTCUTS, bindingFromEvent, bindingKbds, findConflict, reservedReason, sameKeys, tableKbds, SHORTCUTS } from '~/utils/shortcuts'
+import { type ShortcutId, FIXED_SHORTCUTS, bindingFromEvent, bindingKbds, findConflict, isMacAgent, reservedReason, sameKeys, tableKbds, SHORTCUTS } from '~/utils/shortcuts'
 import { activeShortcuts, shortcutBindings, shortcutKbds, shortcutRecording } from '~/composables/useShortcuts'
 
 const props = defineProps<{ editable?: boolean }>()
-const mac = /Macintosh|Mac OS X|iPhone|iPad/.test(navigator.userAgent)
+const mac = isMacAgent(navigator.userAgent)
 const ARROWS = ['arrowleft', 'arrowright', 'arrowup', 'arrowdown']
 type Row = { label: string, keys: string[][], id?: ShortcutId, v2?: true }
 type Group = { title: string, rows: Row[] }

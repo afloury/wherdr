@@ -163,6 +163,37 @@ describe('settings kept on the server', () => {
   })
 })
 
+describe('two tabs of one browser (one localStorage)', () => {
+  it('a change in one tab reaches the other through its storage event, not sent again (WHR-839)', async () => {
+    const { server, device } = fakeServer({ tabSplits: '{"a":0.5}' })
+    const one = device({ syncedSettingsMigrated: '1' })
+    await one.sync.load()
+    // The second tab shares the first one's storage.
+    const two = { data: one.data, sync: createSettingsSync({ local: { get: k => one.data.get(k) ?? null, set: (k, v) => { one.data.set(k, v) }, remove: (k) => { one.data.delete(k) } }, delay: 0 }) }
+    const seen: (string | null)[] = []
+    two.sync.bind('tabSplits', raw => seen.push(raw))
+    one.sync.write('tabSplits', '{"a":0.85}')
+    await one.sync.flush()
+    // The server's broadcast finds the copy already equal: only the storage event tells the tab.
+    two.sync.receive({ tabSplits: '{"a":0.85}' })
+    expect(seen).toEqual([])
+    two.sync.storage('tabSplits', '{"a":0.85}')
+    two.sync.storage('contentWidth', 'wide')
+    expect(seen).toEqual(['{"a":0.85}'])
+    expect(two.sync.pendingKeys).toEqual([])
+    expect(server.posts).toHaveLength(1)
+  })
+
+  it('the other tab’s newer change replaces this tab’s unsent one', () => {
+    const { device } = fakeServer()
+    const a = device({ syncedSettingsMigrated: '1' })
+    a.sync.write('theme', 'paper')
+    a.data.set('theme', 'nord')
+    a.sync.storage('theme', 'nord')
+    expect(a.sync.pendingKeys).toEqual([])
+  })
+})
+
 describe('changes left by the previous page', () => {
   it('a change made just before a reload goes out on the next load, and wins', async () => {
     const { server, device } = fakeServer({ theme: 'nord' })

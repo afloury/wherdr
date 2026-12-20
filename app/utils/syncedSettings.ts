@@ -155,6 +155,15 @@ export function createSettingsSync(opts: { local: LocalStore, transport?: Settin
     },
     // Another device's change (/ws/events).
     receive(changed: SettingsPatch) { applyServer(changed, false) },
+    // Another tab of this browser changed the shared copy (its `storage` event):
+    // the copy already holds it, so the server's broadcast will look unchanged
+    // here. Applied now; it is newer than this tab's unsent change of the key,
+    // which the other tab sends itself.
+    storage(key: string | null, raw: string | null) {
+      if (!key || !isSyncedSetting(key)) return
+      if (pending.delete(key)) savePending()
+      for (const fn of appliers.get(key) || []) fn(raw)
+    },
     flush,
     get pendingKeys() { return [...pending.keys()] },
   }
