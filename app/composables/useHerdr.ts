@@ -229,6 +229,9 @@ watch(herdrState, pruneViewModes)
 // (utils/layoutMode.ts).
 export const desk = ref(false)
 export const slim = ref(false)
+// The list docked as a full sidebar (HomeView.vue): its Tasks to review card is on screen, so
+// the board hides its own To review button.
+export const listDocked = ref(false)
 // Room for Settings beside the conversation (≥ 1280 px, utils/settingsPanel.ts).
 export const sidePanelRoom = ref(false)
 // The panel's "Open full page": the next move to /settings stays a page.

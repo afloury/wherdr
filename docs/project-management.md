@@ -1139,9 +1139,15 @@ project's task id as its key badge.
 ## Board
 
 The header has **To review** (with the count of what waits for you, the same
-as [Tasks to review](#tasks-to-review); it opens that sheet), **Add task**, the
-project picker, a tag filter when tasks have tags, and,
-with one project picked, its [Autopilot](#autopilot) button. The picker offers
+as [Tasks to review](#tasks-to-review); it opens that sheet; on a phone only its
+icon and count, in the warning colour when tasks wait; on a computer it is left out
+while the sidebar, with its Tasks to review card, is docked), **Add task**, the
+project picker, a tag filter when tasks have tags, **Machines**, and,
+with one project picked, its [Autopilot](#autopilot) button. The header stays one
+line: while the project picker, the tag filter and Machines fit, they show in it;
+when they do not (usually on a phone), one **Filters** button takes their place,
+with the number of filters on (*Filters · 2*: a project choice other than *All
+projects*, a tag), and opens them in a sheet on a phone, a small menu on a computer. The picker offers
 *Follow machine tab* (the projects the [home tab](home.md#machines-as-tabs) picked
 shows; **All** shows every one, and changing the tab updates the board in place),
 *All projects*, or one project, shown as its key badge in its color then its name
@@ -1149,8 +1155,7 @@ shows; **All** shows every one, and changing the tab updates the board in place)
 features and the tasks of all its members, in *To do*, *Working* and *Done*
 (see [Features on the board](workspaces.md#features-on-the-board)). Your pick is kept and follows you across devices;
 until you pick, it is *Follow machine tab* once machine groups exist, else *All
-projects*. On a phone, a header too wide for the screen wraps to a second row,
-and the project picker keeps its name (cut short), never a bare chevron.
+projects*.
 The first column is **Your turn**, then the
 project's columns, or *To do*, *Working* and *Done* for all projects. A done
 or archived task is never under Your turn.
