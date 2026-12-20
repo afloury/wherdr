@@ -75,9 +75,6 @@ export function opencodeSteps(rows: Row[]): { steps: PageStep[], model: string |
       // A user message's text parts read as one message.
       if (role === 'user' && last?.role === 'user') last.text = clip(`${last.text}\n\n${part.text}`)
       else step.items.push({ role, text: clip(part.text), ts, ref })
-    } else if (part.type === 'file' && msg.role === 'user' && str(part.mime).startsWith('image/')) {
-      if (last?.role === 'user') last.images = (last.images || 0) + 1
-      else step.items.push({ role: 'user', text: '', ts, ref, images: 1 })
     } else if (part.type === 'reasoning' && str(part.text).trim()) {
       const ms = Number(part.time?.end) - Number(part.time?.start)
       step.items.push({ role: 'thinking', text: clip(part.text), ts, ref, ...(Number.isFinite(ms) && ms >= 0 ? { ms } : {}) })

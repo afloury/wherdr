@@ -16,7 +16,7 @@ All notable changes to this project are documented here. The format follows
 
 - **OpenCode, step 1: finding a terminal's session.** wherdr recognises the `opencode` process and picks its session in OpenCode's database, read-only, from the launch arguments (`-s`, `-c`), the folder, the start time and the terminal title, and never guesses between two candidates. OpenCode terminals do not open in Conversation view yet ([Conversations](docs/core.md#conversations), WHR-756).
 
-- **OpenCode, step 2: OpenCode conversations on the local machine.** A local `opencode` terminal opens in Conversation view on the session it shows: text, folded reasoning, tool calls with their results or errors, attached images, paging of a long session, search and the model. The database is read in place without writing to it or creating files beside it ([Conversations](docs/core.md#conversations), WHR-757).
+- **OpenCode, step 2: OpenCode conversations on the local machine.** A local `opencode` terminal opens in Conversation view on the session it shows: text, folded reasoning, tool calls with their results or errors, paging of a long session, search and the model (attached images are not shown yet). On another machine its Conversation view says the conversation is unavailable, with *View terminal*. The database is read in place without writing to it or creating files beside it ([Conversations](docs/core.md#conversations), WHR-757).
 
 - **`pi` conversations on `herdr-core`.** Resolves local and remote `~/.pi/agent/sessions/` JSONL trees by terminal PID, argv, and env, renders the active branch (including compaction and branch summary notices), and opens live panes in conversation view with serialized prompt input and a read-only model status badge.
 

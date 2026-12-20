@@ -73,7 +73,6 @@ it('reads a session, folds reasoning, pairs tool results, and creates no sidecar
     'assistant:The note says hello.', 'tool:Which color do you prefer? → Green', 'notice:Rate limited',
   ])
   expect(r.items).toEqual(expect.arrayContaining([
-    expect.objectContaining({ role: 'user', images: 1 }),
     expect.objectContaining({ role: 'thinking', ms: 1500 }),
     expect.objectContaining({ role: 'tool', name: 'bash', error: true }),
   ]))
@@ -113,4 +112,11 @@ it('reads in place while OpenCode writes, pages a long session, and searches it'
     expect(found.hits.map(h => h.text)).toEqual(['Answer 39', 'Answer 38', 'Answer 37', 'Answer 36', 'Answer 35', 'Answer 34', 'Answer 33', 'Answer 32'])
     expect(found.limited).toBe(true)
   } finally { oc.close() }
+})
+
+it('answers unsupported for an OpenCode on another machine', async () => {
+  const { createTranscripts } = await import('../server/utils/transcripts')
+  const remote = { ...(await import('../server/utils/fsx')).localFs }
+  const reader = createTranscripts({ home: '/home/user', herdr: async () => ({}), fs: remote })
+  expect(await reader.chat({ id: 'p1', agent: 'opencode', cwd: '/work/project' })).toEqual({ available: false, reason: 'unsupported' })
 })

@@ -285,7 +285,8 @@ gets sidecars: it opens read-only in place only while Hermes' gateway holds
 Hermes' own Python, without copying the database.
 
 OpenCode (`opencode`, 1.19.6 and later) opens in Conversation view on the local
-machine (another machine's OpenCode shows Terminal for now). Its sessions live in one SQLite file for every
+machine; on another machine its Conversation view says *Conversation unavailable
+for this agent* with *View terminal*, for now. Its sessions live in one SQLite file for every
 project (`$XDG_DATA_HOME/opencode/opencode.db`, or `OPENCODE_DB`), and no file
 names the session of a process, so the terminal's session is picked, read-only,
 by `server/utils/opencodeSessions.ts`, never by a guess: the session `-s`
@@ -299,7 +300,7 @@ Hermes' does: in place while OpenCode holds its sidecars, otherwise with
 `immutable=1`, never copied. `server/utils/opencodeTranscripts.ts` reads the
 session's `message` rows and their `part` rows in one statement: text,
 reasoning (folded), tool calls with their output or error (a `question` tool
-with its answers), attached images, compaction and an assistant error as a
+with its answers), compaction and an assistant error as a
 notice; one page step per message. The session's own row count and last
 update say whether it changed, so other OpenCode sessions writing to the same
 file do not cause a re-read. The default database path is used

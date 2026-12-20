@@ -2336,6 +2336,8 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
   //              when `since` was dropped (list the server no longer knows)
   async function chatOnce(pane: TranscriptPane, opts: { since?: string, from?: number | null, before?: number | null, fresh?: boolean, anchor?: string } = {}): Promise<ChatResponse> {
     if (!hasTranscript(pane.agent)) return { available: false, reason: 'unsupported' }
+    // OpenCode is read on the local machine only for now.
+    if (pane.agent === 'opencode' && fs !== localFs) return { available: false, reason: 'unsupported' }
     if (pane.agent === 'codex' && codexHistory) {
       const history = await codexHistory.chat(pane, opts)
       if (history) return history
