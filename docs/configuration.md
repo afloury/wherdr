@@ -73,7 +73,7 @@ unit: see [Installation](installation.md#keep-it-running)), read at each start.
 In the app, **Settings** has these sections: Appearance, Conversation, Terminal, Agents
 (Machines, Claude quotas), Notifications, Plugins, Phone, Security, Shortcuts (computer)
 and About. **Settings** holds display preferences such as theme, typing effect and what the
-home screen shows; these follow you across devices through `settings.json`. Notifications, terminal text size and renderer remain device-specific. The passkey lock is
+home screen shows; these follow you across devices through `settings.json`, and reach the other tabs and windows of the same browser at once. Notifications, terminal text size and renderer remain device-specific; a change still reaches the browser's other open windows at once. The passkey lock is
 managed under Settings › Security.
 
 <a id="settings-beside-the-conversation"></a>On a computer window at least 1280 px wide, **Settings** opened from a conversation (the

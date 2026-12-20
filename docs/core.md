@@ -68,7 +68,9 @@ A viewer attaches at its own screen size, which fits the terminal to it, so core
 the screen at that width. When another viewer then sets its size, it follows that size
 and shows a banner, and does not resize the terminal again until the user takes control:
 typing in the terminal (or in the composer from the conversation view, never under the
-terminal), a key of the keybar, or "Fit to this screen".
+terminal), a key of the keybar, or "Fit to this screen". A watching viewer that
+reconnects by itself (sleep, network change) keeps watching. Taking control resizes the
+terminal once, to the height left without the banner.
 A watch-only viewer attaches at the terminal's current size.
 The terminal's own answers to a program's queries (cursor position, colors, DECRQSS…)
 are not typing: they never take control, and go as `AUTOMATIC_INPUT` when core's hello

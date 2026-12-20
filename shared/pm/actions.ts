@@ -4,12 +4,13 @@
 import { combineGuards, isProtected, mayMerge, type ResolvedGuards } from './guards'
 import { projectPlace } from './places'
 import { maskLeaks } from './visibility'
-import { actionField, isPrMerge, type MergeBy, type StepAction, type Template } from './workflow'
+import { actionField, isPrMerge, type Guards, type MergeBy, type StepAction, type Template } from './workflow'
 
 // The guards of a task: its workspace's (a member project's), the project's,
 // hardened by its task type.
-export const taskGuards = (t: Template, type: string) =>
-  combineGuards([{ source: 'workspace', guards: t.workspaceGuards }, { source: 'project', guards: t.guards }, { source: 'task-type', guards: t.taskTypes[type]?.guards }])
+// own: the task's own guards (a webhook's task with manual merge approval, hookGuards in run.ts).
+export const taskGuards = (t: Template, type: string, own?: Guards) =>
+  combineGuards([{ source: 'workspace', guards: t.workspaceGuards }, { source: 'project', guards: t.guards }, { source: 'task-type', guards: t.taskTypes[type]?.guards }, { source: 'task', guards: own }])
 
 // Why the action may not run, or undefined. `by`: 'user' when the user's
 // gesture started it, else 'engine'. `base`: the PR's base, for a PR merge.

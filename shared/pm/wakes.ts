@@ -16,8 +16,9 @@ import { FIXES_PER_STEP, FIX_KINDS, FIX_TEXT, inHours, type Autopilot } from './
 // timeout), the engine giving up on a block, or an incident (incidentWake.ts,
 // about: its id). Old wakes without one: the autopilot. 'health': the separate
 // health check of older versions, still read in the chat and the timeline.
-export type WakeKind = 'autopilot' | 'step' | 'engine' | 'health' | 'incident'
-export const WAKE_LABEL: Record<WakeKind, string> = { autopilot: 'Autopilot', step: 'Step check', engine: 'Engine', health: 'Health check', incident: 'Incident' }
+// 'webhook': a project's message webhook (about: its name).
+export type WakeKind = 'autopilot' | 'step' | 'engine' | 'health' | 'incident' | 'webhook'
+export const WAKE_LABEL: Record<WakeKind, string> = { autopilot: 'Autopilot', step: 'Step check', engine: 'Engine', health: 'Health check', incident: 'Incident', webhook: 'Webhook' }
 
 export interface Wake {
   id: string

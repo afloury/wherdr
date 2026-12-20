@@ -67,10 +67,21 @@ async function exec(deps: Pick<CoreAdminDeps, 'call'>, on: string | undefined, s
   } catch (e) { return failure(e) }
 }
 
-export async function homeOf(deps: Pick<CoreAdminDeps, 'call'>, on?: string) {
-  const r = await exec(deps, on, 'printf %s "$HOME"')
-  return r.code === 0 ? r.stdout.trim() : ''
+// Each machine's home, read once (a sweep asks it for every done task, at the same
+// time); a failed or empty read is asked again next time.
+const homes = new Map<string, Promise<string>>()
+export function homeOf(deps: Pick<CoreAdminDeps, 'call'>, on?: string): Promise<string> {
+  const key = on || ''
+  let home = homes.get(key)
+  if (!home) {
+    home = exec(deps, on, 'printf %s "$HOME"').then(r => (r.code === 0 ? r.stdout.trim() : ''))
+    homes.set(key, home)
+    void home.then((h) => { if (!h && homes.get(key) === home) homes.delete(key) }, () => homes.delete(key))
+  }
+  return home
 }
+// Tests: a fake home per test.
+export const forgetHomes = () => homes.clear()
 
 const kindsCache = new Map<string, { at: number, kinds: string[] }>()
 export async function kindsOf(deps: CoreAdminDeps, on?: string) {
