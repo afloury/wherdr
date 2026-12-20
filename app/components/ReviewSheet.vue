@@ -30,9 +30,10 @@
 // server (POST /api/pm/review-hide), so the counts and every device follow. A
 // snooze ends at its time; a dismissal until something new happens on the task.
 // Under the filter, "N hidden: Show" brings them all back.
-// Opened from Home's card under a project tab (reviewFocused): only that tab's
-// projects (projectFocus, the card's rule), then "N more in other projects:
-// Show" adds the others after them, grouped by project, until it closes.
+// Follow tab (the default) lists what Home's card counts: the machine tab's
+// projects and, opened from that card, the project tab's (reviewShows). On All
+// done, "N more in other projects: Show" adds the others after them, grouped
+// by project, until it closes.
 // Opens at once: skeletons until the board is read.
 import { linkLabel, mayAccept, prLink, taskRow, type Board, type Card, type ToHandle } from '#shared/pm/board'
 import { reviewLine, reviewNote, workerNote } from '#shared/pm/report'
@@ -61,7 +62,7 @@ const projects = computed(() => data.value?.projects ?? [])
 const counted = (o: ProjectOption) => ({ ...o, count: waiting.value.filter(c => reviewShows(o.value, c.project)).length })
 const busyFirst = (os: ProjectOption[]) => [...os.filter(o => o.count), ...os.filter(o => !o.count)]
 const filterItems = computed(() => [
-  counted({ label: tl('Follow group tab'), value: REVIEW_FOLLOW }),
+  counted({ label: tl('Follow tab'), value: REVIEW_FOLLOW }),
   counted({ label: tl('All'), value: REVIEW_ALL }),
   ...busyFirst(machineGroups.value.map(g => counted({ label: g.name, value: g.id }))),
   ...busyFirst(projects.value.map(p => counted(projectOption(p, `p:${p.key}`)))),
@@ -81,11 +82,16 @@ const waiting = computed(() => (data.value?.cards ?? []).filter(c => reviewWaits
 // The project tab's focus, read live: a tab changed while open applies at once.
 const focus = computed(() => (reviewFocused.value ? projectFocus.value : null))
 const showOthers = ref(false)
-const split = computed(() => focusSplit(waiting.value.filter(c => reviewShows(filter.value, c.project)), focus.value, c => c.project))
+// Only Follow tab has others: a group or a project picked shows just that.
+const follows = computed(() => filter.value === REVIEW_FOLLOW)
+const shows = (project: string) => reviewShows(filter.value, project) || (follows.value && showOthers.value)
+const split = computed(() => (follows.value
+  ? focusSplit(waiting.value, c => reviewShows(REVIEW_FOLLOW, c.project), c => c.project)
+  : { focused: waiting.value.filter(c => reviewShows(filter.value, c.project)), others: [] }))
 const live = computed(() => (showOthers.value ? [...split.value.focused, ...split.value.others] : split.value.focused))
-const otherProject = computed(() => (card.value && focus.value && !focus.value.has(card.value.project) ? projects.value.find(p => p.key === card.value!.project)?.name ?? card.value.project : ''))
+const otherProject = computed(() => (card.value && follows.value && !reviewShows(REVIEW_FOLLOW, card.value.project) ? projects.value.find(p => p.key === card.value!.project)?.name ?? card.value.project : ''))
 // What the user hid under this filter (Card.hidden): off the list and the counts, one tap to bring back.
-const hiddenCards = computed(() => (data.value?.cards ?? []).filter(c => c.yourTurn && !c.state?.done && c.hidden && reviewShows(filter.value, c.project) && (showOthers.value || !focus.value || focus.value.has(c.project))))
+const hiddenCards = computed(() => (data.value?.cards ?? []).filter(c => c.yourTurn && !c.state?.done && c.hidden && shows(c.project)))
 // The list while the sheet is open, in a stable order (the board's again once
 // closed): a task that arrives goes at the end, one that leaves drops out, but
 // the one on screen stays, as last read, with its Handled elsewhere line until
@@ -315,6 +321,10 @@ function onKey(e: KeyboardEvent) {
         <p><b>{{ tl('All done') }}</b></p>
         <p class="muted">{{ items.length ? tl(`${items.length} passed over, still in the list.`) : tl('The engine takes over: approved tasks merge in their own order.') }}</p>
         <UButton v-if="items.length" color="neutral" variant="outline" size="xl" icon="i-lucide-rotate-ccw" data-testid="review-restart" @click="at = 0">{{ tl('Back to the first') }}</UButton>
+        <p v-if="split.others.length && !showOthers" class="muted review-more" data-testid="review-more">
+          <span>{{ tl(`${split.others.length} more in other projects`) }}</span>
+          <UButton color="neutral" variant="link" size="lg" data-testid="review-show-others" @click="showOthers = true">{{ tl('Show') }}</UButton>
+        </p>
       </div>
 
       <div v-else key="loading" class="review-loading" aria-hidden="true" data-testid="review-loading">
@@ -323,11 +333,6 @@ function onKey(e: KeyboardEvent) {
       </div>
         </Transition>
       </div>
-
-      <p v-if="split.others.length && !showOthers" class="muted review-more" data-testid="review-more">
-        <span>{{ tl(`${split.others.length} more in other projects`) }}</span>
-        <UButton color="neutral" variant="link" size="lg" data-testid="review-show-others" @click="showOthers = true">{{ tl('Show') }}</UButton>
-      </p>
     </div>
 
     <template #footer>
@@ -379,7 +384,7 @@ function onKey(e: KeyboardEvent) {
 .review-loading { display: grid; gap: 10px; }
 .review-skel-head { height: 24px; width: 60%; }
 .review-skel-body { height: 160px; }
-.review-more { display: flex; align-items: center; justify-content: center; gap: 8px; margin-top: auto; padding: 4px 0 8px; font: 12px/1.4 var(--mono); }
+.review-more { display: flex; align-items: center; justify-content: center; gap: 8px; font: 12px/1.4 var(--mono); }
 .review-hidden { display: flex; align-items: center; justify-content: space-between; gap: 8px; font: 12px/1.4 var(--mono); }
 .review-meta { display: flex; flex-wrap: wrap; gap: 4px 12px; color: var(--muted); font: 12px/1.4 var(--mono); }
 .review-needs { display: flex; flex-wrap: wrap; gap: 4px 12px; min-width: 0; color: var(--blocked); font: 12px/1.4 var(--mono); overflow-wrap: anywhere; }

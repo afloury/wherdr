@@ -157,7 +157,8 @@ describe('Tasks to review under the project tabs (focusSplit)', () => {
   const gs = [{ id: '*pgroup:apps', projects: ['WEB', 'API'] }]
   const coords = [{ project: 'WEB' }, { project: 'API' }, { project: 'DOC' }]
   const ids = (xs: { id: string }[]) => xs.map(x => x.id)
-  const split = (pick: string | null) => focusSplit(tasks, projectFocusKeys(pick, gs, coords), x => x.p)
+  const inFocus = (focus: Set<string> | null) => focus && ((x: { p: string }) => focus.has(x.p))
+  const split = (pick: string | null) => focusSplit(tasks, inFocus(projectFocusKeys(pick, gs, coords)), x => x.p)
 
   it('a project tab: its tasks, the others grouped by project after them', () => {
     const r = split('WEB')
@@ -174,7 +175,7 @@ describe('Tasks to review under the project tabs (focusSplit)', () => {
     expect(split(null).others).toEqual([])
   })
   it('a project shown under another key (renamed) is in focus', () => {
-    const r = focusSplit([{ id: 'SITE-9', p: 'SITE' }], projectFocusKeys('WEB', gs, [{ project: 'WEB', label: 'SITE' }]), x => x.p)
+    const r = focusSplit([{ id: 'SITE-9', p: 'SITE' }], inFocus(projectFocusKeys('WEB', gs, [{ project: 'WEB', label: 'SITE' }])), x => x.p)
     expect(r.others).toEqual([])
   })
 })

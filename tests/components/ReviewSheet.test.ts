@@ -162,8 +162,15 @@ it('follows the group tab by default, and keeps the filter picked', async () => 
     await expect.poll(shown).toBe('HO-2')
     // Another step of the user's keeps its own button: no Approve.
     expect([q('review-approve'), q('review-answer')?.textContent]).toEqual([null, 'Open the task'])
-    machineBarSaved.value = '*group:work' // the tab changes from the second one: the sheet follows it, from its first
+    expect(q('review-more')).toBeNull() // WHR-778: the other projects' line waits for All done
+    q('review-next')!.click()
+    await expect.poll(() => q('review-more')?.textContent).toBe('1 more in other projectsShow')
+    q('review-show-others')!.click() // the other tab's task after the tab's own, marked
     await expect.poll(shown).toBe('WK-1')
+    expect(q('review-other')?.textContent).toBe('Other project: Work')
+    machineBarSaved.value = '*group:work' // the tab changes: the sheet follows it, from its first
+    await expect.poll(shown).toBe('WK-1')
+    expect(q('review-other')).toBeNull()
     reviewFilter.value = 'p:home' // one project, kept like the Board's picker
     await expect.poll(shown).toBe('HO-1')
     reviewFilter.value = '*group:work' // one group, whatever the tab
@@ -180,7 +187,7 @@ it('follows the group tab by default, and keeps the filter picked', async () => 
     q('review-filter')!.click()
     const options = () => [...document.querySelectorAll('[role="option"]')].map(o => [o.querySelector('[data-testid="option-label"]')?.textContent, o.querySelector('[data-testid="option-count"]')?.textContent ?? ''])
     await expect.poll(() => options().length).toBe(7)
-    expect(options()).toEqual([['Follow group tab', '2'], ['All', '4'], ['Personal', '2'], ['Work', '2'], ['Spare', ''], ['Home', '2'], ['Work', '2']])
+    expect(options()).toEqual([['Follow tab', '2'], ['All', '4'], ['Personal', '2'], ['Work', '2'], ['Spare', ''], ['Home', '2'], ['Work', '2']])
     w.unmount()
   } finally { coordinators.value = []; machineGroups.value = []; machineBarSaved.value = null }
 })
