@@ -53,15 +53,20 @@ const others = computed(() => (props.projects ?? []).filter(x => x.key !== p.val
 // The sheet's latest copy of the project (a save answers before the prop follows).
 const last = shallowRef(props.project)
 watch(() => props.project, (v) => { last.value = v })
+// Only the latest read's answer counts: an older one, late, would bring back what a newer save changed.
+let reads = 0
 async function read() {
+  const n = ++reads
   const r = await api<{ workflow: Template | null, inherited?: string, log: LogEntry[], ready?: Record<string, string> }>(`/api/pm/project?key=${encodeURIComponent(p.value.key)}`)
+  if (n !== reads) return false
   workflow.value = r.workflow
   inherited.value = r.inherited ?? ''
   log.value = r.log
   ready.value = r.ready ?? {}
+  return true
 }
 async function load(x = p.value) {
-  await read()
+  if (!(await read())) return
   filling = true
   fill(x, workflow.value?.prefs ?? {})
   fillSetup(workflow.value?.worktree)
