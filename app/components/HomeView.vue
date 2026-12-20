@@ -25,6 +25,7 @@ import type { TabEntry } from '~/components/HomeTabRow.vue'
 import { individualAgentRows, individualAgentTitle, isIndividualAgentRow } from '~/utils/homeAgentRows'
 import { BOARD_PATH } from '~/utils/boardEntry'
 import { groupTaskAgents } from '~/utils/taskAgentRow'
+import { FIRST_LAUNCH_URL, coreNoticeHint } from '~/utils/coreNotice'
 const emit = defineEmits<{ search: [] }>()
 onMounted(loadUpdate)
 const homeRoute = useRoute()
@@ -43,6 +44,7 @@ watch(eventsOpen, (v) => { if (v) everOpen.value = true })
 // wherdr's own splits go with it (the cards' mini-maps).
 let shownState = { ...herdrState.value, splits: tabSplits.value }
 const st = computed(() => (homeShown.value ? (shownState = { ...herdrState.value, splits: tabSplits.value }) : shownState))
+const coreHint = computed(() => coreNoticeHint(st.value.errorKind))
 const agents = computed(() => st.value.panes)
 // Mounted only while the list is shown: mounting again reads at once.
 const HomePollers = defineComponent({
@@ -538,7 +540,7 @@ function resetListWidth() {
       <OfflineNote v-if="(offlineView && cachedAt) || netDown" class="home-offline" :label="offlineView && cachedAt ? t('Last known state') : undefined" :at="cachedAt" date-style="medium" />
       <div v-if="linkShown && !st.ok" class="notice">
         {{ t('herdr-core is not responding') }}{{ st.error ? tl(`: ${t(st.error)}`, ` : ${t(st.error)}`) : '' }}.<br>
-        {{ t('Run hc server start for the configured core session.') }}
+        {{ t(coreHint.text) }}<template v-if="coreHint.link"> <a :href="FIRST_LAUNCH_URL" target="_blank" rel="noopener">{{ t(coreHint.link) }}</a>.</template>
       </div>
       <div v-if="showCounters && agents.length" class="stats">
         <div v-for="c in stats" :key="c.s" class="stat" :class="[c.s, { zero: !c.n }]">
