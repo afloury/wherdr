@@ -207,3 +207,23 @@ it('Save keeps what is typed while it runs: only the fields still as sent take t
   expect([goal(), every()]).toEqual(['Fix the board first', '30m'])
   expect(b.find('[data-testid="autopilot-unsaved"]').exists()).toBe(true)
 })
+
+it('reads one empty end of the hours as 0 or 24, and a cleared New tasks / day as its default', async () => {
+  const b = await mount()
+  await b.find('input#ap-from-CO').setValue('22')
+  await b.find('[data-testid="autopilot-look-for-work"]').trigger('click')
+  await b.find('input#ap-look-CO').setValue('')
+  await b.find('[data-testid="autopilot-save"]').trigger('submit')
+  await vi.waitFor(() => expect(posts).toEqual([{ project: 'CO', autopilot: { ...autopilot, routines: [], hours: { from: 22, to: 24 }, lookForWork: true, lookPerDay: 3 } }]))
+})
+
+it('Cancel takes an edited routine back to its days and time', async () => {
+  const b = await mount(view({ autopilot: { ...autopilot, events: [...autopilot.events], routines: [{ id: 'r1', when: 'daily 09:00', goal: '', on: true }] } }))
+  await b.find('[data-testid="routine-edit"]').trigger('click')
+  await b.find('[data-testid="routine-advanced"]').trigger('click')
+  await b.find('input[data-testid="routine-cron"]').setValue('0 8 * * 1-5')
+  expect(b.find('[data-testid="routine-day-mon"]').exists()).toBe(false)
+  await b.find('[data-testid="autopilot-cancel"]').trigger('click')
+  expect(b.find('[data-testid="routine-day-mon"]').exists()).toBe(true)
+  expect(b.find('[data-testid="routine-cron"]').exists()).toBe(false)
+})
