@@ -15,7 +15,7 @@ import { execFileSync } from 'node:child_process'
 import { trustKeys } from '../shared/pm/run'
 import { coordinatorStart, setupDone } from '../shared/pm/setup'
 import { WORKSPACE_FIRST } from '../shared/pm/workspace'
-import { FIRST_REPLY, MAIN, OMP_COORDINATOR_ROLE, OMP_COORDINATOR_TOOLS, canResume, canRunCoordinator, commandList, defaultProjectProgram, parseCommand, promptAsArg, roleFiles, coordinatorArgs, tellTarget, updateNotice } from '../shared/pm/coordinator'
+import { FIRST_REPLY, MAIN, OMP_COORDINATOR_ROLE, OMP_COORDINATOR_TOOLS, canResume, canRunCoordinator, commandList, defaultProjectProgram, parseCommand, promptAsArg, roleFiles, coordinatorArgs, coordinatorEnv, withFirstMessage, tellTarget, updateNotice } from '../shared/pm/coordinator'
 import pkg from '../package.json'
 import { EXAMPLES, common, company as example, github } from '../shared/pm/examples'
 import { DONE_CMD, reviewFile } from '../shared/pm/advance'
@@ -831,10 +831,11 @@ describe('role files', () => {
     expect((await store.coordinator('CO'))).toMatchObject({ agent: { program: 'codex' }, ran: { program: 'codex' }, terminal: 'host/t6' })
     // omp is kept out of a project's repository by its tool list: a project's coordinator may run on it, with a model.
     expect((await setCoordinatorAgent(store, 'CO', { program: 'omp', model: 'anthropic/claude-sonnet-5-5' })).agent).toEqual({ program: 'omp', model: 'anthropic/claude-sonnet-5-5' })
+    expect((await setCoordinatorAgent(store, 'CO', { program: 'opencode', model: 'anthropic/claude-sonnet-5-5' })).agent).toEqual({ program: 'opencode', model: 'anthropic/claude-sonnet-5-5' })
     await setCoordinatorAgent(store, 'CO', { program: 'codex' })
     // The others start bare, so they run Alfred but not a project's coordinator.
-    await refused(setCoordinatorAgent(store, 'CO', { program: 'pi' }), 'claude, codex or omp')
-    await refused(startCoordinator(deps, 'CO', { program: 'pi' }, urls), 'claude, codex or omp')
+    await refused(setCoordinatorAgent(store, 'CO', { program: 'pi' }), 'claude, codex, omp or opencode')
+    await refused(startCoordinator(deps, 'CO', { program: 'pi' }, urls), 'claude, codex, omp or opencode')
     await setCoordinatorAgent(store, MAIN, { program: 'omp' })
     await refused(setCoordinatorAgent(store, 'CO', { program: 'cline' }), 'an agent that can coordinate')
     await refused(setCoordinatorAgent(store, 'NOPE', { program: 'claude', model: 'opus' }), 'Unknown project')
@@ -1007,13 +1008,22 @@ describe('role files', () => {
     // Alfred on omp: its greeting typed, its conversation can be resumed.
     expect([canResume('omp'), promptAsArg('omp', MAIN), canResume('claude'), promptAsArg('claude', MAIN)]).toEqual([true, false, true, true])
     // Which program may coordinate: omp offered for a project, any harness for Alfred.
-    expect(['claude', 'codex', 'omp', 'pi'].map(p => canRunCoordinator(p, 'CO'))).toEqual([true, true, true, false])
+    expect(['claude', 'codex', 'omp', 'opencode', 'pi'].map(p => canRunCoordinator(p, 'CO'))).toEqual([true, true, true, true, false])
+    // OpenCode: its model with -m, -c for its folder's last session, the first message with --prompt (Alfred's too).
+    expect(coordinatorArgs('opencode', '/h/c', '/src/co', false, true, 'anthropic/claude-sonnet-5-5')).toEqual(['opencode', '-m', 'anthropic/claude-sonnet-5-5', '-c'])
+    expect(withFirstMessage('opencode', ['opencode'], 'Hi')).toEqual(['opencode', '--prompt', 'Hi'])
+    expect([canResume('opencode'), promptAsArg('opencode', MAIN), promptAsArg('opencode', 'CO')]).toEqual([true, true, true])
+    // A project's OpenCode: no edit or write tool, its repository readable with no prompt; a plain folder keeps edits; Alfred has no repository.
+    expect(JSON.parse(coordinatorEnv('opencode', '/src/co/').OPENCODE_PERMISSION!)).toEqual({ edit: 'deny', external_directory: { '/src/co': 'allow', '/src/co/*': 'allow' } })
+    expect(JSON.parse(coordinatorEnv('opencode', '/src/co', true).OPENCODE_PERMISSION!).edit).toBeUndefined()
+    expect([coordinatorEnv('opencode'), coordinatorEnv('claude', '/src/co')]).toEqual([{ OPENCODE_DISABLE_AUTOUPDATE: '1' }, {}])
     expect(canRunCoordinator('pi', MAIN)).toBe(true)
     // Nobody chose: a Claude or Codex first, even when the user's order puts omp first; omp only when it is all there is.
     expect(defaultProjectProgram(['omp', 'codex', 'claude'])).toBe('codex')
     expect(defaultProjectProgram(['omp', 'claude'])).toBe('claude')
     expect(defaultProjectProgram(['omp', 'pi'])).toBe('omp')
     expect(defaultProjectProgram(['pi'])).toBeUndefined()
+    expect(defaultProjectProgram(['opencode', 'claude'])).toBe('claude')
     expect(codex).not.toContain('--add-dir')
     expect(codex).not.toContain('-s') // a sandbox mode would bring back the profile-less sandbox, without network
     expect(codex).toEqual(expect.arrayContaining(['default_permissions="wherdr"', 'permissions.wherdr.extends=":workspace"', 'permissions.wherdr.network.enabled=true']))

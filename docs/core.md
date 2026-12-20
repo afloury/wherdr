@@ -325,6 +325,16 @@ whose size and modification time have not moved since a read made at least
 1.5 s after they were first seen spare starting OpenCode again (a later write
 within a whole-second mtime would not show in them).
 
+Alfred or a project's coordinator on OpenCode starts as
+`opencode [-m <provider/model>] [-c] --prompt '<first message>'`, with
+`OPENCODE_DISABLE_AUTOUPDATE=1`: its first message on the command line, `-c` to take up
+the last session of its own folder (a resume types any message once it is ready). A
+project's coordinator also gets `OPENCODE_PERMISSION` with `edit` denied (OpenCode then
+offers no edit or write tool; its shell can still write) and its repository allowed as an
+`external_directory`, so reading it asks nothing; a plain folder keeps edits. The New
+sheet's OpenCode takes `-c` for *Resume the last conversation* and its first message as
+`--prompt`.
+
 An OpenCode started by hand has no API port, so its questions and permission
 requests are read from its screen (`parseOpencodePrompt`). A single question
 with one answer becomes a choices card, each option answered by its digit key
