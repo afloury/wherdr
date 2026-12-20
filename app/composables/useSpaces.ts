@@ -59,14 +59,16 @@ export function splitPane(p: Pane, dir: SplitDir, cwd?: string, run?: string): b
 }
 async function split(p: Pane, body: Record<string, unknown>, dir: SplitDir) {
   haptic()
-  try { splitDone(p, await api<SplitResult>('/api/agents', { ...body, ...newTerminalSize(dir) }), dir) }
+  const stay = whileHere()
+  try { splitDone(p, await api<SplitResult>('/api/agents', { ...body, ...newTerminalSize(dir) }), dir, stay) }
   catch (err) { toast((err as Error).message, true) }
 }
 export type SplitResult = { pane_id: string, tab_id: string, address?: string }
-// The new terminal `r`, created beside `p`: into the split tree, then the tab view on it.
-export function splitDone(p: Pane, r: SplitResult, dir: SplitDir) {
+// The new terminal `r`, created beside `p`: into the split tree, then the tab view
+// on it, unless the user went elsewhere while it was being created (`stay`).
+export function splitDone(p: Pane, r: SplitResult, dir: SplitDir, stay: ReturnType<typeof whileHere>) {
   if (r.address) addSplit(r.tab_id, p, r.address, dir)
-  navigateTo({ path: tabPath(r.tab_id), query: { pane: r.pane_id } })
+  stay(() => navigateTo({ path: tabPath(r.tab_id), query: { pane: r.pane_id } }))
 }
 export function splitWithAgent(p: Pane) {
   haptic()
