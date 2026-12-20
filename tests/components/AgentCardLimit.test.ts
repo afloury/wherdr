@@ -14,4 +14,8 @@ it('shows Limit with its reset and whether Claude continues by itself', async ()
   expect(tag.attributes('title')).toBe(`Usage limit reached · resets ${time} · continues automatically`)
   const plain = await mountSuspended(AgentCard, { props: { pane } })
   expect(plain.find('[data-testid="card-limit"]').exists()).toBe(false)
+  // A snooze or resume set for the reset: the time on its pill instead.
+  const armed = await mountSuspended(AgentCard, { props: { pane: { ...pane, usageLimit: { program: 'codex', resetsAt, automatic: false, source: 'screen' }, resumeAt: { mode: 'resume', text: 'Go on.', resetsAt, armedAt: 1 } } } })
+  expect(armed.find('[data-testid="card-resume"]').text()).toBe(time)
+  expect(armed.find('[data-testid="card-limit"]').exists()).toBe(false)
 })
