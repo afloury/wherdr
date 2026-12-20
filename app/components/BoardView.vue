@@ -55,19 +55,24 @@ const open = ref<string | null>(typeof route.query.task === 'string' ? route.que
 watch(() => route.query.task, (id) => { if (typeof id === 'string') open.value = id })
 
 let reading = 0 // board reads in flight
+let latest = 0 // the newest read: an older one answering late (a poll's, before a delete) is dropped
 let stored: { active?: BoardSummary, done?: SummaryCard[] } = {} // what this view stored last
 async function load() {
+  const n = ++latest
   reading++
   if (open.value) readCard(open.value) // its sheet's card, read again with the lanes
   try {
-    active.value = await api<BoardSummary>('/api/pm/board?view=summary&cards=active'); error.value = ''; loadCoordinators()
+    const a = await api<BoardSummary>('/api/pm/board?view=summary&cards=active')
+    if (n !== latest) return
+    active.value = a; error.value = ''; loadCoordinators()
     await nextTick()
     const d = (await api<BoardSummary>('/api/pm/board?view=summary&cards=done')).cards
+    if (n !== latest) return
     // An unchanged read (304) returns the same objects: nothing to store again.
     if (active.value !== stored.active || d !== stored.done) storeBoard(stored = { active: active.value!, done: d })
     done.value = d
   }
-  catch (e) { error.value = (e as Error).message }
+  catch (e) { if (n === latest) error.value = (e as Error).message }
   finally { reading-- }
 }
 let timer: ReturnType<typeof setInterval> | undefined
@@ -182,9 +187,11 @@ const openId = computed(() => storedTaskId(data.value?.projects ?? [], open.valu
 // not among the shown cards): whole, with its Your turn even while its agent works (its actions, Report a problem).
 const whole = useArchivedCard(() => open.value, () => true)
 watch(open, (id) => { if (id) readCard(id) }) // again on each opening; the last card shows meanwhile
+// Until it is read, the sheet opens at once on the summary's title, id and badge (cardHead).
+const head = computed(() => (open.value ? cardHead(open.value, data.value?.cards, openId.value!) : null))
 const selected = computed(() => {
   const c = whole.value && agentTurn(whole.value)
-  return c?.kind === 'feature' ? featureCard(c, fullCards.value) : c
+  return c?.kind === 'feature' ? featureCard(c, fullCards.value) : c || head.value
 })
 // The Done column's footer: how many tasks of the shown projects are archived; it opens their list.
 const doneLane = computed(() => (columns.value ? columns.value.at(-1) : 'done'))
@@ -296,7 +303,7 @@ const toReview = computed(() => { const pick = reviewPick(reviewKnown); return (
     </div>
     <ArchivedSheet v-if="archiveOpen" :projects="shownKeys" @pick="openArchived" @closed="archiveOpen = false" />
     <AddTaskSheet v-if="adding && data" v-model:open="adding" :projects="data.projects" :cards="data.cards" :project="project" @added="added" />
-    <TaskSheet v-if="selected" :key="`${selected.id}:${stopping}:${checking}:${reporting}`" :card="selected" :waits-for="waiting(selected)" :cards="data?.cards" :pane="paneOf(selected)" :project-base="baseOf(selected)" :stopping="stopping" :checking="checking" :reporting="reporting" @closed="open = null; stopping = false; checking = false; reporting = false; closeTaskSheet()" @changed="taskChanged" />
+    <TaskSheet v-if="selected" :key="`${selected.id}:${stopping}:${checking}:${reporting}`" :card="selected" :loading="!whole" :waits-for="waiting(selected)" :cards="data?.cards" :pane="paneOf(selected)" :project-base="baseOf(selected)" :stopping="stopping" :checking="checking" :reporting="reporting" @closed="open = null; stopping = false; checking = false; reporting = false; closeTaskSheet()" @changed="taskChanged" />
   </section>
 </template>
 
