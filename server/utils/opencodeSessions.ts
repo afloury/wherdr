@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { type MachineFs, READ_CHUNK, localFs } from './fsx'
 import { databaseSyncCtor, SQLITE_UNSUPPORTED, type DatabaseSyncCtor } from './sqliteDb'
 
 // OpenCode (sst/opencode, 1.19.6): pane → session identity, read-only.
@@ -129,7 +130,50 @@ export function localOpencodeQuery(db: string, sqlite?: DatabaseSyncCtor | null)
     throw new Error('OpenCode database moved during the read')
   }
 }
-export const localOpencodeSelect = (db: string, sqlite?: DatabaseSyncCtor | null): OpencodeSelect => {
-  const query = localOpencodeQuery(db, sqlite)
+
+// `opencode db` binds no parameters: each `?` outside a quoted literal takes
+// the next value as a SQL literal.
+export function inlineSql(sql: string, params: (string | number)[]): string {
+  let i = 0
+  let quoted = false
+  let out = ''
+  for (const c of sql) {
+    if (c === "'") quoted = !quoted
+    if (c !== '?' || quoted) { out += c; continue }
+    const v = params[i++]
+    if (typeof v === 'number' && Number.isFinite(v)) out += String(v)
+    else if (typeof v === 'string' && !v.includes('\0')) out += `'${v.replace(/'/g, "''")}'`
+    else throw new Error('Unbindable SQL value')
+  }
+  if (i !== params.length) throw new Error('SQL parameter count mismatch')
+  return out
+}
+
+// Remote reads run OpenCode's own binary over the machine's shell, so the
+// machine needs no sqlite3: the pane's executable when /proc names it, else
+// the one on PATH or in ~/.opencode/bin. `opencode db` opens the database as
+// every OpenCode start does (migrations, a passive WAL checkpoint).
+const REMOTE_SH = `oc=$(readlink "/proc/$1/exe" 2>/dev/null)
+[ -n "$oc" ] && [ -x "$oc" ] || oc=$(command -v opencode 2>/dev/null) || oc="$HOME/.opencode/bin/opencode"
+[ -x "$oc" ] || { echo '{"missing":true}'; exit 0; }
+OPENCODE_DISABLE_AUTOUPDATE=1 exec "$oc" db "$2" --format json </dev/null`
+
+/** Remote queries through `opencode db`; no OpenCode on the machine: SQLITE_UNSUPPORTED. Each reply stays under READ_CHUNK. */
+export function remoteOpencodeQuery(fs: MachineFs, pid?: number) {
+  return async <T = Record<string, unknown>>(sql: string, params: (string | number)[]): Promise<T[]> => {
+    const unsupported = () => Object.assign(new Error('opencode is not available'), { code: SQLITE_UNSUPPORTED })
+    if (!fs.run) throw unsupported()
+    const out = await fs.run(REMOTE_SH, [pid && Number.isSafeInteger(pid) && pid > 0 ? String(pid) : '', inlineSql(sql, params)], { timeoutMs: 20000, maxBytes: READ_CHUNK })
+    const r = JSON.parse(out.toString('utf8')) as unknown
+    if ((r as { missing?: unknown } | null)?.missing === true) throw unsupported()
+    if (!Array.isArray(r)) throw new Error('Unexpected OpenCode reply')
+    return r as T[]
+  }
+}
+
+export const opencodeQuery = (fs: MachineFs, db: string, pid?: number, sqlite?: DatabaseSyncCtor | null) =>
+  fs === localFs ? localOpencodeQuery(db, sqlite) : remoteOpencodeQuery(fs, pid)
+export const opencodeSelect = (fs: MachineFs, db: string, pid?: number, sqlite?: DatabaseSyncCtor | null): OpencodeSelect => {
+  const query = opencodeQuery(fs, db, pid, sqlite)
   return (sql, params) => query<OpencodeSessionRow>(sql, params)
 }

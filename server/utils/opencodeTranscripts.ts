@@ -2,23 +2,79 @@
 // opencode.db: the `message` rows of a session (JSON `data`: role, model,
 // error) and their `part` rows (JSON `data`: text, reasoning, tool…). The
 // database is never written and gets no sidecars (see localOpencodeQuery).
-// Local machine only for now.
+// On another machine, OpenCode's own `opencode db` reads it (remoteOpencodeQuery),
+// in pages that each stay well under the exec reply limit.
 import type { ChatResponse, ModelInfo } from '../../shared/types'
 import { excerpt, matchAt } from '../../shared/searchText'
 import { HerdrError } from './herdr'
 import { ompModelLabel } from './models'
-import { localOpencodeQuery } from './opencodeSessions'
+import { type MachineFs, localFs } from './fsx'
+import { opencodeQuery } from './opencodeSessions'
 import { type DatabaseSyncCtor, isSqliteUnsupported } from './sqliteDb'
 import { type PageOptions, type PageStep, hash12, pageSteps } from './stepPages'
 import { clip } from './transcriptText'
 
-export interface OpencodeLoc { db: string, session: string }
+// `pid`: the pane's OpenCode process, whose binary reads a remote database.
+export interface OpencodeLoc { db: string, session: string, pid?: number }
 
 type Json = Record<string, any>
 interface Row { mid: string, mdata: string, pdata: string | null }
 interface Doc { steps: PageStep[], size: number, gen: string, model: string | null }
 
 const CACHE_ENTRIES = 8
+// A remote stat stamp stands for the read only once it has held this long:
+// with whole-second (or coarse) mtimes a write later in the same tick, at the
+// same WAL size, leaves the stamp unchanged (as SETTLE_MS in transcripts.ts).
+const SETTLE_MS = 1500
+type Query = ReturnType<typeof opencodeQuery>
+
+// Remote pages: rows up to PAGE_BYTES of data (the JSON reply escapes it, at
+// most doubling it, under the 4 MiB exec limit). A part over ROW_BYTES keeps
+// only what the view shows, each text cut one character past clip().
+const PAGE_BYTES = 1536 * 1024
+const PAGE_ROWS = 1000
+const ROW_BYTES = 65536
+const cut = (p: string) => `substr(json_extract(data, '${p}'), 1, 20001)`
+const INPUT_KEYS = ['command', 'filePath', 'path', 'pattern', 'url', 'query', 'description', 'name']
+const PART = `CASE WHEN length(CAST(data AS BLOB)) <= ${ROW_BYTES} THEN data ELSE json_set(
+  json_remove(data, '$.text', '$.state.input', '$.state.output', '$.state.error', '$.state.title', '$.state.metadata'),
+  '$.text', ${cut('$.text')}, '$.state.output', ${cut('$.state.output')}, '$.state.error', ${cut('$.state.error')}, '$.state.title', ${cut('$.state.title')},
+  '$.state.input', json_object(${INPUT_KEYS.map(k => `'${k}', ${cut(`$.state.input.${k}`)}`).join(', ')},
+    'questions', json_array(json_object('question', ${cut('$.state.input.questions[0].question')}))),
+  '$.state.metadata', json_object('answers', json(json_extract(data, '$.state.metadata.answers')))) END`
+const MESSAGE = `json_object('role', json_extract(data, '$.role'), 'modelID', json_extract(data, '$.modelID'),
+  'providerID', json_extract(data, '$.providerID'), 'time', json_object('created', json_extract(data, '$.time.created')),
+  'error', CASE WHEN json_extract(data, '$.error') IS NULL THEN NULL
+    ELSE json_object('name', ${cut('$.error.name')}, 'data', json_object('message', ${cut('$.error.data.message')})) END)`
+// One page after rowid `?`: `n` counts the rows left, so a whole last page ends the read.
+const page = (cols: string, table: string) => `SELECT * FROM (SELECT *, sum(length(CAST(d AS BLOB))) OVER (ORDER BY r) AS acc,
+  length(CAST(d AS BLOB)) AS len, count(*) OVER () AS n FROM (SELECT rowid AS r, ${cols} FROM ${table} WHERE session_id = ? AND rowid > ?))
+  WHERE acc <= ${PAGE_BYTES} OR acc = len ORDER BY r LIMIT ${PAGE_ROWS}`
+const MESSAGES = page(`id AS mid, time_created AS t, ${MESSAGE} AS d`, 'message')
+const PARTS = page(`id AS pid, message_id AS mid, ${PART} AS d`, 'part')
+
+async function pages<T extends { r: number, n: number }>(query: Query, sql: string, session: string): Promise<T[]> {
+  const all: T[] = []
+  for (let after = -1; ;) {
+    const rows = await query<T>(sql, [session, after])
+    all.push(...rows)
+    if (!rows.length || rows.length >= rows[0]!.n) return all
+    after = rows.at(-1)!.r
+  }
+}
+
+// The rows of the local JOIN, in its order (message time and id, part id).
+async function remoteRows(query: Query, session: string): Promise<Row[]> {
+  const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
+  const msgs = await pages<{ r: number, n: number, mid: string, t: number, d: string }>(query, MESSAGES, session)
+  const parts = await pages<{ r: number, n: number, pid: string, mid: string, d: string }>(query, PARTS, session)
+  const byMsg = new Map<string, typeof parts>()
+  for (const p of parts) byMsg.set(p.mid, [...byMsg.get(p.mid) || [], p])
+  return msgs.sort((a, b) => a.t - b.t || cmp(a.mid, b.mid)).flatMap((m): Row[] => {
+    const ps = (byMsg.get(m.mid) || []).sort((a, b) => cmp(a.pid, b.pid))
+    return ps.length ? ps.map(p => ({ mid: m.mid, mdata: m.d, pdata: p.d })) : [{ mid: m.mid, mdata: m.d, pdata: null }]
+  })
+}
 const parse = (s: string | null): Json => { try { const v = JSON.parse(s || ''); return v && typeof v === 'object' ? v : {} } catch { return {} } }
 const str = (v: unknown) => (typeof v === 'string' ? v : '')
 const iso = (t: unknown) => (typeof t === 'number' && Number.isFinite(t) ? new Date(t).toISOString() : null)
@@ -90,12 +146,16 @@ export function opencodeSteps(rows: Row[]): { steps: PageStep[], model: string |
   return { steps, model }
 }
 
-export function createOpencodeTranscripts({ sqlite }: {
+export function createOpencodeTranscripts({ fs = localFs, sqlite, now = Date.now }: {
+  fs?: MachineFs
+  now?: () => number
   // The DatabaseSync class (tests); `null` simulates a Node without node:sqlite.
   sqlite?: DatabaseSyncCtor | null
 } = {}) {
-  const docs = new Map<string, { stamp: string, doc: Doc }>()
+  const docs = new Map<string, { stamp: string, seen: string, doc: Doc }>()
   const lastGood = new Map<string, string>()
+  // Remote stat stamp of each database and when this server first saw it.
+  const observed = new Map<string, { seen: string, at: number }>()
   function remember<T>(cache: Map<string, T>, key: string, value: T) {
     cache.delete(key)
     cache.set(key, value)
@@ -105,22 +165,35 @@ export function createOpencodeTranscripts({ sqlite }: {
   // Every OpenCode writes to the same database: the session's own rows (their
   // count and last update, through OpenCode's indexes) say whether it moved.
   async function load(loc: OpencodeLoc): Promise<Doc | null> {
-    const query = localOpencodeQuery(loc.db, sqlite)
+    const remote = fs !== localFs
+    const query = opencodeQuery(fs, loc.db, loc.pid, sqlite)
+    const key = `${loc.db}|${loc.session}`
+    // Remotely, a database and WAL that have not moved since a read made
+    // after their stamp settled spare starting OpenCode again.
+    let seen = ''
+    if (remote) {
+      const st = await fs.statMany([loc.db, `${loc.db}-wal`]).catch(() => [])
+      const stamp = st[0]?.isFile ? st.map(s => (s ? `${s.size}:${s.mtimeMs}` : '-')).join('|') : ''
+      const hit = docs.get(key)
+      if (stamp && hit?.seen === stamp) return hit.doc
+      const first = observed.get(loc.db)
+      if (first?.seen !== stamp) remember(observed, loc.db, { seen: stamp, at: now() })
+      else if (stamp && now() - first.at >= SETTLE_MS) seen = stamp
+    }
     const [head] = await query<{ s: number, m: string, p: string }>(`SELECT
       (SELECT count(*) FROM session WHERE id = ?) AS s,
       (SELECT count(*) || ':' || ifnull(max(time_updated), 0) FROM message WHERE session_id = ?) AS m,
       (SELECT count(*) || ':' || ifnull(max(time_updated), 0) FROM part WHERE session_id = ?) AS p`, [loc.session, loc.session, loc.session])
-    const key = `${loc.db}|${loc.session}`
     if (!head?.s) { docs.delete(key); return null }
     const stamp = `${head.m}|${head.p}`
     const hit = docs.get(key)
-    if (hit?.stamp === stamp) return hit.doc
+    if (hit?.stamp === stamp) { hit.seen = seen; return hit.doc }
     // One statement: one consistent snapshot of the messages and their parts.
-    const rows = await query<Row>(`SELECT m.id AS mid, m.data AS mdata, p.data AS pdata FROM message m
+    const rows = remote ? await remoteRows(query, loc.session) : await query<Row>(`SELECT m.id AS mid, m.data AS mdata, p.data AS pdata FROM message m
       LEFT JOIN part p ON p.message_id = m.id WHERE m.session_id = ? ORDER BY m.time_created, m.id, p.id`, [loc.session])
     const { steps, model } = opencodeSteps(rows)
     const doc = { steps, size: steps.at(-1)?.idx ?? 0, gen: hash12(steps.map(s => s.fp).join('|')), model }
-    remember(docs, key, { stamp, doc })
+    remember(docs, key, { stamp, seen, doc })
     return doc
   }
 

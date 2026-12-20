@@ -96,7 +96,7 @@ after each reply and have a three-second deadline and a 16 MiB reply limit.
 
 ## Conversations
 
-Claude Code, Codex, Devin, Command Code, Antigravity, Hermes Agent, OpenCode (local machine only for now) and Pi terminals open in conversation mode, as in v2, with the same
+Claude Code, Codex, Devin, Command Code, Antigravity, Hermes Agent, OpenCode and Pi terminals open in conversation mode, as in v2, with the same
 conversation view, search, queued messages and quotas. The conversation file is found
 the way v2 does for Herdr panes, from what core gives: `terminal.get` supplies the
 foreground process and pid (Claude Code's `~/.claude/sessions/<pid>.json` names its
@@ -291,8 +291,9 @@ gets sidecars: it opens read-only in place only while Hermes' gateway holds
 Hermes' own Python, without copying the database.
 
 OpenCode (`opencode`, 1.19.6 and later) opens in Conversation view on the local
-machine; on another machine its Conversation view says *Conversation unavailable
-for this agent* with *View terminal*, for now. Its sessions live in one SQLite file for every
+machine and on another core machine. A machine where no OpenCode binary is
+found says *Conversation unavailable for this agent* with *View terminal*, and
+is asked again at most every 8 seconds. Its sessions live in one SQLite file for every
 project (`$XDG_DATA_HOME/opencode/opencode.db`, or `OPENCODE_DB`), and no file
 names the session of a process, so the terminal's session is picked, read-only,
 by `server/utils/opencodeSessions.ts`, never by a guess: the session `-s`
@@ -311,7 +312,18 @@ notice; one page step per message. The session's own row count and last
 update say whether it changed, so other OpenCode sessions writing to the same
 file do not cause a re-read. The default database path is used
 (`~/.local/share/opencode/opencode.db`); `OPENCODE_DB` or `XDG_DATA_HOME` set
-only for the OpenCode process are not followed yet.
+only for the OpenCode process are not followed yet. On another machine the
+same session is read by OpenCode's own binary through `machine.exec`
+(`opencode db "<SELECT>" --format json`; no `sqlite3` or Python needed): the
+pane process's executable (`/proc/<pid>/exe`), else `opencode` on `PATH` or in
+`~/.opencode/bin`. That opens the database as every OpenCode start does (its
+migrations and a passive WAL checkpoint), so it is not a pure read. Messages
+and parts are read in pages after a `rowid` cursor, each up to 1.5 MiB of data
+so every reply stays under the 4 MiB exec limit; a part over 64 KiB keeps only
+what the view shows, cut where the local read cuts it. A database and WAL
+whose size and modification time have not moved since a read made at least
+1.5 s after they were first seen spare starting OpenCode again (a later write
+within a whole-second mtime would not show in them).
 
 Pi (`pi`, `pi-coding-agent`) is read on `herdr-core` from its tree-branched JSONL sessions under `~/.pi/agent/sessions/<encoded-cwd>/` (or `--agent-dir` / `--session-dir` and `/proc/<pid>/environ` allowlisted exclusively to `PI_CODING_AGENT_DIR` and `PI_CODING_AGENT_SESSION_DIR`). Session matching checks the running `pi` process (including `MainThread` and ancestor shell wrappers) for `--no-session`, `--session`, `--session-id`, and `-c`/`--continue`/`-r`/`--resume`, never guessing past the creation-time slack when no resume flag is present. Transcript reads follow the `id`/`parentId` tree to the latest leaf via an incremental branch index so abandoned branches never leak into messages, search, model, or pending tools, and `compaction` / `branch_summary` entries render as conversation notices. Settings, keys, prompts (`auth.json`, `models.json`, `settings.json`, `prompts/`), and `~/.omp/agent/blobs/` are never accessed; live `pi` panes open in Conversation view with a read-only model status badge and serialized prompt input.
 
@@ -545,7 +557,8 @@ the other hc clients:
 - **Answers** to a question (one-tap or typed) re-read the screen first; a question that changed
   meanwhile is refused instead of answered blindly. A choice is sent with `terminal.keys`.
 - **Attachments** (photos and files) are copied to the agent's machine with `terminal.put`,
-  8 MB per file at most.
+  8 MB per file at most. To another machine, a herdr-core 0.1.22 or later sends the file on in
+  pieces itself, so a big file does not stall that machine's other terminals.
 - **Files**: the agent's folder is read on this machine, or with `machine.exec` on a core machine
   ([Files](files.md)).
 
