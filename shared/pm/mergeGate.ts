@@ -17,14 +17,15 @@ d=$(git config --file "$c/config" --get core.hooksPath) || d="$c/hooks"
 h="$d/$(basename "$0")"`
 const DELEGATE = `#!/bin/sh\n# wherdr: the repository's own hook.\n${ORIGINAL}\n[ -x "$h" ] && exec "$h" "$@"\nexit 0\n`
 
-// Branch names as git allows them, quoted for the shell (anything else is left out).
-const q = (b: string) => `'${b}'`
+// Any branch name, quoted for the shell (git refuses control characters in one: a name holding
+// one is no branch, left out). Compared as a whole, by the shell (no awk -v escapes).
+const q = (b: string) => `'${b.replace(/'/g, `'\\''`)}'`
 export const prePush = (branches: string[]) => `#!/bin/sh
 # wherdr: this task came from a webhook: its worker never pushes to a protected branch.
 input=$(cat)
-for b in ${[...new Set(branches)].filter(b => /^[\w./-]+$/.test(b)).map(q).join(' ') || "''"}; do
+for b in ${[...new Set(branches)].filter(b => b && !/[\x00-\x1f\x7f]/.test(b)).map(q).join(' ') || "''"}; do
   [ -n "$b" ] || continue
-  if printf '%s\\n' "$input" | awk -v r="refs/heads/$b" '$3 == r { f = 1 } END { exit !f }'; then
+  if ! printf '%s\\n' "$input" | while read -r _ _ r _; do [ "$r" != "refs/heads/$b" ] || exit 1; done; then
     echo "wherdr: this task came from a webhook: pushing to the protected branch $b is refused. Push the task's own branch; its merge waits for the user." >&2
     exit 1
   fi

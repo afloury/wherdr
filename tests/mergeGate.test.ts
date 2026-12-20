@@ -17,16 +17,17 @@ it('a webhook task\'s worker cannot push to a protected branch; its own branch a
   execFileSync('git', ['init', '-q', '-b', 'task/x', repo])
   // The repository's own pre-commit hook, which must still run.
   await fs.writeFile(path.join(repo, '.git/hooks/pre-commit'), '#!/bin/sh\ntouch "$(git rev-parse --git-dir)/own-hook-ran"\n', { mode: 0o755 })
-  execFileSync('sh', ['-c', GATE_SCRIPT, 'sh', ...gateArgs(gate)], { input: prePush(['main', 'release/1', 'bad name;rm']) })
+  execFileSync('sh', ['-c', GATE_SCRIPT, 'sh', ...gateArgs(gate)], { input: prePush(['main', 'release/1', 'release+stable', "o'neil", '$(touch pwned)']) })
   expect(git('commit', '-q', '--allow-empty', '-m', 'x').status).toBe(0)
   await expect(fs.stat(path.join(repo, '.git/own-hook-ran'))).resolves.toBeTruthy()
   git('remote', 'add', 'origin', remote)
-  for (const target of ['HEAD:main', 'HEAD:release/1']) {
+  for (const target of ['HEAD:main', 'HEAD:release/1', 'HEAD:release+stable', "HEAD:o'neil"]) {
     const r = git('push', 'origin', target)
     expect(r.status).not.toBe(0)
     expect(r.stderr).toContain('pushing to the protected branch')
   }
   expect(git('push', 'origin', 'HEAD:task/x').status).toBe(0)
+  await expect(fs.stat(path.join(repo, 'pwned'))).rejects.toThrow()
   expect(execFileSync('git', ['--git-dir', remote, 'branch', '--format=%(refname:short)'], { encoding: 'utf8' }).trim()).toBe('task/x')
   // Claude is denied gh pr merge, its SessionStart hook kept.
   expect(JSON.parse(CLAUDE_GATED)).toMatchObject({ hooks: { SessionStart: expect.any(Array) }, permissions: { deny: expect.arrayContaining(['Bash(gh pr merge:*)']) } })
