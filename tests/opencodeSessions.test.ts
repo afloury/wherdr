@@ -3,7 +3,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterAll, describe, expect, it } from 'vitest'
-import { localOpencodeSelect, opencodeDbPath, opencodeSession, type OpencodeTerminal } from '../server/utils/opencodeSessions'
+import { opencodeDbPath, opencodeSelect, opencodeSession, type OpencodeTerminal } from '../server/utils/opencodeSessions'
+import { localFs } from '../server/utils/fsx'
 import type { DatabaseSyncCtor } from '../server/utils/sqliteDb'
 
 // The `project` and `session` tables of OpenCode 1.19.6 (packages/core/src/session/sql.ts).
@@ -42,7 +43,7 @@ function fixture(rows: Row[]) {
     VALUES (?, 'prj_1', ?, 'slug', ?, ?, '1.19.6', ?, ?, ?)`)
   for (const r of rows) insert.run(r.id, r.parent ?? null, r.dir ?? CWD, r.title, r.created, r.updated ?? r.created, r.archived ?? null)
   db.close() // no sidecars left: read with immutable=1
-  return localOpencodeSelect(file, DatabaseSync as unknown as DatabaseSyncCtor)
+  return opencodeSelect(localFs, file, undefined, DatabaseSync as unknown as DatabaseSyncCtor)
 }
 const term = (o: Partial<OpencodeTerminal> = {}): OpencodeTerminal =>
   ({ argv: ['opencode'], argvExact: true, cwd: CWD, startedAt: START, title: 'OpenCode', ...o })
