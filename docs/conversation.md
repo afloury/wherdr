@@ -203,7 +203,7 @@ Claude Code, Codex, Devin, Command Code, Antigravity, Hermes Agent, OpenCode and
   Claude took in the same turn as a wake keeps its own bubble (photos included) beside the wake's row. See
   [Who sends a wake](project-management.md#who-sends-a-wake).
 - **Questions and permissions**: native questions, approvals and menus show their options; a tap
-  answers. wherdr reads the screen again right before answering and refuses the answer if the
+  answers, and the option tapped is marked (✓) at once while the answer is on its way. wherdr reads the screen again right before answering and refuses the answer if the
   question changed meanwhile. A free answer selects its option, waits for the field, then types
   the text. Claude Code's question box (*Type something.* and *Chat about this* up to 2.1.330;
   an *Ask* header and *Type something else* from 2.1.339, its free answer typed on that row),
@@ -415,7 +415,8 @@ questions
 
 Tap one option per question (tap it again to take it back), or **Other…** and type your own
 answer. On a computer, with the focus in the card, a digit goes to that question and a letter
-(`a` to `d`) picks that option and moves to the next one. **Send** sends all the answers as one
+(`a` to `d`) picks that option and moves to the next one; once the last question is answered
+the focus is on **Send**, and a letter there changes the last question. **Send** sends all the answers as one
 reply, quoted to the message, one line per question: `1A Postgres`, then `2B No, remove it`: the
 number, the option's letter and its text, or your own words, exactly as typed, after the number. Send needs one answer at least; a question left
 unanswered is sent as `skip`, and the card says how many will be. **Add a comment**, under the

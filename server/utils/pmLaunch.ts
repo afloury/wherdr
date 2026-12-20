@@ -32,7 +32,7 @@ import { isOpen, type Incident, type Recovery } from '../../shared/pm/incident'
 import { recordGone, type CoreList } from './pmIncidents'
 import { interruptTask } from './pmRecovery'
 import { pmDir } from './pmHome'
-import { forgetOpencodeAccess, newOpencodeAccess, trackOpencodeSession } from './opencodeApi'
+import { bindOpencodeTerminal, forgetOpencodeAccess, newOpencodeAccess, trackOpencodeSession } from './opencodeApi'
 import { INSTRUCTIONS_CAP, repoPath, workspaceInstructions, workspaceOf, workspaceSkills } from '../../shared/pm/workspace'
 import { contextArgs, contextLine, contextMembers, contextRoot, contextSection, taskContext, type ContextFolder } from '../../shared/pm/context'
 import type { Template } from '../../shared/pm/workflow'
@@ -571,6 +571,7 @@ async function startOnce(deps: PmLaunchDeps, id: unknown, { handover, revive, on
     }
     run = { ...run, terminal: address, state: 'running', startedAt: Date.now() }
     await store.saveRun(run)
+    if (oc) bindOpencodeTerminal(run.id, address, (script, args, input) => exec(deps, on, script, args, input)) // its cards answer through the API
     const failed = await launchFailure(deps, address, deps.launchWatchMs ?? 5000)
     if (!failed) {
       if (oc && !run.session) void trackOpencodeSession((script, args, input) => exec(deps, on, script, args, input), run, session => saveSession(store, run.id, session)).catch(() => {})

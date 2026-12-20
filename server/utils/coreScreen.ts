@@ -15,6 +15,7 @@ import { lastSentText, sendingTo } from './submitting'
 import { fieldHolds } from '../../shared/queuedMatch'
 import { parseClaudeActivity, parseClaudeBackground, parseClaudeScreen } from './claudeScreen'
 import { ompActivityOf, parseOmpActivity } from './ompActivity'
+import { opencodeAt, opencodePending } from './opencodeApi'
 
 const WORKING = /\besc(?:ape)? to interrupt\b/i
 // Antigravity's running turn offers "esc to cancel"; its pickers number their
@@ -53,6 +54,8 @@ export function asksTrust(text: string): boolean {
 const AGY_PICKER = /(?:↑\/↓\s*Navigate\s*·\s*enter\s*(?:Confirm|Select)|Do you trust the contents of this project\?)/i
 // Claude's spinner line: "✻ Pondering… (12s · ↑ 1.2k tokens)".
 const SPINNER = /^\s*[*✢✳✶✻✽·]\s+\S.*…\s*\(\d+[smh]/
+// OpenCode at a question (its footer) or a permission request: worth asking its API.
+const OC_ASKING = /\besc dismiss\b|△ Permission required/
 
 export interface CoreReading {
   status: 'working' | 'blocked' | 'idle' | null
@@ -141,7 +144,7 @@ const TURN_START_MS = 3000
 
 // What one screen text says, kept while the text, the agent and core's status
 // stay the same: most polls see the screens they saw before.
-interface Parsed { agent: string | null | undefined, status: string | null | undefined, r: CoreReading, error: ReturnType<typeof codexError>, limit: PaneLimit | null, sendNow: boolean, draft?: ReturnType<typeof readDraft>, claude?: ClaudeScreen | null, verb?: string | null, lit?: boolean }
+interface Parsed { agent: string | null | undefined, status: string | null | undefined, r: CoreReading, error: ReturnType<typeof codexError>, limit: PaneLimit | null, sendNow: boolean, draft?: ReturnType<typeof readDraft>, claude?: ClaudeScreen | null, verb?: string | null, lit?: boolean, api?: Choices | null }
 
 export function createCoreScreens(deps: CoreScreenDeps) {
   const now = deps.now ?? Date.now
@@ -264,13 +267,19 @@ export function createCoreScreens(deps: CoreScreenDeps) {
         if (!born.has(p.id)) born.set(p.id, c.at)
         const status = r.status || p.status
         c.open = status !== 'blocked' && status !== 'working'
+        // An OpenCode wherdr started (its local API): the request itself, whatever the screen shows
+        // of it (once per text, and only while a question or permission is drawn).
+        const api = p.agent === 'opencode' && !failed.has(p.id) && r.status !== 'working' && OC_ASKING.test(c.text.slice(-4000)) ? opencodeAt(p.coreAddress) : undefined
+        if (api && parsed.api === undefined) parsed.api = await opencodePending(api)
+        const fromApi = api ? parsed.api : null
         // A prompt whose cursor only shows in color (OpenCode's permission): offered once the
         // colored screen shows it on the first button, else left to the terminal (once per text).
-        const blind = Boolean(r.choices?.unseenCursor) && !failed.has(p.id)
+        const blind = !fromApi && Boolean(r.choices?.unseenCursor) && !failed.has(p.id)
         if (blind) parsed.lit ??= deps.colors ? await deps.colors(p).then(opencodeAllowLit, () => false) : false
         const hidden = blind && !parsed.lit
-        const choices = r.choices && r.interaction === 'native' && !hidden ? await withTranscript(deps, p, r.choices, c.text) : null
-        if (r.status) p.status = r.status
+        const choices = fromApi || (r.choices && r.interaction === 'native' && !hidden ? await withTranscript(deps, p, r.choices, c.text) : null)
+        if (fromApi) { p.status = 'blocked'; c.open = false }
+        else if (r.status) p.status = r.status
         // A task's agent at a trust box wherdr leaves to the user: its task waits (pmMechanic's syncWaits).
         if (r.status === 'blocked' && p.task && !p.wait && p.agent === 'claude' && asksTrust(c.text)) p.wait = 'permission'
         const error = parsed.error
@@ -281,7 +290,7 @@ export function createCoreScreens(deps: CoreScreenDeps) {
           // Only the account of the pane's own machine.
           p.usageLimit = checkLimit(parsed.limit, machineReadings(deps.quotas?.(), parsed.limit.program, p.machine ?? ''), now())
         } else delete p.usageLimit
-        const raw = failed.has(p.id) ? 'unknown' : hidden ? 'terminal' : r.interaction
+        const raw = failed.has(p.id) ? 'unknown' : fromApi ? 'native' : hidden ? 'terminal' : r.interaction
         // Any agent can be caught mid-repaint: only a 'terminal' seen in two
         // consecutive reads is published (see terms).
         const prev = terms.get(p.id)

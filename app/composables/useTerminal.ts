@@ -5,6 +5,7 @@
 // kept and scrolled by xterm; the server owns the size and gets credit back
 // once xterm has written each frame (see server/utils/coreTerm.ts).
 import { createSocketProbe } from '~/utils/socketProbe'
+import { backoff } from '~/utils/backoff'
 import { DESK_QUERY } from '~/utils/layoutMode'
 // Types only: the code is loaded when a terminal is shown (utils/xtermLoader.ts).
 import type { Terminal } from '@xterm/xterm'
@@ -729,7 +730,7 @@ export function createTerminal(paneId: string, opts: { setBanner: (b: Banner | n
         const why = lastErr || closedReason
         return opts.setBanner({ text: terminalUnavailableText(why), btn: t('Retry'), fn: () => { opts.setBanner(null); connect(false) } })
       }
-      twsTimer = setTimeout(() => connect(false), Math.min(6000, 400 * 2 ** twsRetry++))
+      twsTimer = setTimeout(() => connect(false), backoff(400, 6000, twsRetry++))
     }
   }
 
