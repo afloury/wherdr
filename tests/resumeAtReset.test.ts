@@ -187,7 +187,11 @@ describe('pushes and coordinator wakes', () => {
     expect(wakeHeld(rolled, false, now)).toBe(true) // what the screen alone says
     expect(wakeHeld(rolled, false, now, RESET)).toBe(false) // the reset first seen has passed
     // After a restart: the account reading's own reset passed a day before the screen's.
-    expect(wakeHeld(rolled, false, now, undefined, [{ limited: { resetsAt: RESET }, at: RESET - 2 * H }])).toBe(false)
-    expect(wakeHeld(pane(), false, RESET - H, RESET, [{ limited: { resetsAt: RESET }, at: RESET - 2 * H }])).toBe(true)
+    const codex = { limited: { resetsAt: RESET }, at: RESET - 2 * H, five: null, week: null }
+    expect(wakeHeld(rolled, false, now, undefined, [codex])).toBe(false)
+    expect(wakeHeld(pane(), false, RESET - H, RESET, [codex])).toBe(true)
+    // Claude: no `limited`, its 5-hour window's reset passed a day before the screen's (first seen already rolled).
+    const claude = { at: RESET - 2 * H, five: { used: 100, resetsAt: RESET, minutes: 300 }, week: null }
+    expect(wakeHeld(rolled, false, now, RESET + 24 * H, [claude])).toBe(false)
   })
 })

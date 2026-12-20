@@ -131,15 +131,14 @@ export function endPush(a: Pick<ResumeArm, 'mode' | 'text'>, outcome: 'fired' | 
 // reset holds nothing: no end to wait for. A bare time re-read after it passed
 // rolls over to the next day (claudeReset, codexLimitReset): the reset counted
 // is the first one seen for this limit (`first`), or a day earlier when an
-// account reading's own reset passed a day before the screen's.
+// account reading's reset (its limit's, or its 5-hour or weekly window's:
+// Claude readings have no `limited`) passed a day before the screen's.
 const DAY = 86_400_000
-export function wakeHeld(p: Pick<Pane, 'usageLimit'> | undefined, armed: boolean, now: number, first?: number, readings: Pick<Quota, 'limited' | 'at'>[] = []) {
+export function wakeHeld(p: Pick<Pane, 'usageLimit'> | undefined, armed: boolean, now: number, first?: number, readings: Pick<Quota, 'limited' | 'at' | 'five' | 'week'>[] = []) {
   if (armed) return true
   const r = p?.usageLimit?.resetsAt
   if (typeof r !== 'number') return false
-  const rolled = readings.some((q) => {
-    const end = limitEnds(q)
-    return end !== null && end <= now && Math.abs(r - DAY - end) <= 3_600_000
-  })
+  const rolled = readings.some(q => [limitEnds(q), q.five?.resetsAt, q.week?.resetsAt]
+    .some(end => typeof end === 'number' && end <= now && Math.abs(r - DAY - end) <= 3_600_000))
   return (rolled ? r - DAY : Math.min(r, first ?? r)) + RESUME_DELAY_MS > now
 }
