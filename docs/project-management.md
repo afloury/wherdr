@@ -1925,7 +1925,8 @@ the mechanical blocks itself and wakes it only when that fails:
   (Retry-After), else at the reset time of a spent quota, never sooner than
   1, 2, 4 then 8 minutes and at most an hour apart, as many tries as the
   limit lasts (primary or secondary): it goes on by itself, with no wake and
-  nothing in Tasks to review. A merge limited for more than 30 minutes says so
+  nothing in Tasks to review. The wait does not count toward the action's
+  30-minute hold, so the engine never takes it for a hung action. A merge limited for more than 30 minutes says so
   on its card: *GitHub is limiting requests: the merge goes on by itself at
   14:05*. The PR step finds its PR through GitHub's REST API, which GitHub's
   secondary limit on GraphQL does not hold up. A limit blocks GitHub for

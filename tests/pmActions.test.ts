@@ -236,12 +236,12 @@ describe('a merge interrupted by a restart', () => {
       const f = fakeDeps([...Array(6).fill(limit), pr(), { code: 0, out: 'same' }, { code: 0, out: 'https://pr/1' }, { code: 0, out: 'origin/dev' }])
       const said: (number | undefined)[] = [], t0 = Date.now()
       f.deps.sleep = async (ms) => { f.sleeps.push(ms); vi.setSystemTime(Date.now() + ms) }
-      f.deps.limited = (until) => { said.push(until && until - t0) }
+      f.deps.limited = (until, long) => { said.push(until && long ? until - t0 : until && -1) }
       expect(await runAction(f.deps, job({ step: 'merge', action: merge }))).toEqual({ ok: true, link: 'https://pr/1', base: 'dev', commit: 'abc' })
       expect(f.sleeps).toEqual(Array(6).fill(900_000))
       expect(f.receipts.get('A-1.1.merge')?.state).toBe('done')
-      // Past 30 minutes: when it goes on (45, 60, 75, 90 min), cleared once over.
-      expect(said).toEqual([45, 60, 75, 90].map(m => m * 60_000).concat(undefined as never))
+      // Each wait told (the hold kept); past 30 minutes, when it goes on (45, 60, 75, 90 min); cleared once over.
+      expect(said).toEqual([-1, -1, ...[45, 60, 75, 90].map(m => m * 60_000), undefined])
     } finally { vi.useRealTimers() }
   })
 })

@@ -19,8 +19,9 @@ export interface ActionDeps {
   store: Pick<PmStore, 'receipt' | 'saveReceipt'>
   sh: Shell
   sleep?: (ms: number) => Promise<void>
-  // A GitHub rate limit past LONG_LIMIT_MS: when the action goes on by itself; undefined once it is over.
-  limited?: (until: number | undefined) => unknown
+  // Each wait for a GitHub rate limit: when the action goes on by itself (long: the limit has lasted past
+  // LONG_LIMIT_MS, said on the card); undefined once a long one is over.
+  limited?: (until: number | undefined, long?: boolean) => unknown
 }
 export interface ActionJob {
   task: { id: string, title: string, description: string, project?: string }
@@ -203,7 +204,7 @@ async function run(deps: ActionDeps, script: string, args: string[], input?: str
       if (r.code === 0 || (once && r.code === null) || !isTransient(r.code, text) || (i >= RETRY_MS.length && !limit)) return r
       const now = Date.now(), ms = retryWait(i, text, now, await quotaReset(deps, text))
       if (limit) since ??= now
-      if (limit && now + ms - since! > LONG_LIMIT_MS) { said = true; await deps.limited?.(now + ms) }
+      if (limit) { const long = now + ms - since! > LONG_LIMIT_MS; said ||= long; await deps.limited?.(now + ms, long) }
       await (deps.sleep ?? pause)(ms)
       if (await halted?.()) return null
     }
