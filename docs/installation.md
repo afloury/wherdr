@@ -31,11 +31,16 @@ its projects, machines and settings), or an update. The agent looks at the machi
 installer script for the standard steps, handles what differs on your machine, never touches v2,
 asks before any `sudo`, and ends with a summary of what it checked and what is left for you.
 
-**With the script.** On Linux with `systemd --user`,
-[`scripts/install-v3-beside-v2.sh`](../scripts/install-v3-beside-v2.sh) starts hc and v3 as user
-services, adds a `tailscale serve` address and writes an update script; `--skip-import` when there
-is no v2 to import from. Without `--yes` it only prints its plan. See
-[Migrate from v2](migrate-from-v2.md#by-hand).
+**With the script.** On Linux with `systemd --user`, [`scripts/install.sh`](../scripts/install.sh)
+(from a checkout of the `v3` branch, or alone: it clones that branch first) installs hc with its
+official installer when it is missing, then runs
+[`scripts/install-v3-beside-v2.sh`](../scripts/install-v3-beside-v2.sh) with `--yes
+--import-if-found`: hc and v3 start as user services, a `tailscale serve` address is added, an
+update script is written and the address printed. A v2 found on the machine is imported (and keeps
+running); none found is a plain v3 install, never a stop on *no v2 install found*. `--dry-run`
+prints the plan only; the other options are `install-v3-beside-v2.sh`'s (`--help`). Run
+`install-v3-beside-v2.sh` itself to choose: without `--yes` it only prints its plan,
+`--skip-import` never imports. See [Migrate from v2](migrate-from-v2.md#by-hand).
 
 **By hand.** Build and start from source, as in [First launch](quick-start.md#quick-start):
 
@@ -44,7 +49,7 @@ git clone -b v3 https://github.com/afloury/wherdr.git
 cd wherdr
 npm ci
 npm run build
-HC_SOCKET=/path/to/hc.sock npm start
+HC_SOCKET=/path/to/hc.sock npm start   # or npm start alone on the default session
 ```
 
 `npm start` runs `.output/server/index.mjs` on `127.0.0.1:7683` (`HOST`, `PORT`). Other settings
@@ -63,6 +68,11 @@ to `./data`, in the checkout.
 
 A `socket` set in hc's `config.toml` replaces it. Give wherdr the full path (a service does not
 expand `~`).
+
+With `HC_SOCKET` unset, wherdr (`npm start` or `wherdr start`) uses the `default` session's socket
+above when it exists, and logs it. Otherwise it does not start and its log line gives the path to
+set; Home's notice then says to start wherdr with `HC_SOCKET` set rather than to run
+`hc server start`.
 
 ### v2 and v3 on one computer
 

@@ -53,15 +53,20 @@ const others = computed(() => (props.projects ?? []).filter(x => x.key !== p.val
 // The sheet's latest copy of the project (a save answers before the prop follows).
 const last = shallowRef(props.project)
 watch(() => props.project, (v) => { last.value = v })
+// Only the latest read's answer counts: an older one, late, would bring back what a newer save changed.
+let reads = 0
 async function read() {
+  const n = ++reads
   const r = await api<{ workflow: Template | null, inherited?: string, log: LogEntry[], ready?: Record<string, string> }>(`/api/pm/project?key=${encodeURIComponent(p.value.key)}`)
+  if (n !== reads) return false
   workflow.value = r.workflow
   inherited.value = r.inherited ?? ''
   log.value = r.log
   ready.value = r.ready ?? {}
+  return true
 }
 async function load(x = p.value) {
-  await read()
+  if (!(await read())) return
   filling = true
   fill(x, workflow.value?.prefs ?? {})
   fillSetup(workflow.value?.worktree)
@@ -100,13 +105,13 @@ const instrItems = computed(() => [
   { label: tl('These files'), value: 'files' },
   { label: tl('None'), value: 'off' },
 ])
-// The server's own rules on the setup (empty fields dropped), each error under its field.
+// The server's own rules on the setup (empty fields dropped), each error under its field's group (GROUP).
 const invalid = (): Record<string, string> => {
   const errs: WorkflowError[] = []
   checkSetup(Object.fromEntries(Object.entries(setupBody()).filter(([, v]) => v !== '' && v !== undefined)), errs)
   const out = Object.fromEntries(errs.map(e => [e.path.replace('worktree.', ''), tl(`${e.message[0]!.toUpperCase()}${e.message.slice(1)}.`)]))
   const files = instr.instrMode === 'files' ? paths(instr.instrFiles) : []
-  if (files.length > 10 || !files.every(isRelPath)) out.instrFiles = tl('Up to 10 paths under the workspace\'s root (no *, no .., not absolute).')
+  if (files.length > 10 || !files.every(isRelPath)) out.instrMode = tl('Up to 10 paths under the workspace\'s root (no *, no .., not absolute).')
   return out
 }
 
@@ -377,13 +382,14 @@ async function remove() {
               <ProjectFollow :project="last" field="instructionsFiles" :workspace="wsName" @followed="followed" />
               <SettingsChoice v-model="instr.instrMode" :items="instrItems" :label="tl('Workspace instructions files')" data-testid="pm-ws-files-mode" />
               <UTextarea v-if="instr.instrMode === 'files'" v-model="instr.instrFiles" :rows="2" autoresize size="lg" class="w-full mono" placeholder="AGENTS.md" :aria-label="tl('Paths under the workspace\'s root, one per line')" maxlength="2000" data-testid="pm-ws-files" />
-              <small v-if="auto.errors.instrFiles" class="form-error pm-field-error" role="alert">{{ t(auto.errors.instrFiles) }}</small>
+              <small v-if="auto.errors.instrMode" class="form-error pm-field-error" role="alert" data-testid="pm-ws-files-error">{{ t(auto.errors.instrMode) }}</small>
               <small class="muted">{{ wsKind === 'workspace' ? tl('Files at the workspace\'s root that the worker and the reviewer of every member\'s task get after the workflow\'s instructions, read again at each step.') : tl('Files at the workspace\'s root that this project\'s workers and reviewers get after the workflow\'s instructions.') }}</small>
             </span>
             <template v-if="wsKind === 'workspace'">
               <span class="field-label">{{ tl('Workspace skills') }}<SavedMark :s="auto.state.rootSkills" /></span>
               <span class="pm-field">
                 <SettingsChoice v-model="instr.rootSkills" :items="skillItems" :label="tl('Workspace skills')" data-testid="pm-ws-skills" />
+                <small v-if="auto.errors.rootSkills" class="form-error pm-field-error" role="alert">{{ t(auto.errors.rootSkills) }}</small>
                 <small class="muted">{{ tl('Skills of the root that the worker and the reviewer of every member\'s task find, linked in its worktree and never committed; a member\'s own skill of the same name wins.') }}</small>
               </span>
             </template>
