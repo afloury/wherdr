@@ -1,34 +1,67 @@
-// A whole file written at once: into a temporary file next to it, then renamed
-// over it. A write cut halfway (a crash, a full disk) leaves the old file as it
-// was, never half of the new one. The folder is created when missing.
+// A whole file written at once and durably: into a temporary file next to it,
+// flushed to disk, renamed over it, then the folder flushed so the rename
+// itself survives a power cut. A write cut halfway (a crash, a full disk, a
+// power loss) leaves the old file as it was, never half of the new one nor an
+// empty file. The folder is created when missing. Every data store goes
+// through these (WHR-797).
+//
+// Node's fsync is libuv's, which on macOS asks for F_FULLFSYNC (the drive's
+// own cache flushed too) and falls back to a plain fsync where it is refused.
 import fs from 'node:fs'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 
 export interface AtomicOptions { mode?: number, dirMode?: number }
 
+// Flushes a folder's entries (a rename into it). Windows refuses to fsync a
+// folder (EPERM) and NTFS keeps a rename without it: skipped there.
+type DirFs = Pick<typeof fs, 'openSync' | 'fsyncSync' | 'closeSync'>
+export function syncDir(dir: string, platform: NodeJS.Platform = process.platform, fsx: DirFs = fs) {
+  if (platform === 'win32') return
+  const fd = fsx.openSync(dir, 'r')
+  try { fsx.fsyncSync(fd) } finally { fsx.closeSync(fd) }
+}
+
+async function syncDirAsync(dir: string) {
+  if (process.platform === 'win32') return
+  const handle = await fs.promises.open(dir, 'r')
+  try { await handle.sync() } finally { await handle.close() }
+}
+
 export async function writeFileAtomic(file: string, data: string | Buffer, { mode = 0o600, dirMode }: AtomicOptions = {}) {
-  await fs.promises.mkdir(path.dirname(file), { recursive: true, ...(dirMode ? { mode: dirMode } : {}) })
+  const dir = path.dirname(file)
+  await fs.promises.mkdir(dir, { recursive: true, ...(dirMode ? { mode: dirMode } : {}) })
   const temp = `${file}.${randomUUID()}.tmp`
   try {
-    await fs.promises.writeFile(temp, data, { mode })
+    const handle = await fs.promises.open(temp, 'w', mode)
+    try {
+      await handle.writeFile(data)
+      await handle.sync()
+    } finally { await handle.close() }
     await fs.promises.rename(temp, file)
   } catch (error) {
     await fs.promises.rm(temp, { force: true }).catch(() => {})
     throw error
   }
+  await syncDirAsync(dir)
 }
 
 export function writeFileAtomicSync(file: string, data: string | Buffer, { mode = 0o600, dirMode }: AtomicOptions = {}) {
-  fs.mkdirSync(path.dirname(file), { recursive: true, ...(dirMode ? { mode: dirMode } : {}) })
+  const dir = path.dirname(file)
+  fs.mkdirSync(dir, { recursive: true, ...(dirMode ? { mode: dirMode } : {}) })
   const temp = `${file}.${randomUUID()}.tmp`
   try {
-    fs.writeFileSync(temp, data, { mode })
+    const fd = fs.openSync(temp, 'w', mode)
+    try {
+      fs.writeFileSync(fd, data)
+      fs.fsyncSync(fd)
+    } finally { fs.closeSync(fd) }
     fs.renameSync(temp, file)
   } catch (error) {
     fs.rmSync(temp, { force: true })
     throw error
   }
+  syncDir(dir)
 }
 
 // As JSON, two-space indented, ending with a newline.

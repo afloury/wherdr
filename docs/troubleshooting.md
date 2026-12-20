@@ -27,6 +27,10 @@
 - **A core machine is offline**: Settings › Machines shows its last error; **Reconnect**
   tries again. Check that this host can log in with `ssh -o BatchMode=yes <target> true` and that
   herdr-core is installed there ([Machines](machines.md)).
+- **"another wherdr server (pid N) already uses the data folder"** at startup: a wherdr is
+  already running on that `DATA_DIR` (a login service and a `wherdr start`, or two terminals).
+  Stop it (`wherdr stop`, or end that pid) or give the second one its own `DATA_DIR`. A lock left
+  by a server that died is taken over by itself ([Configuration](configuration.md#configuration)).
 - **wherdr stops when you log out** (Linux): lingering is off. Run `loginctl enable-linger` once
   (or `sudo loginctl enable-linger $USER`).
 - **Passkeys or notifications unavailable**: the page must be served over HTTPS (or
