@@ -741,6 +741,25 @@ export function createPmStore(dir = path.join(DATA_DIR, 'projects')) {
       return list[i]!
     }),
 
+    // A renamed machine (coreRenameMachine): its new key replaces the old one in the
+    // projects (Home, allowed, clones, paused), the tasks and the live runs. Projects
+    // switched off too: they keep their machines for when they are back on.
+    renameMachine: (from: string, to: string) => serial(async () => {
+      if (!from || from === to) return
+      const swap = (m: string) => (m === from ? to : m)
+      const list = await projects()
+      const moved = list.map((p): Project => (p.machine !== from && !p.machines?.includes(from) && !p.clones?.[from] && !p.paused?.includes(from)) ? p : {
+        ...p, machine: swap(p.machine),
+        ...(p.machines ? { machines: p.machines.map(swap) } : {}),
+        ...(p.clones ? { clones: Object.fromEntries(Object.entries(p.clones).map(([m, c]) => [swap(m), c])) } : {}),
+        ...(p.paused ? { paused: p.paused.map(swap) } : {}),
+      })
+      if (moved.some((p, i) => p !== list[i])) await writeJson(files.projects, { v: 1, projects: moved })
+      for (const t of (await tasks()).filter(x => x.machine === from || x.machineWait === from)) {
+        await writeTask({ ...t, ...(t.machine === from ? { machine: to } : {}), ...(t.machineWait === from ? { machineWait: to } : {}) })
+      }
+      for (const r of (await runs()).filter(x => x.machine === from && x.state !== 'ended')) await writeJson(path.join(files.runs, `${r.id}.json`), { ...r, machine: to })
+    }),
     // Make Home (pmHomeMove.ts): another allowed machine becomes the project's own,
     // its clone the project's folder; the old Home stays allowed, its folder its clone.
     // A task started before machines were saved (none of its own) stays on the old Home.

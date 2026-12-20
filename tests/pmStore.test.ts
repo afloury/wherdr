@@ -130,6 +130,31 @@ describe('removing a project (WHR-513)', () => {
   })
 })
 
+describe('renaming a machine (WHR-821)', () => {
+  it('moves its key in the projects, the open tasks and the live runs, and leaves the rest alone', async () => {
+    const store = createPmStore(dir)
+    await store.setEnabled(true)
+    await fs.writeFile(store.files.projects, JSON.stringify({ v: 1, projects: [
+      { key: 'WEB', name: 'Web', machine: 'aa', path: '/src/web', machines: ['aa', 'bb'], clones: { bb: '/b/web' }, paused: ['aa'], addedAt: 1 },
+      { key: 'API', name: 'Api', machine: '', path: '/src/api', machines: ['', 'aa'], clones: { aa: '/a/api' }, addedAt: 1 },
+      { key: 'DOC', name: 'Doc', machine: 'bb', path: '/src/doc', addedAt: 1 },
+    ] }))
+    const t = await store.addTask({ project: 'API', title: 'There', type: 'simple' })
+    await store.saveTask({ ...t, machine: 'aa', machineWait: 'aa' })
+    const run = (id: string, state: 'running' | 'ended') => ({ id, task: t.id, role: 'worker' as const, program: 'claude', model: 'm', machine: 'aa', worktree: '/w', branch: 'b', instructions: '/i', attempt: 1, state, startedAt: 1 })
+    await store.saveRun(run('live', 'running'))
+    await store.saveRun(run('old', 'ended'))
+    await store.renameMachine('aa', 'cc')
+    const [web, api, doc] = await store.projects()
+    expect(web).toMatchObject({ machine: 'cc', machines: ['cc', 'bb'], clones: { bb: '/b/web' }, paused: ['cc'] })
+    expect(api).toMatchObject({ machine: '', machines: ['', 'cc'], clones: { cc: '/a/api' } })
+    expect(doc).toMatchObject({ machine: 'bb', path: '/src/doc' })
+    expect(doc).not.toHaveProperty('machines')
+    expect(await store.task(t.id)).toMatchObject({ machine: 'cc', machineWait: 'cc' })
+    expect(Object.fromEntries((await store.runs()).map(r => [r.id, r.machine]))).toEqual({ live: 'cc', old: 'aa' })
+  })
+})
+
 describe('runs', () => {
   it('reads a run file again only when it changed', async () => {
     const store = createPmStore(dir)
