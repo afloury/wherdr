@@ -150,4 +150,32 @@ describe('choice buttons in the conversation', () => {
       await expect.poll(() => live(w.find('.w-choices'))).toBe(true)
     } finally { w.unmount() }
   })
+  it('locks a questions card while its reply waits, also after a reopen; Cancel makes it live again', async () => {
+    items.splice(0, items.length, { role: 'assistant', text: 'Two things.\n\n```wherdr\nquestions\n1 "Which database?" | "Postgres" | "SQLite"\n2 "Keep the old API?" | "Yes" | "No"\n```', ts: '2026-01-01T09:00:00Z' })
+    herdrState.value = { ok: true, workspaces: [], panes: [pane] }
+    const card = (w: Awaited<ReturnType<typeof mount>>) => w.find('[data-testid="questions-card"]')
+    let w = await mount()
+    let sent = ''
+    try {
+      await expect.poll(() => card(w).exists()).toBe(true)
+      await w.find('[data-testid="questions-opt-0-1"]').trigger('click')
+      await w.find('[data-testid="questions-send"]').trigger('click')
+      sent = w.emitted('choose')?.[0]?.[0] as string
+      expect(sent.split('\n').slice(1)).toEqual(['1B SQLite', '2 skip'])
+      expect(card(w).classes()).toContain('done')
+      await w.setProps({ localQueued: [{ id: 'o1', text: sent, at: Date.now(), state: 'failed', local: true }] })
+      await w.findAll('.queued-cancel').find(b => b.text().includes('Cancel'))!.trigger('click')
+      await w.setProps({ localQueued: [] })
+      await expect.poll(() => card(w).classes()).not.toContain('done')
+      expect(w.find<HTMLButtonElement>('[data-testid="questions-opt-0-0"]').element.disabled).toBe(false)
+    } finally { w.unmount() }
+
+    // Reopened while the reply still waits: locked, with the picks shown.
+    w = await mountSuspended(ChatView, { props: { pane, localQueued: [{ id: 'o2', text: sent, at: Date.now(), local: true }] }, global: { stubs: { UTooltip: { template: '<slot />' } } } })
+    try {
+      await expect.poll(() => card(w).exists()).toBe(true)
+      await expect.poll(() => card(w).classes()).toContain('done')
+      expect(w.find('[data-testid="questions-opt-0-1"]').attributes('aria-pressed')).toBe('true')
+    } finally { w.unmount() }
+  })
 })
