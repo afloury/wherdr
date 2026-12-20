@@ -552,7 +552,8 @@ the other hc clients:
 - **Answers** to a question (one-tap or typed) re-read the screen first; a question that changed
   meanwhile is refused instead of answered blindly. A choice is sent with `terminal.keys`.
 - **Attachments** (photos and files) are copied to the agent's machine with `terminal.put`,
-  8 MB per file at most.
+  8 MB per file at most. To another machine, a herdr-core 0.1.22 or later sends the file on in
+  pieces itself, so a big file does not stall that machine's other terminals.
 - **Files**: the agent's folder is read on this machine, or with `machine.exec` on a core machine
   ([Files](files.md)).
 
