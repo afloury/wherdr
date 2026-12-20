@@ -338,6 +338,20 @@ colored screen shows *Allow once* still selected. A selection moved in the
 terminal, *Allow always* (which asks to confirm), a subagent's reason box after
 Reject, or any other layout leaves the prompt to the terminal, never a wrong key.
 
+An OpenCode that wherdr started as a task worker or reviewer has its local API
+(its own port and password, kept in the server's memory only, never sent to the
+app). While its screen shows a question or a permission request, wherdr asks the
+API for the request itself (`GET /question`, `GET /permission`) and shows it as
+the card, whatever the screen shows of it: a single question with one answer,
+its options and *Type your own answer*; a permission, **Allow once**, **Allow
+always** and **Reject** (no confirm box: the API takes the reply directly). The
+card answers through `POST /question/:id/reply` and `POST /permission/:id/reply`,
+to the request it was made for only (a request already answered is refused,
+never another one), and no key reaches the terminal. A task's one-tap allow or
+deny replies to its oldest permission request the same way. Several questions,
+checkboxes, an API that does not answer, or a wherdr restart (the password is
+gone) fall back to the screen as for one started by hand.
+
 Pi (`pi`, `pi-coding-agent`) is read on `herdr-core` from its tree-branched JSONL sessions under `~/.pi/agent/sessions/<encoded-cwd>/` (or `--agent-dir` / `--session-dir` and `/proc/<pid>/environ` allowlisted exclusively to `PI_CODING_AGENT_DIR` and `PI_CODING_AGENT_SESSION_DIR`). Session matching checks the running `pi` process (including `MainThread` and ancestor shell wrappers) for `--no-session`, `--session`, `--session-id`, and `-c`/`--continue`/`-r`/`--resume`, never guessing past the creation-time slack when no resume flag is present. Transcript reads follow the `id`/`parentId` tree to the latest leaf via an incremental branch index so abandoned branches never leak into messages, search, model, or pending tools, and `compaction` / `branch_summary` entries render as conversation notices. Settings, keys, prompts (`auth.json`, `models.json`, `settings.json`, `prompts/`), and `~/.omp/agent/blobs/` are never accessed; live `pi` panes open in Conversation view with a read-only model status badge and serialized prompt input.
 
 Text left unsent in Claude Code's own input box (a draft or paste never submitted, or the
@@ -520,11 +534,20 @@ evidence.
 
 New opens the usual sheet. A terminal or an agent CLI (Claude, Codex…) is started with
 `terminal.run` in the chosen folder, on this machine or on a core machine (`on`), with no
-inherited parent, `wait: false` and a request label. Agents run through the machine's shell
+inherited parent, `wait: false` and a request label. On a core whose `terminal.run` takes a
+`size` (it says so in `rpc.discover`, herdr-core 0.1.18+), New, "+" and the splits start it at
+the grid of the last terminal this browser fitted (half of it for a split), so its first screen
+is drawn at the right width instead of core's headless 200×120 then resized; an older core, or a
+browser that has shown no terminal yet, keeps core's default. A task's worker gets none. Agents run through the machine's shell
 with the usual user bin folders on `PATH`. Home, folders (browser, Git detection) and
 installed agents of any machine come from `machine.exec`; folders must stay under the
 machine's home. When core does not answer in time, the inventory is searched for the label:
 found means created, not found is shown as "not confirmed" and is never relaunched blindly.
+herdr-core 0.1.22+ may answer `unavailable` while the program already runs (it could not save
+its registry, a full disk): every `terminal.run` of wherdr (New, a task's worker or reviewer,
+a coordinator) then looks for a live terminal with its labels first (each start's own: the
+request, the run, or the coordinator's start label), and takes that one; only
+when none is found is the answer a refusal, so a worker or a coordinator never starts twice.
 Resuming the last conversation and a first message are offered: the first message is sent
 once the program is ready, waits while it shows a dialog (such as trusting the folder), and the
 app says when it was not sent. Worktrees are not offered with core.

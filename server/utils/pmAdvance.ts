@@ -18,9 +18,9 @@ import type { Quotas } from '../../shared/types'
 import { reviewAccount, reviewCap, reviewTurn, reviewerOut, runningReviews } from '../../shared/pm/reviewQueue'
 import { policyIn, readPolicies } from './pacingPolicies'
 import { showIds } from '../../shared/pm/projectKey'
-import { PATH_SETUP, launchFailure } from './coreCreate'
+import { PATH_SETUP, launchFailure, runTerminal } from './coreCreate'
 import { WRITE_SCRIPT, contextFolders, exec, linkSkills, oneStart, prepareTmp, runOn, saveSession, unconfirmed, workspaceFiles, type PmLaunchDeps } from './pmLaunch'
-import { forgetOpencodeAccess, newOpencodeAccess, trackOpencodeSession } from './opencodeApi'
+import { bindOpencodeTerminal, forgetOpencodeAccess, newOpencodeAccess, trackOpencodeSession } from './opencodeApi'
 import { contextSection } from '../../shared/pm/context'
 import { HerdrError } from './herdr'
 import { startAction } from './pmBoard'
@@ -358,10 +358,10 @@ async function reviewer(deps: PmLaunchDeps, { task, p, t, on }: Ctx, text: strin
   // OpenCode: its local API on a port of its own, with a password of its own (opencodeApi.ts).
   const oc = plan.program === 'opencode' ? newOpencodeAccess(run.id) : undefined
   try {
-    address = (await deps.call<{ address: string }>('terminal.run', {
+    address = await runTerminal(deps.call, {
       cwd: worker.worktree, ...(on ? { on } : {}), no_parent: true, wait: false, env: agentEnv(worker.worktree, oc && { password: oc.password, allow: opencodeAllow(files.review, dirs) }),
       labels: runLabels(await store.install(), run), line: `${PATH_SETUP}; ${agentLine(plan, plan.model, files.review, undefined, said, dirs, oc ? ['--port', String(oc.port)] : [])}`,
-    }, 30000)).address
+    })
   } catch (e) {
     // Unconfirmed: it may run anyway; the watchdog finds it by its labels, or ends the run (staleStarts).
     if (unconfirmed(e)) return
@@ -370,6 +370,7 @@ async function reviewer(deps: PmLaunchDeps, { task, p, t, on }: Ctx, text: strin
   }
   run = { ...run, terminal: address, state: 'running', startedAt: Date.now() }
   await store.saveRun(run)
+  if (oc) bindOpencodeTerminal(run.id, address, (script, args, input) => exec(deps, on, script, args, input)) // its cards answer through the API
   const failed = await launchFailure(deps, address, deps.launchWatchMs ?? 5000)
   // OpenCode: its conversation, found through its local API, kept on the run as the worker's is.
   if (!failed) return void (oc && trackOpencodeSession((script, args, input) => exec(deps, on, script, args, input), run, session => saveSession(store, run.id, session)).catch(() => {}))

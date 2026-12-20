@@ -41,7 +41,10 @@ function fixture(rows: Row[]) {
   db.exec(`INSERT INTO project (id, worktree, time_created, time_updated, sandboxes) VALUES ('prj_1', '/work', 0, 0, '[]')`)
   const insert = db.prepare(`INSERT INTO session (id, project_id, parent_id, slug, directory, title, version, time_created, time_updated, time_archived)
     VALUES (?, 'prj_1', ?, 'slug', ?, ?, '1.19.6', ?, ?, ?)`)
+  // One transaction: a thousand rows each committed to disk on their own took over 5 s on CI.
+  db.exec('BEGIN')
   for (const r of rows) insert.run(r.id, r.parent ?? null, r.dir ?? CWD, r.title, r.created, r.updated ?? r.created, r.archived ?? null)
+  db.exec('COMMIT')
   db.close() // no sidecars left: read with immutable=1
   return opencodeSelect(localFs, file, undefined, DatabaseSync as unknown as DatabaseSyncCtor)
 }

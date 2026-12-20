@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Quotas } from '../shared/types'
 import { createPmStore } from '../server/utils/pmStore'
 import { alfredView, answerProposal, coordinatorsView, issueToken, noteTurn, runCommand, setCoordinatorAgent, startCoordinator, takeUpdateNotice, userMessageTo } from '../server/utils/pmCoordinator'
+import { CoreError } from '../server/utils/core'
 import { REMOTE_SCRIPT } from '../server/utils/pmVisibility'
 import { inTurn } from '../server/utils/terminalTurns'
 import { CREATE_SCRIPT, launched } from '../server/utils/pmLaunch'
@@ -783,6 +784,33 @@ describe('role files', () => {
     expect(runs.map(r => r.method)).toEqual(['terminal.run', 'terminal.kill'])
     expect(runs[0]!.line).toMatch(/exec 'claude' .*'Check where CO-1 \(Fix\) stands at its deploy step/)
     expect(runs[1]).toMatchObject({ terminal: 'host/t2' })
+  })
+
+  it('a restart answered unavailable takes only its own new session, never the one before (live with the same labels)', async () => {
+    const { runs, deps } = fakeCore()
+    await setCoordinatorAgent(store, 'CO', { program: 'claude' })
+    await startCoordinator(deps, 'CO', {}, urls)
+    const old = { address: 'host/t5', state: 'live', labels: runs[0]!.labels as Record<string, string> }
+    const live = [old]
+    const base = (deps as unknown as { call: (m: string, p: Record<string, unknown>) => Promise<unknown> }).call
+    let started = true
+    const call = async (m: string, p: Record<string, unknown>) => {
+      if (m === 'terminal.list') return { terminals: live }
+      if (m !== 'terminal.run') return base(m, p)
+      runs.push({ method: m, ...p })
+      if (started) live.push({ address: 'host/new', state: 'live', labels: p.labels as Record<string, string> })
+      throw new CoreError('unavailable', 'could not save the registry')
+    }
+    const d = { ...deps, call } as typeof deps
+    // It did start: the new one is kept, the old one ends.
+    await startCoordinator(d, 'CO', {}, urls)
+    expect(await store.coordinator('CO')).toMatchObject({ terminal: 'host/new' })
+    expect(runs.at(-1)).toMatchObject({ method: 'terminal.kill', terminal: 'host/t5' })
+    // A real refusal: the live session before is not taken for the new one.
+    started = false
+    live.splice(0, live.length, { ...old, address: 'host/new', labels: live[1]!.labels })
+    await expect(startCoordinator(d, 'CO', {}, urls)).rejects.toMatchObject({ code: 'unreachable' })
+    expect((await store.coordinator('CO'))!.terminal).toBeUndefined()
   })
 
   it('start with the project\'s default agent, remember the agent that ran, and a new conversation replaces the old one', async () => {
