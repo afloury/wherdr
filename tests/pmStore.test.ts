@@ -138,6 +138,8 @@ describe('renaming a machine (WHR-821)', () => {
       { key: 'WEB', name: 'Web', machine: 'aa', path: '/src/web', machines: ['aa', 'bb'], clones: { bb: '/b/web' }, paused: ['aa'], addedAt: 1 },
       { key: 'API', name: 'Api', machine: '', path: '/src/api', machines: ['', 'aa'], clones: { aa: '/a/api' }, addedAt: 1 },
       { key: 'DOC', name: 'Doc', machine: 'bb', path: '/src/doc', addedAt: 1 },
+      { key: 'WS', name: 'Work', machine: '', path: '/src/work', kind: 'workspace', git: false, shared: { machines: ['aa'], clones: { aa: '/r' }, paused: ['aa'] }, addedAt: 1 },
+      { key: 'APP', name: 'App', machine: '', path: '/src/work/app', workspace: 'WS', addedAt: 1 },
     ] }))
     const t = await store.addTask({ project: 'API', title: 'There', type: 'simple' })
     await store.saveTask({ ...t, machine: 'aa', machineWait: 'aa' })
@@ -145,7 +147,10 @@ describe('renaming a machine (WHR-821)', () => {
     await store.saveRun(run('live', 'running'))
     await store.saveRun(run('old', 'ended'))
     await store.renameMachine('aa', 'cc')
-    const [web, api, doc] = await store.projects()
+    const [web, api, doc, ws, app] = await store.projects()
+    // A workspace's shared machines, and so its members' (effective projects).
+    expect(ws!.shared).toMatchObject({ machines: ['cc'], clones: { cc: '/r' }, paused: ['cc'] })
+    expect(app).toMatchObject({ machines: ['', 'cc'], paused: ['cc'] })
     expect(web).toMatchObject({ machine: 'cc', machines: ['cc', 'bb'], clones: { bb: '/b/web' }, paused: ['cc'] })
     expect(api).toMatchObject({ machine: '', machines: ['', 'cc'], clones: { cc: '/a/api' } })
     expect(doc).toMatchObject({ machine: 'bb', path: '/src/doc' })

@@ -742,18 +742,22 @@ export function createPmStore(dir = path.join(DATA_DIR, 'projects')) {
     }),
 
     // A renamed machine (coreRenameMachine): its new key replaces the old one in the
-    // projects (Home, allowed, clones, paused), the tasks and the live runs. Projects
-    // switched off too: they keep their machines for when they are back on.
+    // projects (Home, allowed, clones, paused, and a workspace's shared ones its
+    // members take), the tasks and the live runs. Projects switched off too: they
+    // keep their machines for when they are back on.
     renameMachine: (from: string, to: string) => serial(async () => {
       if (!from || from === to) return
       const swap = (m: string) => (m === from ? to : m)
-      const list = await projects()
-      const moved = list.map((p): Project => (p.machine !== from && !p.machines?.includes(from) && !p.clones?.[from] && !p.paused?.includes(from)) ? p : {
-        ...p, machine: swap(p.machine),
-        ...(p.machines ? { machines: p.machines.map(swap) } : {}),
-        ...(p.clones ? { clones: Object.fromEntries(Object.entries(p.clones).map(([m, c]) => [swap(m), c])) } : {}),
-        ...(p.paused ? { paused: p.paused.map(swap) } : {}),
+      const holds = (x?: Pick<Project, 'machines' | 'clones' | 'paused'>) => !!x && (!!x.machines?.includes(from) || x.clones?.[from] !== undefined || !!x.paused?.includes(from))
+      const move = <T extends Pick<Project, 'machines' | 'clones' | 'paused'>>(x: T): T => ({
+        ...x,
+        ...(x.machines ? { machines: x.machines.map(swap) } : {}),
+        ...(x.clones ? { clones: Object.fromEntries(Object.entries(x.clones).map(([m, c]) => [swap(m), c])) } : {}),
+        ...(x.paused ? { paused: x.paused.map(swap) } : {}),
       })
+      const list = await projects()
+      const moved = list.map((p): Project => (p.machine !== from && !holds(p) && !holds(p.shared)) ? p
+        : { ...move(p), machine: swap(p.machine), ...(p.shared ? { shared: move(p.shared) } : {}) })
       if (moved.some((p, i) => p !== list[i])) await writeJson(files.projects, { v: 1, projects: moved })
       for (const t of (await tasks()).filter(x => x.machine === from || x.machineWait === from)) {
         await writeTask({ ...t, ...(t.machine === from ? { machine: to } : {}), ...(t.machineWait === from ? { machineWait: to } : {}) })
