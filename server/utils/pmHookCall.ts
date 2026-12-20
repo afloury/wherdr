@@ -19,10 +19,10 @@ export interface HookCallDeps {
 }
 export interface HookAnswer { status: number, body: Record<string, unknown> }
 
-// Per hook: its calls in the last minute, and when a refusal for the rate was last logged.
+// Per hook: its calls in the last minute, and when each kind of refusal was last logged.
 const recent = new Map<string, number[]>()
-const rateLogged = new Map<string, number>()
-export const resetHookRates = () => { recent.clear(); rateLogged.clear() }
+const refusalLogged = new Map<string, number>()
+export const resetHookRates = () => { recent.clear(); refusalLogged.clear() }
 function overRate(id: string, now: number) {
   const calls = (recent.get(id) ?? []).filter(t => now - t < 60_000)
   const over = calls.length >= HOOK_LIMITS.perMinute
@@ -42,26 +42,31 @@ export async function hookCall(deps: HookCallDeps, authorization: string | undef
   const by = `webhook ${hook.name}`
   const log = (text: string, task?: string) => store.logProject(hook.project, { by, text, ...(task ? { task } : {}) })
   const refuse = async (status: number, code: string, error: string) => {
-    await log(`refused (${status}): ${error}`)
+    // Logged once a minute per code: a flood of refused calls cannot push the
+    // hook's earlier calls out of the log (it keeps the last 500 entries).
+    const key = `${hook.id} ${code}`
+    if (now - (refusalLogged.get(key) ?? -Infinity) >= 60_000) { refusalLogged.set(key, now); await log(`refused (${status}): ${error}`) }
     return { status, body: { error, code } }
   }
-  if (overRate(hook.id, now)) {
-    // Logged once a minute, not on every call of a flood.
-    if (now - (rateLogged.get(hook.id) ?? 0) >= 60_000) { rateLogged.set(hook.id, now); await log(`refused (429): over ${HOOK_LIMITS.perMinute} calls a minute`) }
-    return { status: 429, body: { error: `At most ${HOOK_LIMITS.perMinute} calls a minute`, code: 'rate_limited' } }
-  }
+  if (overRate(hook.id, now)) return refuse(429, 'rate_limited', `At most ${HOOK_LIMITS.perMinute} calls a minute`)
   if (!body) return refuse(413, 'too_large', `The body is over ${HOOK_LIMITS.body / 1024} KB`)
   let json: unknown
   try { json = JSON.parse(body.toString('utf8')) } catch { return refuse(400, 'bad_json', 'Invalid JSON') }
   const pay = hookPayload(hook.kind, json)
   if ('error' in pay) return refuse(400, 'bad_input', pay.error)
 
+  // The frame is never cut: a framed payload over the store's cap is refused, never truncated.
+  const framed = (text: string) => { const f = hookFramed(hook.name, text); return f.length > HOOK_LIMITS.framed ? null : f }
+  const tooLong = () => refuse(413, 'too_large', `Once framed for agents (each line quoted), the payload is over ${HOOK_LIMITS.framed} characters: send fewer lines`)
+
   if (pay.kind === 'message') {
+    const reason = framed(pay.text)
+    if (!reason) return tooLong()
     // A member's: its workspace's coordinator. Delivered as a wake once it is idle, its autopilot on or not.
     const key = coordinatorKey(hook.project, await store.projects()), c = await store.coordinator(key)
     // Each call its own wake, never merged into a pending one: two calls at once, or a
     // delivery saving the pending wake meanwhile, can then never drop a message.
-    const w: Wake = { id: randomUUID().replace(/-/g, '').slice(0, 8), coordinator: key, kind: 'webhook', about: hook.name, reasons: [hookFramed(hook.name, pay.text)], createdAt: now, tries: 0 }
+    const w: Wake = { id: randomUUID().replace(/-/g, '').slice(0, 8), coordinator: key, kind: 'webhook', about: hook.name, reasons: [reason], createdAt: now, tries: 0 }
     await store.saveWakes([w])
     await log(`message for the coordinator, wake ${w.id}${c?.terminal ? '' : ': the coordinator is not running, the wake waits for it up to an hour'}`)
     return { status: 202, body: { ok: true, wake: w.id, ...(c?.terminal ? {} : { coordinator: 'not running' }) } }
@@ -73,7 +78,8 @@ export async function hookCall(deps: HookCallDeps, authorization: string | undef
   const why = setAsideWhy(pay)
   // Everything the service sent, its title too, reaches agents only inside the frame: the
   // task's own title is the webhook's name and the time, as an automation's.
-  const description = hookFramed(hook.name, [`Title: ${pay.title}`, '', pay.description, ...(pay.source ? ['', `Source: ${pay.source}`] : [])].join('\n'))
+  const description = framed([`Title: ${pay.title}`, '', pay.description, ...(pay.source ? ['', `Source: ${pay.source}`] : [])].join('\n'))
+  if (!description) return tooLong()
   const mark = { id: hook.id, name: hook.name, ...(manualMergeOn(hook) ? { manualMerge: true as const } : {}), ...(why ? { setAside: why } : {}) }
   // Its marks, its hold or set-aside in the task's first write: never startable without them.
   // Not set aside: held for the engine's start (pmMechanic.ts startHeld), within the autopilot's limits and pace.

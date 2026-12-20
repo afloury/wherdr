@@ -214,7 +214,7 @@ export async function stepAction(deps: CoreAdminDeps & { store: PmStore }, id: u
     if (task.report?.block) { if (by === 'user') throw new HerdrError('refused', 'A problem you reported blocks the merge: withdraw it, or wait for the coordinator'); return task }
     release ??= running.take(task.id, by === 'user' ? 'the user\'s step action' : 'the engine\'s step action')
     if (!release) throw new HerdrError('busy', 'Already checking')
-    return await stepActionOf(deps, task, by, userSaid, release.lost)
+    return await stepActionOf(deps, task, by, userSaid, release)
   } finally { release?.() }
 }
 
@@ -241,7 +241,9 @@ const messageOf = (p: Project | undefined, task: Task) => {
 }
 
 // lost: its hold went past its limit; another run of the step may have ended it since.
-async function stepActionOf(deps: CoreAdminDeps & { store: PmStore }, task: Task, by: MergeBy, userSaid: boolean, lost: () => boolean): Promise<Task> {
+// held: its hold, lost once past its limit (another run of the step may have ended it since),
+// extended while the action waits out a GitHub rate limit (the mechanic and the sentinel leave it alone).
+async function stepActionOf(deps: CoreAdminDeps & { store: PmStore }, task: Task, by: MergeBy, userSaid: boolean, held: Release): Promise<Task> {
   const { store } = deps
   const p = (await store.projects()).find(x => x.key === task.project)
   const t = p ? await store.workflow(p.key) : null
@@ -284,14 +286,14 @@ async function stepActionOf(deps: CoreAdminDeps & { store: PmStore }, task: Task
     await store.saveTask({ ...task, step: state }) // checking, before the action runs
     const run = await workerRun(store, task.id), actBy = approved || heldClick ? 'user' : by
     let result: ActionResult = run
-      ? await runAction({ store, sh: actionShell(deps, runOn(deps, run), actBy === 'user' ? 'user' : undefined) }, {
+      ? await runAction({ store, sh: actionShell(deps, runOn(deps, run), actBy === 'user' ? 'user' : undefined), limited: (until, long) => limitedFor(store, held, task.id, until, long).catch(() => {}) }, {
           task, shown: shownTaskId(p ? [p] : [], task.id), ...messageOf(p, task), step: act.step, attempt: act.attempt, action: act.action, by: actBy, guards: taskGuards(t, task.type, hookGuards(task)), worktree: run.worktree, branch: run.branch,
           reviewed: reviewedCommit(plan, state), ...(approved && state.approved!.commit ? { approved: state.approved!.commit } : {}),
           halted: async () => !!(await store.task(task.id))?.stopped,
         }).catch((e: Error) => ({ ok: false, error: thrownReason(e) }))
       : { ok: false, error: 'No worktree: the task never started' }
     // Past its time limit, the step was the engine's again: this late result is only said.
-    if (lost()) return store.logTask(await fresh(), 'engine', `${act.step}: a run past its time limit ended (${result.ok ? 'done' : result.error ?? 'failed'}): its result is dropped`)
+    if (held.lost()) return store.logTask(await fresh(), 'engine', `${act.step}: a run past its time limit ended (${result.ok ? 'done' : result.error ?? 'failed'}): its result is dropped`)
     // A PR opened on a new branch (the old one's PR was merged): the task follows it from now on.
     if (result.ok && run && result.branch && result.branch !== run.branch) {
       for (const r of (await store.runs()).filter(x => x.task === task.id && x.branch === run.branch)) await store.saveRun({ ...r, branch: result.branch })
@@ -304,7 +306,7 @@ async function stepActionOf(deps: CoreAdminDeps & { store: PmStore }, task: Task
     const evidence = { ...(result.link ? { link: result.link } : {}), ...(result.commit ? { commit: result.commit } : {}), ...(result.report ? { report: result.report } : {}) }
     const catchUp = result.catchUp && result.commit ? { catchUp: { base: result.catchUp, head: result.commit } } : {}
     const back = onEvent(plan, state, { kind: 'action-result', ok: result.ok, ...(result.later ? { later: true } : {}), ...(result.detail ? { detail: result.detail } : {}), ...(result.error ? { error: result.error } : {}), ...(result.review ? { review: result.review } : {}), ...(result.unapproved ? { unapproved: result.unapproved } : {}), ...catchUp, evidence }, Date.now())
-    state = back.state
+    state = { ...back.state, limited: undefined } // a long rate limit said on the card is over
     mergedInto = result.ok ? result.base : undefined
     // Try again on a failed action: its result in the log, even when it fails the same way.
     if (by === 'user' && cur.yourTurn?.reason === 'action') await store.logTask({ ...(await fresh()), step: state }, 'user', `${act.step}: tried again: ${result.ok ? 'done' : result.error ?? 'failed'}`)
@@ -346,6 +348,15 @@ async function askWhy(deps: CoreAdminDeps & { store: PmStore }, p: Project, id: 
   const { run, released } = tellTarget(await deps.store.runs(), id, 'worker')
   if (run) return deps.call('terminal.send', { terminal: run.terminal, text: showIds([p], text) }, 30000)
   if (released) await (await import('./pmRelease')).reviveWorker(deps, id, 'asked why the approval was dropped', showIds([p], text))
+}
+
+// An action waiting out a GitHub rate limit keeps its hold: the wait does not count, its 30 minutes
+// start again once it goes on. A long limit is on its card until then (runAction's limited).
+async function limitedFor(store: PmStore, held: Release, id: string, until: number | undefined, long?: boolean) {
+  if (until) held.extend(until + ACTION_LIMIT_MS)
+  if (until && !long) return
+  const t = await store.task(id)
+  if (t?.step?.acting && t.step.limited !== until) await store.saveTask({ ...t, step: { ...t.step, limited: until } })
 }
 
 const workerRun = async (store: PmStore, id: string) =>
