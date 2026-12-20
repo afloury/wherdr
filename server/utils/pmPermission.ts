@@ -24,12 +24,12 @@ export async function answerPermission(deps: CoreAdminDeps & { store: PmStore, p
   if (!task) throw new HerdrError('not_found', 'Unknown task')
   const run = (await store.runs()).find(r => r.id === task.run)
   if (!run?.terminal || run.state === 'ended') throw new HerdrError('not_found', 'The task\'s agent is not running')
-  // An OpenCode wherdr started: its oldest request, through its local API (the screen if that does not answer).
-  const api = run.program === 'opencode' ? opencodeAt(run.terminal) : undefined
-  const sent = api && await permitOpencode(api, allow === true)
-  if (sent === false) throw new HerdrError('stale', 'No permission request in the agent: open the agent')
+  // An OpenCode wherdr started: the request the task shows, through its local API (the screen if that does not answer).
+  const api = run.program === 'opencode' && task.waitAsk ? opencodeAt(run.terminal) : undefined
+  const sent = api && await permitOpencode(api, allow === true, task.waitAsk!)
+  if (sent === false) throw new HerdrError('stale', 'The agent\'s permission request changed: open the agent')
   if (!sent) await answerOnScreen(deps, run.terminal, run.program, allow === true)
-  const saved = task.waitKind === 'permission' ? { ...task, state: 'working' as const, waiting: undefined, waitKind: undefined } : task
+  const saved = task.waitKind === 'permission' ? { ...task, state: 'working' as const, waiting: undefined, waitKind: undefined, waitAsk: undefined } : task
   return store.logTask(saved, 'user', allow === true ? 'allowed the agent\'s permission request' : 'denied the agent\'s permission request')
 }
 
