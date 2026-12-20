@@ -5,7 +5,8 @@
 // shows (useMachineBar.projectOnBar), right under Alfred, above the
 // coordinators; hidden when nothing waits. Under its title, the id badges of the
 // first ones in their projects' colors, on one line ending with … when they do
-// not all fit. A tap opens ReviewSheet (shown by app.vue), one at a time.
+// not all fit. A tap opens ReviewSheet (shown by app.vue), one at a time,
+// following the project tab as the card does.
 import type { ToHandle } from '#shared/pm/board'
 
 const all = ref<ToHandle[]>([])
@@ -25,7 +26,7 @@ watch(homeRetryTick, () => { if (homeFirstLoad.handle !== 'ok') load() }) // the
 
 <template>
   <section v-if="tasks.length" class="agent-group review-group" data-testid="tasks-to-review">
-    <button type="button" class="review-card press-row" data-testid="review-open" @click="showReview()">
+    <button type="button" class="review-card press-row" data-testid="review-open" @click="showReview(true, true)">
       <span class="review-count" data-testid="review-count">{{ tasks.length }}</span>
       <span class="review-text">
         <b>{{ tl('Tasks to review') }}</b>
