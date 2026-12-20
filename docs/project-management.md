@@ -1914,8 +1914,7 @@ the mechanical blocks itself and wakes it only when that fails:
   the merge), so a merge whose request left without an answer is never sent
   again blindly; only a PR it cannot read goes to you: *merge: interrupted,
   and GitHub's answer about its PR could not be read (…): look at the PR on
-  GitHub, then try again*. A merge started again while it still runs joins
-  it. A Bitbucket merge is run again twice at most. Another action interrupted goes to you at once:
+  GitHub, then try again*. A Bitbucket merge is run again twice at most. Another action interrupted goes to you at once:
   *Landing the branch was interrupted before wherdr knew its result: check
   whether the branch is in its target, then Try again*, *The push was
   interrupted …: check whether the branch is on the remote, then Try again*,

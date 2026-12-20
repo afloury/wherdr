@@ -51,8 +51,8 @@ const RESUMABLE = new Set(['github.pr', 'github.merge', 'bitbucket.merge'])
 // The actions running now, by receipt, and those waiting to try again (a rate
 // limit's wait can outlast the hold, pmBoard.ts ACTION_LIMIT_MS): the same
 // one started again meanwhile joins it, no second PR or merge, no resume
-// spent. One stuck in a command is taken over, as a run cut by a restart,
-// except a merge (its commands end within SLOW_SECS): joined, never sent twice.
+// spent. One stuck in a command is taken over, as a run cut by a restart (a
+// merge reads its PR first, never merging it blindly twice).
 const live = new Map<string, Promise<ActionResult>>()
 const waiting = new Set<string>()
 // The merges running now: a shutdown waits for them (server/plugins/pm.ts).
@@ -129,7 +129,7 @@ export function runAction(deps: ActionDeps, job: ActionJob): Promise<ActionResul
   if (job.action.kind === 'pipeline.watch') return watch(deps, job)
   const id = receiptId(job.task.id, job.step, job.attempt)
   const on = live.get(id)
-  if (on && (waiting.has(id) || isPrMerge(job.action.kind))) return on
+  if (on && waiting.has(id)) return on
   const sleep = deps.sleep ?? pause
   const p = runOnce({ ...deps, sleep: async (ms) => { waiting.add(id); try { await sleep(ms) } finally { waiting.delete(id) } } }, job, id)
     .finally(() => { if (live.get(id) === p) live.delete(id) })
