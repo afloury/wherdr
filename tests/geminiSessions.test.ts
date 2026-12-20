@@ -98,6 +98,15 @@ it('follows /clear as a chain, and gives none for two sessions at work since the
   expect(await find(['gemini'])).toBeNull()
 })
 
+it('gives none to either of two idle Geminis started together in the folder', async () => {
+  const { session, find } = fixture()
+  const a = session(A, birth + 300)
+  session(B, birth + 1300)
+  expect(await find(['gemini'])).toBeNull()
+  expect(await find(['gemini'], birth + 1000)).toBeNull()
+  expect(await find(['gemini', '--session-id', A])).toBe(a)
+})
+
 it('gives none with no session yet, and finds the folder by .project_root without projects.json', async () => {
   const { session, find } = fixture({ registry: false })
   expect(await find(['gemini'])).toBeNull()

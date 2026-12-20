@@ -164,7 +164,12 @@ export async function geminiSession(fs: MachineFs, root: string, term: GeminiTer
   // Files made since the terminal started: its own (at start, then one per
   // `/clear`) and those of Geminis started later in the folder. They are
   // followed only as one chain, each file left before the next one began.
-  const chain = touched.filter(h => h.startMs >= start && h.file !== base?.file).sort((a, b) => a.startMs - b.startMs)
+  // No `/clear` comes within the start slack: a file born there is this
+  // terminal's own, or another Gemini started with it. Two such files and no
+  // pinned one cannot be told apart; with a pinned one the other is not ours.
+  const early = (h: SessionFile) => h.startMs <= term.startedAt! + SLACK_MS
+  const chain = touched.filter(h => h.startMs >= start && h.file !== base?.file && !(base && early(h))).sort((a, b) => a.startMs - b.startMs)
+  if (!base && chain.filter(early).length > 1) return null
   if (base) chain.unshift(base)
   if (!chain.length) return null
   for (let i = 1; i < chain.length; i++) if (chain[i - 1]!.mtimeMs > chain[i]!.startMs + SLACK_MS) return null

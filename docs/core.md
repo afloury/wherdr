@@ -318,8 +318,9 @@ file, read-only and never by a guess: the one `--session-id` or `-r <id>` names;
 with `-r latest`, the one older session written since the terminal started (or,
 with none, the newest); else the session created since the terminal started.
 Sessions created since then (one per `/clear`) are followed only while each one
-was left before the next began: two at work at once give none, and `-r <n>`
-gives none. A session switched to with `/resume` is not followed yet, and a
+was left before the next began: two at work at once give none, nor do two
+created within two seconds of the start without a `--session-id` (two Geminis
+started together in one folder), and `-r <n>` gives none. A session switched to with `/resume` is not followed yet, and a
 Gemini started later in the same folder, while the first one sits idle, reads
 as a `/clear`.
 
