@@ -70,8 +70,7 @@ Alfred, wherdr's assistant, is always the first row of the agent list, even
 with no agent and projects off, on every machine tab and every project tab. Its row is one line, in the coordinator rows' order:
 its state square as on the agent cards (pulsing violet while working, hollow green when ready,
 hollow grey when not started), lined up with the coordinators' squares, a small emblem (the
-wherdr ram in a bow tie, also in its conversation's header), its name, then a chevron
-(a play icon when not started). Its
+wherdr ram in a bow tie, also in its conversation's header), its name, then, when not started, a play icon (no chevron: the whole card opens it). Its
 state and agent (*Ready · Claude*) show in the row's tooltip. A tap on it opens its
 conversation. It sits on the list's background with a light mauve wash that sets it apart
 from the coordinators; like other rows,
@@ -112,7 +111,8 @@ and *Set up with Alfred* asks Alfred to set them up.
 Under Alfred and [Tasks to review](#tasks-to-review), while project management is on, one row per running project coordinator, on
 one line: its state square (as on the agent cards: pulsing violet while working, hollow green
 when ready, hollow grey when stopped or not started), its project's key badge in the project's
-color, its name, then a chevron, or a play icon when stopped or not started. Its name is the
+color, its name, then a play icon when stopped or not started (no chevron: the whole card opens
+it). Its name is the
 project's, unless you named it in the project's General tab (*[WHR] wherdr*; the tooltip reads
 *Coordinator of wherdr · Claude · Ready*: its agent and state live there)
 ([Project management](project-management.md)). The rows sit on the list's background like the

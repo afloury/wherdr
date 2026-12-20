@@ -47,6 +47,8 @@ it('lists the running project coordinators (Alfred, the main one, has its own ro
   // Its key badge, then its project's name.
   expect(co.find('[data-testid="project-badge"]').text()).toBe('CO')
   expect(co.find('[data-testid="coordinator-name"]').text()).toBe('co app')
+  // No chevron: the whole card opens it (WHR-755).
+  expect(co.find('.coord-go').exists()).toBe(false)
   // Running: one tap opens its conversation, nothing started.
   await co.trigger('click')
   await vi.waitFor(() => expect(navigate).toHaveBeenCalledWith('/a/w%3Ap1'))

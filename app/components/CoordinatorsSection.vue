@@ -13,7 +13,8 @@
 // the list (one tap opens a member's board), each member with its own counts.
 // "n waiting for you" leads to the waiting task (openWaiting).
 // Each row is one line (#1174): its state square, key badge and name, then a
-// chevron or a play icon; its agent and state are in its tooltip.
+// play icon while stopped or not started (no chevron: the whole card opens it,
+// WHR-755); its agent and state are in its tooltip.
 // Their order is the user's (drag a row by its handle, or long press it on a
 // phone). Every coordinator shows (WHR-739): to see fewer, a project tab or a
 // group of projects (useProjectBar.ts, Add to group… in a row's menu) focuses
@@ -248,8 +249,7 @@ onUnmounted(() => clearInterval(timer))
           <span class="card-state" :class="tone(c)" data-testid="coordinator-state"><i /></span>
           <ProjectBadge v-if="!c.main" :text="c.label ?? c.project" :color="c.color" />
           <b class="coord-name" data-testid="coordinator-name">{{ coordinatorName(c) }}</b>
-          <UIcon v-if="coordinatorPane(c)" name="i-lucide-chevron-right" class="coord-go" />
-          <UIcon v-else name="i-lucide-play" class="coord-go play" :data-testid="coordinatorNotStarted(c) ? 'coordinator-start' : undefined" />
+          <UIcon v-if="!coordinatorPane(c)" name="i-lucide-play" class="coord-go play" :data-testid="coordinatorNotStarted(c) ? 'coordinator-start' : undefined" />
           <small v-if="notice(c)" class="coord-notice" data-testid="coordinator-notice">{{ notice(c) }}</small>
         </button>
         </UContextMenu>
@@ -346,8 +346,7 @@ onUnmounted(() => clearInterval(timer))
 }
 .coord-row:disabled { cursor: progress; }
 .coord-name { flex: 1; min-width: 0; overflow: hidden; font: 600 13.5px/1.25 var(--display); text-overflow: ellipsis; white-space: nowrap; }
-.coord-go { flex: none; width: 16px; height: 16px; color: var(--dim); }
-.coord-go.play { width: 14px; height: 14px; color: var(--text-2); }
+.coord-go { flex: none; width: 14px; height: 14px; color: var(--text-2); }
 /* A failed start or an undelivered first message: under the name, until handled. */
 .coord-notice { flex: 0 0 100%; padding: 2px 0 2px 18px; color: var(--blocked); font: 12px/1.4 var(--mono); overflow-wrap: anywhere; }
 .coord-rename { cursor: default; }

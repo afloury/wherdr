@@ -7,8 +7,8 @@
 // program: the same Alfred (home folder, identity, memory), the old session
 // stopped. As a banner (the board's All projects): the same one tap, no menu.
 // In the list it is one line (#1174), in the coordinator rows' order: its state
-// square (its agent and state in the tooltip), its emblem, its name, a chevron
-// or, not started, a play icon.
+// square (its agent and state in the tooltip), its emblem, its name and, not started, a play icon
+// (no chevron: the whole card opens it, WHR-755).
 import { MAIN, canResume } from '#shared/pm/coordinator'
 import type { AlfredProgram } from '#shared/pm/alfred'
 
@@ -90,7 +90,7 @@ onUnmounted(() => clearInterval(timer))
       </span>
       <template v-else>
         <b class="alfred-name" data-testid="alfred-name">{{ name }}</b>
-        <UIcon :name="alfredPane ? 'i-lucide-chevron-right' : 'i-lucide-play'" class="alfred-go" :class="{ play: !alfredPane }" />
+        <UIcon v-if="!alfredPane" name="i-lucide-play" class="alfred-go" />
       </template>
     </button>
   </div>
@@ -157,8 +157,7 @@ onUnmounted(() => clearInterval(timer))
 .alfred-card:not(.on) .alfred-text b { color: var(--text-2); }
 .alfred-text small { overflow: hidden; font: 12px/1.4 var(--mono); text-overflow: ellipsis; white-space: nowrap; }
 .alfred-sub.pill { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.alfred-go { flex: none; width: 16px; height: 16px; color: var(--dim); }
-.alfred-go.play { width: 14px; height: 14px; color: var(--text-2); }
+.alfred-go { flex: none; width: 14px; height: 14px; color: var(--text-2); }
 .alfred-start { flex: none; color: var(--mauve); font: 500 11px/1 var(--mono); letter-spacing: .12em; text-transform: uppercase; }
 .alfred-error { margin: -14px 0 14px; }
 .alfred-card.banner + .alfred-error { margin: 8px 16px; }
