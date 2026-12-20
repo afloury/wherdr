@@ -109,6 +109,25 @@ resets 15:00 · continues automatically*.
 - When the account reading above has a reset within 1 hour of the screen's (or the screen gives
   no time), the card uses the account's exact time.
 
+### Snooze or resume at the reset
+
+The server can hold one *snooze* or *resume* per conversation at its limit (the buttons come in a
+later release). It is set with `POST /api/resume-at-reset` `{"pane_id", "mode": "snooze" | "resume",
+"text"}` and cancelled with `DELETE /api/resume-at-reset?pane_id=…`. It needs a live limit with a
+known reset time and an idle agent; a *resume* also needs a text to send, and is refused while
+Claude shows *Continuing automatically* (Claude resumes by itself). A new one replaces the old one.
+
+- **Snooze** sends nothing: it ends when the limit lifts.
+- **Resume** types its text once, 1 minute after the reset, through the same path as the
+  composer, if the terminal is still there, the agent is idle, nothing was written there since
+  (composer, key bar or terminal), the account is the same and no reading moves the reset. A
+  question on screen makes it wait.
+- It is cancelled when you write in that conversation, the agent starts working or exits, the
+  reset moves by more than 5 minutes or the account changes.
+- Kept across restarts (`resume-at-reset.json` in the data folder). wherdr down at the reset: it
+  fires on return within 6 hours, else expires. A send cut by a restart, or a failed send, is
+  never tried again.
+
 ## Refresh Codex quotas on demand
 
 An API client can send `POST /api/quotas/refresh` with `Content-Type: application/json` and a
