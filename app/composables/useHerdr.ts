@@ -1,6 +1,7 @@
 // Global app state: live agents (WebSocket /ws/events), device
 // settings, lock, API calls. Module singletons (client app).
 import { createSocketProbe } from '~/utils/socketProbe'
+import { backoff } from '~/utils/backoff'
 import { DESK_QUERY, SIDE_PANEL_QUERY, SLIM_QUERY, TABLET_QUERY, provesHardwareKeyboard } from '~/utils/layoutMode'
 import type { AppConfig, AuthStatus, HerdrState, MachineConfig, MachineInfo, Pane, Quotas } from '#shared/types'
 import { LOCAL, splitId } from '#shared/ids'
@@ -648,7 +649,7 @@ export function connectEvents() {
     if (locked.value) return
     setNetDown(true)
     // A restarting server is retried every half second, to be back as soon as it is.
-    evTimer = setTimeout(connectEvents, restarting() ? 500 : Math.min(8000, 500 * 2 ** evRetry++))
+    evTimer = setTimeout(connectEvents, restarting() ? 500 : backoff(500, 8000, evRetry++))
   }
 }
 export function retryEvents() {
