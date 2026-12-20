@@ -5,7 +5,8 @@
 // An arm fires once, RESUME_DELAY_MS after the reset, after the checks of
 // `decide`; anything that makes it unsafe cancels it. The store and the tick
 // are in server/utils/resumeAtReset.ts.
-import type { Pane, Quotas } from './types'
+import type { NotificationEvent } from './notificationRules'
+import type { Pane, Quota, Quotas } from './types'
 import { limitEnds } from './quotaLimit'
 
 export type ResumeMode = 'snooze' | 'resume'
@@ -101,4 +102,43 @@ export function restored(list: unknown): { arms: ResumeArm[], unseen: ResumeArm[
     !!a && typeof a.terminal === 'string' && (a.mode === 'snooze' || a.mode === 'resume')
     && typeof a.resetsAt === 'number' && typeof a.armedAt === 'number' && (a.program === 'claude' || a.program === 'codex'))
   return { arms: ok.filter(a => !a.sending), unseen: ok.filter(a => a.sending) }
+}
+
+// The push for an arm that ended (null: none). The limit lifted, a cancel the
+// person must know of, a failed or cut send: 'needs-you'; typed: 'finished'.
+// Never one when arming nor for a silent cancel.
+export function endPush(a: Pick<ResumeArm, 'mode' | 'text'>, outcome: 'fired' | CancelReason): { event: NotificationEvent, title: string, body: string } | null {
+  if (outcome === 'fired') {
+    return a.mode === 'snooze'
+      ? { event: 'needs-you', title: 'Usage limit lifted', body: 'You can write to this conversation again.' }
+      : { event: 'finished', title: 'Resumed at the reset', body: `Sent: ${(a.text ?? '').trim().slice(0, 120)}` }
+  }
+  if (SILENT.includes(outcome)) return null
+  const what = a.mode === 'snooze' ? 'Snooze' : 'Resume at reset'
+  const body: Record<string, string> = {
+    moved: 'The limit\'s reset time moved: set it again.',
+    account: 'The conversation uses another account now: set it again.',
+    late: 'wherdr was not running at the reset.',
+    unseen: 'wherdr restarted while typing the message: it may have been sent, and is not sent again.',
+    failed: 'The message could not be typed, and is not tried again.',
+  }
+  return { event: 'needs-you', title: outcome === 'unseen' ? `${what}: may have been sent` : outcome === 'failed' ? `${what} failed` : `${what} cancelled`, body: body[outcome]! }
+}
+
+// A coordinator's wakes wait (server/utils/pmWakes.ts) while its pane shows a
+// limit whose reset is ahead, or an arm waits on it: a wake typed then would
+// hit the limit, and its turn would cancel the arm ('working'). An unknown
+// reset holds nothing: no end to wait for. A bare time re-read after it passed
+// rolls over to the next day (claudeReset, codexLimitReset): the reset counted
+// is the first one seen for this limit (`first`), or a day earlier when an
+// account reading's reset (its limit's, or its 5-hour or weekly window's:
+// Claude readings have no `limited`) passed a day before the screen's.
+const DAY = 86_400_000
+export function wakeHeld(p: Pick<Pane, 'usageLimit'> | undefined, armed: boolean, now: number, first?: number, readings: Pick<Quota, 'limited' | 'at' | 'five' | 'week'>[] = []) {
+  if (armed) return true
+  const r = p?.usageLimit?.resetsAt
+  if (typeof r !== 'number') return false
+  const rolled = readings.some(q => [limitEnds(q), q.five?.resetsAt, q.week?.resetsAt]
+    .some(end => typeof end === 'number' && end <= now && Math.abs(r - DAY - end) <= 3_600_000))
+  return (rolled ? r - DAY : Math.min(r, first ?? r)) + RESUME_DELAY_MS > now
 }
