@@ -1818,8 +1818,18 @@ the mechanical blocks itself and wakes it only when that fails:
   into the worktree, fixed and pushed at once, also while its merge waits for
   you or for its turn in the queue; as after a catch-up, a merge the engine
   makes has the new head reviewed again;
-- **an action interrupted** by a restart of wherdr: run again (a merge done
-  meanwhile is recorded as merged);
+- **a PR or merge action interrupted** (a restart of wherdr, an update): run
+  again by itself, twice at most, then it goes to you. The PR step first looks
+  for its branch's PR on GitHub and takes it, never opening a second one; a
+  merge first reads its PR: merged meanwhile, it is recorded as merged; still
+  open, it is merged again. Another action interrupted goes to you (*check by
+  hand, then try again*). One started again while it waits to try again (its
+  30-minute hold ran out during the waits) joins the run under way;
+- **a GitHub rate limit**: tried again after the wait GitHub states
+  (Retry-After), else at the reset time of a spent quota, never sooner than
+  1, 2, 4 then 8 minutes and at most an hour apart; after four tries it goes
+  to you. The PR step finds its PR through GitHub's REST API, which GitHub's
+  secondary limit on GraphQL does not hold up;
 - **a stalled agent** (below): nudged, then restarted once.
 - **a task nobody moves**: one task's error never stops the engine's pass
   for the others; it is written once to that task's **History**. A working task
