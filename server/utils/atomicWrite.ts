@@ -3,7 +3,7 @@
 // itself survives a power cut. A write cut halfway (a crash, a full disk, a
 // power loss) leaves the old file as it was, never half of the new one nor an
 // empty file. The folder is created when missing. Every data store goes
-// through these (WHR-797).
+// through these (WHR-797); notes (notesStore.ts) use the same pieces.
 //
 // Node's fsync is libuv's, which on macOS asks for F_FULLFSYNC (the drive's
 // own cache flushed too) and falls back to a plain fsync where it is refused.
@@ -22,10 +22,19 @@ export function syncDir(dir: string, platform: NodeJS.Platform = process.platfor
   try { fsx.fsyncSync(fd) } finally { fsx.closeSync(fd) }
 }
 
-async function syncDirAsync(dir: string) {
+export async function syncDirAsync(dir: string) {
   if (process.platform === 'win32') return
   const handle = await fs.promises.open(dir, 'r')
   try { await handle.sync() } finally { await handle.close() }
+}
+
+// A new file written and flushed to disk (not yet renamed anywhere).
+export async function writeSynced(file: string, data: string | Buffer, mode = 0o600) {
+  const handle = await fs.promises.open(file, 'w', mode)
+  try {
+    await handle.writeFile(data)
+    await handle.sync()
+  } finally { await handle.close() }
 }
 
 export async function writeFileAtomic(file: string, data: string | Buffer, { mode = 0o600, dirMode }: AtomicOptions = {}) {
@@ -33,11 +42,7 @@ export async function writeFileAtomic(file: string, data: string | Buffer, { mod
   await fs.promises.mkdir(dir, { recursive: true, ...(dirMode ? { mode: dirMode } : {}) })
   const temp = `${file}.${randomUUID()}.tmp`
   try {
-    const handle = await fs.promises.open(temp, 'w', mode)
-    try {
-      await handle.writeFile(data)
-      await handle.sync()
-    } finally { await handle.close() }
+    await writeSynced(temp, data, mode)
     await fs.promises.rename(temp, file)
   } catch (error) {
     await fs.promises.rm(temp, { force: true }).catch(() => {})
