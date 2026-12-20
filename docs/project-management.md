@@ -655,6 +655,30 @@ the line where it starts (*started the task · Worker omp-api*, *review: started
 the reviewer · Reviewer codex*). `autopilot show` gives each machine's agents at
 work by name (*agents omp-api, 2 claude*).
 
+#### Reasoning effort
+
+`prefs.effort` and `prefs.reviewEffort` (template, task type or task, the
+nearest wins) set how hard the worker and the reviewer think: `low`, `medium`,
+`high` or `max`; the reviewer fallback takes `reviewEffort` too. Left out, the
+program's own default applies and nothing is passed. One task overrides them
+with `wherdr pm task add … --effort high --review-effort max`, or `task edit
+<task> --effort low --reason "<why>"` (`""` puts back the workflow's), under
+the same rules as `--model`. Use `high` or `max` for delicate work (locks, data
+loss) or to spend the account's quota fast before its reset, `low` for small
+text fixes. Each program gets it its own way, in its launch line:
+
+| Program | Passed as | Its levels |
+|---|---|---|
+| Claude Code | `--effort <level>` | low, medium, high, xhigh, max |
+| Codex | `-c model_reasoning_effort="<level>"` | low, medium, high, xhigh, max |
+| omp | `--thinking <level>` | off, minimal, low, medium, high, xhigh, max, auto |
+
+All four levels exist in each, so none is mapped to another. `wherdr pm show`
+gives the effort of each agent (*effort: { worker: "high" }*), and the
+workflow chart shows it after the model (*Claude · opus · effort high*); an
+agent whose program takes no effort setting is started without one, and both
+say *effort not supported by <program>*.
+
 #### Reviewer fallback
 
 The workflow's `prefs` (template, task type or task, the nearest wins) say
@@ -1536,8 +1560,8 @@ motion); a failed action keeps the task with its error. After the last one:
 *All done*: its check, the tasks passed over and *Back to the first*, grouped in
 the middle (on a computer the window shrinks to them). On a computer it is a large window (960 px wide, up to 90 % of the
 screen's height, screenshots two per row): only the task's content scrolls, the
-filter, its title and the buttons stay. The filter at the top picks *Follow group tab* (the projects of the
-home tab), *All*, a group or a project (its key badge, then its name); each option shows right after its name, in a
+filter, its title and the buttons stay. The filter at the top picks *Follow tab* (the default: the projects of the
+machine tab and, opened from Home's card, of the project tab; *N more in other projects · Show* on *All done* adds the others), *All*, a group or a project (its key badge, then its name); each option shows right after its name, in a
 muted grey-bordered chip, how many tasks wait under it (none at 0; groups and projects with tasks listed first), the closed picker too;
 it follows you across devices like the Board's picker.
 
