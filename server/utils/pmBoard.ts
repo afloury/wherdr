@@ -59,13 +59,13 @@ const machinesOf = (p: Project, known: MachineInfo[]): BoardMachine[] | undefine
 // The cards of these tasks, as the board shows them.
 async function cardsOf(store: PmStore, tasks: Task[], known: MachineInfo[]): Promise<Card[]> {
   const ids = new Set(tasks.map(t => t.id))
-  const [projects, templates, all] = [await store.projects(), await templatesOf(store, new Set(tasks.map(t => t.project))), await store.runs()]
+  const [projects, templates, all, others] = [await store.projects(), await templatesOf(store, new Set(tasks.map(t => t.project))), await store.runs(), await store.tasks()]
   const runs = all.filter(r => ids.has(r.task))
   return tasks.map((task) => {
     const p = projects.find(x => x.key === task.project)
     // A project with several machines: the card names the one its task went to.
     const on = task.machine !== undefined && p && allowedMachines(p).length > 1 ? known.find(m => m.key === task.machine)?.label ?? (task.machine || localMachineLabel()) : undefined
-    return withPr({ ...shownTexts(projects, cardOf(task, planOf(templates.get(task.project) ?? null, task, p), runs)), shown: shownTaskId(projects, task.id), ...(p?.color ? { color: p.color } : {}), ...(on ? { machine: on } : {}), ...(task.sameFiles && task.state === 'todo' ? { sameFiles: shownTaskId(projects, task.sameFiles) } : {}) })
+    return withPr({ ...shownTexts(projects, cardOf(task, planOf(templates.get(task.project) ?? null, task, p), runs, Date.now(), others)), shown: shownTaskId(projects, task.id), ...(p?.color ? { color: p.color } : {}), ...(on ? { machine: on } : {}), ...(task.sameFiles && task.state === 'todo' ? { sameFiles: shownTaskId(projects, task.sameFiles) } : {}) })
   })
 }
 

@@ -319,9 +319,11 @@ const toReview = computed(() => { const pick = reviewPick(reviewKnown); return (
   .board-add-label { display: none; }
   .board-top h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .board-top [data-testid="board-review"] { margin-right: auto; }
-  /* A picked project (its badge, then its name, cut with an ellipsis) and Autopilot crowd the
-     header: it wraps to a second row instead of running off the screen. */
-  .board-top:has(.project-select-value) { flex-wrap: wrap; row-gap: 4px; padding-bottom: 4px; }
+  /* The setup button, the pickers, Machines and Autopilot crowd the header: it wraps to a second
+     row instead of running off the screen, and the project picker keeps its label (cut with an
+     ellipsis), so the user sees which project is shown. */
+  .board-top { flex-wrap: wrap; row-gap: 4px; padding-bottom: 4px; }
+  .board-top :deep(.board-select[data-testid="board-project"]) { min-width: 128px; max-width: 100%; }
 }
 .board-top :deep(.board-select) { min-width: 0; flex: 0 1 auto; }
 .board-note { padding: 12px 16px; }

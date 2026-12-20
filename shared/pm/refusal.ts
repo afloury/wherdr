@@ -37,6 +37,11 @@ const KNOWN: [RegExp, (m: RegExpMatchArray, told?: Told) => Said][] = [
     short: 'GitHub\'s branch rules refuse the merge',
     long: 'GitHub\'s rules for the target branch refuse the merge for now (a review or a check they require). Press again once they allow it.',
   })],
+  // pmActions.ts: "merge: github.merge was interrupted before its result was known" (a restart mid-action), or "… was interrupted 3 times".
+  [/(\S*) was interrupted/, (m) => {
+    const what = /merge/.test(m[1]!) ? 'The merge' : 'The step\'s action'
+    return { short: `${what} was interrupted`, long: `${what} was interrupted before wherdr knew its result: check the PR, then Try again.` }
+  }],
   [/no open PR for this task/, () => ({ short: 'no open PR', long: 'This task has no open PR to merge: the PR step has to open one first.' })],
 ]
 // A shell command in an unknown error (GitHub's "Run the following…" hint): never shown.

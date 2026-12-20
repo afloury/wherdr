@@ -68,6 +68,9 @@ describe('who may remove', () => {
     expect(removeRefusal(todo(), [], waiters, user)).toBe('WH-2, WH-3, XX-1 wait for WH-1 (after): remove them first') // XX-1: another project of its workspace
     expect(cardOf(todo(), plan, []).removable).toBe(true)
     expect(cardOf(working(), plan, []).removable).toBeUndefined()
+    // The card menu offers Delete only on a task no open task waits for.
+    expect(cardOf(todo(), plan, [], Date.now(), waiters).removable).toBeUndefined()
+    expect(cardOf(todo(), plan, [], Date.now(), [todo({ id: 'WH-2', after: 'WH-1', step: { done: true } as never })]).removable).toBe(true)
   })
 
   it('a start that failed before its worktree (waiting, no run) may be removed or started again', () => {

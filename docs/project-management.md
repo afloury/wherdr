@@ -1145,7 +1145,9 @@ shows; **All** shows every one, and changing the tab updates the board in place)
 features and the tasks of all its members, in *To do*, *Working* and *Done*
 (see [Features on the board](workspaces.md#features-on-the-board)). Your pick is kept and follows you across devices;
 until you pick, it is *Follow machine tab* once machine groups exist, else *All
-projects*. The first column is **Your turn**, then the
+projects*. On a phone, a header too wide for the screen wraps to a second row,
+and the project picker keeps its name (cut short), never a bare chevron.
+The first column is **Your turn**, then the
 project's columns, or *To do*, *Working* and *Done* for all projects. A done
 or archived task is never under Your turn.
 Until the board is first read, its columns show the shapes of cards, never
@@ -1191,8 +1193,8 @@ click, long press, or ••• when it has more than *Open*) offers:
   sheet opens with what wherdr found (see [Task sheet](#task-sheet));
 - **Delete…**, on a task never started (no agent, worktree or branch), also one
   whose start failed before its worktree was made (its error stays on the card
-  until you delete it or start it again). A task other tasks wait for cannot be
-  deleted; its number is never given again.
+  until you delete it or start it again). A task an open task waits for (*after*)
+  cannot be deleted, so its menu does not offer it; its number is never given again.
 
 **Add task** opens a sheet: the project, a title, the task type (with its steps
 in one line), its weight, a Markdown description, the tasks it waits for, and
@@ -1835,8 +1837,8 @@ the mechanical blocks itself and wakes it only when that fails:
   again by itself, twice at most, then it goes to you. The PR step first looks
   for its branch's PR on GitHub and takes it, never opening a second one; a
   merge first reads its PR: merged meanwhile, it is recorded as merged; still
-  open, it is merged again. Another action interrupted goes to you (*check by
-  hand, then try again*). One started again while it waits to try again (its
+  open, it is merged again. Another action interrupted goes to you (*The
+  merge was interrupted before wherdr knew its result: check the PR, then Try again*). One started again while it waits to try again (its
   30-minute hold ran out during the waits) joins the run under way;
 - **a GitHub rate limit**: tried again after the wait GitHub states
   (Retry-After), else at the reset time of a spent quota, never sooner than

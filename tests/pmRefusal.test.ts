@@ -17,6 +17,9 @@ it('says each merge refusal in plain words, never a command', () => {
   expect(short('merge: the PR head is not the task\'s commit')).toBe('The PR is not at the task\'s latest commit')
   expect(short('merge: base branch policy prohibits the merge')).toBe('GitHub\'s branch rules refuse the merge')
   expect(short('merge: no open PR for this task')).toBe('no open PR')
+  expect(refusalSaid('merge: github.merge was interrupted before its result was known: check by hand, then try again')).toEqual({
+    short: 'The merge was interrupted', long: 'The merge was interrupted before wherdr knew its result: check the PR, then Try again.',
+  })
   // An old error that kept GitHub's hint: the command is never shown.
   expect(refusalSaid('Merge: merge: gh pr checkout 505 && git fetch origin v3 && git merge origin/v3')).toEqual({
     short: 'GitHub refused the merge', long: 'GitHub refused the merge. Press again, or ask the coordinator to look at the task.',
