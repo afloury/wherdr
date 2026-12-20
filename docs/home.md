@@ -193,6 +193,15 @@ one line (… when they do not all fit). A tap opens them one at a time (a sheet
 item's own answers, and Snooze or Dismiss to hide an item for a while or until something new happens
 ([Tasks to review](project-management.md#tasks-to-review)).
 
+Under a [project tab](#projects-as-tabs) (or a project group's tab), the card and the window it
+opens list the same tasks: those of the tab's projects, under the window's default filter *Follow
+tab* (which follows the machine tab too). When other projects also have tasks to review, *All
+done* after the last one says *N more in other projects · Show*; *Show* adds them after the tab's
+own, grouped by project (each marked *Other project*), without changing the tab, until the window
+closes. On **All** everything shows, with no such line. Opened any other way (a `#/review` link, a
+notification, the board, the command menu), *Follow tab* follows the machine tab only.
+It opens at once, with placeholders until the board is read.
+
 ### Offered agents
 
 Settings › Agents › **Offered agents** is the one list behind every agent choice: the New
