@@ -26,11 +26,14 @@ describe('reference line', () => {
       decisionRef('1-4', 'Tag today? · Which name?', '11:37', true),
       decisionRef('1,4', 'Tag today? · Which name?', '11:37', true, 'k3f2'),
       pointRef('Shall I merge?', '2:32 PM', '07a'),
+      // The second card of a message (WHR-802); a point never carries a number.
+      { ...messageRef('Two things to settle.', '09:00', 'abc'), n: '2' },
       taskRef('Problem:', 'Export as CSV'),
       taskRef('Question :', 'Export CSV'),
       taskRef('Detail on', 'Export as CSV'),
       taskRef('Retour sur', 'PR 12 — bannière'),
     ]) expect(parseRef(refLine(ref))).toEqual(ref)
+    expect(parseRef('↳ Quote point 09:00 #2 : Shall I? —')).toBeNull()
   })
   it('keeps the excerpt readable: plain text, on one line', () => {
     expect(messageRef('## Plan\n- `code` and [a link](http://x)', '11:37').excerpt).toBe('Plan code and a link')

@@ -4,12 +4,13 @@
 import { combineGuards, isProtected, mayMerge, type ResolvedGuards } from './guards'
 import { projectPlace } from './places'
 import { maskLeaks } from './visibility'
-import { actionField, isPrMerge, type MergeBy, type StepAction, type Template } from './workflow'
+import { actionField, isPrMerge, type Guards, type MergeBy, type StepAction, type Template } from './workflow'
 
 // The guards of a task: its workspace's (a member project's), the project's,
 // hardened by its task type.
-export const taskGuards = (t: Template, type: string) =>
-  combineGuards([{ source: 'workspace', guards: t.workspaceGuards }, { source: 'project', guards: t.guards }, { source: 'task-type', guards: t.taskTypes[type]?.guards }])
+// own: the task's own guards (a webhook's task with manual merge approval, hookGuards in run.ts).
+export const taskGuards = (t: Template, type: string, own?: Guards) =>
+  combineGuards([{ source: 'workspace', guards: t.workspaceGuards }, { source: 'project', guards: t.guards }, { source: 'task-type', guards: t.taskTypes[type]?.guards }, { source: 'task', guards: own }])
 
 // Why the action may not run, or undefined. `by`: 'user' when the user's
 // gesture started it, else 'engine'. `base`: the PR's base, for a PR merge.
@@ -423,12 +424,16 @@ export const RETRY_MS = [60_000, 120_000, 240_000, 480_000]
 export const RATE_LIMITED = /rate limit/i
 export const SECONDARY_LIMIT = /secondary rate limit|abuse detection/i
 const MAX_WAIT_MS = 60 * 60_000
-// The wait before try i+1 (RETRY_MS): GitHub's own when it gives one, never
-// shorter than the usual step, at most an hour. reset: a spent quota's reset (epoch seconds).
+// A rate limit is waited out however many tries it takes (it always ends);
+// one lasting longer than this is said on the task's card.
+export const LONG_LIMIT_MS = 30 * 60_000
+// The wait before try i+1 (RETRY_MS, its last step past the end): GitHub's own
+// when it gives one, never shorter than the usual step, at most an hour.
+// reset: a spent quota's reset (epoch seconds).
 export function retryWait(i: number, text: string, now: number, reset?: number) {
   const after = /retry[- ]after:?\s*(\d+)/i.exec(text)?.[1]
   const until = after ? Number(after) * 1000 : reset ? reset * 1000 - now + 5_000 : 0
-  return Math.min(Math.max(RETRY_MS[i]!, until), MAX_WAIT_MS)
+  return Math.min(Math.max(RETRY_MS[Math.min(i, RETRY_MS.length - 1)]!, until), MAX_WAIT_MS)
 }
 
 // Protected branches that hold the task's commit although nothing allowed it:
@@ -439,8 +444,11 @@ export function leaks(g: ResolvedGuards, remoteBranches: string[], allowed: stri
 
 // Written before an action runs, completed after. One per attempt: an action
 // is never run twice for one receipt, and one found 'pending' after a restart
-// becomes 'uncertain' instead of being run again blindly. Except a merge: it
-// asks GitHub first (merged, closed, open), and is run again up to twice (resumes).
+// becomes 'uncertain' instead of being run again blindly. Except a PR or a
+// merge: a PR is looked for before one is opened, a merge asks GitHub first
+// (merged, closed, open). A PR or Bitbucket merge is run again up to twice
+// (resumes); a GitHub merge as often as it is cut (a restart while it waits
+// costs nothing), and only a PR it cannot read goes to the user.
 // note: a line for the task's log.
 // review: new commits since the reviewed one, to review before the merge.
 // later: a pipeline still running, polled again. report: a watch's output, its

@@ -6,6 +6,7 @@ import { boardColumns, cardOf, toHandle, type Board, type Card } from '../../sha
 import { onEvent, planSteps } from '../../shared/pm/steps'
 import { summaryOf } from '../../shared/pm/boardSummary'
 import { publicTask, taskPlan, type Task } from '../../shared/pm/run'
+import { waitedOn } from '../../shared/pm/stop'
 import { MAIN, type CoordinatorView } from '../../shared/pm/coordinator'
 import { dismiss, hideOf, show, snooze, snoozeEnd, type Hidden } from '../../shared/pm/reviewHide'
 import * as P from './projects'
@@ -31,7 +32,8 @@ export class DemoPm {
   board(): Board {
     const now = this.clock.now()
     const done = (t: Task) => !!t.step?.done
-    const card = (t: Task): Card => withHide({ ...cardOf(t, this.plan(t), this.runs, now), ...(this.projects.find(p => p.key === t.project)?.color ? { color: this.projects.find(p => p.key === t.project)!.color } : {}) })
+    const waited = waitedOn(this.tasks)
+    const card = (t: Task): Card => withHide({ ...cardOf(t, this.plan(t), this.runs, now, waited), ...(this.projects.find(p => p.key === t.project)?.color ? { color: this.projects.find(p => p.key === t.project)!.color } : {}) })
     const withHide = (c: Card): Card => { const h = c.yourTurn && !c.state?.done ? hideOf(this.hidden, c, now) : undefined; return h ? { ...c, hidden: h } : c }
     const plans = Object.keys(P.TEMPLATE.taskTypes).map(type => ({ id: type, steps: planSteps(P.TEMPLATE, { type }, 'main') }))
     return {

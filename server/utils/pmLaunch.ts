@@ -11,6 +11,8 @@ import { CoreError } from './core'
 import { HerdrError } from './herdr'
 import { PATH_SETUP, coreCaps, homeOf, kindsOf, launchFailure, machineOn, runTerminal, type CoreAdminDeps } from './coreCreate'
 import { CLAUDE_HOOK, ID, SESSION_VAR, idArg, resumable, withResume } from '../../shared/pm/programResume'
+import { CLAUDE_GATED, GATE_SCRIPT, gateArgs, gateEnv, prePush } from '../../shared/pm/mergeGate'
+import { taskGuards } from '../../shared/pm/actions'
 import { resumeText } from '../../shared/pm/recovery'
 import type { PmStore } from './pmStore'
 import { noteBack } from './pmStall'
@@ -27,12 +29,12 @@ import { branchFor } from '../../shared/pm/branchName'
 import { showIds, shownKey, shownTaskId } from '../../shared/pm/projectKey'
 import { namedAgents } from './settings'
 import { agentsMissing } from '../../shared/pm/namedAgents'
-import { LABEL, TMP_DIR, WS_FILES_SCRIPT, parseWsFiles, wsFilesSection, agentEnv, agentLine, opencodeAllow, isAuthFailure, instructionsText, shotStep, startBase, taskPlan, workflowBaseNote, missingBaseNote, startMissing, reconcile, runLabels, taskPaths, tmpRefusal, taskAgents, workerPlan, type Run, type Task } from '../../shared/pm/run'
+import { LABEL, TMP_DIR, WS_FILES_SCRIPT, parseWsFiles, wsFilesSection, agentEnv, agentLine, hookGuards, opencodeAllow, isAuthFailure, instructionsText, shotStep, startBase, taskPlan, workflowBaseNote, missingBaseNote, startMissing, reconcile, runLabels, taskPaths, tmpRefusal, taskAgents, workerPlan, type Run, type Task } from '../../shared/pm/run'
 import { isOpen, type Incident, type Recovery } from '../../shared/pm/incident'
 import { recordGone, type CoreList } from './pmIncidents'
 import { interruptTask } from './pmRecovery'
 import { pmDir } from './pmHome'
-import { bindOpencodeTerminal, forgetOpencodeAccess, newOpencodeAccess, trackOpencodeSession } from './opencodeApi'
+import { bindOpencodeTerminal, newOpencodeAccess, trackOpencodeSession } from './opencodeApi'
 import { INSTRUCTIONS_CAP, repoPath, workspaceInstructions, workspaceOf, workspaceSkills } from '../../shared/pm/workspace'
 import { contextArgs, contextLine, contextMembers, contextRoot, contextSection, taskContext, type ContextFolder } from '../../shared/pm/context'
 import type { Template } from '../../shared/pm/workflow'
@@ -537,6 +539,10 @@ async function startOnce(deps: PmLaunchDeps, id: unknown, { handover, revive, on
   const text = showIds([p], instructionsText(p, t, task, paths, shotToken ? { base: wherdrBase(machine, deps.origin), token: shotToken } : undefined, leakCheck, [...ws.lines, ...ctx.lines], planFile)
     + ['', ...filesSection(runFiles(paths.instructions).files, task.files), ...(depsLine ? [depsLine, ''] : []), ...(contLine ? [contLine, ''] : []), ...(handover ? [handover] : []), ...doneSection(runFiles(paths.instructions).note)].join('\n'))
   if ((await exec(deps, on, WRITE_SCRIPT, [paths.instructions], text)).code !== 0) return wait(store, task, 'Could not write the instructions file')
+  // A webhook's task: its worker's git hooks refuse a push to a protected branch (shared/pm/mergeGate.ts).
+  const gate = task.origin === 'webhook' ? `${paths.instructions.slice(0, paths.instructions.lastIndexOf('/'))}/git-hooks` : undefined
+  if (gate && (await exec(deps, on, GATE_SCRIPT, gateArgs(gate), prePush([base, ...taskGuards(t, task.type, hookGuards(task)).protected.map(x => x.value)]))).code !== 0)
+    return wait(store, task, 'Could not write the git hooks that keep this webhook task\'s worker off protected branches')
 
   // The engine's start: the task enters its first step (the worker's); the
   // instructions file already tells the worker what to do.
@@ -556,7 +562,8 @@ async function startOnce(deps: PmLaunchDeps, id: unknown, { handover, revive, on
   const dirs = ctx.folders.map(f => f.dir)
   // Claude's SessionStart hook writes down the conversation it is in (/clear, /resume): the reporter
   // reports it, and wherdr's own resumes take it up (sessionNow).
-  const extra = program === 'claude' ? ['--settings', CLAUDE_HOOK] : []
+  // A webhook's task: `gh pr merge` denied too.
+  const extra = program === 'claude' ? ['--settings', gate ? CLAUDE_GATED : CLAUDE_HOOK] : []
   for (;;) {
     await store.saveRun(run) // the receipt, before the terminal exists
     await store.saveTask({ ...task, state: 'working', waiting: undefined, waitKind: undefined, stopped: undefined, held: undefined, sameFiles: undefined, machineWait: undefined, run: run.id, step, base, branch: paths.branch, branchStart: task.branchStart ?? paths.branch, ...(shotToken ? { shotToken } : {}) })
@@ -573,7 +580,7 @@ async function startOnce(deps: PmLaunchDeps, id: unknown, { handover, revive, on
     try {
       address = await runTerminal(deps.call, {
         cwd: paths.worktree, ...(on ? { on } : {}), no_parent: true, wait: false,
-        env: { ...agentEnv(paths.worktree, oc && { password: oc.password, allow: opencodeAllow(paths.instructions, dirs) }), ...(program === 'claude' ? { [SESSION_VAR]: sessionFile(run) } : {}), ...kept?.env }, labels: runLabels(install, run),
+        env: { ...agentEnv(paths.worktree, oc && { password: oc.password, allow: opencodeAllow(paths.instructions, dirs) }), ...(program === 'claude' ? { [SESSION_VAR]: sessionFile(run) } : {}), ...(gate ? gateEnv(gate) : {}), ...kept?.env }, labels: runLabels(install, run),
         line: kept?.line ?? `${PATH_SETUP}; ${start}`,
       })
     } catch (e) {
@@ -593,7 +600,6 @@ async function startOnce(deps: PmLaunchDeps, id: unknown, { handover, revive, on
       return task.step?.started ? noteBack(store, now, taskPlan(t, now, p), by, `started again by the ${by}`) : now
     }
     await store.saveRun({ ...run, state: 'ended', endedBy: 'exit' })
-    forgetOpencodeAccess(run.id)
     // An agent that exits at once gets one more attempt, never a loop.
     if (run.attempt > 1 || failed.code === NOT_FOUND)
       return wait(store, task, `${plan.program} stopped right after starting (exit code ${failed.code}). Last output:\n${failed.lines || '(none)'}`, isAuthFailure(failed.lines) ? 'auth' : undefined)

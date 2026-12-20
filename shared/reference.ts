@@ -11,7 +11,8 @@
 // - `<type> <reference> : <excerpt>`: the types below, in English whatever the
 //   language of the interface (the agent reads them, and one spelling is one
 //   thing to recognize); the time shown on the message, then "#" and the
-//   number of the row (or rows, "#1-4", "#1,4") for a decision table, then
+//   number of the row (or rows, "#1-4", "#1,4") for a decision table (for a
+//   message, the rank of the card answered, from the second one), then
 //   "~" and a short code (messageId): what tells apart two messages of the same
 //   minute, or two tables of one message. The app reads it, nobody else has to.
 // - Then, for a quote taken into another conversation (a new agent), "in
@@ -139,8 +140,10 @@ export function refParts(line: string): RefParts | null {
   const q = QUOTE_RE.exec(line)
   if (q) {
     const kind = q[2] as RefKind
-    // A row number belongs to a decision, and a decision has one.
-    if ((kind === 'decision' || kind === 'decisions') !== Boolean(q[4])) return null
+    // A row number belongs to a decision, and a decision has one; a message
+    // may carry the rank of the card answered (ChatView.vue choiceRef), a point none.
+    const table = kind === 'decision' || kind === 'decisions'
+    if (table ? !q[4] : q[4] && (kind !== 'message' || !/^\d+$/.test(q[4]))) return null
     const ref: Reference = { kind, label: '', time: clean(q[3]), n: q[4] ?? null, id: q[5] ?? null, excerpt: q[8]! }
     if (q[6] && q[7]) ref.src = { name: q[6], session: q[7] }
     return { ref, head: q[1]!, tail: q[9]! }

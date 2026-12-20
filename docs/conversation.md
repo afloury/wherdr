@@ -168,7 +168,8 @@ Claude Code, Codex, Devin, Command Code, Antigravity, Hermes Agent, OpenCode and
   row, marked *sent when it finishes*, with Claude's **Send now** under it: never a bubble, never
   a **Send now** with no message.
   While that agent does not run, nothing is typed: its next start's first message lists what you
-  applied or cancelled since.
+  applied or cancelled since, as the same *From the card* row (at Alfred's start too, beside its
+  collapsed start instructions).
 - **Files and screenshots beside the conversation**: an agent can show you a file of its own
   folder (`wherdr pm ui show file docs/plan.md`, a path relative to its folder: never `~`, `..`
   or a path outside it), a coordinator also a file of one of its project's tasks' folders (its
@@ -402,7 +403,8 @@ on, even if the page moves before the tap ends (the message field folding as it 
 and from the tap the card takes no other answer while yours is on its way; Cancel on that
 message puts the card back live. The buttons stay live
 until a sent message answers them, even when the agent wrote another message below (a wake, a
-report); then they are greyed, the answer given marked. A `wherdr` block with a line wherdr does not understand (a
+report); then they are greyed, the answer given marked. Several cards in one message (two `choices`, or a
+`choices` and a `questions` card) each keep their own answer: answering one leaves the others live. A `wherdr` block with a line wherdr does not understand (a
 missing quote, no option or more than four, an option over 120 characters, an unknown kind) shows as ordinary code.
 Agents are told 80 characters per option and 200 per question; the cards draw up to 120 and 250, so
 a near miss still shows as a card, a long option wrapping inside its button.
@@ -433,7 +435,8 @@ questions, takes words for the whole card ("yes, and also…"): they go in the s
 last line of their own, `Note: <your words>`, which the agent is told to read and follow; a
 comment alone is enough to send (every question then `skip`). Typing in it or in an Other… field
 never triggers the digit and letter keys. Like choice buttons, the card stays
-live until you answer it, even under a later agent message; once answered it is greyed with the
+live until you answer it, even under a later agent message, and locked while your reply waits
+to be sent (a reopen too); Cancel on that reply puts it back live. Once answered it is greyed with the
 answers given and the comment under them. In
 Tasks to review, the card in the agent's question answers it the same way.
 
