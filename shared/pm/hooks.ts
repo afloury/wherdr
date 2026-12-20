@@ -15,10 +15,22 @@ export interface Hook {
   // Its tasks' merge waits for the user's approval, whatever the workflow says.
   // Missing: on (the safe default); false only when the user turned it off.
   manualMerge?: false
+  // Accepted calls a day (local); missing: HOOK_PER_DAY of its kind.
+  perDay?: number
+  // Task kind: its tasks start without the user's Start (within the autopilot's limits). Missing: off.
+  autoStart?: true
   createdAt: number
 }
 
 export const manualMergeOn = (h: Pick<Hook, 'manualMerge'>) => h.manualMerge !== false
+// Daily caps, kept on disk (server/utils/pmHookCaps.ts): each hook's by default, and
+// all of a project's hooks together. Past one, a 429 until local midnight.
+export const HOOK_PER_DAY: Record<HookKind, number> = { message: 200, task: 20 }
+export const HOOK_PER_DAY_MAX = 1000
+export const HOOK_PROJECT_PER_DAY = 500
+// Webhook tasks the engine starts a day in a project, whatever the autopilot's perDay (autopilot.ts).
+export const HOOK_STARTS_PER_DAY = 10
+export const hookPerDay = (h: Pick<Hook, 'kind' | 'perDay'>) => h.perDay ?? HOOK_PER_DAY[h.kind]
 
 // Refused in a payload: control characters but newline and tab (a lone CR, ESC, DEL, C1
 // such as NEL), format characters (zero-width, bidi) and the line and paragraph separators.
@@ -37,9 +49,10 @@ export function hookName(v: unknown): { name: string } | { error: string } {
 }
 
 // ---- The inbound endpoint (POST /api/pm/hook, server/utils/pmHookCall.ts).
-// Limits: the body, each field, and calls per hook. framed: the store's cap on a task's
+// Limits: the body, each field, calls per hook, wrong tokens per client address and minute
+// (badPerMinute), the characters a hook's undelivered messages hold (pending). framed: the store's cap on a task's
 // description (pmStore.ts addTask), which the framed payload must fit whole.
-export const HOOK_LIMITS = { body: 16 * 1024, text: 4000, title: 120, description: 8000, source: 500, perMinute: 20, framed: 20000 } as const
+export const HOOK_LIMITS = { body: 16 * 1024, text: 4000, title: 120, description: 8000, source: 500, perMinute: 20, framed: 20000, badPerMinute: 20, pending: 20000 } as const
 
 const hex = (c: string) => `U+${c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}`
 // A caller's text echoed back or into the log: printable only, 40 characters at most.
