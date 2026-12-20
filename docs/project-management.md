@@ -1200,9 +1200,15 @@ project's task id as its key badge.
 ## Board
 
 The header has **To review** (with the count of what waits for you, the same
-as [Tasks to review](#tasks-to-review); it opens that sheet), **Add task**, the
-project picker, a tag filter when tasks have tags, and,
-with one project picked, its [Autopilot](#autopilot) button. The picker offers
+as [Tasks to review](#tasks-to-review); it opens that sheet; on a phone only its
+icon and count, in the warning colour when tasks wait; on a computer it is left out
+while the sidebar, with its Tasks to review card, is docked), **Add task**, the
+project picker, a tag filter when tasks have tags, **Machines**, and,
+with one project picked, its [Autopilot](#autopilot) button. The header stays one
+line: while the project picker, the tag filter and Machines fit, they show in it;
+when they do not (usually on a phone), one **Filters** button takes their place,
+with the number of filters on (*Filters · 2*: a project choice other than *All
+projects*, a tag), and opens them in a sheet on a phone, a small menu on a computer. The picker offers
 *Follow machine tab* (the projects the [home tab](home.md#machines-as-tabs) picked
 shows; **All** shows every one, and changing the tab updates the board in place),
 *All projects*, or one project, shown as its key badge in its color then its name
@@ -1210,7 +1216,8 @@ shows; **All** shows every one, and changing the tab updates the board in place)
 features and the tasks of all its members, in *To do*, *Working* and *Done*
 (see [Features on the board](workspaces.md#features-on-the-board)). Your pick is kept and follows you across devices;
 until you pick, it is *Follow machine tab* once machine groups exist, else *All
-projects*. The first column is **Your turn**, then the
+projects*.
+The first column is **Your turn**, then the
 project's columns, or *To do*, *Working* and *Done* for all projects. A done
 or archived task is never under Your turn.
 Until the board is first read, its columns show the shapes of cards, never
@@ -1256,8 +1263,8 @@ click, long press, or ••• when it has more than *Open*) offers:
   sheet opens with what wherdr found (see [Task sheet](#task-sheet));
 - **Delete…**, on a task never started (no agent, worktree or branch), also one
   whose start failed before its worktree was made (its error stays on the card
-  until you delete it or start it again). A task other tasks wait for cannot be
-  deleted; its number is never given again.
+  until you delete it or start it again). A task an open task waits for (*after*)
+  cannot be deleted, so its menu does not offer it; its number is never given again.
 
 **Add task** opens a sheet: the project, a title, the task type (with its steps
 in one line), its weight, a Markdown description, the tasks it waits for, and
@@ -1900,8 +1907,14 @@ the mechanical blocks itself and wakes it only when that fails:
   again by itself, twice at most, then it goes to you. The PR step first looks
   for its branch's PR on GitHub and takes it, never opening a second one; a
   merge first reads its PR: merged meanwhile, it is recorded as merged; still
-  open, it is merged again. Another action interrupted goes to you (*check by
-  hand, then try again*). One started again while it waits to try again (its
+  open, it is merged again. Past those tries it goes to you, in words with
+  what to check: *The merge was interrupted 3 times: check the PR, then Try
+  again*, *Opening the PR was interrupted 3 times: check whether the PR is
+  open, then Try again*. Another action interrupted goes to you at once:
+  *Landing the branch was interrupted before wherdr knew its result: check
+  whether the branch is in its target, then Try again*, *The push was
+  interrupted …: check whether the branch is on the remote, then Try again*,
+  *The merge check was interrupted …: Try again*. One started again while it waits to try again (its
   30-minute hold ran out during the waits) joins the run under way;
 - **a GitHub rate limit**: tried again after the wait GitHub states
   (Retry-After), else at the reset time of a spent quota, never sooner than
