@@ -63,6 +63,38 @@ describe('choice buttons in the conversation', () => {
     } finally { w.unmount() }
   })
 
+  // WHR-802: cards of one message with no question before them each keep their own answer.
+  it('keeps each card of a message apart: answering one leaves the others live', async () => {
+    // The opening line has no question mark: the cards fall back on the message.
+    const text = 'Two things to settle.\n\n```wherdr\nchoices "Squash" | "Rebase"\n```\n\n```wherdr\nchoices "Tag now" | "Tag later"\n```\n\n```wherdr\nquestions\n1 "Which database?" | "Postgres" | "SQLite"\n```'
+    items.splice(0, items.length, { role: 'assistant', text, ts: '2026-01-01T09:00:00Z' })
+    herdrState.value = { ok: true, workspaces: [], panes: [pane] }
+    let w = await mount()
+    let sent = ''
+    try {
+      await expect.poll(() => w.findAll('.w-choices').length).toBe(2)
+      await w.findAll('.w-choices')[0]!.findAll('button')[1]!.trigger('click')
+      sent = w.emitted('choose')?.[0]?.[0] as string
+      await w.vm.$nextTick()
+      expect(live(w.findAll('.w-choices')[1]!)).toBe(true)
+    } finally { w.unmount() }
+
+    items.push({ role: 'user', text: sent, ts: '2026-01-01T09:01:00Z' })
+    w = await mount()
+    try {
+      await expect.poll(() => w.findAll('.w-choices').length).toBe(2)
+      const [first, second] = w.findAll('.w-choices')
+      await expect.poll(() => first!.classes()).toContain('done')
+      expect(first!.findAll('button').map(b => b.attributes('aria-pressed'))).toEqual(['false', 'true'])
+      expect(live(second!)).toBe(true)
+      await expect.poll(() => w.findAll('[data-testid="questions-card"]').length).toBe(1)
+      expect(w.find('[data-testid="questions-card"]').classes()).not.toContain('done')
+      // The second card's answer carries its rank.
+      await second!.findAll('button')[0]!.trigger('click')
+      expect((w.emitted('choose')?.[0]?.[0] as string).split('\n')).toEqual([expect.stringMatching(/^↳ Quote message .*#2.* : Two things to settle\. —$/), 'Tag now'])
+    } finally { w.unmount() }
+  })
+
   // WHR-283: a single option is a one-click confirm.
   it('draws a single option as one button that sends its text', async () => {
     items.splice(0, items.length, { role: 'assistant', text: 'Shall I fix the test?\n\n```wherdr\nchoices "OK, fix the test"\n```', ts: '2026-01-01T09:00:00Z' })

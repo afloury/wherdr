@@ -11,7 +11,8 @@
 // - `<type> <reference> : <excerpt>`: the types below, in English whatever the
 //   language of the interface (the agent reads them, and one spelling is one
 //   thing to recognize); the time shown on the message, then "#" and the
-//   number of the row (or rows, "#1-4", "#1,4") for a decision table, then
+//   number of the row (or rows, "#1-4", "#1,4") for a decision table (for a
+//   message, the rank of the card answered, from the second one), then
 //   "~" and a short code (messageId): what tells apart two messages of the same
 //   minute, or two tables of one message. The app reads it, nobody else has to.
 // - The excerpt is plain text on one line, cut with "…" when long: the time
