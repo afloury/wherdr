@@ -17,15 +17,16 @@ export function useViewBack(opts: { lastView?: boolean } = {}) {
     // Home replaces it, unless a newer navigation already left it.
     if (to === '/' || viewExists(to) !== undefined) return
     void going.then(() => {
-      const here = () => router.currentRoute.value.fullPath === to
-      if (!here()) return
-      const stop = watch([herdrState, () => router.currentRoute.value.fullPath], () => {
-        if (!here()) { stop(); return }
+      // Settled: left the view, or the state answered (also while navigating).
+      const settled = () => {
+        if (router.currentRoute.value.fullPath !== to) return true
         const exists = viewExists(to)
-        if (exists === undefined) return
-        stop()
+        if (exists === undefined) return false
         if (!exists) void router.replace('/')
-      })
+        return true
+      }
+      if (settled()) return
+      const stop = watch([herdrState, () => router.currentRoute.value.fullPath], () => { if (settled()) stop() })
     })
   }
 }

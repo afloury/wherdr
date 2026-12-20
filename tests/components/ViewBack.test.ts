@@ -79,11 +79,15 @@ it('board back keeps the in-app place behind it first, and Home on a phone', () 
 
 // Cold start: the saved view opens at once; once the state answers, a gone
 // pane gives way to Home, unless a newer click already left that view.
-it.each([[false, '/'], [true, '/t/w1%3At2']])('board back on a cold start, newer click %s: ends on %s', async (newer, end) => {
+it.each([[false, false, '/'], [true, false, '/t/w1%3At2'], [false, true, '/']])('board back on a cold start, newer click %s, state before the view loads %s: ends on %s', async (newer, early, end) => {
   const router = useRouter()
   let current = '/board'
   vi.spyOn(router.currentRoute, 'value', 'get').mockImplementation(() => ({ fullPath: current }) as never)
-  const replace = vi.spyOn(router, 'replace').mockImplementation(async (to) => { current = String(to) })
+  let land = () => {}
+  const replace = vi.spyOn(router, 'replace').mockImplementation(to => new Promise<void>((done) => {
+    land = () => { current = String(to); done() }
+    if (!early || replace.mock.calls.length > 1) land()
+  }) as never)
   history.replaceState(null, '')
   localStorage.setItem(LAST_VIEW_KEY, '/a/w1%3Agone')
   herdrState.value = { ok: false, workspaces: [], panes: [] }
@@ -93,6 +97,7 @@ it.each([[false, '/'], [true, '/t/w1%3At2']])('board back on a cold start, newer
   await Promise.resolve()
   if (newer) current = '/t/w1%3At2'
   herdrState.value = { ok: true, workspaces: [], panes: [{ id: 'w1:other' } as Pane] }
+  if (early) { await nextTick(); land() }
   await vi.waitFor(() => expect(current).toBe(end))
   await nextTick()
   expect(current).toBe(end)
