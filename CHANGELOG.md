@@ -8,6 +8,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **Project tabs reopen their last conversation.** Like the machine tabs, each project tab (a group's and All too) remembers the last conversation opened while it was picked (a coordinator, an agent or Alfred) and shows it again when picked; the empty screen when it is gone or no longer in the tab ([Projects as tabs](docs/home.md#projects-as-tabs), WHR-785).
 - **Tasks to review follows the project tab.** Opened from Home's card under a project tab (or a group's), the window's default filter, now *Follow tab* (was *Follow group tab*), lists the same tasks as the card; *All done* then says *N more in other projects · Show* to add the others, grouped by project, until it closes. The All tab lists everything; a `#/review` link follows the machine tab only ([Tasks to review](docs/home.md#tasks-to-review), WHR-778).
 
 - **Reasoning effort per task.** `prefs.effort` and `prefs.reviewEffort` in the workflow (or a task type), and `wherdr pm task add`/`task edit --effort`, `--review-effort` for one task, set how hard its worker and reviewer think: `low`, `medium`, `high` or `max`, passed as Claude Code's `--effort`, Codex's `-c model_reasoning_effort` and omp's `--thinking`. Left out, nothing changes. `wherdr pm show` and the workflow chart show it ([Reasoning effort](docs/project-management.md#reasoning-effort), WHR-776).
