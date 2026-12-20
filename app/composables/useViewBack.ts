@@ -1,9 +1,24 @@
-import { internalBack } from '~/utils/viewHistory'
+import { internalBack, LAST_VIEW_KEY, lastViewBack } from '~/utils/viewHistory'
 
-export function useViewBack() {
+// lastView: with no in-app place behind, a computer reopens the last
+// conversation or pane (Home's main pane is empty there); a phone keeps Home.
+export function useViewBack(opts: { lastView?: boolean } = {}) {
   const router = useRouter()
   return () => {
-    if (internalBack(history.state?.back)) router.back()
-    else void router.replace('/')
+    if (internalBack(history.state?.back)) { router.back(); return }
+    let to = '/'
+    if (opts.lastView && desk.value) {
+      let last: string | null = null
+      try { last = localStorage.getItem(LAST_VIEW_KEY) } catch { /* storage unavailable */ }
+      to = lastViewBack(last, viewExists)
+    }
+    void router.replace(to)
   }
+}
+
+function viewExists(path: string): boolean | undefined {
+  const s = herdrState.value
+  if (!s.ok || s.ready === false) return undefined
+  const id = decodeURIComponent(path.slice(3).split(/[?#]/)[0]!)
+  return path.startsWith('/a/') ? s.panes.some(p => p.id === id) : !!tabOf(id)
 }

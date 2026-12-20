@@ -18,6 +18,9 @@ import type { FunctionalComponent } from 'vue'
 import { createReusableTemplate } from '@vueuse/core'
 import { tabsFit } from '~/utils/fitTabs'
 
+// Back: the place the board was opened from, else the last conversation (useViewBack.ts).
+const back = useViewBack({ lastView: true })
+
 // Two summary reads: the active cards first (every lane but Done), so they paint at once, then the
 // done ones, in a read of their own once those painted. Archived tasks are only counted.
 // The last summary is kept (useBoard): going back to the board paints it at once, then reads again.
@@ -275,7 +278,7 @@ onBeforeUnmount(() => { headerSize?.disconnect(); headerKids?.disconnect() })
       <UButton v-else icon="i-lucide-server" color="neutral" variant="ghost" size="lg" class="icon-btn" :to="machinesLink" :aria-label="tl('Machines')" :title="tl('Machines')" data-testid="board-machines" />
     </DefineFilters>
     <header ref="top" class="board-top">
-      <UButton icon="i-lucide-chevron-left" color="neutral" variant="ghost" size="lg" class="icon-btn back" :aria-label="t('Back')" to="/" />
+      <UButton icon="i-lucide-chevron-left" color="neutral" variant="ghost" size="lg" class="icon-btn back" :aria-label="t('Back')" data-testid="board-back" @click="back" />
       <h1 class="display">{{ tl('Board', 'Tableau') }}</h1>
       <SetupButton />
       <!-- On a computer the docked sidebar's Tasks to review card does it; on the phone the count only. -->
@@ -371,6 +374,9 @@ onBeforeUnmount(() => { headerSize?.disconnect(); headerKids?.disconnect() })
 .board-top { position: relative; flex: none; display: flex; align-items: center; gap: 8px; min-height: calc(44px + var(--safe-top, 0px)); padding: var(--safe-top, 0px) 8px 0; border-bottom: 1px solid var(--line); white-space: nowrap; }
 .board-top h1 { flex: none; margin: 0 auto 0 0; font-size: 20px; }
 .board-top > * { flex: none; }
+/* 40 px button, 44 px hit area (docs/design.md). */
+.board-top .back { position: relative; }
+.board-top .back::after { content: ''; position: absolute; inset: -2px; }
 .board-filters { display: flex; align-items: center; gap: 8px; }
 .board-filters :deep(.board-select) { max-width: 240px; }
 /* Behind the Filters button: laid out at their natural width, out of sight, to be measured. */
