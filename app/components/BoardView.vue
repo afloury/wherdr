@@ -244,18 +244,26 @@ function measureFilters() {
   const others = [...h.children].filter(el => el !== row && !el.matches('.board-filters-btn') && getComputedStyle(el).position !== 'absolute') as HTMLElement[]
   const widths = [...others.map(el => el.offsetWidth), row.scrollWidth]
   const natural = widths.reduce((a, w) => a + w, 0) + gap * (widths.length - 1)
-  filtersFit.value = tabsFit(filtersFit.value, natural, h.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight))
+  filtersFit.value = tabsFit(filtersFit.value, natural, h.clientWidth - (parseFloat(css.paddingLeft) || 0) - (parseFloat(css.paddingRight) || 0))
 }
+// The header keeps its width when a control comes or goes (the setup button, read on its own after the
+// board), so its resize is not enough: a control added, removed or resized is measured again too.
 const headerSize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => measureFilters())
-watch([top, filtersRow], (els, old) => {
-  for (const el of old ?? []) if (el) headerSize?.unobserve(el)
-  for (const el of els) if (el) headerSize?.observe(el)
+const headerKids = typeof MutationObserver === 'undefined' ? null : new MutationObserver(() => { observeKids(); measureFilters() })
+function observeKids() {
+  headerSize?.disconnect()
+  for (const el of [top.value, filtersRow.value, ...(top.value?.children ?? [])]) if (el) headerSize?.observe(el)
+}
+watch([top, filtersRow], ([h]) => {
+  headerKids?.disconnect()
+  if (h) headerKids?.observe(h, { childList: true })
+  observeKids()
   measureFilters()
 })
 watch([toReview, coordinator, () => tags.value.length, projectPick, tag, listDocked], () => nextTick(measureFilters))
 watch(filtersFit, (fit) => { if (fit) filtersOpen.value = false })
 onMounted(() => { document.fonts?.ready.then(measureFilters).catch(() => {}) })
-onBeforeUnmount(() => headerSize?.disconnect())
+onBeforeUnmount(() => { headerSize?.disconnect(); headerKids?.disconnect() })
 </script>
 
 <template>
@@ -271,7 +279,7 @@ onBeforeUnmount(() => headerSize?.disconnect())
       <h1 class="display">{{ tl('Board', 'Tableau') }}</h1>
       <SetupButton />
       <!-- On a computer the docked sidebar's Tasks to review card does it; on the phone the count only. -->
-      <UButton v-if="!listDocked" icon="i-lucide-list-checks" :color="toReview ? 'warning' : 'neutral'" :variant="toReview ? 'solid' : 'outline'" size="lg" :aria-label="toReview ? `${tl('To review')} · ${toReview}` : tl('To review')" data-testid="board-review" @click="showReview()">
+      <UButton v-if="!listDocked" icon="i-lucide-inbox" :color="toReview ? 'warning' : 'neutral'" :variant="toReview ? 'solid' : 'outline'" size="lg" :aria-label="toReview ? `${tl('To review')} · ${toReview}` : tl('To review')" data-testid="board-review" @click="showReview()">
         <span class="board-review-label">{{ tl('To review') }}</span><span v-if="toReview" class="mono-label board-review-n" data-testid="board-review-n"><span class="board-review-dot">· </span>{{ toReview }}</span>
       </UButton>
       <UButton icon="i-lucide-plus" color="neutral" variant="outline" size="lg" class="board-add" :aria-label="tl('Add a task', 'Ajouter une tâche')" :disabled="!data?.projects.length" data-testid="board-add" @click="adding = true">

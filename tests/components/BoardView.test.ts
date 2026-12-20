@@ -211,6 +211,24 @@ it('a header too narrow for its filters keeps one line: one Filters button with 
   finally { spies.forEach(s => s.mockRestore()) }
 })
 
+it('a setup button arriving after the board measures the header again: the filters go behind Filters', async () => {
+  // No layout in jsdom: a 390 px header, each control 60 px, the filters 100 px: they fit until the setup button comes.
+  const spies = [vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(390), vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(60), vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(100)]
+  let late!: () => void
+  const held = new Promise<void>((resolve) => { late = resolve })
+  const answer = () => late()
+  overview = () => held.then(pmOn)
+  try {
+    const w = await mount()
+    expect(w.find('[data-testid="setup-button"]').exists()).toBe(false)
+    expect(w.find('[data-testid="board-filters-button"]').exists()).toBe(false)
+    answer()
+    await vi.waitFor(() => expect(w.find('[data-testid="setup-button"]').exists()).toBe(true))
+    await vi.waitFor(() => expect(w.find('[data-testid="board-filters-button"]').exists()).toBe(true))
+  }
+  finally { spies.forEach(s => s.mockRestore()) }
+})
+
 it('the project picker: All projects without groups; Follow machine tab once groups exist, in step with the home tab; the pick is kept', async () => {
   let w = await mount()
   expect(selectLabels(w, 'board-project')).toEqual(['Follow machine tab', 'All projects', 'Vibe', 'Company'])

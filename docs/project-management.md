@@ -1846,8 +1846,14 @@ the mechanical blocks itself and wakes it only when that fails:
   again by itself, twice at most, then it goes to you. The PR step first looks
   for its branch's PR on GitHub and takes it, never opening a second one; a
   merge first reads its PR: merged meanwhile, it is recorded as merged; still
-  open, it is merged again. Another action interrupted goes to you (*The
-  merge was interrupted before wherdr knew its result: check the PR, then Try again*). One started again while it waits to try again (its
+  open, it is merged again. Past those tries it goes to you, in words with
+  what to check: *The merge was interrupted 3 times: check the PR, then Try
+  again*, *Opening the PR was interrupted 3 times: check whether the PR is
+  open, then Try again*. Another action interrupted goes to you at once:
+  *Landing the branch was interrupted before wherdr knew its result: check
+  whether the branch is in its target, then Try again*, *The push was
+  interrupted …: check whether the branch is on the remote, then Try again*,
+  *The merge check was interrupted …: Try again*. One started again while it waits to try again (its
   30-minute hold ran out during the waits) joins the run under way;
 - **a GitHub rate limit**: tried again after the wait GitHub states
   (Retry-After), else at the reset time of a spent quota, never sooner than

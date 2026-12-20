@@ -19,6 +19,15 @@ export function agentCatchingUp(c: ToldOf): Told | undefined {
 // short: the card's status line. long: the sheet, with what to do next.
 // told: where the agent's catch-up stands; waits: nothing for the user to do yet.
 export interface Said { short: string, long: string, waits?: true }
+// An interrupted action (refusalSaid): its name in words, and what the user checks first.
+const INTERRUPTED: Record<string, [string, string]> = {
+  'github.merge': ['The merge', 'check the PR'],
+  'bitbucket.merge': ['The merge', 'check the PR'],
+  'github.pr': ['Opening the PR', 'check whether the PR is open'],
+  'git.land': ['Landing the branch', 'check whether the branch is in its target'],
+  'git.push': ['The push', 'check whether the branch is on the remote'],
+  'git.verify-merged': ['The merge check', ''],
+}
 const KNOWN: [RegExp, (m: RegExpMatchArray, told?: Told) => Said][] = [
   [/the PR head is not the task's commit/, () => ({
     short: 'The PR is not at the task\'s latest commit',
@@ -38,9 +47,11 @@ const KNOWN: [RegExp, (m: RegExpMatchArray, told?: Told) => Said][] = [
     long: 'GitHub\'s rules for the target branch refuse the merge for now (a review or a check they require). Press again once they allow it.',
   })],
   // pmActions.ts: "merge: github.merge was interrupted before its result was known" (a restart mid-action), or "… was interrupted 3 times".
-  [/(\S*) was interrupted/, (m) => {
-    const what = /merge/.test(m[1]!) ? 'The merge' : 'The step\'s action'
-    return { short: `${what} was interrupted`, long: `${what} was interrupted before wherdr knew its result: check the PR, then Try again.` }
+  // Each action kind named in words, with what to check before trying again.
+  [/(\S*) was interrupted( \d+ times)?/, (m) => {
+    const [what, check] = INTERRUPTED[m[1]!] ?? ['The step\'s action', '']
+    const when = m[2] ? m[2].trim() : 'before wherdr knew its result'
+    return { short: `${what} was interrupted`, long: `${what} was interrupted ${when}: ${check ? `${check}, then ` : ''}Try again.` }
   }],
   [/no open PR for this task/, () => ({ short: 'no open PR', long: 'This task has no open PR to merge: the PR step has to open one first.' })],
 ]

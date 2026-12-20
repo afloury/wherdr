@@ -20,6 +20,12 @@ it('says each merge refusal in plain words, never a command', () => {
   expect(refusalSaid('merge: github.merge was interrupted before its result was known: check by hand, then try again')).toEqual({
     short: 'The merge was interrupted', long: 'The merge was interrupted before wherdr knew its result: check the PR, then Try again.',
   })
+  // Each action kind in words, with what to check: no PR to check for a landing or a push.
+  const long = (kind: string, more = 'before its result was known') => refusalSaid(`step: ${kind} was interrupted ${more}: check by hand, then try again`).long
+  expect(long('git.land')).toBe('Landing the branch was interrupted before wherdr knew its result: check whether the branch is in its target, then Try again.')
+  expect(long('git.push')).toBe('The push was interrupted before wherdr knew its result: check whether the branch is on the remote, then Try again.')
+  expect(long('github.pr', '3 times')).toBe('Opening the PR was interrupted 3 times: check whether the PR is open, then Try again.')
+  expect(long('git.verify-merged')).toBe('The merge check was interrupted before wherdr knew its result: Try again.')
   // An old error that kept GitHub's hint: the command is never shown.
   expect(refusalSaid('Merge: merge: gh pr checkout 505 && git fetch origin v3 && git merge origin/v3')).toEqual({
     short: 'GitHub refused the merge', long: 'GitHub refused the merge. Press again, or ask the coordinator to look at the task.',
