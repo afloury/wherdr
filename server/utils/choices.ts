@@ -314,11 +314,13 @@ export function parseChoices(text: string | null | undefined, { strict = false, 
   if (answers.length) out.options[0] = { ...out.options[0]!, hint: answers.join(' · ').slice(0, full ? undefined : 300) }
   // Plan approval (2.1.339+): its last option is a feedback typed in place.
   // A feedback too long for its row wraps in front of the hint: the rest of it is typed text too.
-  const change = out.options.findIndex(o => o.n && o.hint?.endsWith(PLAN_CHANGE_HINT))
+  // Checked on the whole hint: a long feedback would push the phrase past the 300-character cut.
+  const change = out.options.findIndex((o, i) => o.n && options[i]!.hint?.endsWith(PLAN_CHANGE_HINT))
   if (change >= 0) {
     const o = out.options[change]!
-    const typed = [o.label, o.hint!.slice(0, -PLAN_CHANGE_HINT.length).trim()].filter(Boolean).join(' ')
-    out.options[change] = { ...o, label: PLAN_CHANGE, hint: typed === PLAN_CHANGE ? null : typed, free: true }
+    const raw = options[change]!
+    const typed = [raw.label, raw.hint!.slice(0, -PLAN_CHANGE_HINT.length).trim()].filter(Boolean).join(' ')
+    out.options[change] = { ...o, label: PLAN_CHANGE, hint: typed === PLAN_CHANGE ? null : typed.slice(0, full ? undefined : 300), free: true }
     out.form = true
   }
   // Last step of several questions ("Review your answers", "● question",

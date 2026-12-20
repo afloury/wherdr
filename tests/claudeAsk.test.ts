@@ -308,6 +308,13 @@ describe('AskUserQuestion of Claude Code 2.1.339+', () => {
     const wrapped = parseChoices(fx('claude-plan-2.1.353-typed.txt').replace('3. name it hi.txt\n', '3. name it hi.txt and put a second line in it, then\n        print it\n'))!
     expect(wrapped.options[2]).toMatchObject({ label: 'Tell Claude what to change', hint: 'name it hi.txt and put a second line in it, then print it', free: true })
     expect(keysFor(wrapped, 2)).toEqual([])
+    // Past the 300-character cut of a hint, still the free answer.
+    const rows = Array.from({ length: 6 }, (_, i) => `        row ${i} of a long feedback that keeps going on and on`).join('\n')
+    const long = parseChoices(fx('claude-plan-2.1.353-typed.txt').replace('3. name it hi.txt\n', `3. name it hi.txt and more\n${rows}\n`))!
+    expect(long.options[2]).toMatchObject({ label: 'Tell Claude what to change', free: true })
+    expect(long.options[2]!.hint).toMatch(/^name it hi\.txt and more row 0/)
+    expect(long.options[2]!.hint!.length).toBeLessThanOrEqual(300)
+    expect(keysFor(long, 2)).toEqual([])
   })
 })
 
