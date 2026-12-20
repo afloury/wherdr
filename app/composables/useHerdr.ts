@@ -180,6 +180,7 @@ export function refreshTerminalRenderStatus() {
 }
 if (import.meta.client) {
   window.addEventListener('storage', (event) => {
+    if (event.key === 'fontSize') fontSize.value = Number(event.newValue) || 12
     if (event.key === 'smoothTouchScrolling') smoothTouchScrolling.value = event.newValue === '1'
     if (event.key === PHONE_KEY_ORDER_KEY) phoneKeyOrder.value = readKeyOrder(event.newValue)
     if (event.key === PHONE_KEY_HIDDEN_KEY) phoneKeyHidden.value = readHiddenKeys(event.newValue)
