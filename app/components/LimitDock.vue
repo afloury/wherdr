@@ -133,7 +133,7 @@ watch(() => draft.text, (now) => {
 </template>
 
 <style scoped>
-.limit-dock { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin: 6px 12px 0; padding: 8px 10px 8px 12px; border: 1px solid var(--line); border-left: 3px solid var(--ochre); background: var(--surface); }
+.limit-dock { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 8px 10px 8px 12px; border: 1px solid var(--line); border-left: 3px solid var(--ochre); background: var(--surface); }
 .limit-dock.armed { border-left-color: var(--accent); }
 .limit-dock-icon { flex: none; width: 16px; height: 16px; color: var(--ochre); }
 .limit-dock.armed .limit-dock-icon { color: var(--accent); }
@@ -144,4 +144,6 @@ watch(() => draft.text, (now) => {
 .limit-dock-actions :deep(button) { min-height: 44px; }
 .limit-confirm { display: grid; gap: 12px; min-width: 0; }
 .limit-confirm .rename-actions { margin-top: 4px; }
+/* By touch: the window's choice and buttons reach 44 px too. */
+@media (pointer: coarse) { .limit-confirm .rename-actions > button, .limit-confirm :deep([data-slot="item"]) { min-height: 44px; } }
 </style>
