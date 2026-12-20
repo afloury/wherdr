@@ -62,7 +62,8 @@ beforeEach(async () => {
   ] }))
   token = await issueToken(store, 'CO')
 })
-afterEach(() => fs.rm(dir, { recursive: true, force: true }))
+// A start's last background write (its greeting delivered) may land while the folder is removed: retried.
+afterEach(() => fs.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }))
 
 describe('the token', () => {
   it('works for its own project only, and a new one replaces it', async () => {
