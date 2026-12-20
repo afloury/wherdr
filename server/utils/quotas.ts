@@ -876,8 +876,19 @@ function forgetPassive(key: string) {
   codexGood.set(key, { v: { q: null, seen: true }, poll: readVersion })
 }
 
-export async function readQuotas(force = false): Promise<Quotas> {
-  if (!force && cache && Date.now() - cache.at < TTL) return cache.q
+// The read in flight: a caller without `force` joins it instead of starting
+// another. Right after a restart a remote machine's reads can take longer than
+// the app waits (herdr-core reconnecting, no home known yet): each retry used to
+// start a new round of them, none ever reaching the cache (WHR-783).
+let reading: Promise<Quotas> | null = null
+export function readQuotas(force = false): Promise<Quotas> {
+  if (!force && cache && Date.now() - cache.at < TTL) return Promise.resolve(cache.q)
+  if (!force && reading) return reading
+  const run = readFresh().finally(() => { if (reading === run) reading = null })
+  reading = run
+  return run
+}
+async function readFresh(): Promise<Quotas> {
   const version = ++readVersion
   const all: QuotaMachine[] = await coreMachines()
   // An online machine whose home could not be read counts as a failed read.
@@ -925,6 +936,7 @@ export async function quotaMachine(key: string): Promise<QuotaMachine | undefine
 export function forgetQuotas() {
   readVersion++
   cache = null
+  reading = null
 }
 
 // ---------------------------------------------------------------- installation

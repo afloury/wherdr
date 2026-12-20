@@ -49,11 +49,20 @@ function confirmedPiInput(lines: string[]): boolean {
   return true
 }
 
+// OpenCode 1.19.6's field: `┃` lines closed by a `╹▀▀▀…` rule, its last line
+// the agent and model (`Build · Big Pickle`). A permission or question dialog
+// takes its place.
+function confirmedOpencodeInput(lines: string[]): boolean {
+  const at = lines.findLastIndex(l => /^\s*╹▀{8,}\s*$/.test(l))
+  return at >= 2 && /^\s*┃\s+\S.*\s·\s\S/.test(lines[at - 1]!) && /^\s*┃/.test(lines[at - 2]!)
+}
+
 // Search the full field, including long drafts and wrapped status bars. Native
 // recognition runs first, so a recognized menu cursor never becomes a field.
 export function confirmedInput(text: string, agent?: string | null): boolean {
   const lines = text.trimEnd().split('\n')
   if (agent === 'pi') return confirmedPiInput(lines)
+  if (agent === 'opencode') return confirmedOpencodeInput(lines)
   const at = lines.findLastIndex(l => /^\s*[❯›](?:\s|$)/.test(l) || /^!(?:\s|$)/.test(l) || /^╰─(?:\s|$)/.test(l)
     || (agent === 'devin' && /^\s*❭(?:\s|$)/.test(l)) || (agent === 'agy' && /^\s*>(?:\s|$)/.test(l)))
   if (at < 0) return false
