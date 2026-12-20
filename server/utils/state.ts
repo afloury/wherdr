@@ -28,6 +28,7 @@ import { runLocal, setCodexKnownWeek } from './quotas'
 import { pmStore } from './pmStore'
 import { projectCoordinatorName } from '../../shared/pm/project'
 import { createHeld, heldFile } from './coreHeld'
+import { resumeAtReset } from './resumeAtReset'
 import { coreInputDeps, coreSend } from './coreInput'
 import { onSubmittingChange } from './submitting'
 import { createPaneModels } from './paneModels'
@@ -197,6 +198,7 @@ export async function poll() {
   }
   const coreStatus = new Map(state.panes.map(p => [p.id, p.status]))
   await coreScreens().enrich(state.panes).catch(() => {})
+  resumeAtReset().apply(state.panes)
   notifyScreenQuestions(coreStatus)
   void coreTranscriptsOf().observe(state.panes)
   corePreviews().apply(state.panes)
