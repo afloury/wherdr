@@ -25,7 +25,7 @@ export function coreScreens() {
 export function coreChooseDeps(): CoreChooseDeps {
   const s = coreScreens()
   const base = coreInputDeps()
-  return { ...base, refresh: () => { for (const p of base.panes()) s.forget(p.id); base.refresh() }, read: p => s.fresh(p), asked: p => transcripts.pendingClaudeQuestions(p), pending: p => transcripts.pendingTool(p) }
+  return { ...base, refresh: () => { for (const p of base.panes()) s.forget(p.id); base.refresh() }, read: p => s.fresh(p), colors: p => corePaint(process.env.HC_SOCKET || '', p.coreAddress || ''), asked: p => transcripts.pendingClaudeQuestions(p), pending: p => transcripts.pendingTool(p) }
 }
 
 export function coreDraftDeps(): CoreDraftDeps {

@@ -8,7 +8,7 @@ import { PATH_SETUP, type CoreAdminDeps } from './coreCreate'
 import { EXEC_TIMEOUT_SECS, exec } from './pmLaunch'
 import type { PmStore } from './pmStore'
 import { mayMerge } from '../../shared/pm/guards'
-import { BB_STRATEGY, CODE, CORE_BUSY, RETRY_MS, SCRIPT, SLOW, SLOW_SECS, allText, bbReady, errorText, keepsBranch, commandState, guardAction, isTransient, leaks, outputTail, prReady, readPrInfo, receiptId, runsState, type ActionResult, type GhRun, type PrInfo, type ShellResult } from '../../shared/pm/actions'
+import { BB_STRATEGY, CODE, CORE_BUSY, RATE_LIMITED, RETRY_MS, SCRIPT, SECONDARY_LIMIT, SLOW, SLOW_SECS, allText, bbReady, errorText, keepsBranch, commandState, guardAction, isTransient, leaks, outputTail, prReady, readPrInfo, receiptId, retryWait, runsState, type ActionResult, type GhRun, type PrInfo, type ShellResult } from '../../shared/pm/actions'
 import type { ResolvedGuards } from '../../shared/pm/guards'
 import type { BbStatus } from '../../shared/pm/actions'
 import { actionField, isPrMerge, type MergeBy, type StepAction } from '../../shared/pm/workflow'
@@ -36,9 +36,17 @@ export interface ActionJob {
   halted?: () => Promise<boolean> // the task was stopped meanwhile: no merge
 }
 
-// A merge cut by a restart (wherdr reloading after a merge, an update) asks
-// GitHub where its PR stands, at most this many times, then goes to the user.
-export const MERGE_RESUMES = 2
+// A PR or merge action cut (a restart of wherdr, an update) runs again, at
+// most this many times, then goes to the user: the PR script looks for the
+// branch's PR before opening one, a merge asks GitHub where its PR stands.
+export const RESUMES = 2
+const RESUMABLE = new Set(['github.pr', 'github.merge', 'bitbucket.merge'])
+// The actions running now, by receipt, and those waiting to try again (a rate
+// limit's wait can outlast the hold, pmBoard.ts ACTION_LIMIT_MS): the same
+// one started again meanwhile joins it, no second PR or merge, no resume
+// spent. One stuck in a command is taken over, as a run cut by a restart.
+const live = new Map<string, Promise<ActionResult>>()
+const waiting = new Set<string>()
 // The merges running now: a shutdown waits for them (server/plugins/pm.ts).
 const merging = new Set<Promise<unknown>>()
 export const mergesSettled = (ms: number) =>
@@ -107,12 +115,22 @@ export function whyFailed(out: string) {
 }
 const pause = (ms: number) => new Promise<void>(r => setTimeout(r, ms))
 
-export async function runAction(deps: ActionDeps, job: ActionJob): Promise<ActionResult> {
-  const { store } = deps
-  const id = receiptId(job.task.id, job.step, job.attempt)
-  const base = { id, task: job.task.id, step: job.step, action: job.action }
+export function runAction(deps: ActionDeps, job: ActionJob): Promise<ActionResult> {
   // A watch only reads: no receipt, each poll is a new one.
   if (job.action.kind === 'pipeline.watch') return watch(deps, job)
+  const id = receiptId(job.task.id, job.step, job.attempt)
+  const on = live.get(id)
+  if (on && waiting.has(id)) return on
+  const sleep = deps.sleep ?? pause
+  const p = runOnce({ ...deps, sleep: async (ms) => { waiting.add(id); try { await sleep(ms) } finally { waiting.delete(id) } } }, job, id)
+    .finally(() => { if (live.get(id) === p) live.delete(id) })
+  live.set(id, p)
+  return p
+}
+
+async function runOnce(deps: ActionDeps, job: ActionJob, id: string): Promise<ActionResult> {
+  const { store } = deps
+  const base = { id, task: job.task.id, step: job.step, action: job.action }
   const last = await store.receipt(id)
   if (last?.state === 'done') return last.result!
   // A merge that waited for its checks or GitHub's lag: this pass looks again, as new.
@@ -120,9 +138,10 @@ export async function runAction(deps: ActionDeps, job: ActionJob): Promise<Actio
   if (last?.by) job = { ...job, by: last.by }
   const merge = isPrMerge(job.action.kind)
   const resumes = prev ? (prev.resumes ?? 0) + 1 : 0
-  if (prev && (!merge || prev.state !== 'pending' || resumes > MERGE_RESUMES)) {
+  const resumable = RESUMABLE.has(job.action.kind)
+  if (prev && (!resumable || prev.state !== 'pending' || resumes > RESUMES)) {
     await store.saveReceipt({ ...prev, state: 'uncertain' })
-    const why = merge && resumes > MERGE_RESUMES ? `interrupted ${MERGE_RESUMES + 1} times` : 'interrupted before its result was known'
+    const why = resumable && resumes > RESUMES ? `interrupted ${RESUMES + 1} times` : 'interrupted before its result was known'
     return { ok: false, error: `${job.action.kind} was ${why}: check by hand, then try again` }
   }
   // No branch from the step or the project's working branch: the repository's default one.
@@ -161,16 +180,26 @@ const tried = (sh: Shell, script: string, args: string[], input?: string): Promi
 
 // Runs a script in the worktree; a transient error is tried again, a timeout
 // too unless `once` (a merge cut off may have gone through). halted: the task
-// stopped during a wait, no new try (null).
+// stopped during a wait, no new try (null). A GitHub rate limit waits as long
+// as GitHub says, or until a spent quota's reset (retryWait).
 async function run(deps: ActionDeps, script: string, args: string[], input?: string, once?: boolean): Promise<ShellResult>
 async function run(deps: ActionDeps, script: string, args: string[], input: string | undefined, once: boolean, halted: ActionJob['halted']): Promise<ShellResult | null>
 async function run(deps: ActionDeps, script: string, args: string[], input?: string, once = false, halted?: ActionJob['halted']) {
   for (let i = 0; ; i++) {
     const r = await tried(deps.sh, script, args, input)
-    if (r.code === 0 || (once && r.code === null) || !isTransient(r.code, allText(r)) || i >= RETRY_MS.length) return r
-    await (deps.sleep ?? pause)(RETRY_MS[i]!)
+    const text = allText(r)
+    if (r.code === 0 || (once && r.code === null) || !isTransient(r.code, text) || i >= RETRY_MS.length) return r
+    await (deps.sleep ?? pause)(retryWait(i, text, Date.now(), await quotaReset(deps, text)))
     if (await halted?.()) return null
   }
+}
+
+// A primary rate limit with no stated wait: when the spent quota comes back.
+async function quotaReset(deps: ActionDeps, text: string) {
+  if (!RATE_LIMITED.test(text) || SECONDARY_LIMIT.test(text) || /retry[- ]after/i.test(text)) return
+  const r = await tried(deps.sh, SCRIPT.rateReset, []).catch(() => undefined)
+  const at = Number(r?.code === 0 ? lastLine(r.out) : '')
+  return at > 0 ? at : undefined
 }
 
 // reached: the protected branch a guarded merge put the commit on.
@@ -279,7 +308,7 @@ async function perform(deps: ActionDeps, job: ActionJob, resumed = false): Promi
         if (await job.halted?.()) return { ok: false, error: 'merge: the task was stopped' }
         const m = await run(deps, SCRIPT.merge, [wt, pr!.url, head.trim(), a.method ?? '', job.message ?? ''], undefined, true)
         // Timed out: it may have merged. The PR is read again before any new try.
-        if (m.code === null && cut++ < MERGE_RESUMES) continue
+        if (m.code === null && cut++ < RESUMES) continue
         if (m.code === 0) return { ok: true, link: pr!.url, commit: head.trim(), base: pr!.baseRefName, reached: [pr!.baseRefName], ...keptNote(kept) }
         // GitHub's refusal ends with the commands to fix it: those are the agent's (the catch-up), not the error's.
         const stuck = CONFLICT.test(allText(m)) ? 'conflicts with' : /not up to date/i.test(allText(m)) ? 'is behind' : undefined
