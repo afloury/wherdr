@@ -5,6 +5,7 @@
 // kept and scrolled by xterm; the server owns the size and gets credit back
 // once xterm has written each frame (see server/utils/coreTerm.ts).
 import { createSocketProbe } from '~/utils/socketProbe'
+import { backoff } from '~/utils/backoff'
 import { DESK_QUERY } from '~/utils/layoutMode'
 // Types only: the code is loaded when a terminal is shown (utils/xtermLoader.ts).
 import type { Terminal } from '@xterm/xterm'
@@ -13,6 +14,7 @@ import type { WebglAddon } from '@xterm/addon-webgl'
 import { loadWebgl, loadXterm } from '~/utils/xtermLoader'
 import { offerNewBuild } from '~/composables/useAppVersion'
 import { proposeTerminalSize, terminalPixelWidth } from '~/utils/terminalSize'
+import { noteViewerGrid } from '~/utils/viewerGrid'
 import { writeTerminalFrame } from '~/utils/terminalFrame'
 import { guardWebglCanvasSize, MAX_WEBGL_PIXELS, webglBufferOf, webglBufferUnusable } from '~/utils/terminalRenderer'
 import { bindTerminalSelection } from '~/utils/terminalSelection'
@@ -444,6 +446,7 @@ export function createTerminal(paneId: string, opts: { setBanner: (b: Banner | n
     // pane keeps its size, and the close fits back to it as a no-op. Typing
     // into the terminal itself still resizes: the prompt must stay visible.
     const covered = kbOpen.value && !kbdOn.value && d.cols === lastSize.cols
+    if (!covered) noteViewerGrid(d.cols, d.rows)
     if (!coreStream && !covered && (d.cols !== term.cols || d.rows !== term.rows)) {
       term.resize(d.cols, d.rows)
       scheduleRepaint()
@@ -729,7 +732,7 @@ export function createTerminal(paneId: string, opts: { setBanner: (b: Banner | n
         const why = lastErr || closedReason
         return opts.setBanner({ text: terminalUnavailableText(why), btn: t('Retry'), fn: () => { opts.setBanner(null); connect(false) } })
       }
-      twsTimer = setTimeout(() => connect(false), Math.min(6000, 400 * 2 ** twsRetry++))
+      twsTimer = setTimeout(() => connect(false), backoff(400, 6000, twsRetry++))
     }
   }
 

@@ -206,7 +206,15 @@ export async function sendAfterDialog(deps: CoreAdminDeps, address: string, text
 // Codex runs in a line that keeps its terminal when an update ends it (shared/codexLaunch.ts).
 const launchLine = (kind: string, args: string[]) => (kind === 'codex' ? codexLine(args) : `exec ${[kind, ...args].join(' ')}`)
 
-export interface CreateBody { kind?: unknown, machine?: unknown, cwd?: unknown, name?: unknown, workspace?: unknown, prompt?: unknown, resume?: unknown, beside?: unknown, run?: unknown }
+export interface CreateBody { kind?: unknown, machine?: unknown, cwd?: unknown, name?: unknown, workspace?: unknown, prompt?: unknown, resume?: unknown, beside?: unknown, run?: unknown, size?: unknown }
+
+// The requesting viewer's grid (the browser's fitted terminal), within the bounds an
+// attach takes (server/utils/coreTerm.ts); anything else is ignored, never refused.
+export function viewerSize(size: unknown) {
+  const s = size as { cols?: unknown, rows?: unknown } | null | undefined
+  const ok = (n: unknown, lo: number, hi: number) => Number.isInteger(n) && (n as number) >= lo && (n as number) <= hi
+  return s && ok(s.cols, 10, 400) && ok(s.rows, 5, 200) ? { cols: s.cols as number, rows: s.rows as number } : null
+}
 
 const newId = (prefix: string) => prefix + crypto.randomBytes(16).toString('hex')
 // herdr-app placement: a new tab of the given space, else of the space holding the
@@ -231,6 +239,25 @@ async function besideLabels(deps: CoreAdminDeps, m: MachineInfo, paneId: string)
   return split.labels
 }
 
+// The live terminal that carries all these labels, or undefined (none, or the list failed).
+export async function labelled(call: CoreAdminDeps['call'], labels: Record<string, string>) {
+  const r = await call<{ terminals: { address: string, state?: string, labels?: Record<string, string> }[] }>('terminal.list', { labels }, 8000).catch(() => null)
+  return r?.terminals.find(t => t.state !== 'finished' && Object.entries(labels).every(([k, v]) => t.labels?.[k] === v))?.address
+}
+
+// terminal.run, its address. herdr-core 0.1.22+ answers `unavailable` while the program
+// already runs when it could not save its registry (a full disk): the terminal is looked
+// up by its labels before that answer is taken as a refusal, so it is never started twice.
+export async function runTerminal(call: CoreAdminDeps['call'], params: { labels: Record<string, string>, [k: string]: unknown }, ms = 30000) {
+  try {
+    return (await call<{ address: string }>('terminal.run', params, ms)).address
+  } catch (e) {
+    const found = e instanceof CoreError && e.kind === 'unavailable' ? await labelled(call, params.labels) : undefined
+    if (!found) throw e
+    return found
+  }
+}
+
 // Creates a terminal ('shell') or an agent CLI in a folder. The result is only
 // "uncertain" (never a blind second launch) when core did not answer in time and the
 // correlation label finds nothing in the inventory.
@@ -253,19 +280,22 @@ export async function coreCreate(deps: CoreAdminDeps, body: CreateBody) {
   if (run.length > 4096 || /[\0\n\r]/.test(run)) throw new HerdrError('bad_command', 'Invalid command')
   const request = crypto.randomBytes(8).toString('hex')
   const placement = body.beside ? await besideLabels(deps, m, String(body.beside)) : creationLabels(deps, m, cwd, body.workspace)
+  // Started at the viewer's size when core takes one (0.1.18+): the first paint is at the
+  // right width, not 200×120 then a resize. Not asked when no size came.
+  const asked = viewerSize(body.size)
+  const size = asked && (await coreCaps(deps))?.runSize ? asked : null
   const params = {
-    cwd, ...(on ? { on } : {}), ...(name ? { name } : {}), no_parent: true, wait: false,
+    cwd, ...(size ? { size } : {}), ...(on ? { on } : {}), ...(name ? { name } : {}), no_parent: true, wait: false,
     labels: { [REQUEST_LABEL]: request, ...placement }, ...(kind === 'shell' ? (run ? { line: `${PATH_SETUP}; "\${SHELL:-/bin/sh}" -lc ${shq(run)}; exec "\${SHELL:-/bin/sh}" -l` } : {}) : { line: `${PATH_SETUP}; ${launchLine(kind, body.resume === true ? RESUME_ARGS[kind] || [] : [])}` }),
   }
   let address: string
   try {
-    address = (await deps.call<{ address: string }>('terminal.run', params, 30000)).address
+    address = await runTerminal(deps.call, params)
   } catch (e) {
     const kindOf = e instanceof CoreError ? e.kind : ''
     if (!['timeout', 'disconnected', 'protocol'].includes(kindOf)) return failure(e)
     // The program may exist: look for the request's label before saying anything.
-    const found = await deps.call<{ terminals: { address: string, labels?: Record<string, string> }[] }>('terminal.list', {}, 8000)
-      .then(r => r.terminals.find(t => t.labels?.[REQUEST_LABEL] === request)?.address, () => undefined)
+    const found = await labelled(deps.call, { [REQUEST_LABEL]: request })
     if (!found) throw new HerdrError('uncertain', 'herdr-core did not confirm: check the list before creating it again')
     address = found
   }

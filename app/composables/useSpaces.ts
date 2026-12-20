@@ -10,6 +10,7 @@ import { leadPane } from '#shared/spaces'
 import { sameTabBody } from '#shared/coreTabMap'
 import { HERDR_AGENT_KINDS } from '#shared/launchableAgents'
 import { herdrPaneId, paneIdLine } from '~/utils/paneId'
+import { newTerminalSize } from '~/utils/viewerGrid'
 
 // "New tab" in this space: the "New agent" sheet only creates it on "Launch".
 export const newTabSpace = ref<string | null>(null)
@@ -26,7 +27,7 @@ export function newTab(workspaceId: string) {
 async function quickTab(body: Record<string, unknown>) {
   const stay = whileHere()
   try {
-    const r = await api<{ pane_id: string }>('/api/agents', body)
+    const r = await api<{ pane_id: string }>('/api/agents', { ...body, ...newTerminalSize() })
     toast(t('Tab created'))
     stay(() => navigateTo(panePath(r.pane_id)))
   }
@@ -58,7 +59,7 @@ export function splitPane(p: Pane, dir: SplitDir, cwd?: string, run?: string): b
 }
 async function split(p: Pane, body: Record<string, unknown>, dir: SplitDir) {
   haptic()
-  try { splitDone(p, await api<SplitResult>('/api/agents', body), dir) }
+  try { splitDone(p, await api<SplitResult>('/api/agents', { ...body, ...newTerminalSize(dir) }), dir) }
   catch (err) { toast((err as Error).message, true) }
 }
 export type SplitResult = { pane_id: string, tab_id: string, address?: string }
