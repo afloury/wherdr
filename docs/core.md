@@ -325,6 +325,33 @@ whose size and modification time have not moved since a read made at least
 1.5 s after they were first seen spare starting OpenCode again (a later write
 within a whole-second mtime would not show in them).
 
+An OpenCode started by hand has no API port, so its questions and permission
+requests are read from its screen (`parseOpencodePrompt`). A single question
+with one answer becomes a choices card, each option answered by its digit key
+(OpenCode draws no cursor glyph, so the cursor never matters); its *Type your
+own answer* opens OpenCode's field, then sends the text. Several questions at
+once, checkboxes, or an answer field already open stay in the terminal. A
+permission (`△ Permission required`) offers **Allow once** and **Reject**.
+Reject is Esc. Allow once is Enter on the selected button, and the selection
+only shows in color: the card appears, and Allow once is sent, only while the
+colored screen shows *Allow once* still selected. A selection moved in the
+terminal, *Allow always* (which asks to confirm), a subagent's reason box after
+Reject, or any other layout leaves the prompt to the terminal, never a wrong key.
+
+An OpenCode that wherdr started as a task worker or reviewer has its local API
+(its own port and password, kept in the server's memory only, never sent to the
+app). While its screen shows a question or a permission request, wherdr asks the
+API for the request itself (`GET /question`, `GET /permission`) and shows it as
+the card, whatever the screen shows of it: a single question with one answer,
+its options and *Type your own answer*; a permission, **Allow once**, **Allow
+always** and **Reject** (no confirm box: the API takes the reply directly). The
+card answers through `POST /question/:id/reply` and `POST /permission/:id/reply`,
+to the request it was made for only (a request already answered is refused,
+never another one), and no key reaches the terminal. A task's one-tap allow or
+deny replies to its oldest permission request the same way. Several questions,
+checkboxes, an API that does not answer, or a wherdr restart (the password is
+gone) fall back to the screen as for one started by hand.
+
 Pi (`pi`, `pi-coding-agent`) is read on `herdr-core` from its tree-branched JSONL sessions under `~/.pi/agent/sessions/<encoded-cwd>/` (or `--agent-dir` / `--session-dir` and `/proc/<pid>/environ` allowlisted exclusively to `PI_CODING_AGENT_DIR` and `PI_CODING_AGENT_SESSION_DIR`). Session matching checks the running `pi` process (including `MainThread` and ancestor shell wrappers) for `--no-session`, `--session`, `--session-id`, and `-c`/`--continue`/`-r`/`--resume`, never guessing past the creation-time slack when no resume flag is present. Transcript reads follow the `id`/`parentId` tree to the latest leaf via an incremental branch index so abandoned branches never leak into messages, search, model, or pending tools, and `compaction` / `branch_summary` entries render as conversation notices. Settings, keys, prompts (`auth.json`, `models.json`, `settings.json`, `prompts/`), and `~/.omp/agent/blobs/` are never accessed; live `pi` panes open in Conversation view with a read-only model status badge and serialized prompt input.
 
 Text left unsent in Claude Code's own input box (a draft or paste never submitted, or the
@@ -556,7 +583,8 @@ the other hc clients:
 - **Answers** to a question (one-tap or typed) re-read the screen first; a question that changed
   meanwhile is refused instead of answered blindly. A choice is sent with `terminal.keys`.
 - **Attachments** (photos and files) are copied to the agent's machine with `terminal.put`,
-  8 MB per file at most.
+  8 MB per file at most. To another machine, a herdr-core 0.1.22 or later sends the file on in
+  pieces itself, so a big file does not stall that machine's other terminals.
 - **Files**: the agent's folder is read on this machine, or with `machine.exec` on a core machine
   ([Files](files.md)).
 

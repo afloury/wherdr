@@ -27,11 +27,12 @@ import { branchFor } from '../../shared/pm/branchName'
 import { showIds, shownKey, shownTaskId } from '../../shared/pm/projectKey'
 import { namedAgents } from './settings'
 import { agentsMissing } from '../../shared/pm/namedAgents'
-import { LABEL, TMP_DIR, WS_FILES_SCRIPT, parseWsFiles, wsFilesSection, agentEnv, agentLine, isAuthFailure, instructionsText, shotStep, startBase, taskPlan, workflowBaseNote, missingBaseNote, startMissing, reconcile, runLabels, taskPaths, tmpRefusal, taskAgents, workerPlan, type Run, type Task } from '../../shared/pm/run'
+import { LABEL, TMP_DIR, WS_FILES_SCRIPT, parseWsFiles, wsFilesSection, agentEnv, agentLine, opencodeAllow, isAuthFailure, instructionsText, shotStep, startBase, taskPlan, workflowBaseNote, missingBaseNote, startMissing, reconcile, runLabels, taskPaths, tmpRefusal, taskAgents, workerPlan, type Run, type Task } from '../../shared/pm/run'
 import { isOpen, type Incident, type Recovery } from '../../shared/pm/incident'
 import { recordGone, type CoreList } from './pmIncidents'
 import { interruptTask } from './pmRecovery'
 import { pmDir } from './pmHome'
+import { bindOpencodeTerminal, forgetOpencodeAccess, newOpencodeAccess, trackOpencodeSession } from './opencodeApi'
 import { INSTRUCTIONS_CAP, repoPath, workspaceInstructions, workspaceOf, workspaceSkills } from '../../shared/pm/workspace'
 import { contextArgs, contextLine, contextMembers, contextRoot, contextSection, taskContext, type ContextFolder } from '../../shared/pm/context'
 import type { Template } from '../../shared/pm/workflow'
@@ -530,8 +531,8 @@ async function startOnce(deps: PmLaunchDeps, id: unknown, { handover, revive, on
   const first = onEvent(taskPlan(t, task, p), initialState(), { kind: 'start' }, Date.now()).state
   const step = task.step?.started ? task.step : { ...first, told: first.since }
   const install = await store.install()
-  // Claude's conversation id, pinned: a later resume takes it up again. Codex: only one found.
-  const taken = (resume?.program ?? 'claude') === plan.program && (plan.program === 'claude' || plan.program === 'codex') ? resume : undefined
+  // Claude's conversation id, pinned: a later resume takes it up again. Codex, OpenCode: only one found.
+  const taken = (resume?.program ?? 'claude') === plan.program && ['claude', 'codex', 'opencode'].includes(plan.program) ? resume : undefined
   const session = () => (plan.program === 'claude' ? { session: randomUUID() } : {})
   const { command: _command, ...who } = plan
   let run: Run = { id: randomUUID().replace(/-/g, '').slice(0, 12), task: task.id, role: 'worker', ...who, machine, ...paths, attempt: 1, state: 'starting', startedAt: Date.now(), ...(taken ? { session: taken.session } : session()), ...(ctx.folders.length ? { context: ctx.folders } : {}) }
@@ -545,7 +546,10 @@ async function startOnce(deps: PmLaunchDeps, id: unknown, { handover, revive, on
   for (;;) {
     await store.saveRun(run) // the receipt, before the terminal exists
     await store.saveTask({ ...task, state: 'working', waiting: undefined, waitKind: undefined, stopped: undefined, held: undefined, sameFiles: undefined, machineWait: undefined, run: run.id, step, base, branch: paths.branch, branchStart: task.branchStart ?? paths.branch, ...(shotToken ? { shotToken } : {}) })
-    const start = agentLine(plan, plan.model, paths.instructions, run.session ? { id: run.session, ...(taken && run.attempt === 1 ? { resume: taken.text ?? true } : {}) } : undefined, undefined, dirs, extra)
+    // OpenCode: its local API on a port of its own, with a password of its own (opencodeApi.ts).
+    const oc = program === 'opencode' ? newOpencodeAccess(run.id) : undefined
+    const own = oc ? [...extra, '--port', String(oc.port)] : extra
+    const start = agentLine(plan, plan.model, paths.instructions, run.session ? { id: run.session, ...(taken && run.attempt === 1 ? { resume: taken.text ?? true } : {}) } : undefined, undefined, dirs, own)
     // A fresh Codex's id is found by the reporter once Codex opens its conversation.
     const kept = coreResumes
       ? withResume({ program, setup: PATH_SETUP, start, cwd: paths.worktree, sessionFile: `${paths.worktree}/${TMP_DIR}/session-${run.id}`, ...(run.session ? { id: run.session } : {}),
@@ -555,7 +559,7 @@ async function startOnce(deps: PmLaunchDeps, id: unknown, { handover, revive, on
     try {
       address = (await deps.call<{ address: string }>('terminal.run', {
         cwd: paths.worktree, ...(on ? { on } : {}), no_parent: true, wait: false,
-        env: { ...agentEnv(paths.worktree), ...kept?.env }, labels: runLabels(install, run),
+        env: { ...agentEnv(paths.worktree, oc && { password: oc.password, allow: opencodeAllow(paths.instructions, dirs) }), ...kept?.env }, labels: runLabels(install, run),
         line: kept?.line ?? `${PATH_SETUP}; ${start}`,
       }, 30000)).address
     } catch (e) {
@@ -567,17 +571,26 @@ async function startOnce(deps: PmLaunchDeps, id: unknown, { handover, revive, on
     }
     run = { ...run, terminal: address, state: 'running', startedAt: Date.now() }
     await store.saveRun(run)
+    if (oc) bindOpencodeTerminal(run.id, address, (script, args, input) => exec(deps, on, script, args, input)) // its cards answer through the API
     const failed = await launchFailure(deps, address, deps.launchWatchMs ?? 5000)
     if (!failed) {
+      if (oc && !run.session) void trackOpencodeSession((script, args, input) => exec(deps, on, script, args, input), run, session => saveSession(store, run.id, session)).catch(() => {})
       const now = (await store.task(task.id))!
       return task.step?.started ? noteBack(store, now, taskPlan(t, now, p), by, `started again by the ${by}`) : now
     }
     await store.saveRun({ ...run, state: 'ended', endedBy: 'exit' })
+    forgetOpencodeAccess(run.id)
     // An agent that exits at once gets one more attempt, never a loop.
     if (run.attempt > 1 || failed.code === NOT_FOUND)
       return wait(store, task, `${plan.program} stopped right after starting (exit code ${failed.code}). Last output:\n${failed.lines || '(none)'}`, isAuthFailure(failed.lines) ? 'auth' : undefined)
     run = { ...run, id: randomUUID().replace(/-/g, '').slice(0, 12), terminal: undefined, attempt: 2, state: 'starting', startedAt: Date.now(), session: undefined, ...session() }
   }
+}
+
+// An OpenCode run's conversation (worker or reviewer), once found (a run that already has one keeps it).
+export async function saveSession(store: PmStore, runId: string, session: string) {
+  const r = (await store.runs()).find(x => x.id === runId)
+  if (r && !r.session) await store.saveRun({ ...r, session })
 }
 
 // After a restart: unfinished runs find their terminal by wherdr.run. Found =

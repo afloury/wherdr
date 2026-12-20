@@ -5,15 +5,20 @@
 // read once more 300 ms later (a redraw, a transcript catching up).
 // A choice is terminal.keys; a free answer selects its option, waits for the
 // field to open, then pastes the text with terminal.send.
+// A card from OpenCode's local API (identity opencode:<request id>) is answered
+// through that API, to that request, never through the keyboard.
 import { HerdrError } from './herdr'
 import { failure, type CoreInputDeps } from './coreInput'
 import { readCoreScreen, withTranscript, type TranscriptDeps } from './coreScreen'
-import { keysFor, sameQuestion, sameOptionLabel, promptIdentity } from './choices'
+import { keysFor, sameQuestion, sameOptionLabel, promptIdentity, opencodeAllowLit } from './choices'
+import { answerOpencode, opencodeAt, OPENCODE_ASK } from './opencodeApi'
 import type { Choices, Pane } from '../../shared/types'
 
 export interface CoreChooseDeps extends CoreInputDeps, TranscriptDeps {
   read: (p: Pane) => Promise<string>
   sleep?: (ms: number) => Promise<void>
+  /** Colored screen (corePaint): confirms a cursor the plain screen does not show. */
+  colors?: (p: Pane) => Promise<string>
 }
 type Body = { pane_id?: unknown, index?: unknown, label?: unknown, identity?: unknown, text?: unknown, question?: unknown }
 
@@ -48,11 +53,21 @@ export async function coreChoose(deps: CoreChooseDeps, b: Body) {
   const answer = typeof b.text === 'string' ? b.text.trim() : ''
   try {
     const i = Number(b.index)
+    if (typeof b.identity === 'string' && b.identity.startsWith(OPENCODE_ASK)) {
+      const api = opencodeAt(p.coreAddress)
+      if (!api) throw stale()
+      await answerOpencode(api, b.identity, i, b.label, answer)
+      return { ok: true }
+    }
     const now = await samePrompt(deps, p, b.identity, c => sameOptionLabel(c.options[i]?.label, b.label))
     const option = now.choices.options[i]!
     if ((answer && !option.free)
       || (option.free && !sameQuestion(now.choices.question, typeof b.question === 'string' ? b.question : null))) throw stale()
     if (option.free && !answer) throw new HerdrError('bad_text', 'Write your answer before sending it.')
+    // OpenCode's Allow once is Enter on the highlighted button: refused once the user moved it.
+    if (now.choices.unseenCursor && !(deps.colors && opencodeAllowLit(await deps.colors(p).catch(() => '')))) {
+      throw new HerdrError('stale', 'The selection moved in the terminal — answer there.')
+    }
     const keys = keysFor(now.choices, i)
     if (keys.length) await deps.call('terminal.keys', { terminal: p.coreAddress, keys }, 10000)
     if (option.free && now.choices.form) {
