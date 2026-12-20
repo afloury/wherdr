@@ -1031,6 +1031,9 @@ body.short-bottom { --safe-bottom: 0px; }
 .ui-open-x:hover { color: var(--text); }
 /* The "questions unanswered" chip floats above the message field: room for it under the card. */
 .ui-open-row:has(+ .composer .composer-ask-anchor) { padding-bottom: 42px; }
+/* The usage limit card (LimitDock.vue), in the message field's gutters. */
+.limit-dock { margin: 6px 12px 0; }
+.limit-dock:has(+ .composer .composer-ask-anchor) { margin-bottom: 42px; }
 .ui-show-top { display: flex; align-items: stretch; flex: none; min-height: 56px; border-bottom: 1px solid var(--line); }
 .ui-show-head { display: flex; flex-direction: column; justify-content: center; gap: 3px; flex: 1; min-width: 0; padding: 8px 16px; }
 .ui-show-head h2 { font: 700 16px/1.2 var(--sans); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -3046,6 +3049,7 @@ body.kb .interactive-terminal { top: var(--vv-top, 0px); bottom: auto; height: v
   .md { font-size: 15.5px; }
   .msg-user .msg-c { max-width: 78%; }
   .choices, .composer { padding-left: max(12px, calc((100% - var(--read)) / 2 + 12px)); padding-right: max(12px, calc((100% - var(--read)) / 2 + 12px)); }
+  .limit-dock { margin-left: max(12px, calc((100% - var(--read)) / 2 + 12px)); margin-right: max(12px, calc((100% - var(--read)) / 2 + 12px)); }
   /* An agent's opened place: in the reading column, as wide as the message field. */
   .ui-open-row { padding-left: max(12px, calc((100% - var(--read)) / 2 + 12px)); padding-right: max(12px, calc((100% - var(--read)) / 2 + 12px)); }
   /* Reading column framed by thin lines. */
@@ -3116,6 +3120,7 @@ body.kb .interactive-terminal { top: var(--vv-top, 0px); bottom: auto; height: v
   .cell-view .queued-list, .cell-view .chat-status { max-width: none; padding-left: 16px; padding-right: 16px; }
   .cell-view .md { font-size: 14px; }
   .cell-view .choices, .cell-view .composer { padding-left: 10px; padding-right: 10px; }
+  .cell-view .limit-dock { margin-left: 10px; margin-right: 10px; }
   .cell-view .composer { padding-bottom: 10px; }
   .cell-view .ui-open-row { padding-left: 10px; padding-right: 10px; }
   /* A cell keeps a solid background, without the column lines or the grid. */
