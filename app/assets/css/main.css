@@ -3731,3 +3731,18 @@ a.board-chip { color: var(--accent); text-decoration: none; }
 .chat-status-open { max-width: 100%; min-width: 0; }
 .chat-status-job { display: flex; min-width: 0; white-space: pre; }
 .chat-status-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+
+/* Touch: Settings controls drawn for a mouse reach 44 × 44 px (docs/design.md).
+   The Back button, a machine's icons and Reconnect, Add buttons, New group and
+   Reset, the ⠿ handles and arrows, A− / A+, Install and Copy command, the
+   Conversation tabs, a segmented choice's narrow options, Add this device.
+   The inline "Using something else?" link grows by an invisible hit area. */
+@media (pointer: coarse) {
+  .settings-top .icon-btn { width: 44px; height: 44px; }
+  :is(.machine-actions, .machine-sub, .pm-actions, .claude-quotas-actions) > :is(button, a),
+  :is(.add-machine, .named-agent-add, .new-machine-group, .bar-pref-reset, .bar-pref-grip, .key-order-step, .settings-action),
+  .settings-stepper button, .settings-tabs > button { min-height: 44px; min-width: 44px; }
+  .hw-seg [data-slot="item"] { min-width: 44px; } /* its ::after already gives the height */
+  .phone-other { position: relative; }
+  .phone-other::after { content: ''; position: absolute; inset: -14px 0; }
+}

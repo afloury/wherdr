@@ -31,8 +31,9 @@ const edit = (b: Record<string, unknown>, change: Partial<Project>) => {
 let gate: Promise<void> = Promise.resolve()
 let down = false
 registerEndpoint('/api/pm/overview', async (event) => {
+  const read = state // what the server had when the read came in
   await gate
-  if (!down) return state
+  if (!down) return read
   setResponseStatus(event, 503)
   return { error: 'Overview unavailable' }
 })
@@ -116,6 +117,23 @@ it('loading shows skeletons, then the real values; a failed read shows Try again
   down = false
   await v.get('[data-testid="load-retry"]').trigger('click')
   await vi.waitFor(() => expect(v.findAll('[data-testid="pm-project"]')).toHaveLength(1))
+})
+
+// A late read never overrides a newer one: the list shows the newest answer.
+it('an older overview read answering last does not bring back the older project', async () => {
+  state = { ...state, enabled: true, projects: [{ ...web(), name: 'Website' }] }
+  const w = mounted = await mountSuspended(ProjectsSettings, { props: { active: true } })
+  await vi.waitFor(() => expect(w.get('[data-testid="pm-project"]').text()).toContain('Website'))
+  let open!: () => void
+  gate = new Promise((r) => { open = r })
+  newAgentOpen.value = true; await nextTick(); newAgentOpen.value = false; await nextTick() // read 1, held
+  state = { ...state, projects: [{ ...web(), name: 'Website 2' }] }
+  gate = Promise.resolve()
+  newAgentOpen.value = true; await nextTick(); newAgentOpen.value = false; await nextTick() // read 2
+  await vi.waitFor(() => expect(w.get('[data-testid="pm-project"]').text()).toContain('Website 2'))
+  open()
+  await new Promise(r => setTimeout(r, 50))
+  expect(w.get('[data-testid="pm-project"]').text()).toContain('Website 2')
 })
 
 it('switches project management on; Add project opens New › Project, no Set up a project', async () => {
