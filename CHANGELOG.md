@@ -34,6 +34,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **Questions and permission cards.** On a `questions` card, a letter typed while Send has the focus changes the last question instead of taking back question 1's answer; a native question or permission card marks the option tapped (✓) at once, instead of dimming it like the others until the server answers ([Conversation and replies](docs/conversation.md), WHR-804).
 - **A PR or merge cut by GitHub or a restart goes on by itself.** An interrupted `github.pr` runs again, finding the branch's PR first (through REST, never a second PR); one started again while it waits out a rate limit joins the run under way instead of failing as interrupted; a rate limit waits as long as GitHub says (Retry-After, or the spent quota's reset) ([What wherdr fixes on its own](docs/project-management.md#what-wherdr-fixes-on-its-own), WHR-788).
 
 - **A herdr-app layout change shows at once.** A `doc` event now also clears the 5 s cache of the herdr-app documents, so a new layout no longer waits for it to expire. [herdr-core](docs/core.md) now references the 0.1.23 protocol (0.1.16 to 0.1.22 still work) and says when a core inherits `CLAUDE_CODE_CHILD_SESSION` (WHR-793).
