@@ -41,7 +41,7 @@ another project's workflow, ask Alfred: it reads that one and proposes it.
    repository is public; correct it if the check is wrong (until it is
    checked, it says *not checked* and nothing more). Then name its coordinator
    (prefilled with the project's name), pick its
-   coordinator's agent and, for Claude, Codex or omp, its model (empty: the agent's
+   coordinator's agent and, for Claude, Codex, omp or OpenCode (`provider/model`), its model (empty: the agent's
    default; you can also change it later in its conversation). Both are kept as
    the project's coordinator default, so a restart uses them again. With several projects, pick the one to set up,
    or add another.
@@ -2036,7 +2036,8 @@ Once the cause is gone, the engine resumes it by itself, every minute:
   in*): each stuck agent ends and starts again, one per machine and minute,
   its card meanwhile *Waiting for login*;
 - **how**: its worker starts again in its worktree. A Claude worker takes its
-  conversation up again (`--resume`, its session id kept from its start) with
+  conversation up again (`--resume`, the conversation it was last in: after a
+  `/clear` or `/resume`, the one it moved to, else the one it started with) with
   *You were interrupted (…): check git status and continue*; Codex, omp, or a
   conversation that cannot be resumed, gets a new agent that reads its
   instructions with a handover note saying the same. A task stopped at the

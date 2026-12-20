@@ -325,6 +325,16 @@ whose size and modification time have not moved since a read made at least
 1.5 s after they were first seen spare starting OpenCode again (a later write
 within a whole-second mtime would not show in them).
 
+Alfred or a project's coordinator on OpenCode starts as
+`opencode [-m <provider/model>] [-c] --prompt '<first message>'`, with
+`OPENCODE_DISABLE_AUTOUPDATE=1`: its first message on the command line, `-c` to take up
+the last session of its own folder (a resume types any message once it is ready). A
+project's coordinator also gets `OPENCODE_PERMISSION` with `edit` denied (OpenCode then
+offers no edit or write tool; its shell can still write) and its repository allowed as an
+`external_directory`, so reading it asks nothing; a plain folder keeps edits. The New
+sheet's OpenCode takes `-c` for *Resume the last conversation* and its first message as
+`--prompt`.
+
 An OpenCode started by hand has no API port, so its questions and permission
 requests are read from its screen (`parseOpencodePrompt`). A single question
 with one answer becomes a choices card, each option answered by its digit key
@@ -604,7 +614,7 @@ the other hc clients:
   `rpc.discover`: terminal.run's `keep` names OSC 7577, herdr-core after 0.1.22). A Claude or Codex
   worker's line starts a small reporter beside the agent: once its conversation id is known, and
   again each time it changes (Claude's `/clear` or `/resume`, read from a SessionStart hook added
-  with `--settings` for that launch only; Codex's conversation, fresh or `/new`, from the rollout
+  with `--settings` for that launch only, on any core: wherdr's own resumes read it too; Codex's conversation, fresh or `/new`, from the rollout
   file it keeps open), it reports how to resume it with herdr-core's Program Resume Protocol
   (`ESC ] 7577 ; pid=…:time=…:argv=…:cwd=…:mac=… BEL`, signed with the terminal's
   `OSC7577_TOKEN`), and keeps its terminal once it has. After a reboot, a crash or a core stop, herdr-core
