@@ -1509,7 +1509,7 @@ describe('commands of lot 10', () => {
     await refused(cli(['task', 'archive', a.id, '--user-said', 'Stop CO-1']), 'only for a turn that comes from the user')
     await noteTurn(store, 'CO', 'user', 'Stop CO-1')
     const done = (await cli(['task', 'stop', a.id, '--archive', '--user-said', 'Stop CO-1', '--reason', 'No longer needed.'])).task
-    expect([done.step.done, done.step.abandoned, done.state]).toEqual([true, true, 'working'])
+    expect([done.step.done, done.step.abandoned, done.state, !!done.archived]).toEqual([true, true, 'working', true])
     expect((await store.runs()).find(r => r.id === 'r1')?.state).toBe('ended')
     expect((await store.task(a.id))!.log?.map(l => [l.by, l.text])).toContainEqual(['coordinator CO', 'archived on the user\'s message "Stop CO-1" (No longer needed.); its worktree goes, its branch stays'])
   })

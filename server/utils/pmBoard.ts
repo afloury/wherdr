@@ -240,6 +240,9 @@ const messageOf = (p: Project | undefined, task: Task) => {
   return message ? { message } : {}
 }
 
+// Stopped or archived (task archive, the sheet's Archive) while its step action ran: no merge. archived: only an archive.
+const endedMeanwhile = (t: Task | null, archived = false) => !!t && ((!archived && !!t.stopped) || !!t.archived || (!!t.step?.done && !!t.step.abandoned))
+
 // lost: its hold went past its limit; another run of the step may have ended it since.
 // held: its hold, lost once past its limit (another run of the step may have ended it since),
 // extended while the action waits out a GitHub rate limit (the mechanic and the sentinel leave it alone).
@@ -289,11 +292,13 @@ async function stepActionOf(deps: CoreAdminDeps & { store: PmStore }, task: Task
       ? await runAction({ store, sh: actionShell(deps, runOn(deps, run), actBy === 'user' ? 'user' : undefined), limited: (until, long) => limitedFor(store, held, task.id, until, long).catch(() => {}) }, {
           task, shown: shownTaskId(p ? [p] : [], task.id), ...messageOf(p, task), step: act.step, attempt: act.attempt, action: act.action, by: actBy, guards: taskGuards(t, task.type, hookGuards(task)), worktree: run.worktree, branch: run.branch,
           reviewed: reviewedCommit(plan, state), ...(approved && state.approved!.commit ? { approved: state.approved!.commit } : {}),
-          halted: async () => !!(await store.task(task.id))?.stopped,
+          halted: async () => endedMeanwhile(await store.task(task.id)),
         }).catch((e: Error) => ({ ok: false, error: thrownReason(e) }))
       : { ok: false, error: 'No worktree: the task never started' }
     // Past its time limit, the step was the engine's again: this late result is only said.
     if (held.lost()) return store.logTask(await fresh(), 'engine', `${act.step}: a run past its time limit ended (${result.ok ? 'done' : result.error ?? 'failed'}): its result is dropped`)
+    // Archived meanwhile (task archive): the task stays abandoned, whatever the action did.
+    if (endedMeanwhile(await store.task(task.id), true)) return store.logTask(await fresh(), 'engine', `${act.step}: the task was archived meanwhile (${result.ok ? 'done' : result.error ?? 'failed'}): its result is dropped`)
     // A PR opened on a new branch (the old one's PR was merged): the task follows it from now on.
     if (result.ok && run && result.branch && result.branch !== run.branch) {
       for (const r of (await store.runs()).filter(x => x.task === task.id && x.branch === run.branch)) await store.saveRun({ ...r, branch: result.branch })

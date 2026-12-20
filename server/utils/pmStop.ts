@@ -125,7 +125,8 @@ export async function archiveTask(deps: PmLaunchDeps, id: unknown, c: { said: st
   const refused = archiveRefusal(task, await deps.store.tasks(), c.userTurn)
   if (refused) throw new HerdrError('refused', refused)
   const parked = task.parked?.room ? undefined : task.parked
-  const going = { ...task, stopped: undefined, waiting: undefined, waitKind: undefined, parked }
+  // archived: off the board at once, in the Archived list (the sheet's Archive leaves it in Done until its delay).
+  const going = { ...task, stopped: undefined, waiting: undefined, waitKind: undefined, parked, archived: Date.now() }
   const why = c.why?.trim() ? ` (${c.why.trim().slice(0, 300)})` : ''
   return archiveGoing(deps, going, logBy, `archived on the user's message "${c.said.slice(0, 500)}"${why}; its worktree goes, its branch stays`)
 }
