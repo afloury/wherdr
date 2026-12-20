@@ -51,7 +51,7 @@ export function useHomeSwipe(root: Ref<HTMLElement | null>, rows: SwipeRow[]) {
     const stopIndicator = watch(() => rows.flatMap(r => [r.current(), ...r.ids()]), () => indicateAll(), { flush: 'post' })
     resize.observe(el)
     indicateAll()
-    let active: SwipeRow | null = null
+    let active: SwipeRow | null = null, wheelRow: SwipeRow | null = null
     function preview(offset: number) {
       viewport.classList.add('home-dragging')
       viewport.style.setProperty('--home-touch', `${offset}px`)
@@ -130,6 +130,8 @@ export function useHomeSwipe(root: Ref<HTMLElement | null>, rows: SwipeRow[]) {
       const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? innerWidth : 1
       // Source timestamps keep a render stall from splitting the input stream.
       const state = wheel(e.deltaX * unit, e.deltaY * unit, e.timeStamp, (e as WheelEvent & { momentum?: boolean }).momentum, width())
+      // The row is the one above where the gesture starts, kept until it commits.
+      if (state.fresh || !wheelRow) wheelRow = rowAt(hit.closest('#home') ? e.clientY : -Infinity)
       if (Math.abs(e.deltaY) > Math.abs(e.deltaX) * 2.2) return
       // Claim horizontal input from its first cancellable packet, before axis lock.
       if (state.axis !== 'x') {
@@ -137,7 +139,7 @@ export function useHomeSwipe(root: Ref<HTMLElement | null>, rows: SwipeRow[]) {
         return
       }
       e.preventDefault()
-      if (state.step) select(rowAt(hit.closest('#home') ? e.clientY : -Infinity), state.step)
+      if (state.step) select(wheelRow, state.step)
     }
     el.addEventListener('touchstart', down, { passive: true })
     el.addEventListener('touchmove', move, { passive: false })
