@@ -324,6 +324,32 @@ describe('what a task waits for', () => {
     } finally { await fs.rm(dir, { recursive: true, force: true }) }
   })
 
+  it('syncWaits keeps the OpenCode permission request the wait shows, and follows a newer one', async () => {
+    const fs = await import('node:fs/promises'), os = await import('node:os'), path = await import('node:path')
+    const { createPmStore } = await import('../server/utils/pmStore')
+    const { syncWaits } = await import('../server/utils/pmMechanic')
+    const { bindOpencodeTerminal, newOpencodeAccess } = await import('../server/utils/opencodeApi')
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pm-mech-'))
+    try {
+      const store = createPmStore(dir)
+      await store.setEnabled(true)
+      await fs.writeFile(store.files.projects, JSON.stringify({ v: 1, projects: [{ key: 'CO', name: 'CO', machine: '', path: '/src', addedAt: 1 }] }))
+      const t = await store.addTask({ project: 'CO', title: 'Fix', type: 'feature' })
+      await store.saveRun({ id: 'oc2', task: t.id, role: 'worker', program: 'opencode', model: 'm', machine: '', worktree: '/w', branch: 'b', instructions: '', terminal: 'host/oc2', attempt: 1, state: 'running', startedAt: Date.now() - 3600_000 })
+      await store.saveTask({ ...t, state: 'working', run: 'oc2' })
+      let pending = 'per_A', term = { address: 'host/oc2', status: { state: 'blocked', msg: 'approve bash: npm test' } }
+      newOpencodeAccess('oc2')
+      bindOpencodeTerminal('oc2', 'host/oc2', async (_s, [, , p]) => ({ code: 0, out: JSON.stringify(p === '/permission' ? [{ id: pending, permission: 'bash' }] : []) }))
+      const deps = { store, call: async () => ({ terminals: [term] }) } as unknown as Parameters<typeof syncWaits>[0]
+      await syncWaits(deps)
+      expect(await store.task(t.id)).toMatchObject({ state: 'waiting', waitKind: 'permission', waiting: 'approve bash: npm test', waitAsk: 'per_A' })
+      pending = 'per_B'
+      term = { address: 'host/oc2', status: { state: 'blocked', msg: 'approve bash: rm -rf ~/project' } }
+      await syncWaits(deps)
+      expect(await store.task(t.id)).toMatchObject({ waiting: 'approve bash: rm -rf ~/project', waitAsk: 'per_B' })
+    } finally { await fs.rm(dir, { recursive: true, force: true }) }
+  })
+
   it('syncWaits answers the trust dialog of the task\'s own worktree once, and no other dialog', async () => {
     const fs = await import('node:fs/promises'), os = await import('node:os'), path = await import('node:path')
     const { createPmStore } = await import('../server/utils/pmStore')
