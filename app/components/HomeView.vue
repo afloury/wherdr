@@ -404,6 +404,7 @@ const drawerOpen = listDrawer
 const mode = computed(() => listMode({ desk: desk.value, slim: slim.value, collapsed: listCollapsed.value, drawerOpen: drawerOpen.value }))
 const rail = computed(() => mode.value === 'rail')
 const drawer = computed(() => mode.value === 'drawer')
+watch(mode, (m) => { listDocked.value = m === 'docked' }, { immediate: true })
 watch(() => homeRoute.fullPath, () => { drawerOpen.value = slim.value && atHome() }, { immediate: true })
 watch(slim, (v) => { drawerOpen.value = v && atHome() })
 function onDrawerKey(e: KeyboardEvent) {
