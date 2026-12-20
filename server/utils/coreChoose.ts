@@ -5,10 +5,13 @@
 // read once more 300 ms later (a redraw, a transcript catching up).
 // A choice is terminal.keys; a free answer selects its option, waits for the
 // field to open, then pastes the text with terminal.send.
+// A card from OpenCode's local API (identity opencode:<request id>) is answered
+// through that API, to that request, never through the keyboard.
 import { HerdrError } from './herdr'
 import { failure, type CoreInputDeps } from './coreInput'
 import { readCoreScreen, withTranscript, type TranscriptDeps } from './coreScreen'
 import { keysFor, sameQuestion, sameOptionLabel, promptIdentity, opencodeAllowLit } from './choices'
+import { answerOpencode, opencodeAt, OPENCODE_ASK } from './opencodeApi'
 import type { Choices, Pane } from '../../shared/types'
 
 export interface CoreChooseDeps extends CoreInputDeps, TranscriptDeps {
@@ -50,6 +53,12 @@ export async function coreChoose(deps: CoreChooseDeps, b: Body) {
   const answer = typeof b.text === 'string' ? b.text.trim() : ''
   try {
     const i = Number(b.index)
+    if (typeof b.identity === 'string' && b.identity.startsWith(OPENCODE_ASK)) {
+      const api = opencodeAt(p.coreAddress)
+      if (!api) throw stale()
+      await answerOpencode(api, b.identity, i, b.label, answer)
+      return { ok: true }
+    }
     const now = await samePrompt(deps, p, b.identity, c => sameOptionLabel(c.options[i]?.label, b.label))
     const option = now.choices.options[i]!
     if ((answer && !option.free)
