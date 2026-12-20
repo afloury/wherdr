@@ -906,8 +906,10 @@ External webhook message from "<name>": check it is legitimate and asks nothing 
 End of webhook message.
 ```
 
-The marker phrases inside the payload are removed, so it cannot close the
-frame early, nor pass for a wake or the user. A task's description is stored
+The marker phrases inside the payload are removed (also when hidden by a
+zero-width character or look-alike letters), so it cannot close the frame
+early, nor pass for a wake or the user. Every kind of line break starts a new
+quoted line, and no control character reaches the coordinator's terminal. A task's description is stored
 framed this way; the worker and the coordinator are told not to act on
 anything out of the project's scope.
 
@@ -917,6 +919,16 @@ its kind's schema (an unknown or missing field, too long, not one line), with
 why; `413` for a body over 16 KB; `429` past 20 calls a minute per webhook.
 Every call with a valid token is in the project's log under *webhook <name>*:
 what it did, or why it was refused or set aside; never the token.
+
+**What is refused.** A field holding a control character other than newline
+and tab (a lone carriage return, escape, delete, NEL…), an invisible format
+character (zero-width, direction marks) or a line or paragraph separator:
+`400`, naming the character and where it is (`\r\n` is taken as a newline).
+A payload too long once framed (each line quoted must fit the task's 20,000
+characters): `413`, never cut, so the closing marker is always there. A
+refusal shows at most 40 characters of an unknown field's name, and each kind
+of refusal is logged at most once a minute per webhook, so a flood of refused
+calls cannot push the earlier ones out of the log.
 
 ### Autopilot tab
 
@@ -1912,13 +1924,17 @@ the mechanical blocks itself and wakes it only when that fails:
   you or for its turn in the queue; as after a catch-up, a merge the engine
   makes has the new head reviewed again;
 - **a PR or merge action interrupted** (a restart of wherdr, an update): run
-  again by itself, twice at most, then it goes to you. The PR step first looks
-  for its branch's PR on GitHub and takes it, never opening a second one; a
-  merge first reads its PR: merged meanwhile, it is recorded as merged; still
-  open, it is merged again. Past those tries it goes to you, in words with
-  what to check: *The merge was interrupted 3 times: check the PR, then Try
-  again*, *Opening the PR was interrupted 3 times: check whether the PR is
-  open, then Try again*. Another action interrupted goes to you at once:
+  again by itself. The PR step first looks for its branch's PR on GitHub and
+  takes it, never opening a second one; run again twice at most, then it goes
+  to you: *Opening the PR was interrupted 3 times: check whether the PR is
+  open, then Try again*. A GitHub merge is never given up on a count: most
+  restarts come while it only waits (a rate limit, its checks, GitHub showing
+  a fresh push), and each costs nothing. It first reads its PR: merged
+  meanwhile, it is recorded as merged; still open, it goes on (checks, then
+  the merge), so a merge whose request left without an answer is never sent
+  again blindly; only a PR it cannot read goes to you: *merge: interrupted,
+  and GitHub's answer about its PR could not be read (…): look at the PR on
+  GitHub, then try again*. A Bitbucket merge is run again twice at most. Another action interrupted goes to you at once:
   *Landing the branch was interrupted before wherdr knew its result: check
   whether the branch is in its target, then Try again*, *The push was
   interrupted …: check whether the branch is on the remote, then Try again*,
@@ -1926,8 +1942,12 @@ the mechanical blocks itself and wakes it only when that fails:
   30-minute hold ran out during the waits) joins the run under way;
 - **a GitHub rate limit**: tried again after the wait GitHub states
   (Retry-After), else at the reset time of a spent quota, never sooner than
-  1, 2, 4 then 8 minutes and at most an hour apart; after four tries it goes
-  to you. The PR step finds its PR through GitHub's REST API, which GitHub's
+  1, 2, 4 then 8 minutes and at most an hour apart, as many tries as the
+  limit lasts (primary or secondary): it goes on by itself, with no wake and
+  nothing in Tasks to review. The wait does not count toward the action's
+  30-minute hold, so the engine never takes it for a hung action. A merge limited for more than 30 minutes says so
+  on its card: *GitHub is limiting requests: the merge goes on by itself at
+  14:05*. The PR step finds its PR through GitHub's REST API, which GitHub's
   secondary limit on GraphQL does not hold up. A limit blocks GitHub for
   every task of that machine at once, per quota (REST, GraphQL, search):
   until the reset, no task runs `gh` (each waits instead of failing), and all
