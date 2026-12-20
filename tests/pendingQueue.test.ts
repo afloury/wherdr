@@ -26,3 +26,19 @@ describe('wherdr\'s own notes in Claude\'s queue (WHR-550)', () => {
     expect(list.every(q => q.inAgentQueue && q.phase === 'queued')).toBe(true)
   })
 })
+
+// WHR-801: an earlier message that contains a record's text never hides a
+// record the server did not take: refused, held, or a short answer an earlier message starts with.
+describe('a record not delivered stays shown', () => {
+  const at = Date.parse('2026-01-01T00:00:05Z')
+  const items = (text: string) => [{ role: 'user' as const, text, ts: '2026-01-01T00:00:00Z' }]
+  const ids = (q: Parameters<typeof pendingQueue>[0]['mine'][number], earlier: string) =>
+    pendingQueue({ mine: [q], claude: [], items: items(earlier), screen: null }).map(x => x.id)
+
+  it('refused, held, or a short answer: shown; sent and in the conversation: hidden', () => {
+    expect(ids({ id: 'w-1', text: 'the list', at, state: 'failed', local: true }, 'refresh the list')).toEqual(['w-1'])
+    expect(ids({ id: 'w-2', text: 'the list', at, state: 'held' }, 'refresh the list')).toEqual(['w-2'])
+    expect(ids({ id: 'w-3', text: 'yes', at, state: 'failed', local: true }, 'yes, ship it')).toEqual(['w-3'])
+    expect(ids({ id: 'w-4', text: 'the list', at, state: 'sending' }, 'the list, refreshed')).toEqual([])
+  })
+})

@@ -134,7 +134,13 @@ export function pendingQueue(o: {
   // Already in the conversation (the server has not noticed yet): we do not
   // show two copies. "! cmd" appears there as a command without "!" (omp:
   // also "!!cmd", "$ code").
+  // Held: not typed yet, never in the transcript. Refused or failed here: only
+  // the strict match (landedIn), since an earlier message that merely holds
+  // its text would hide it for good (WHR-801). The loose match is for a send
+  // still going or accepted, whose transcript line may carry more.
   const inChat = (q: OutboxItem) => {
+    if (q.state === 'held') return false
+    if (q.local || q.state === 'failed') return landedIn(q, o.items)
     const after = (i: ChatItem) => !q.at || !i.ts || Date.parse(i.ts) >= q.at - 10000
     if (photosOnly(q.text)) return o.items.some(i => after(i) && photosLanded(q.text, i))
     const sent = withoutUploads(q.text)
