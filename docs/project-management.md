@@ -1239,7 +1239,11 @@ project's task id as its key badge.
 
 ## Board
 
-The header has **To review** (with the count of what waits for you, the same
+The header's back chevron returns where you came from in wherdr (a
+conversation, a terminal, Settings), like the browser's Back. Opened with no
+place behind it (a link, a reload, a new tab), it reopens on a computer the last
+conversation or pane you opened if it is still there, else Home; on a phone, Home.
+The header also has **To review** (with the count of what waits for you, the same
 as [Tasks to review](#tasks-to-review); it opens that sheet; on a phone only its
 icon and count, in the warning colour when tasks wait; on a computer it is left out
 while the sidebar, with its Tasks to review card, is docked), **Add task**, the
