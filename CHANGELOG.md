@@ -34,6 +34,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **Codex MCP tool approvals read cleanly.** The card's question no longer starts with *Field 1/1*, each option's description shows as its hint (*Allow* · *Run the tool and continue*), and the call's arguments (*note: hello*) show as the card's detail and count in its identity, so an answer for one call of a tool never applies to the next ([Questions and permissions](docs/conversation.md), WHR-784).
 - **A PR or merge cut by GitHub or a restart goes on by itself.** An interrupted `github.pr` runs again, finding the branch's PR first (through REST, never a second PR); one started again while it waits out a rate limit joins the run under way instead of failing as interrupted; a rate limit waits as long as GitHub says (Retry-After, or the spent quota's reset) ([What wherdr fixes on its own](docs/project-management.md#what-wherdr-fixes-on-its-own), WHR-788).
 
 - **A herdr-app layout change shows at once.** A `doc` event now also clears the 5 s cache of the herdr-app documents, so a new layout no longer waits for it to expire. [herdr-core](docs/core.md) now references the 0.1.23 protocol (0.1.16 to 0.1.22 still work) and says when a core inherits `CLAUDE_CODE_CHILD_SESSION` (WHR-793).
