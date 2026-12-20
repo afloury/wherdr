@@ -231,7 +231,7 @@ function failureText(step: Step, error: string | undefined, link?: string): stri
 export function planSteps(t: Template, input: TaskInput, base?: string): PlannedStep[] {
   const tt = t.taskTypes[input.type]
   if (!tt) return []
-  const g = taskGuards(t, input.type)
+  const g = taskGuards(t, input.type, input.guards)
   let prBase: string | undefined // of the PR opened by an earlier step
   return tt.steps.map(s => (typeof s === 'string' ? t.steps![s]! : s)).map((step) => {
     const s = step.action ? { ...step, action: withBase(step.action, base) } : step
