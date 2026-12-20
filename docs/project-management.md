@@ -601,8 +601,8 @@ answered says *Replaced*.
 
 #### Worker and reviewer agents
 
-`agent` and `reviewAgent` (and `reviewFallbackAgent`) are `claude`, `codex` or
-`omp`: the programs the engine starts with a pinned model and a first message
+`agent` and `reviewAgent` (and `reviewFallbackAgent`) are `claude`, `codex`,
+`omp` or `opencode`: the programs the engine starts with a pinned model and a first message
 (`exec omp --model <model> '<message>'`; an omp model may be a fuzzy name or
 `provider/model`). An omp task's conversation is not taken up again after a
 restart (it starts a new agent with a handover note, as
@@ -612,6 +612,19 @@ never holds it: only the autopilot's task-count limits apply, and a reviewer
 fallback is never started because of an omp reviewer's quota. An omp agent on a
 login prompt opens no login incident (wherdr knows no credentials file for omp):
 its task waits for you like for any prompt.
+
+`opencode` (OpenCode) works too, on a `provider/model` id only (`opencode/big-pickle`,
+`anthropic/claude-sonnet-4-5`): a bare name such as `sonnet` is refused like any model
+of another family. Its first message goes with `--prompt`
+(`exec opencode --port <port> --model <provider/model> --prompt '<message>'`), and
+the task's folder (instructions, `files.txt`, `report.md`, the review files) and its
+context folders are allowed up front (`OPENCODE_PERMISSION`), so it writes them with
+no permission prompt; it reports done with `hc label` like the others. Each run gets
+its own local API port and a random password, kept in wherdr's server memory only
+(never in the launch line, a log or the board); wherdr finds each run's conversation (worker's or reviewer's)
+through that API within its first minute and takes it up again (`--session`) when the
+engine starts the worker again. Like omp, it has no quota reading and opens no login
+incident.
 
 They may also name a [named agent](home.md#named-agents) of Settings › Agents
 (`"agent": "omp-sub"`): the engine starts its command and options, then the
