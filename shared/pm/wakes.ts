@@ -127,13 +127,14 @@ export const wakeText = (w: Wake, fixes = false) => [
 
 // What herdr-core says of the coordinator's terminal on this tick.
 export type CoordStatus = 'idle' | 'working' | 'gone'
-export interface TickInput { status: CoordStatus, lastUserAt?: number, now: number }
+// held: its pane is on a usage limit (wakeHeld in shared/resumeAtReset.ts): nothing is delivered.
+export interface TickInput { status: CoordStatus, lastUserAt?: number, now: number, held?: boolean }
 // changed: wakes to save. deliver: send now. notify: tell the user it does not answer.
 export interface TickResult { changed: Wake[], deliver?: Wake, notify?: Wake }
 
 // One tick for one coordinator: open wakes end, missed acks come back once,
 // then the next pending wake goes if the coordinator may get it now.
-export function tickWakes(q: Wake[], coordinator: string, { status, lastUserAt, now }: TickInput): TickResult {
+export function tickWakes(q: Wake[], coordinator: string, { status, lastUserAt, now, held }: TickInput): TickResult {
   const changed = new Map<string, Wake>()
   const cur = () => mine(q, coordinator).map(w => changed.get(w.id) ?? w)
   const put = (w: Wake) => { changed.set(w.id, w); return w }
@@ -158,11 +159,11 @@ export function tickWakes(q: Wake[], coordinator: string, { status, lastUserAt, 
     if (other) put({ ...other, ended: 'merged', endedAt: now })
     put({ ...w, deliveredAt: undefined, idleSince: undefined, endedAt: undefined, ended: undefined, reasons: [...w.reasons, ...(other?.reasons ?? []).filter(r => !w.reasons.includes(r))], ...(other?.now ? { now: true as const } : {}), ...(other?.scheduled ? { scheduled: true as const } : {}) })
   }
-  // Never in the middle of a turn; not within a minute of the user's message,
-  // nor over an open wake, unless the user asked to run now.
+  // Never in the middle of a turn nor on a usage limit; not within a minute of
+  // the user's message, nor over an open wake, unless the user asked to run now.
   const next = pendings(cur(), coordinator).find(w => w.now) ?? pendingOf(cur(), coordinator)
   let deliver: Wake | undefined
-  if (next && status === 'idle' && (next.now || ((lastUserAt === undefined || now - lastUserAt >= WAKE.QUIET_MS) && !cur().some(isOpen)))) {
+  if (next && status === 'idle' && !held && (next.now || ((lastUserAt === undefined || now - lastUserAt >= WAKE.QUIET_MS) && !cur().some(isOpen)))) {
     for (const w of cur().filter(isOpen)) put({ ...w, endedAt: now, ended: w.ackedAt !== undefined ? 'ack' : 'idle' })
     deliver = put({ ...next, deliveredAt: now, tries: next.tries + 1, idleSince: undefined, now: undefined })
   }
