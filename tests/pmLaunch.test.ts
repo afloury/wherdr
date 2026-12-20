@@ -484,6 +484,31 @@ describe('startTask', () => {
     expect(runs).toHaveLength(1)
   })
 
+  it('herdr-core answers unavailable while the worker runs (its registry not saved): that terminal is the worker, never a second; none found, a refusal', async () => {
+    const { store, deps, runs } = await setup()
+    const call = deps.call
+    const started: { address: string, labels: Record<string, string> }[] = []
+    deps.call = (async (method: string, p: Record<string, unknown>, ...rest: unknown[]) => {
+      if (method === 'terminal.list') return { terminals: started.map(t => ({ ...t, state: 'running' })) }
+      const r = await (call as (...a: unknown[]) => Promise<{ address: string }>)(method, p, ...rest)
+      if (method !== 'terminal.run') return r
+      started.push({ address: r.address, labels: p.labels as Record<string, string> })
+      throw new CoreError('unavailable', 'could not save the registry')
+    }) as never
+    expect(await startTask(deps, 'WEB-1')).toMatchObject({ state: 'working' })
+    expect(runs).toHaveLength(1)
+    expect((await store.runs()).filter(r => r.state !== 'ended')).toMatchObject([{ state: 'running', terminal: started[0]!.address }])
+    // Nothing of its labels: it did not start, refused as before.
+    await store.addTask({ project: 'WEB', title: 'Other', type: 'simple' })
+    started.length = 0
+    deps.call = (async (method: string, p: Record<string, unknown>, ...rest: unknown[]) => {
+      if (method === 'terminal.list') return { terminals: [] }
+      if (method === 'terminal.run') throw new CoreError('unavailable', 'nope')
+      return (call as (...a: unknown[]) => unknown)(method, p, ...rest)
+    }) as never
+    expect(await startTask(deps, 'WEB-2')).toMatchObject({ state: 'waiting', waiting: expect.stringContaining('herdr-core refused') })
+  })
+
   it('a program the shell cannot find is not started again', async () => {
     const { deps, runs } = await setup({ exits: [127] })
     expect(await startTask(deps, 'WEB-1')).toMatchObject({ state: 'waiting' })

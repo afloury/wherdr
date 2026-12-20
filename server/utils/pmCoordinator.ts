@@ -31,7 +31,7 @@ import { AGENT_MODEL_SETTINGS, settingsModel } from './models'
 import { cardNotesMessage, tellCardOutcome } from './cardOutcome'
 import { cardNoteOf } from '../../shared/uiActions'
 import { answeredTask, clearQuestion } from './pmAnswer'
-import { PATH_SETUP, homeOf, machineOn, type CoreAdminDeps } from './coreCreate'
+import { PATH_SETUP, homeOf, machineOn, runTerminal, type CoreAdminDeps } from './coreCreate'
 import { startFailure } from './coreInput'
 import { deliverFirst, queuedFirst, startTurn } from './coordinatorFirst'
 import { CREATE_SCRIPT, WRITE_SCRIPT, exec, launched, startTask } from './pmLaunch'
@@ -1068,11 +1068,11 @@ export async function startCoordinatorHeld(deps: Deps, key: string, agent: Start
   const up = await startTurn(deps)
   let address: string
   try {
-    address = (await deps.call<{ address: string }>('terminal.run', {
+    address = await runTerminal(deps.call, {
       cwd: c.folder, ...(c.on ? { on: c.on } : {}), no_parent: true, wait: false, env: c.env,
       labels: { 'wherdr.install': await deps.store.install(), 'wherdr.coordinator': key },
       line: `${PATH_SETUP}; export PATH=${quote(`${c.folder}/bin`)}:"$PATH"; exec ${argv.map(quote).join(' ')}`,
-    }, 30000)).address
+    })
   } catch (e) { up(); startFailure(e) }
   // Its folder is wherdr's own, new at its first start: its trust dialog is answered here.
   void answerOwnTrust(deps, address, c.folder).catch(() => {})

@@ -494,6 +494,10 @@ with the usual user bin folders on `PATH`. Home, folders (browser, Git detection
 installed agents of any machine come from `machine.exec`; folders must stay under the
 machine's home. When core does not answer in time, the inventory is searched for the label:
 found means created, not found is shown as "not confirmed" and is never relaunched blindly.
+herdr-core 0.1.22+ may answer `unavailable` while the program already runs (it could not save
+its registry, a full disk): every `terminal.run` of wherdr (New, a task's worker or reviewer,
+a coordinator) then looks for a live terminal with its labels first, and takes that one; only
+when none is found is the answer a refusal, so a worker or a coordinator never starts twice.
 Resuming the last conversation and a first message are offered: the first message is sent
 once the program is ready, waits while it shows a dialog (such as trusting the folder), and the
 app says when it was not sent. Worktrees are not offered with core.
