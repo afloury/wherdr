@@ -261,8 +261,10 @@ agents) with **Reconnect**. A task's agent on it keeps its card in its group (Wo
 and *Offline · mac-mini* in place of its last message, until the machine is back. Claude quota setup lives in Settings › Agents only.
 With the *Tabs* style, when the tabs do not fit, the row scrolls sideways: with a finger, a two-finger trackpad swipe, or
 the mouse wheel; with a mouse, hovering it shows an arrow on each side that has tabs hidden, and
-a click scrolls it. A swipe on the row only scrolls it; a swipe on the list under the tabs moves
-to the next or previous tab.
+a click scrolls it. A swipe on the row only scrolls it; a swipe (finger or two-finger trackpad)
+on the list under the tabs moves to the next or previous tab: a swipe switches the tabs row right
+above where it starts, so the machine tabs above the [project tabs](#projects-as-tabs) row, and
+everywhere under them when that row is not shown.
 Settings › Appearance › Home screen › **Machine tabs** orders the tabs, hides some of them, or
 hides them all. Its style, kept across devices: **Auto** (the default) shows the tabs while they all
 fit in the row's width and the picker as soon as they would not, again on resize, rename or a
@@ -290,6 +292,10 @@ tabs), and a group's tab only while one of its projects shows, counting only tho
 with nothing under way is dimmed. A picked project the machine tab no longer shows (another tab, or
 its machine unchecked) falls back to **All**. The row hides when it would show a single project, and it scrolls with the list, as the machine tabs
 do not stick either.
+A swipe that starts under this row (finger or two-finger trackpad) moves to the next or previous
+project tab, with the same sliding panel as the machine tabs; above it, a swipe still changes
+machine tabs, and with the machine tabs hidden it changes project tabs everywhere. A swipe on the
+row itself only scrolls it.
 
 A tap on a project **focuses the whole list on it**: its coordinator row (a workspace: its row
 and members), and only its tasks' agents in Your turn, Working and Ready, and in Needs you and

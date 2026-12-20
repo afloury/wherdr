@@ -1,3 +1,4 @@
+import { execFile, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -114,6 +115,93 @@ it('reads in place while OpenCode writes, pages a long session, and searches it'
     expect(found.hits.map(h => h.text)).toEqual(['Answer 39', 'Answer 38', 'Answer 37', 'Answer 36', 'Answer 35', 'Answer 34', 'Answer 33', 'Answer 32'])
     expect(found.limited).toBe(true)
   } finally { oc.close() }
+})
+
+// The 2.x tables (OpenCode 2.6.6): sessions in `session_v2`, messages typed in
+// `session_message`, parts in `session_part` since 2.4.6 (inline `content` before).
+const V2_DDL = `CREATE TABLE session_v2 (id text PRIMARY KEY, project_id text NOT NULL, parent_id text, slug text NOT NULL,
+  directory text NOT NULL, title text, version text NOT NULL, time_created integer NOT NULL, time_updated integer NOT NULL, time_archived integer);
+CREATE TABLE session_message (id text PRIMARY KEY, session_id text NOT NULL, type text NOT NULL, seq integer NOT NULL,
+  time_created integer NOT NULL, time_updated integer NOT NULL, data text NOT NULL);
+CREATE TABLE session_part (message_id text NOT NULL, session_id text NOT NULL, ordinal integer NOT NULL, type text NOT NULL,
+  call_id text, time_created integer NOT NULL, time_updated integer NOT NULL, data text NOT NULL, PRIMARY KEY (message_id, ordinal));`
+
+function fixtureV2(big = false) {
+  const fx = fixture()
+  const db = new DatabaseSync(fx.file)
+  db.exec(V2_DDL)
+  db.exec(`INSERT INTO session_v2 (id, project_id, slug, directory, title, version, time_created, time_updated)
+    VALUES ('ses_v2', 'prj_1', 's', '/work/project', NULL, '2.6.6', ${T}, ${T})`)
+  let seq = 0
+  const msg = (type: string, data: Record<string, unknown>, parts: Part[] = []) => {
+    const at = T + 1000 * ++seq
+    const id = `msg_v2_${seq}`
+    db.prepare('INSERT INTO session_message VALUES (?, ?, ?, ?, ?, ?, ?)').run(id, 'ses_v2', type, seq, at, at, JSON.stringify({ time: { created: at }, ...data }))
+    // Stored out of order: `ordinal` orders them.
+    parts.map((p, i) => [i, p] as const).reverse().forEach(([i, p]) =>
+      db.prepare('INSERT INTO session_part VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(id, 'ses_v2', i, String(p.type), null, at, at, JSON.stringify(p)))
+  }
+  const model = { id: 'big-pickle', providerID: 'opencode' }
+  msg('user', { text: 'Read note.txt', files: [] })
+  msg('assistant', { agent: 'build', model, content: [] }, [
+    { type: 'reasoning', text: 'Reading the file', time: { created: T, completed: T + 1500 } },
+    { type: 'tool', id: 'call_1', name: 'shell', state: { status: 'completed', input: { command: 'cat note.txt' }, content: [{ type: 'text', text: 'hello note' }] }, time: { created: T } },
+    { type: 'tool', id: 'call_2', name: 'read', state: { status: 'error', input: { path: '/work/project/missing.txt' }, error: { type: 'NotFound', message: 'No such file' } }, time: { created: T } },
+    { type: 'text', text: 'The note says hello.' },
+  ])
+  // Before 2.4.6 the parts stayed inline.
+  msg('assistant', { agent: 'build', model, content: [{ type: 'text', text: 'Inline reply' }] })
+  msg('idle', { outcome: 'succeeded' })
+  msg('compaction', { status: 'completed', reason: 'auto', summary: 'Earlier work' })
+  msg('assistant', { agent: 'build', model, content: [], error: { type: 'APIError', message: 'Rate limited' } })
+  if (big) {
+    const tool = (i: number) => ({ type: 'tool', id: `big_${i}`, name: 'shell', state: { status: 'completed', input: { command: `seq ${i}` }, content: [{ type: 'text', text: `${i}`.repeat(100_000) }] }, time: { created: T } })
+    msg('assistant', { agent: 'build', model, content: [] }, Array.from({ length: 24 }, (_, i) => tool(i)))
+    msg('assistant', { agent: 'build', model, content: [tool(90), tool(91)] })
+  }
+  db.close()
+  return fx
+}
+
+it('reads a 2.x session from the V2 tables, and a 1.x one left in the same database', async () => {
+  const fx = fixtureV2()
+
+  const reader = createOpencodeTranscripts({ sqlite: DatabaseSync as never })
+  const loc = { db: fx.file, session: 'ses_v2' }
+  const r = await reader.chat(loc)
+  expect(texts(r)).toEqual([
+    'user:Read note.txt', 'thinking:Reading the file', 'tool:cat note.txt → hello note', 'tool:/work/project/missing.txt → No such file',
+    'assistant:The note says hello.', 'assistant:Inline reply', 'system:Conversation compacted', 'notice:Rate limited',
+  ])
+  expect(r.items).toEqual(expect.arrayContaining([
+    expect.objectContaining({ role: 'thinking', ms: 1500 }),
+    expect.objectContaining({ role: 'tool', name: 'read', toolId: 'call_2', error: true }),
+  ]))
+  expect(await reader.model(loc)).toEqual({ id: 'opencode/big-pickle', label: expect.any(String) })
+  expect(await reader.chat(loc, { since: r.token })).toMatchObject({ unchanged: true })
+  // A part written later moves the session's stamp.
+  const oc = new DatabaseSync(fx.file)
+  oc.prepare('INSERT INTO session_part VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run('msg_v2_2', 'ses_v2', 4, 'text', null, T + 9000, T + 9000, JSON.stringify({ type: 'text', text: 'One more line' }))
+  oc.close()
+  expect(texts(await reader.chat(loc, { since: r.token }))).toContain('assistant:One more line')
+  expect(texts(await reader.chat({ db: fx.file, session: 'ses_a' }))?.[0]).toBe('user:Read note.txt')
+})
+
+it.skipIf(spawnSync('python3', ['-c', 'import sqlite3']).status !== 0)('reads a remote OpenCode 2.x, which has no `opencode db`, with the machine\'s Python', async () => {
+  const fx = fixtureV2(true)
+  // OpenCode 2.x reads `db` as a folder and refuses --format.
+  const bin = fs.mkdtempSync(path.join(tmp, 'bin-'))
+  fs.writeFileSync(path.join(bin, 'opencode'), '#!/bin/sh\necho "Usage: opencode [<directory>]"\necho "ERROR Unrecognized flag: --format in command opencode" >&2\nexit 1\n', { mode: 0o755 })
+  const run: ShellExec = (script, args = []) => new Promise((resolve) => {
+    execFile('sh', ['-c', script, 'sh', ...args], { encoding: 'buffer', env: { ...process.env, PATH: `${bin}:${process.env.PATH}` }, maxBuffer: 1 << 26 },
+      (err, stdout, stderr) => resolve({ code: err ? 1 : 0, stdout, stderr: stderr.toString() }))
+  })
+  const remote = await createOpencodeTranscripts({ fs: createShellFs(run, { statTtlMs: 0 }) }).chat({ db: fx.file, session: 'ses_v2', pid: 42 })
+  const local = await createOpencodeTranscripts({ sqlite: DatabaseSync as never }).chat({ db: fx.file, session: 'ses_v2' })
+  expect(remote.items).toEqual(local.items)
+  expect(texts(remote)).toContain(`tool:seq 23 → ${'23'.repeat(10_000)}…`)
+  expect(texts(remote)).toContain(`tool:seq 91 → ${'91'.repeat(10_000)}…`)
+  expect(fs.readdirSync(fx.dir)).toEqual(['opencode.db'])
 })
 
 it('reads a remote OpenCode through its own `opencode db`, in pages under the exec limit', async () => {

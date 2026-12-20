@@ -188,7 +188,10 @@ export async function wakeTick(deps: WakeDeps, now = Date.now()) {
     // idle, so the wake is not queued behind it and taken by Claude in the same turn.
     const status = c?.terminal && typingInto(c.terminal) ? 'working' : await statusOf(deps, c?.terminal)
     if (!status) continue
-    const r = tickWakes(queue, key, { status, lastUserAt: c?.userAt, now, held: !!c?.terminal && limitHeld(c.terminal, now) })
+    // Webhook wakes follow the pace: read only when one waits.
+    const hooked = queue.some(w => w.coordinator === key && w.kind === 'webhook' && w.deliveredAt === undefined && !w.ended)
+    const paced = hooked && (await projectPace(store, key, undefined, now).catch(() => undefined))?.verdict.go === false
+    const r = tickWakes(queue, key, { status, lastUserAt: c?.userAt, now, held: !!c?.terminal && limitHeld(c.terminal, now), paced })
     if (r.deliver) {
       await noteTurn(store, key, 'wake', undefined, r.deliver.reasons.some(x => x.includes(LOOK_REASON)))
       // Other coordinators' actions on this project since its last wake (reach.ts), said once.
