@@ -1068,9 +1068,11 @@ export async function startCoordinatorHeld(deps: Deps, key: string, agent: Start
   const up = await startTurn(deps)
   let address: string
   try {
+    // wherdr.start: this start's own, so that an unavailable answer never takes the session before
+    // (still live with the same labels until it is killed below) for the new one.
     address = await runTerminal(deps.call, {
       cwd: c.folder, ...(c.on ? { on: c.on } : {}), no_parent: true, wait: false, env: c.env,
-      labels: { 'wherdr.install': await deps.store.install(), 'wherdr.coordinator': key },
+      labels: { 'wherdr.install': await deps.store.install(), 'wherdr.coordinator': key, 'wherdr.start': randomBytes(6).toString('hex') },
       line: `${PATH_SETUP}; export PATH=${quote(`${c.folder}/bin`)}:"$PATH"; exec ${argv.map(quote).join(' ')}`,
     })
   } catch (e) { up(); startFailure(e) }
