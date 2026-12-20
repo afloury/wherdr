@@ -1573,8 +1573,8 @@ motion); a failed action keeps the task with its error. After the last one:
 *All done*: its check, the tasks passed over and *Back to the first*, grouped in
 the middle (on a computer the window shrinks to them). On a computer it is a large window (960 px wide, up to 90 % of the
 screen's height, screenshots two per row): only the task's content scrolls, the
-filter, its title and the buttons stay. The filter at the top picks *Follow group tab* (the projects of the
-home tab), *All*, a group or a project (its key badge, then its name); each option shows right after its name, in a
+filter, its title and the buttons stay. The filter at the top picks *Follow tab* (the default: the projects of the
+machine tab and, opened from Home's card, of the project tab; *N more in other projects · Show* on *All done* adds the others), *All*, a group or a project (its key badge, then its name); each option shows right after its name, in a
 muted grey-bordered chip, how many tasks wait under it (none at 0; groups and projects with tasks listed first), the closed picker too;
 it follows you across devices like the Board's picker.
 
