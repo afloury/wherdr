@@ -274,6 +274,8 @@ export interface HerdrState {
   // false: server just (re)started, state still partial (shared/stateReady.ts).
   ready?: boolean
   error?: string
+  // 'configuration': HC_SOCKET is not set, so starting hc alone does not help.
+  errorKind?: 'configuration'
   version?: string
   session?: string
   workspaces: Workspace[]

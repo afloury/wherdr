@@ -20,7 +20,7 @@ import { policyIn, readPolicies } from './pacingPolicies'
 import { showIds } from '../../shared/pm/projectKey'
 import { PATH_SETUP, launchFailure, runTerminal } from './coreCreate'
 import { WRITE_SCRIPT, contextFolders, exec, linkSkills, oneStart, prepareTmp, runOn, saveSession, unconfirmed, workspaceFiles, type PmLaunchDeps } from './pmLaunch'
-import { bindOpencodeTerminal, forgetOpencodeAccess, newOpencodeAccess, trackOpencodeSession } from './opencodeApi'
+import { bindOpencodeTerminal, newOpencodeAccess, trackOpencodeSession } from './opencodeApi'
 import { contextSection } from '../../shared/pm/context'
 import { HerdrError } from './herdr'
 import { startAction } from './pmBoard'
@@ -375,7 +375,6 @@ async function reviewer(deps: PmLaunchDeps, { task, p, t, on }: Ctx, text: strin
   // OpenCode: its conversation, found through its local API, kept on the run as the worker's is.
   if (!failed) return void (oc && trackOpencodeSession((script, args, input) => exec(deps, on, script, args, input), run, session => saveSession(store, run.id, session)).catch(() => {}))
   await store.saveRun({ ...run, state: 'ended', endedBy: 'exit' })
-  forgetOpencodeAccess(run.id)
   await waitFor(deps, task.id, `The reviewer (${plan.program}) stopped right after starting (exit code ${failed.code}). Last output:\n${failed.lines || '(none)'}`)
 }
 

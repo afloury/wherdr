@@ -42,6 +42,7 @@ import { isPaused, type Project } from '../../shared/pm/project'
 import { noteBack, noteStall } from './pmStall'
 import { asksTrust } from './coreScreen'
 import { askedQuestion } from './pmRead'
+import { OPENCODE_ASK, opencodeAt, opencodePending } from './opencodeApi'
 import { showIds, shownTaskId } from '../../shared/pm/projectKey'
 import { killTerminal } from './pmProcs'
 import { wakeCoordinators } from './pmWakes'
@@ -99,7 +100,12 @@ export async function syncWaits(deps: PmLaunchDeps) {
     // answer or an archive did not change it during the reads above.
     const set = (change: Partial<Task>) => store.updateTask(task.id, x => (sameWait(x, task) ? { ...x, ...change } : null))
     if (task.state === 'waiting' && task.waitKind === 'question' && kind === 'question' && asked && !task.question) { await set({ question: asked.full, replied: undefined }); continue }
-    if (task.state === 'working' && kind) await set({ state: 'waiting', waiting: (kind === 'permission' && msg) || (asked ? `${WAITS.question}: ${asked.line}` : WAITS[kind]), waitKind: kind, question: asked?.full, waitAt: Date.now(), ...(asked ? { replied: undefined } : {}) })
+    // An OpenCode wherdr started: the id of the permission request shown, for the one-tap answer
+    // (pmPermission); another one asked since then, the wait shows that one.
+    const api = kind === 'permission' && run!.program === 'opencode' ? opencodeAt(run!.terminal) : undefined
+    const shown = api ? (await opencodePending(api))?.identity?.slice(OPENCODE_ASK.length) : undefined
+    if (task.state === 'working' && kind) await set({ state: 'waiting', waiting: (kind === 'permission' && msg) || (asked ? `${WAITS.question}: ${asked.line}` : WAITS[kind]), waitKind: kind, waitAsk: shown, question: asked?.full, waitAt: Date.now(), ...(asked ? { replied: undefined } : {}) })
+    else if (task.state === 'waiting' && task.waitKind === 'permission' && shown && shown !== task.waitAsk) await set({ waiting: msg || WAITS.permission, waitAsk: shown })
     else if (!kind) await clearWait(store, task)
   }
 }
@@ -107,7 +113,7 @@ export async function syncWaits(deps: PmLaunchDeps) {
 // The agent's question or permission gone from its terminal: its task works
 // again; the answered question gone, the next one wakes the coordinator again.
 const goneWait = (task: Task): Partial<Task> | undefined =>
-  task.state === 'waiting' && (task.waitKind === 'question' || task.waitKind === 'permission') ? { state: 'working', waiting: undefined, waitKind: undefined, waitAt: undefined, answered: undefined, question: undefined }
+  task.state === 'waiting' && (task.waitKind === 'question' || task.waitKind === 'permission') ? { state: 'working', waiting: undefined, waitKind: undefined, waitAsk: undefined, waitAt: undefined, answered: undefined, question: undefined }
     : task.answered && task.state === 'working' ? { answered: undefined } : undefined
 const clearWait = async (store: PmStore, task: Task) => {
   const change = goneWait(task)

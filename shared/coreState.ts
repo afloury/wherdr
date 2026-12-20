@@ -16,6 +16,9 @@ export const lingerOff = (m: { keeps_running_after_logout?: boolean; logout_ling
   m.keeps_running_after_logout === false ? { lingerOff: m.logout_linger_user ?? '' } : {}
 // Lossless encoding keeps IDs stable across inventory order and core restarts.
 const key = (value: string) => Array.from(new TextEncoder().encode(value), b => b.toString(16).padStart(2, '0')).join('')
+// A machine's key, from its name: a renamed machine gets a new one (coreRenameMachine
+// moves what was kept under the old one).
+export const machineKey = key
 const KNOWN_AGENTS = ['claude', 'codex', 'omp', 'pi', 'devin', 'opencode', 'gemini', 'aider', 'agy', 'hermes']
 const baseName = (c: string | null | undefined) => c?.split('/').pop() || undefined
 const canonical = (s: string) => s.replace(/^claude-code$/, 'claude').replace(/^gemini-cli$/, 'gemini')

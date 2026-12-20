@@ -61,7 +61,10 @@ and the machine's memory settings (side by side on a computer, stacked on a phon
   included, stop at logout, with the command to run once there (`loginctl enable-linger <user>`)
   and a button to copy it.
 - **Rename** (`machine.rename`): the new name follows the same rules. Only this core's name
-  changes; links that use the old name stop working.
+  changes; links that use the old name stop working. Everything wherdr keeps for the machine
+  follows it: the projects whose Home or allowed machine it is (with their clone paths and paused
+  state, and a workspace's shared machines its members take), the tasks and running agents placed there, and its memory settings. If that move fails,
+  the machine is renamed anyway and the form says so with the reason.
 - **Forget** (`machine.rm`): this core drops the machine, but its terminals keep running there,
   and the machine can be added again later.
 - **Keep awake** (the sun button on a machine's card, or **Keep awake** in its tab's menu on the

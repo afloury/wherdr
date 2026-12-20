@@ -130,15 +130,19 @@ of *Limit*.
 The server holds one *snooze* or *resume* per conversation. It is set with `POST /api/resume-at-reset` `{"pane_id", "mode": "snooze" | "resume",
 "text"}` and cancelled with `DELETE /api/resume-at-reset?pane_id=…`. It needs a live limit with a
 known reset time and an idle agent; a *resume* also needs a text to send, and is refused while
-Claude shows *Continuing automatically* (Claude resumes by itself). A new one replaces the old one.
+Claude shows *Continuing automatically* (Claude resumes by itself) or while herdr-core can not say
+which conversation it is (the terminal's creation time and its program's process). A new one
+replaces the old one.
 
 - **Snooze** sends nothing: it ends when the limit lifts.
 - **Resume** types its text once, 1 minute after the reset, through the same path as the
-  composer, if the terminal is still there, the agent is idle, nothing was written there since
+  composer, if the same conversation is still there (same terminal, created at the same time,
+  same program run: herdr-core reuses addresses), the agent is idle, nothing was written there since
   (composer, key bar or terminal), the account is the same and no reading moves the reset. A
   question on screen makes it wait.
-- It is cancelled when you write in that conversation, the agent starts working or exits, the
-  reset moves by more than 5 minutes or the account changes.
+- It is cancelled when you write in that conversation (at once, so a restart does not forget
+  it), the agent starts working or exits, another terminal or a new program run takes its
+  address, the reset moves by more than 5 minutes or the account changes.
 - Kept across restarts (`resume-at-reset.json` in the data folder). wherdr down at the reset: it
   fires on return within 6 hours, else expires. A send cut by a restart, or a failed send, is
   never tried again.

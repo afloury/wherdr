@@ -16,6 +16,7 @@ import { toAgentName } from '../../shared/ids'
 import { cleanLabel } from '../../shared/spaceActions'
 import { fmt } from '../../shared/message'
 import { placementLabels, splitLabels } from '../../shared/coreLayout'
+import { machineKey } from '../../shared/coreState'
 import { codexInstalling, codexLine } from '../../shared/codexLaunch'
 import { coreCapabilities, hasPort, type CoreCapabilities } from '../../shared/coreCapabilities'
 import { lingerOff } from '../../shared/coreState'
@@ -370,8 +371,9 @@ function remoteMachine(deps: CoreAdminDeps, key: unknown) {
   return m
 }
 
-// Renames a machine here only (addresses with the old name stop working).
-export async function coreRenameMachine(deps: CoreAdminDeps, body: { key?: unknown, name?: unknown }) {
+// Renames a machine here only (addresses with the old name stop working). Its key
+// comes from its name: `moveKey` then moves what was kept under the old key.
+export async function coreRenameMachine(deps: CoreAdminDeps, body: { key?: unknown, name?: unknown }, moveKey?: (from: string, to: string) => Promise<unknown>) {
   const m = remoteMachine(deps, body.key)
   const name = typeof body.name === 'string' ? body.name.trim() : ''
   if (!NAME_RE.test(name)) throw new HerdrError('bad_name', 'The name uses a-z, 0-9, - _ . (32 at most)')
@@ -379,7 +381,9 @@ export async function coreRenameMachine(deps: CoreAdminDeps, body: { key?: unkno
     if (e instanceof CoreError && e.kind === 'name_taken') throw new HerdrError('name_taken', 'A machine with this name already exists')
     return failure(e)
   }
+  const moved = await moveKey?.(m.key, machineKey(name)).then(() => null, (e: unknown) => (e instanceof Error ? e.message : String(e)))
   await deps.settle()
+  if (moved) throw new HerdrError('rename_partial', fmt('Renamed, but its projects and settings still use the old name: {why}', { why: moved }))
   return { ok: true }
 }
 
