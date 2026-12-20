@@ -85,9 +85,12 @@ The composer sends with `terminal.send` (never retried), Stop calls
 closing a pane ends its program with `terminal.kill`. Controls that core does not support
 yet are disabled or hidden.
 
-Reference: [published 0.1.16 protocol](https://github.com/herdrdev/herdr-core/blob/v0.1.16/schema/README.md).
+Reference: [published 0.1.23 protocol](https://github.com/herdrdev/herdr-core/blob/v0.1.23/schema/README.md)
+(0.1.23 is recommended; 0.1.16 to 0.1.22 still work, see the
+[0.1.16 protocol](https://github.com/herdrdev/herdr-core/blob/v0.1.16/schema/README.md)).
 Generation 1 and both advertised method lists must support the first v3 terminal
-milestone; later additive versions are accepted. Plain mode is used here;
+milestone; later additive versions are accepted. Newer features are detected from `hello`
+and `rpc.discover`, never from the version number. Plain mode is used here;
 terminal streams negotiate framed mode on their own connection. Probe connections close
 after each reply and have a three-second deadline and a 16 MiB reply limit.
 
@@ -101,8 +104,11 @@ transcript), the process tree under the terminal's pid (`ps`, for an agent start
 shell), the folder and the start time (Codex claims the rollout created right after its
 terminal appeared). On a remote core machine the files are read with `machine.exec` on that
 machine. A terminal that is not an agent shows only its terminal. Claude Code must keep
-saving transcripts: a core started from inside a Claude Code session inherits
-`CLAUDE_CODE_CHILD_SESSION`, which turns saving off; start core from a plain shell.
+saving transcripts: a core started with an explicit `hc server start` from inside a Claude
+Code session, or any core older than 0.1.23 started from one, inherits
+`CLAUDE_CODE_CHILD_SESSION`, which turns saving off; start it from a plain shell. A core
+0.1.23 started on demand (the first `hc` call while none runs) takes the login environment
+instead.
 
 A local Codex attached to the shared app-server (`~/.codex/app-server-control/`) is read
 from that daemon's paginated history first, so an older thread selected there shows its

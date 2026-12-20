@@ -11,7 +11,7 @@
 - [Community](docs/README.md#community): the wherdr Discord (https://discord.gg/ky36WYmtVE) for questions and feedback; bugs go to GitHub issues.
 - [Overview](docs/overview.md#why-wherdr): what wherdr does for you.
 - [How it works](docs/overview.md#how-it-works): wherdr's server, the hc socket, transcripts and the data folder.
-- [herdr-core](docs/core.md): what v3 supports on hc, the reference for inventory, terminals, conversations, and quota reads through `machine.exec`.
+- [herdr-core](docs/core.md): what v3 supports on hc (protocol 0.1.23 recommended, 0.1.16 to 0.1.22 still work), the reference for inventory, terminals, conversations, and quota reads through `machine.exec`.
 - [First launch](docs/quick-start.md#quick-start): build, start and open wherdr from source; Settings › About shows `wherdr <version>+<commit> · herdr-core`; Alfred and the setup window set up a first project; then the Board, or Alfred; key words in one line each: Alfred (its agent, model and access), project, workspace (when to pick one over projects), task, session.
 
 ## Install and update
