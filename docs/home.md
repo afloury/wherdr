@@ -92,7 +92,7 @@ screen), *Restart with…*, moves it
 to another agent at once (when an account runs out of tokens, for instance): the old session
 stops and the new one carries on from the same home folder, `alfred/` in
 wherdr's data folder. Picking the agent it already runs (Claude, Codex or OMP) resumes
-its conversation instead of starting a new one. There, `AGENTS.md` (and `CLAUDE.md`, `GEMINI.md`,
+its conversation instead of starting a new one: the window says so, and its button reads *Resume*. There, `AGENTS.md` (and `CLAUDE.md`, `GEMINI.md`,
 `QWEN.md`, which point to it) is wherdr's and rewritten at each start; `identity.md` (its name and tone) and `memory.md` (what it learns about
 you, cleaned up at each start) are its own. Give it another name and the row
 shows it as soon as its turn ends. Its replies are headed with its name, and the message field

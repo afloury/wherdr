@@ -136,7 +136,8 @@ sent, queued or not delivered and why. Coordinators started together (the v2
 import card) start one after another, each once the one before is up. If the
 message still does not get through, the coordinator's row says *First message
 not delivered* (a stopped one too), its menu offers *Send again* (a new
-conversation when its session ended), and Alfred tells you
+conversation when its session ended; either way it counts as your request, so
+the first reply may still propose the workflow), and Alfred tells you
 (`wherdr alfred coordinator resend <KEY>`). Its next start, whichever, gives
 it the message again. When herdr-core does not confirm the message was typed
 (it did not answer in time), it is never typed a second time on its own: it
@@ -902,8 +903,8 @@ time); a link to the autopilot setting (`project.autopilot`) opens Settings.
   task the autopilot started (Keep the board busy, a wake; never yours);
   yesterday's below, in the same scroll.
 
-**Settings**: the agent that answers the coordinator (applied at once; Alfred's
-window has only this and *Open*, no tabs), then the autopilot's settings in four
+**Settings**: the agent that answers the coordinator (saved with the rest; Alfred's
+window has only this and *Open*, no tabs, and applies it at once), then the autopilot's settings in four
 groups the form saves together. A bar pinned at the bottom of the tab, visible
 while you scroll, says *Unsaved changes* and holds *Cancel* (back to the saved
 values) and *Save* (enabled once something changed). Leaving the tab or closing
@@ -936,7 +937,7 @@ works from the board; **When it wakes**: *Every* (empty or `off`: no timed
   then the default, had them turned off once). A question, a choice after
   review rounds and a block the engine gave up on always wake it. Then
   *Look for new work* (scheduled wakes even with nothing to do,
-  with its own *New tasks / day*); **Limits**: *Tasks / day* (up to 1000,
+  with its own *New tasks / day*, its default 3 when left empty); **Limits**: *Tasks / day* (up to 1000,
   empty for no daily limit), *At once* (empty is *Auto*, as many as the
   project's machines have room for; both empty for a new project, while a
   project that kept the older defaults, 10 a day and 2 at once, keeps them,
@@ -944,7 +945,9 @@ works from the board; **When it wakes**: *Every* (empty or `off`: no timed
   task whose step holds no agent, such as a PR or merge waiting for checks or
   the queue, or a step of yours, takes no slot) and **Keep the board busy**
   (see below); **Hours**: *From* and *To*, local hours for automatic work
-  (*To* excluded; *22* to *6* spans midnight; empty: all day).
+  (*To* excluded; *22* to *6* spans midnight; both empty: all day, *From*
+  alone runs to midnight, *To* alone starts at 0). A value refused shows
+  under its own field.
 
 Automatic work (the autopilot, automations) waits while an account is ahead of
 its [pace](quotas.md#pace) (a machine whose account waits is skipped) or no
@@ -989,11 +992,12 @@ its own (a background task it ran finished), which all show as usual below it.
 Once that turn is over, a routine one-line answer (*Nothing new, …*) sits under the row, smaller and muted.
 Any other answer is a message to you and shows in full, under the row, like any
 message: one with a `wherdr` block (choices, task, status, action), a link,
-more than one line, or a question is never folded. Consecutive routine wakes (no incident, nothing changed: no file edit
+more than one line, or a question (a `?` that ends a sentence, bold or mid-line too) is never folded, nor is a
+turn that holds one, even when its last answer is a routine line. Consecutive routine wakes (no incident, nothing changed: no file edit
 nor `wherdr pm` command beyond `ack`, `read`, `list`, `show`, `incidents`,
-`help`; a one-line answer that asks nothing) fold into one row, *3 routine checks ·
-last: "WHR-12 merged"*, 08:00–11:00, with the first line of the last answer in
-it, that opens on tap. The fold holds only the wakes and their own turns. A message of yours that Claude took in the same turn as a wake (sent at the same moment) stays your own bubble, with its photos, beside the wake's row, in the order Claude got them; that turn's answer is yours too and shows in full. wherdr does not send a wake while your message is still being typed into the coordinator. An incident, or a wake whose answer asks you
+`help`; a one-line answer that asks nothing) fold into one row, *3 checks ✓ 1 merged WHR-12 ◯ 2 quiet*, 08:00–11:00: the
+number of wakes, then each kind with its count and task chips, and their time
+span; it opens on tap. The fold holds only the wakes and their own turns. A message of yours that Claude took in the same turn as a wake (sent at the same moment) stays your own bubble, with its photos, beside the wake's row, in the order Claude got them; that turn's answer is yours too and shows in full. wherdr does not send a wake while your message is still being typed into the coordinator. An incident, or a wake whose answer asks you
 something, keeps its row (in its stronger colour); an answer that asks you
 stays a full reply, with its answer buttons:
 
@@ -1372,7 +1376,7 @@ them too.
 A card opens the task's sheet. Tasks to review and a task
 link in the chat (`#/board?task=ID`) open it over the page you are on (a bottom
 sheet on a phone), with `?task=ID` added to that page's address, so it survives a
-reload and can be shared; closing it (the close cross at the header's top right, Escape, a tap outside or, on a phone, a swipe down) leaves the page as it was. The sheet's header holds only what matters first. Its id badge sits by the title (a tap copies it; a long title takes two lines at most, cut with an ellipsis, a tap shows it whole, the Description keeping it in full; on a phone one line once the sheet is scrolled or you type). Then which branch merges into
+reload and can be shared; closing it (the close cross at the header's top right, Escape, a tap outside or, on a phone, a swipe down) leaves the page as it was. It opens at once, even on a slow link: the title and id badge from the board, skeletons under them until the whole task is read. A read sent before an action or a delete never brings back the task as it was, or a deleted task on the board. The sheet's header holds only what matters first. Its id badge sits by the title (a tap copies it; a long title takes two lines at most, cut with an ellipsis, a tap shows it whole, the Description keeping it in full; on a phone one line once the sheet is scrolled or you type). Then which branch merges into
 which once it has one (*task/WHR-12 → develop · 3 commits*, or *task/WHR-12 will
 open a PR to v3* before its PR, with a button to copy the branch name), the
 task's PR as a badge on that line with its state (*PR #646 · open ↗*: *open*, *merged*, *closed*, *conflict* or *red CI*; opens it in a new tab; on a phone

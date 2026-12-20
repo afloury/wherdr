@@ -4,6 +4,7 @@
 // Keys from the key bar: the agent's screen is read again at the next polls, so a
 // "Not sent" draft follows the key at once (and its Clear matches Claude's field).
 import { userWrote } from '../utils/pmTalk'
+import { resumeAtReset } from '../utils/resumeAtReset'
 
 export default defineApi(async (_event, b) => {
   if (typeof b.identity === 'string' && !(typeof b.text === 'string' && b.text)) return coreNav(coreChooseDeps(), b)
@@ -13,7 +14,9 @@ export default defineApi(async (_event, b) => {
     // Only text with a single Enter is a message (coreInput): a malformed ID is refused before this
     // note, as coreSend would. Other keys stay 'unsupported', and key-only input ignores the ID.
     if (Array.isArray(b.keys) && b.keys.length === 1 && b.keys[0] === 'enter') suppliedClientId(b.client_id)
-    userWrote(findPane(id)?.coreAddress)
+    const address = findPane(id)?.coreAddress
+    userWrote(address)
+    if (address) resumeAtReset().cancel(address, 'wrote')
   }
   return coreInput({ ...base, refresh: () => { if (id) coreScreens().keyed(id); base.refresh() } }, b)
 })

@@ -188,7 +188,7 @@ async function launch() {
     resetForm()
     newAgentOpen.value = false
     haptic()
-    if (beside) splitDone(beside, r, 'right')
+    if (beside) splitDone(beside, r, 'right', stay)
     else stay(() => navigateTo(panePath(r.pane_id)))
     loadConfig()
   } catch (err) {

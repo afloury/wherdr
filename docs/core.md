@@ -68,7 +68,9 @@ A viewer attaches at its own screen size, which fits the terminal to it, so core
 the screen at that width. When another viewer then sets its size, it follows that size
 and shows a banner, and does not resize the terminal again until the user takes control:
 typing in the terminal (or in the composer from the conversation view, never under the
-terminal), a key of the keybar, or "Fit to this screen".
+terminal), a key of the keybar, or "Fit to this screen". A watching viewer that
+reconnects by itself (sleep, network change) keeps watching. Taking control resizes the
+terminal once, to the height left without the banner.
 A watch-only viewer attaches at the terminal's current size.
 The terminal's own answers to a program's queries (cursor position, colors, DECRQSS…)
 are not typing: they never take control, and go as `AUTOMATIC_INPUT` when core's hello
@@ -358,12 +360,14 @@ always** and **Reject** (no confirm box: the API takes the reply directly). The
 card answers through `POST /question/:id/reply` and `POST /permission/:id/reply`,
 to the request it was made for only (a request already answered is refused,
 never another one), and no key reaches the terminal. A task's one-tap allow or
-deny replies to its oldest permission request the same way. Several questions,
+deny replies the same way to the permission request its wait shows (the engine
+keeps that request's id, and follows a newer one), never to another one: a
+request gone since then is refused. Several questions,
 checkboxes, an API that does not answer, or a wherdr restart (the password is
 gone) fall back to the screen as for one started by hand.
 
-Gemini CLI (`gemini`) is being added in steps and does not open in Conversation
-view yet. Its process is recognised also as the node child it relaunches
+Gemini CLI (`gemini`) opens in Conversation view, on this machine and on
+another one (its prompts and dialogs are still answered in the terminal). Its process is recognised also as the node child it relaunches
 (`node --max-old-space-size=N …/bin/gemini`). Each session is one JSONL file,
 `~/.gemini/tmp/<project>/chats/session-<time>-<id>.jsonl` (`$GEMINI_CLI_HOME/.gemini`
 when set), written from the TUI's start; the folder is the one
@@ -378,6 +382,17 @@ created within two seconds of the start without a `--session-id` (two Geminis
 started together in one folder), and `-r <n>` gives none. A session switched
 to with `/resume` is not followed yet, and a Gemini started later in the same
 folder, while the first one sits idle, reads as a `/clear`.
+`server/utils/geminiTranscripts.ts` reads the file the way Gemini replays it:
+a message appended again with the same id replaces the earlier one in its place,
+`$rewindTo` drops a message and those after it, `$patch` edits, removes or
+reorders messages. Only the bytes appended since the last read are read, in
+2 MiB chunks (one reply each from another machine), and a shrunk or replaced
+file is read again. The view shows your messages (not the hidden
+`<session_context>` one, nor those Gemini's own list hides), the replies with
+their thoughts folded, each tool call with its result (an edit's diff, a
+shell command's output) and Gemini's notices, with paging, search and the
+model; a session over 64 MB is not read, and a `GEMINI_CLI_HOME` set only in
+Gemini's own environment is not followed yet.
 
 Pi (`pi`, `pi-coding-agent`) is read on `herdr-core` from its tree-branched JSONL sessions under `~/.pi/agent/sessions/<encoded-cwd>/` (or `--agent-dir` / `--session-dir` and `/proc/<pid>/environ` allowlisted exclusively to `PI_CODING_AGENT_DIR` and `PI_CODING_AGENT_SESSION_DIR`). Session matching checks the running `pi` process (including `MainThread` and ancestor shell wrappers) for `--no-session`, `--session`, `--session-id`, and `-c`/`--continue`/`-r`/`--resume`, never guessing past the creation-time slack when no resume flag is present. Transcript reads follow the `id`/`parentId` tree to the latest leaf via an incremental branch index so abandoned branches never leak into messages, search, model, or pending tools, and `compaction` / `branch_summary` entries render as conversation notices. Settings, keys, prompts (`auth.json`, `models.json`, `settings.json`, `prompts/`), and `~/.omp/agent/blobs/` are never accessed; live `pi` panes open in Conversation view with a read-only model status badge and serialized prompt input.
 

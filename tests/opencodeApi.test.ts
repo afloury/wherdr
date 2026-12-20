@@ -66,10 +66,12 @@ describe('opencodeApi', () => {
     ])
     const per = fakeApi({ permission: [PERM] })
     await answerOpencode(per.api, 'opencode:per_1', 1, 'Allow always', '')
-    expect(await permitOpencode(per.api, false)).toBe(true)
+    expect(await permitOpencode(per.api, false, 'per_1')).toBe(true)
     expect(per.posts.map(x => x.body)).toEqual([{ reply: 'always' }, { reply: 'reject' }])
-    expect(await permitOpencode(fakeApi({}).api, true)).toBe(false)
-    expect(await permitOpencode(fakeApi(null).api, true)).toBeUndefined()
+    // Only the request the task shows: another one waiting is never answered.
+    expect(await permitOpencode(per.api, true, 'per_0')).toBe(false)
+    expect(per.posts).toHaveLength(2)
+    expect(await permitOpencode(fakeApi(null).api, true, 'per_1')).toBeUndefined()
   })
 
   it('shows and answers the card through the API, even where the screen hides it', async () => {

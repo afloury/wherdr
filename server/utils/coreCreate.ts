@@ -16,6 +16,7 @@ import { toAgentName } from '../../shared/ids'
 import { cleanLabel } from '../../shared/spaceActions'
 import { fmt } from '../../shared/message'
 import { placementLabels, splitLabels } from '../../shared/coreLayout'
+import { machineKey } from '../../shared/coreState'
 import { codexInstalling, codexLine } from '../../shared/codexLaunch'
 import { coreCapabilities, hasPort, type CoreCapabilities } from '../../shared/coreCapabilities'
 import type { ChatItem, DirEntry, DirListing, MachineConfig, MachineInfo, Pane, QueuedMessage, Workspace } from '../../shared/types'
@@ -65,10 +66,21 @@ async function exec(deps: Pick<CoreAdminDeps, 'call'>, on: string | undefined, s
   } catch (e) { return failure(e) }
 }
 
-export async function homeOf(deps: Pick<CoreAdminDeps, 'call'>, on?: string) {
-  const r = await exec(deps, on, 'printf %s "$HOME"')
-  return r.code === 0 ? r.stdout.trim() : ''
+// Each machine's home, read once (a sweep asks it for every done task, at the same
+// time); a failed or empty read is asked again next time.
+const homes = new Map<string, Promise<string>>()
+export function homeOf(deps: Pick<CoreAdminDeps, 'call'>, on?: string): Promise<string> {
+  const key = on || ''
+  let home = homes.get(key)
+  if (!home) {
+    home = exec(deps, on, 'printf %s "$HOME"').then(r => (r.code === 0 ? r.stdout.trim() : ''))
+    homes.set(key, home)
+    void home.then((h) => { if (!h && homes.get(key) === home) homes.delete(key) }, () => homes.delete(key))
+  }
+  return home
 }
+// Tests: a fake home per test.
+export const forgetHomes = () => homes.clear()
 
 const kindsCache = new Map<string, { at: number, kinds: string[] }>()
 export async function kindsOf(deps: CoreAdminDeps, on?: string) {
@@ -369,8 +381,9 @@ function remoteMachine(deps: CoreAdminDeps, key: unknown) {
   return m
 }
 
-// Renames a machine here only (addresses with the old name stop working).
-export async function coreRenameMachine(deps: CoreAdminDeps, body: { key?: unknown, name?: unknown }) {
+// Renames a machine here only (addresses with the old name stop working). Its key
+// comes from its name: `moveKey` then moves what was kept under the old key.
+export async function coreRenameMachine(deps: CoreAdminDeps, body: { key?: unknown, name?: unknown }, moveKey?: (from: string, to: string) => Promise<unknown>) {
   const m = remoteMachine(deps, body.key)
   const name = typeof body.name === 'string' ? body.name.trim() : ''
   if (!NAME_RE.test(name)) throw new HerdrError('bad_name', 'The name uses a-z, 0-9, - _ . (32 at most)')
@@ -378,7 +391,9 @@ export async function coreRenameMachine(deps: CoreAdminDeps, body: { key?: unkno
     if (e instanceof CoreError && e.kind === 'name_taken') throw new HerdrError('name_taken', 'A machine with this name already exists')
     return failure(e)
   }
+  const moved = await moveKey?.(m.key, machineKey(name)).then(() => null, (e: unknown) => (e instanceof Error ? e.message : String(e)))
   await deps.settle()
+  if (moved) throw new HerdrError('rename_partial', fmt('Renamed, but its projects and settings still use the old name: {why}', { why: moved }))
   return { ok: true }
 }
 

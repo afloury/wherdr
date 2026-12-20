@@ -5,24 +5,30 @@
 ## Quick start
 
 wherdr v3 runs from source, on the computer that runs your **hc session**, as the same user.
-There is no installer, npm package, Homebrew formula or Herdr plugin for v3 (the
-`curl … | sh` installer, `npm install -g wherdr` and `herdr plugin install` all install v2).
+There is no npm package, Homebrew formula or Herdr plugin for v3 (the `curl … | sh` installer
+on wherdr.dev, `npm install -g wherdr` and `herdr plugin install` all install v2).
 
-With Git and **Node.js 22** or newer, and hc running:
+On Linux, [`scripts/install.sh`](../scripts/install.sh) does it all, with or without wherdr v2:
+it installs hc when it is missing, starts hc and wherdr as user services and prints the address
+([Installation](installation.md#installation)).
+
+By hand, with Git and **Node.js 22** or newer, and hc running (`hc server start`):
 
 ```sh
 git clone -b v3 https://github.com/afloury/wherdr.git
 cd wherdr
 npm ci
 npm run build
-HC_SOCKET=/path/to/hc.sock npm start   # listens on 127.0.0.1:7683
+npm start   # listens on 127.0.0.1:7683
 ```
 
-- `HC_SOCKET` is the socket of the hc session to drive. wherdr never starts or installs hc, and
-  never guesses the socket. By default it is `$XDG_RUNTIME_DIR/herdr-core/<session>.sock` on
-  Linux and `~/.local/state/herdr-core/<session>/<session>.sock` on macOS; the session is named
-  `default` unless you chose another ([The hc socket](installation.md#the-hc-socket)). If the
-  home screen says **herdr-core is not responding**, start that session (`hc server start`).
+- `HC_SOCKET` is the socket of the hc session to drive; wherdr never starts or installs hc.
+  Unset, wherdr uses the default session's socket when it exists: Linux
+  `$XDG_RUNTIME_DIR/herdr-core/default.sock`, macOS `~/.local/state/herdr-core/default/default.sock`.
+  For another session, set it (`HC_SOCKET=/path/to/hc.sock npm start`,
+  [The hc socket](installation.md#the-hc-socket)). With neither, wherdr does not start and says
+  which path to set. If the home screen says **herdr-core is not responding**, start that
+  session (`hc server start`); if it says to start wherdr with `HC_SOCKET`, set it and restart.
 - wherdr v2 also listens on port 7683: with v2 running on the same computer, start v3 with
   another port (`PORT=7684 npm start`) and open that one instead
   ([v2 and v3 on one computer](installation.md#v2-and-v3-on-one-computer)).
