@@ -92,11 +92,18 @@ function samePhotos(names: string[], i: ChatItem, sent: string, receipt: boolean
   if (found.some(n => !names.includes(n))) return false
   return found.length === names.length || (receipt && Boolean(sent) && found.length + (i.images || 0) === names.length)
 }
-export function landedIn(q: Pick<OutboxItem, 'text' | 'at'>, items: ChatItem[], receipt = false): boolean {
+// A send the server refused outright ("Not sent", "Already sent at…": not
+// `lost`, not `unsure`, no receipt) was never typed: only a line written from
+// its own time counts, so the same short answer sent just before ("yes" then
+// "yes") never takes it for landed (WHR-801).
+const refused = (q: Pick<OutboxItem, 'state' | 'local' | 'lost' | 'unsure'>, receipt: boolean) =>
+  q.state === 'failed' && Boolean(q.local) && !q.lost && !q.unsure && !receipt
+export function landedIn(q: Pick<OutboxItem, 'text' | 'at' | 'state' | 'local' | 'lost' | 'unsure'>, items: ChatItem[], receipt = false): boolean {
   const names = uploadNames(q.text)
   const sent = bareText(q.text)
   if (!q.at || (!names.length && !sent)) return false
-  return items.some(i => i.role === 'user' && Boolean(i.ts) && Date.parse(i.ts!) >= q.at! - LANDED_SKEW_MS
+  const from = q.at - (refused(q, receipt) ? 0 : LANDED_SKEW_MS)
+  return items.some(i => i.role === 'user' && Boolean(i.ts) && Date.parse(i.ts!) >= from
     && bareText(i.text) === sent && samePhotos(names, i, sent, receipt))
 }
 

@@ -39,6 +39,9 @@ describe('a record not delivered stays shown', () => {
     expect(ids({ id: 'w-1', text: 'the list', at, state: 'failed', local: true }, 'refresh the list')).toEqual(['w-1'])
     expect(ids({ id: 'w-2', text: 'the list', at, state: 'held' }, 'refresh the list')).toEqual(['w-2'])
     expect(ids({ id: 'w-3', text: 'yes', at, state: 'failed', local: true }, 'yes, ship it')).toEqual(['w-3'])
+    // The same short answer sent twice, the second refused: shown; only an answer lost on the way may have landed.
+    expect(ids({ id: 'w-5', text: 'yes', at, state: 'failed', local: true }, 'yes')).toEqual(['w-5'])
+    expect(ids({ id: 'w-6', text: 'yes', at, state: 'failed', local: true, lost: true }, 'yes')).toEqual([])
     expect(ids({ id: 'w-4', text: 'the list', at, state: 'sending' }, 'the list, refreshed')).toEqual([])
   })
 })
