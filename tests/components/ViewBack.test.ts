@@ -1,3 +1,4 @@
+import { nextTick } from 'vue'
 import { afterEach, expect, it, vi } from 'vitest'
 import { useRouter } from '#app'
 import type { Pane } from '#shared/types'
@@ -74,4 +75,26 @@ it('board back keeps the in-app place behind it first, and Home on a phone', () 
   desk.value = false
   useViewBack({ lastView: true })()
   expect(replace).toHaveBeenCalledExactlyOnceWith('/')
+})
+
+// Cold start: the saved view opens at once; once the state answers, a gone
+// pane gives way to Home, unless a newer click already left that view.
+it.each([[false, '/'], [true, '/t/w1%3At2']])('board back on a cold start, newer click %s: ends on %s', async (newer, end) => {
+  const router = useRouter()
+  let current = '/board'
+  vi.spyOn(router.currentRoute, 'value', 'get').mockImplementation(() => ({ fullPath: current }) as never)
+  const replace = vi.spyOn(router, 'replace').mockImplementation(async (to) => { current = String(to) })
+  history.replaceState(null, '')
+  localStorage.setItem(LAST_VIEW_KEY, '/a/w1%3Agone')
+  herdrState.value = { ok: false, workspaces: [], panes: [] }
+  desk.value = true
+  useViewBack({ lastView: true })()
+  expect(replace).toHaveBeenCalledExactlyOnceWith('/a/w1%3Agone')
+  await Promise.resolve()
+  if (newer) current = '/t/w1%3At2'
+  herdrState.value = { ok: true, workspaces: [], panes: [{ id: 'w1:other' } as Pane] }
+  await vi.waitFor(() => expect(current).toBe(end))
+  await nextTick()
+  expect(current).toBe(end)
+  desk.value = false
 })

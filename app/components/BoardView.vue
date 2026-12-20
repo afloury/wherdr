@@ -374,9 +374,9 @@ onBeforeUnmount(() => { headerSize?.disconnect(); headerKids?.disconnect() })
 .board-top { position: relative; flex: none; display: flex; align-items: center; gap: 8px; min-height: calc(44px + var(--safe-top, 0px)); padding: var(--safe-top, 0px) 8px 0; border-bottom: 1px solid var(--line); white-space: nowrap; }
 .board-top h1 { flex: none; margin: 0 auto 0 0; font-size: 20px; }
 .board-top > * { flex: none; }
-/* 40 px button, 44 px hit area (docs/design.md). */
+/* 40 px button (38 px padding box inside its 1 px border), 44 px hit area. */
 .board-top .back { position: relative; }
-.board-top .back::after { content: ''; position: absolute; inset: -2px; }
+.board-top .back::after { content: ''; position: absolute; inset: -3px; }
 .board-filters { display: flex; align-items: center; gap: 8px; }
 .board-filters :deep(.board-select) { max-width: 240px; }
 /* Behind the Filters button: laid out at their natural width, out of sight, to be measured. */

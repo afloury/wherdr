@@ -12,7 +12,21 @@ export function useViewBack(opts: { lastView?: boolean } = {}) {
       try { last = localStorage.getItem(LAST_VIEW_KEY) } catch { /* storage unavailable */ }
       to = lastViewBack(last, viewExists)
     }
-    void router.replace(to)
+    const going = router.replace(to)
+    // Cold start: the view opens at once; once the state says it is gone,
+    // Home replaces it, unless a newer navigation already left it.
+    if (to === '/' || viewExists(to) !== undefined) return
+    void going.then(() => {
+      const here = () => router.currentRoute.value.fullPath === to
+      if (!here()) return
+      const stop = watch([herdrState, () => router.currentRoute.value.fullPath], () => {
+        if (!here()) { stop(); return }
+        const exists = viewExists(to)
+        if (exists === undefined) return
+        stop()
+        if (!exists) void router.replace('/')
+      })
+    })
   }
 }
 
