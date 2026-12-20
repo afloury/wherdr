@@ -189,9 +189,21 @@ export const isLoginPrompt = (text: string) => /please run \/login|login reached
 // Codex: "The 'sonnet' model is not supported when using Codex with a ChatGPT account." or "model list doesn't include";
 // Claude: "There's an issue with the selected model (x). It may not exist or you may not have access to it.";
 // omp: 'Model "x" not found'. undefined: no refusal.
+// Only the agent's own error line counts: one of the screen's last lines (below
+// it, only the prompt and the footer), never a line of a diff, of code or of a
+// quote shown above (a `+`/`-`, numbered or comment gutter, or a quote,
+// backtick or bracket just before the wording: WHR-831).
+const REFUSAL = /The '([^']+)' model is not supported|issue with the selected model \(([^)]+)\)|\bModel "([^"]+)" not found|(model list doesn't include)/i
+const REFUSAL_TAIL = 12 // non-empty lines: Claude's error, its prompt box and footer fit
 export function refusedModelOf(text: string): string | undefined {
-  const m = /The '([^']+)' model is not supported|issue with the selected model \(([^)]+)\)|\bModel "([^"]+)" not found|(model list doesn't include)/i.exec(text)
-  return m ? (m[1] ?? m[2] ?? m[3] ?? '') : undefined
+  for (const line of text.split('\n').filter(l => l.trim()).slice(-REFUSAL_TAIL).reverse()) {
+    const m = REFUSAL.exec(line)
+    if (!m) continue
+    const before = line.slice(0, m.index).replace(/^[\s│┃|]*/, '')
+    if (/^(?:[+-]|\d+\s*[+-]?\s|\/\/|#|\*)/.test(before) || /[(=,]\s*['"`]|`/.test(before)
+      || /['"([{=<:]\s*$/.test(before) && !/error:\s*$/i.test(before)) continue
+    return m[1] ?? m[2] ?? m[3] ?? ''
+  }
 }
 export const isAuthFailure = (text: string) => /not logged in|log ?in again|please (run )?\/?login|authenticat|unauthori[sz]ed|invalid api key|\b401\b/i.test(text)
 export { EFFORTS, PROGRAMS, SAME_MODEL, effortText, programName } from './workflow'

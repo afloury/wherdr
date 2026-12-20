@@ -84,7 +84,7 @@ export async function syncWaits(deps: PmLaunchDeps) {
     const run = runs.find(r => r.id === task.run)
     const term = run?.terminal && run.state !== 'ended' ? terminals.find(x => x.address === run.terminal) : undefined
     if (!term || term.state === 'finished') continue
-    if (task.state === 'working' && await refusedModel(deps, task, run!)) continue
+    if (task.state === 'working' && await refusedModel(deps, task, run!, term)) continue
     const kind = waitOf(term) ?? (trustAsked.has(run!.id) ? 'permission' : undefined)
     // A login prompt, not a permission: one login incident for the machine's account, the task waits for the engine.
     if (kind === 'permission' && (task.state === 'working' || task.waitKind === 'permission')) {
@@ -149,8 +149,10 @@ const sameWait = (fresh: Task, read: Task) => fresh.state === read.state && fres
 // the quick-exit retry never fires: the task waits with why, its coordinator
 // woken once (none: the user's). No retry, the same model would be refused again.
 const refused = new Set<string>() // runs already said to have refused their model
-async function refusedModel(deps: PmLaunchDeps, task: Task, run: Run, now = Date.now()) {
-  if (refused.has(run.id) || now - run.startedAt > 10 * 60_000) return false
+// Only an agent at rest (idle, done): a working one is not refusing, whatever its screen shows (WHR-831).
+async function refusedModel(deps: PmLaunchDeps, task: Task, run: Run, term: { status?: string | { state?: string } | null }, now = Date.now()) {
+  const state = typeof term.status === 'string' ? term.status : term.status?.state
+  if (state === 'working' || state === 'blocked' || refused.has(run.id) || now - run.startedAt > 10 * 60_000) return false
   const screen = String((await deps.call<{ text?: string }>('terminal.read', { terminal: run.terminal, lines: 30 }, 3000).catch(() => null))?.text || '')
   const named = refusedModelOf(screen)
   if (named === undefined) return false
