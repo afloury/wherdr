@@ -58,7 +58,12 @@
   agents have all been read once, the list shows the shapes of its sections (headings and rows at their real
   size) and the counters show no number, then everything appears at once in its final order.
   Later refreshes keep what is shown. A read that fails, or has not answered after 10 seconds,
-  shows *Part of the list did not load* and **Try again**, never the list without that section.
+  no longer holds the others: the list shows the sections that came, with an error naming the
+  ones that did not (*Quotas did not load.*, *Tasks to review did not load.*) and **Try again**;
+  the error goes as soon as a later read of that section answers (a poll, a wake, Try again).
+  Right after wherdr restarts, the quotas can take longer than that: each remote machine is read
+  through herdr-core, which may still be reconnecting; a new quota read joins the one already
+  running instead of starting another.
   While the live connection is down (the app reopened before the network is back) a failed read
   shows no error: the shapes stay, and what failed is read again as soon as the connection returns
   and each time the app comes back to the foreground. Each read gives up after 8 seconds.
@@ -191,6 +196,15 @@ decision. Under its title, the ids of the first ones as their project's key badg
 one line (… when they do not all fit). A tap opens them one at a time (a sheet on the phone), with what to open ([To review](project-management.md#to-review): its links and screenshots, one tap each), Approve, Reject and each
 item's own answers, and Snooze or Dismiss to hide an item for a while or until something new happens
 ([Tasks to review](project-management.md#tasks-to-review)).
+
+Under a [project tab](#projects-as-tabs) (or a project group's tab), the card and the window it
+opens list the same tasks: those of the tab's projects, under the window's default filter *Follow
+tab* (which follows the machine tab too). When other projects also have tasks to review, *All
+done* after the last one says *N more in other projects · Show*; *Show* adds them after the tab's
+own, grouped by project (each marked *Other project*), without changing the tab, until the window
+closes. On **All** everything shows, with no such line. Opened any other way (a `#/review` link, a
+notification, the board, the command menu), *Follow tab* follows the machine tab only.
+It opens at once, with placeholders until the board is read.
 
 ### Offered agents
 

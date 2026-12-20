@@ -8,7 +8,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import type { Pane, Quotas } from '../../shared/types'
-import { accountOf, armRefusal, decide, restored, type CancelReason, type ResumeArm, type ResumeMode } from '../../shared/resumeAtReset'
+import { accountOf, armRefusal, decide, endPush, restored, type CancelReason, type ResumeArm, type ResumeMode } from '../../shared/resumeAtReset'
 import { machineReadings } from '../../shared/usageLimit'
 import { writeJsonAtomicSync } from './atomicWrite'
 import { DATA_DIR, log } from './env'
@@ -44,7 +44,7 @@ export interface ResumeDeps {
   wroteAt: (terminal: string) => number | undefined
   now?: () => number
   store?: ResumeStore
-  // Each arm that ended (pushes: task 4).
+  // Each arm that ended (the server's: its push, pushEnd).
   ended?: (e: ResumeEnd) => void
 }
 
@@ -134,6 +134,18 @@ export function createResumeAtReset(deps: ResumeDeps) {
   }
 }
 
+// The push for an arm that ended (endPush), through the notification rules of
+// its conversation; none while the person has it open.
+async function pushEnd({ arm, outcome }: ResumeEnd) {
+  const m = endPush(arm, outcome)
+  if (!m) return
+  const [{ getState }, { notificationAllowed }, { pushSend }] = await Promise.all([import('./state'), import('./notificationRules'), import('./push')])
+  const state = getState(), p = state.panes.find(x => x.coreAddress === arm.terminal)
+  if (!await notificationAllowed(m.event, state, p, { machine: p?.machine ?? '' })) return
+  const where = (p?.title || '').replace(/^[^\p{L}\p{N}]+/u, '').trim()
+  await pushSend({ title: m.title, body: where ? `${where}: ${m.body}` : m.body, tag: `resume-${arm.terminal}`, url: p ? `/#/a/${encodeURIComponent(p.id)}` : '/' })
+}
+
 // The server's one store, made on first use (a unit test makes its own).
 let one: ReturnType<typeof createResumeAtReset> | null = null
 export const resumeAtReset = () => one ??= createResumeAtReset({
@@ -144,4 +156,5 @@ export const resumeAtReset = () => one ??= createResumeAtReset({
   quotas: cachedQuotas,
   wroteAt: terminal => talkOf([terminal]).at,
   store: resumeFile(path.join(DATA_DIR, 'resume-at-reset.json')),
+  ended: e => void pushEnd(e).catch(err => log(`[resume-at-reset] push: ${(err as Error).message}`)),
 })

@@ -2,11 +2,11 @@
 
 [Documentation](README.md) · [Project](../README.md)
 
-Claude Code, Codex, Devin, Command Code, Antigravity, Hermes Agent and Pi terminals open in conversation mode; any other terminal shows only its
+Claude Code, Codex, Devin, Command Code, Antigravity, Hermes Agent, OpenCode and Pi terminals open in conversation mode; any other terminal shows only its
 [terminal](terminal.md). Command Code conversations are Linux-only for now. How wherdr finds the conversation file on herdr-core is described in
 [herdr-core › Conversations](core.md#conversations).
 
-- **Conversation view**: the agent's real transcript (Claude Code, Codex, Devin, Command Code, Antigravity, Hermes Agent and Pi), rendered as
+- **Conversation view**: the agent's real transcript (Claude Code, Codex, Devin, Command Code, Antigravity, Hermes Agent, OpenCode and Pi), rendered as
   Markdown, with grouped tool calls, images (full-screen viewer with pinch / wheel zoom and pan; it closes
   with its cross, Escape, a tap outside the image and, on a phone, a swipe down or the back gesture,
   and closing it leaves the sheet it was opened from open, such as Tasks to review or a task's sheet),
@@ -205,7 +205,11 @@ Claude Code, Codex, Devin, Command Code, Antigravity, Hermes Agent and Pi termin
 - **Questions and permissions**: native questions, approvals and menus show their options; a tap
   answers. wherdr reads the screen again right before answering and refuses the answer if the
   question changed meanwhile. A free answer selects its option, waits for the field, then types
-  the text. Unrecognized blocking screens offer the real terminal.
+  the text. Claude Code's question box (*Type something.* and *Chat about this* up to 2.1.330;
+  an *Ask* header and *Type something else* from 2.1.339, its free answer typed on that row),
+  its plan approval (*Would you like to proceed?*, *Tell Claude what to change* typed in place)
+  and its permission requests are read on both layouts; tested with Claude Code 2.1.330, 2.1.339
+  and 2.1.353. Unrecognized blocking screens offer the real terminal.
 - **Recap**: when you come back to a Claude Code conversation, Claude Code writes a short summary
   of the work in progress (its terminal's *※ recap: …*). It shows where it sits in the
   conversation as a quiet italic line with a small *Recap* label, not a message: it is never an

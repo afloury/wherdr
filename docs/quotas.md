@@ -111,8 +111,23 @@ resets 15:00 · continues automatically*.
 
 ### Snooze or resume at the reset
 
-The server can hold one *snooze* or *resume* per conversation at its limit (the buttons come in a
-later release). It is set with `POST /api/resume-at-reset` `{"pane_id", "mode": "snooze" | "resume",
+While a conversation shows its limit, a card above the message field says why sending fails now
+(*Usage limit reached · resets 15:00*) and offers, while the agent is idle:
+
+- **Snooze**: nothing is sent; you are told when the limit lifts.
+- **Resume at reset…**: a window shows exactly what will be typed at the reset: *Continue where
+  you left off.* (editable), or **My draft**, the message field's text copied when you pick it
+  (it leaves the field, so it is not sent twice). Typing in the field afterwards cancels it.
+- When Claude shows *Continuing automatically*, the card mirrors it (*Claude continues by itself
+  at 15:01*) and its **Cancel** presses Esc in Claude's terminal; no second resume is offered.
+- With no known reset time there is no timer: **Check limits** (Codex: reads the account's limits)
+  and **Dismiss**.
+
+Once set, the card shows *Resumes at 15:01* (with the text and when it was set) or *Snoozed until
+15:01*, with **Cancel**, and the agent's card on the home shows the time on an accent pill instead
+of *Limit*.
+
+The server holds one *snooze* or *resume* per conversation. It is set with `POST /api/resume-at-reset` `{"pane_id", "mode": "snooze" | "resume",
 "text"}` and cancelled with `DELETE /api/resume-at-reset?pane_id=…`. It needs a live limit with a
 known reset time and an idle agent; a *resume* also needs a text to send, and is refused while
 Claude shows *Continuing automatically* (Claude resumes by itself). A new one replaces the old one.
@@ -127,6 +142,16 @@ Claude shows *Continuing automatically* (Claude resumes by itself). A new one re
 - Kept across restarts (`resume-at-reset.json` in the data folder). wherdr down at the reset: it
   fires on return within 6 hours, else expires. A send cut by a restart, or a failed send, is
   never tried again.
+- **Notifications** follow that conversation's notification settings (none while you have it
+  open, none when it is set): *Usage limit lifted* at a snooze's end and *Resume at reset
+  cancelled* (the reset moved, another account, wherdr down at the reset), *may have been sent*
+  or *failed* count as **Needs you**; *Resumed at the reset* counts as **Finished**. Nothing when
+  you set it, cancel it, write, or the agent starts working or exits.
+- **Coordinators**: a coordinator (or Alfred) on its usage limit gets no wake from the engine
+  until its reset has passed and any snooze or resume on it has ended: a wake typed then would
+  hit the limit, and would cancel the resume. Its wakes are delivered afterwards, as usual. A
+  limit with no known reset holds nothing, and a limit screen read again after its reset (its bare
+  time then reads as the next day) holds no longer than the reset first seen.
 
 ## Refresh Codex quotas on demand
 

@@ -10,7 +10,12 @@ import type { Machine } from '../server/utils/machines'
 
 const home = mkdtempSync(path.join(tmpdir(), 'wherdr-protected-'))
 const app = path.join(home, 'wherdr')
-const savedHome = process.env.HOME
+const saved = { HOME: process.env.HOME, GIT_CEILING_DIRECTORIES: process.env.GIT_CEILING_DIRECTORIES, XDG_STATE_HOME: process.env.XDG_STATE_HOME }
+// The fixture is its own world: a browsed folder's root never climbs to a Git
+// checkout holding the temp folder, and herdr-core's state is only the one
+// under the fixture's home, never an $XDG_STATE_HOME holding the temp folder.
+process.env.GIT_CEILING_DIRECTORIES = path.dirname(home)
+delete process.env.XDG_STATE_HOME
 process.env.DATA_DIR = path.join(app, 'data')
 // A WHERDR_DIR elsewhere: its settings are protected as well as ~/wherdr's.
 const custom = path.join(home, 'custom')
@@ -49,7 +54,10 @@ beforeAll(async () => {
   files = await import('../server/utils/files')
 })
 afterAll(() => {
-  process.env.HOME = savedHome
+  for (const [k, v] of Object.entries(saved)) {
+    if (v === undefined) delete process.env[k]
+    else process.env[k] = v
+  }
   delete process.env.WHERDR_DIR
   rmSync(home, { recursive: true, force: true })
 })
