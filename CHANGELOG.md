@@ -81,6 +81,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Security
 
+- **OpenCode: one-tap Allow or Deny answers only the request the task shows.** For an OpenCode wherdr started, the engine keeps the id of the permission request the task's wait shows, and follows a newer one with its text; Allow or Deny on the task replies to that request only, and says the request changed when OpenCode no longer waits on it (it used to reply to whichever request OpenCode listed first). A run that ends also drops its OpenCode API port and password from memory, so a reused terminal address never reaches an old run's API.
 - **The file viewer refuses more agents' logins.** Like Claude's and Codex's credentials, `~/.pi/agent/auth.json`, omp's `~/.omp/agent/agent.db` (and its `-wal`), and the login files of Gemini, Qwen, Cursor, OpenCode, Droid and Amp are never shown, unless *Also show protected files* is on.
 
 ## [3.2.4] — 2026-12-15

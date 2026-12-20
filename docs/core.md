@@ -358,7 +358,9 @@ always** and **Reject** (no confirm box: the API takes the reply directly). The
 card answers through `POST /question/:id/reply` and `POST /permission/:id/reply`,
 to the request it was made for only (a request already answered is refused,
 never another one), and no key reaches the terminal. A task's one-tap allow or
-deny replies to its oldest permission request the same way. Several questions,
+deny replies the same way to the permission request its wait shows (the engine
+keeps that request's id, and follows a newer one), never to another one: a
+request gone since then is refused. Several questions,
 checkboxes, an API that does not answer, or a wherdr restart (the password is
 gone) fall back to the screen as for one started by hand.
 
