@@ -174,14 +174,14 @@ describe('round trip: field, message sent, bubble', () => {
 })
 
 describe('quote taken into a new agent', () => {
-  const src = refSource('api-review', '1A2B3C4D-5e6f-7a8b-9c0d-112233445566')!
+  const src = refSource('api-review', 'aaaa1111-aaaa-aaaa-aaaa-aaaaaaaaaaaa')!
   it('names its source conversation: pane name and 8 hex of its session, and reads it back', () => {
-    expect(src).toEqual({ name: 'api-review', session: '1a2b3c4d' })
+    expect(src).toEqual({ name: 'api-review', session: 'aaaa1111' })
     const ref = { ...pointRef('Rate limiting is per IP', '11:37', 'k3f'), src }
     const line = refLine(ref)
-    expect(line).toBe('↳ Quote point 11:37 ~k3f in api-review@1a2b3c4d : Rate limiting is per IP —')
+    expect(line).toBe('↳ Quote point 11:37 ~k3f in api-review@aaaa1111 : Rate limiting is per IP —')
     expect(parseRef(line)).toEqual(ref)
-    expect(refParts(line)!.head).toBe('↳ Quote point 11:37 ~k3f in api-review@1a2b3c4d : ')
+    expect(refParts(line)!.head).toBe('↳ Quote point 11:37 ~k3f in api-review@aaaa1111 : ')
     // A name with spaces; one without a time or a code.
     const spaced = { ...messageRef('Done', null), src: refSource('api review: v2', 'abcdef0123')! }
     expect(refLine(spaced)).toBe('↳ Quote message in api review v2@abcdef01 : Done —')
@@ -189,14 +189,14 @@ describe('quote taken into a new agent', () => {
   })
   it('keeps old lines as they were, and an excerpt that only looks like a source', () => {
     expect(parseRef('↳ Quote point 11:37 ~k3f : Shall I merge? —')).not.toHaveProperty('src')
-    expect(parseRef('↳ Quote point 11:37 : in main@1a2b3c4d : merged —')).toMatchObject({ excerpt: 'in main@1a2b3c4d : merged' })
+    expect(parseRef('↳ Quote point 11:37 : in main@aaaa1111 : merged —')).toMatchObject({ excerpt: 'in main@aaaa1111 : merged' })
     // A source with a short session is not one wherdr wrote.
     expect(isRefLine('↳ Quote point 11:37 in main@1a2b : x —')).toBe(false)
   })
   it('has no source without a session to follow', () => {
     expect(refSource('api-review', null)).toBeNull()
     expect(refSource('api-review', 'abc')).toBeNull()
-    expect(refSource('', '1a2b3c4d')!.name).toBe('agent')
+    expect(refSource('', 'aaaa1111')!.name).toBe('agent')
   })
   it('is another reference than the same quote of this conversation', () => {
     const here = pointRef('Rate limiting is per IP', '11:37', 'k3f')
@@ -207,7 +207,7 @@ describe('quote taken into a new agent', () => {
     const passage = 'Rate limiting is per IP,\n\nbut limit per project instead.'
     const ref = pointRef(passage, '11:37', 'k3f')
     expect(quoteForNewAgent(ref, src, passage)).toBe([
-      '↳ Quote point 11:37 ~k3f in api-review@1a2b3c4d : Rate limiting is per IP, but limit per project instead. —',
+      '↳ Quote point 11:37 ~k3f in api-review@aaaa1111 : Rate limiting is per IP, but limit per project instead. —',
       '> Rate limiting is per IP,', '>', '> but limit per project instead.', '', '',
     ].join('\n'))
     const long = quoteForNewAgent(ref, src, 'x'.repeat(PASSAGE_MAX + 50)).split('\n')[1]!

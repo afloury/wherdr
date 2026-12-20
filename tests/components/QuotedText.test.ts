@@ -10,7 +10,7 @@ const text = [
   '',
   '↳ Quote decision 11:37 #3 : Publish the release notes? —', 'No',
   '↳ Décision : Publier le thème ? —', 'Oui, lundi.',
-  '↳ Quote point 11:38 ~k3f in api-review@1a2b3c4d : Limit per project —', '> Limit per project', 'Why?',
+  '↳ Quote point 11:38 ~k3f in api-review@aaaa1111 : Limit per project —', '> Limit per project', 'Why?',
   '> an old quote', 'Its answer',
   '↳ not a reference —',
 ].join('\n')
