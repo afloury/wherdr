@@ -1,5 +1,6 @@
 import path from 'node:path'
 import type { MachineFs } from './fsx'
+import { isMissing } from './transcriptReader'
 
 // Gemini CLI (google-gemini/gemini-cli): pane → session file, read-only.
 // Each session is one JSONL file, `<root>/tmp/<slug>/chats/session-<UTC
@@ -75,7 +76,6 @@ const SLACK_MS = 2000
 const MAX_FILES = 200
 const HEAD_BYTES = 16 * 1024
 
-const isMissing = (e: unknown) => ['ENOENT', 'ENOTDIR'].includes(String((e as { code?: string } | null)?.code))
 const missingAs = <T>(value: T) => (e: unknown) => { if (isMissing(e)) return value; throw e }
 
 /**

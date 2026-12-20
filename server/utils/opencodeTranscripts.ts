@@ -5,13 +5,11 @@
 // On another machine, OpenCode's own `opencode db` reads it (remoteOpencodeQuery),
 // in pages that each stay well under the exec reply limit.
 import type { ChatResponse, ModelInfo } from '../../shared/types'
-import { excerpt, matchAt } from '../../shared/searchText'
-import { HerdrError } from './herdr'
-import { ompModelLabel } from './models'
 import { type MachineFs, localFs } from './fsx'
 import { opencodeQuery } from './opencodeSessions'
 import { type DatabaseSyncCtor, isSqliteUnsupported } from './sqliteDb'
-import { type PageOptions, type PageStep, hash12, pageSteps } from './stepPages'
+import { type PageOptions, type PageStep, hash12 } from './stepPages'
+import { createChatReplies, firstLine, modelInfo, remember, searchSteps, str } from './transcriptReader'
 import { clip } from './transcriptText'
 
 // `pid`: the pane's OpenCode process, whose binary reads a remote database.
@@ -21,7 +19,6 @@ type Json = Record<string, any>
 interface Row { mid: string, mdata: string, pdata: string | null }
 interface Doc { steps: PageStep[], size: number, gen: string, model: string | null }
 
-const CACHE_ENTRIES = 8
 // A remote stat stamp stands for the read only once it has held this long:
 // with whole-second (or coarse) mtimes a write later in the same tick, at the
 // same WAL size, leaves the stamp unchanged (as SETTLE_MS in transcripts.ts).
@@ -76,9 +73,7 @@ async function remoteRows(query: Query, session: string): Promise<Row[]> {
   })
 }
 const parse = (s: string | null): Json => { try { const v = JSON.parse(s || ''); return v && typeof v === 'object' ? v : {} } catch { return {} } }
-const str = (v: unknown) => (typeof v === 'string' ? v : '')
 const iso = (t: unknown) => (typeof t === 'number' && Number.isFinite(t) ? new Date(t).toISOString() : null)
-const firstLine = (s: string) => s.trim().split('\n')[0]!.slice(0, 300)
 
 // What a tool call shows on its line: the command, OpenCode's own title (a
 // path relative to the project, a description), the first question, a target.
@@ -153,14 +148,9 @@ export function createOpencodeTranscripts({ fs = localFs, sqlite, now = Date.now
   sqlite?: DatabaseSyncCtor | null
 } = {}) {
   const docs = new Map<string, { stamp: string, seen: string, doc: Doc }>()
-  const lastGood = new Map<string, string>()
+  const reply = createChatReplies('OpenCode')
   // Remote stat stamp of each database and when this server first saw it.
   const observed = new Map<string, { seen: string, at: number }>()
-  function remember<T>(cache: Map<string, T>, key: string, value: T) {
-    cache.delete(key)
-    cache.set(key, value)
-    if (cache.size > CACHE_ENTRIES) cache.delete(cache.keys().next().value!)
-  }
 
   // Every OpenCode writes to the same database: the session's own rows (their
   // count and last update, through OpenCode's indexes) say whether it moved.
@@ -197,44 +187,19 @@ export function createOpencodeTranscripts({ fs = localFs, sqlite, now = Date.now
     return doc
   }
 
-  async function chat(loc: OpencodeLoc, opts: PageOptions = {}): Promise<ChatResponse> {
-    const key = `${loc.db}|${loc.session}`
-    try {
-      const doc = await load(loc)
-      if (!doc) return { available: false, reason: 'not_found' }
-      const reply = { ...pageSteps(doc.steps, { file: loc.session, size: doc.size, gen: doc.gen }, opts), session: loc.session }
-      if (opts.before == null && reply.token) remember(lastGood, key, reply.token)
-      return reply
-    } catch (e) {
-      if (isSqliteUnsupported(e)) return { available: false, reason: 'unsupported' }
-      // A busy or moving database: an unchanged client keeps its view.
-      if (opts.before == null && opts.since && lastGood.get(key) === opts.since) {
-        return { available: true, session: loc.session, file: loc.session, token: opts.since, unchanged: true }
-      }
-      throw new HerdrError('internal', 'Unable to read OpenCode conversation')
-    }
-  }
+  // A busy or moving database: an unchanged client keeps its view.
+  const chat = (loc: OpencodeLoc, opts: PageOptions = {}): Promise<ChatResponse> =>
+    reply(`${loc.db}|${loc.session}`, { session: loc.session, file: loc.session }, opts, () => load(loc), e =>
+      isSqliteUnsupported(e) ? { available: false, reason: 'unsupported' } : undefined)
 
   async function search(loc: OpencodeLoc, text: string, deadline: number) {
     const doc = Date.now() < deadline ? await load(loc).catch(e => { if (isSqliteUnsupported(e)) return null; throw e }) : null
-    const hits: { role: 'user' | 'assistant', text: string, excerpt: string, ts: string | null, offset: number }[] = []
-    const steps = doc?.steps || []
-    for (let i = steps.length - 1; i >= 0; i--) {
-      if (Date.now() >= deadline) return { hits, limited: true, kind: 'opencode' }
-      for (const item of steps[i]!.items) {
-        if (item.role !== 'user' && item.role !== 'assistant') continue
-        const at = matchAt(item.text || '', text)
-        if (at < 0) continue
-        hits.push({ role: item.role, text: item.text.slice(0, 180), excerpt: excerpt(item.text, at, 120, text), ts: item.ts ?? null, offset: steps[i]!.idx })
-        if (hits.length === 8) return { hits, limited: i > 0, kind: 'opencode' }
-      }
-    }
-    return { hits, limited: !doc && Date.now() >= deadline, kind: 'opencode' }
+    return doc ? searchSteps(doc.steps, text, deadline, 'opencode') : { hits: [], limited: Date.now() >= deadline, kind: 'opencode' }
   }
 
   async function model(loc: OpencodeLoc): Promise<ModelInfo | null> {
     const doc = await load(loc).catch(() => null)
-    return doc?.model ? { id: doc.model, label: ompModelLabel(doc.model) } : null
+    return modelInfo(doc?.model)
   }
 
   return { chat, search, model }

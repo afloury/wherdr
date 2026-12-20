@@ -422,12 +422,12 @@ export const RETRY_MS = [60_000, 120_000, 240_000, 480_000]
 // comes (SCRIPT.rateReset). A wait GitHub states (Retry-After) comes first.
 export const RATE_LIMITED = /rate limit/i
 export const SECONDARY_LIMIT = /secondary rate limit|abuse detection/i
-const MAX_WAIT_MS = 60 * 60_000
-// The wait before try i+1 (RETRY_MS): GitHub's own when it gives one, never
-// shorter than the usual step, at most an hour. reset: a spent quota's reset (epoch seconds).
-export function retryWait(i: number, text: string, now: number, reset?: number) {
+export const MAX_WAIT_MS = 60 * 60_000
+// The wait before try i+1 (RETRY_MS): GitHub's own when it gives one (or the
+// budget's, ghBudget.ts), never shorter than the usual step, at most an hour.
+export function retryWait(i: number, text: string) {
   const after = /retry[- ]after:?\s*(\d+)/i.exec(text)?.[1]
-  const until = after ? Number(after) * 1000 : reset ? reset * 1000 - now + 5_000 : 0
+  const until = after ? Number(after) * 1000 : 0
   return Math.min(Math.max(RETRY_MS[i]!, until), MAX_WAIT_MS)
 }
 

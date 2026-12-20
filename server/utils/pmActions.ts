@@ -9,7 +9,7 @@ import { EXEC_TIMEOUT_SECS, exec } from './pmLaunch'
 import { budgeted, type Priority } from './ghBudget'
 import type { PmStore } from './pmStore'
 import { mayMerge } from '../../shared/pm/guards'
-import { BB_STRATEGY, CODE, CORE_BUSY, RATE_LIMITED, RETRY_MS, SCRIPT, SECONDARY_LIMIT, SLOW, SLOW_SECS, allText, bbReady, errorText, keepsBranch, commandState, guardAction, isTransient, leaks, outputTail, prReady, readPrInfo, receiptId, retryWait, runsState, type ActionResult, type GhRun, type PrInfo, type ShellResult } from '../../shared/pm/actions'
+import { BB_STRATEGY, CODE, CORE_BUSY, RETRY_MS, SCRIPT, SLOW, SLOW_SECS, allText, bbReady, errorText, keepsBranch, commandState, guardAction, isTransient, leaks, outputTail, prReady, readPrInfo, receiptId, retryWait, runsState, type ActionResult, type GhRun, type PrInfo, type ShellResult } from '../../shared/pm/actions'
 import type { ResolvedGuards } from '../../shared/pm/guards'
 import type { BbStatus } from '../../shared/pm/actions'
 import { actionField, isPrMerge, type MergeBy, type StepAction } from '../../shared/pm/workflow'
@@ -183,7 +183,7 @@ const tried = (sh: Shell, script: string, args: string[], input?: string): Promi
 // Runs a script in the worktree; a transient error is tried again, a timeout
 // too unless `once` (a merge cut off may have gone through). halted: the task
 // stopped during a wait, no new try (null). A GitHub rate limit waits as long
-// as GitHub says, or until a spent quota's reset (retryWait).
+// as GitHub says (the budget's "retry after N s", ghBudget.ts; retryWait).
 async function run(deps: ActionDeps, script: string, args: string[], input?: string, once?: boolean): Promise<ShellResult>
 async function run(deps: ActionDeps, script: string, args: string[], input: string | undefined, once: boolean, halted: ActionJob['halted']): Promise<ShellResult | null>
 async function run(deps: ActionDeps, script: string, args: string[], input?: string, once = false, halted?: ActionJob['halted']) {
@@ -191,17 +191,9 @@ async function run(deps: ActionDeps, script: string, args: string[], input?: str
     const r = await tried(deps.sh, script, args, input)
     const text = allText(r)
     if (r.code === 0 || (once && r.code === null) || !isTransient(r.code, text) || i >= RETRY_MS.length) return r
-    await (deps.sleep ?? pause)(retryWait(i, text, Date.now(), await quotaReset(deps, text)))
+    await (deps.sleep ?? pause)(retryWait(i, text))
     if (await halted?.()) return null
   }
-}
-
-// A primary rate limit with no stated wait: when the spent quota comes back.
-async function quotaReset(deps: ActionDeps, text: string) {
-  if (!RATE_LIMITED.test(text) || SECONDARY_LIMIT.test(text) || /retry[- ]after/i.test(text)) return
-  const r = await tried(deps.sh, SCRIPT.rateReset, []).catch(() => undefined)
-  const at = Number(r?.code === 0 ? lastLine(r.out) : '')
-  return at > 0 ? at : undefined
 }
 
 // reached: the protected branch a guarded merge put the commit on.
