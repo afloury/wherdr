@@ -35,6 +35,8 @@ import { runOnState } from '../utils/pmOnState'
 import { resumeFirst } from '../utils/coordinatorFirst'
 import { resumeAtReset } from '../utils/resumeAtReset'
 import { wakeHeld } from '../../shared/resumeAtReset'
+import { machineReadings } from '../../shared/usageLimit'
+import { cachedQuotas } from '../utils/quotas'
 
 // Under Nitro's 30 s shutdown and the updater's wait before it kills the server.
 const MERGE_WAIT_MS = 20_000
@@ -74,8 +76,16 @@ export default defineNitroPlugin((nitroApp) => {
       void resumeFirst({ ...coreAdminDeps(), store: pmStore() }).catch(() => {})
     }, () => {})
   }, 10_000)
-  // A coordinator on a usage limit gets no wake until it lifts (wakeHeld).
-  holdWakesOnLimit((terminal, now) => wakeHeld(getState().panes.find(p => p.coreAddress === terminal), !!resumeAtReset().get(terminal), now))
+  // A coordinator on a usage limit gets no wake until it lifts (wakeHeld), its
+  // reset counted from the first seen while the limit stays on screen.
+  const firstReset = new Map<string, number>()
+  holdWakesOnLimit((terminal, now) => {
+    const p = getState().panes.find(x => x.coreAddress === terminal), l = p?.usageLimit
+    if (typeof l?.resetsAt !== 'number') firstReset.delete(terminal)
+    else if (!firstReset.has(terminal)) firstReset.set(terminal, l.resetsAt)
+    const readings = l ? machineReadings(cachedQuotas(), l.program, p?.machine ?? '') : []
+    return wakeHeld(p, !!resumeAtReset().get(terminal), now, firstReset.get(terminal), readings)
+  })
   const wakes = every('wakes', 30_000, () => wakeTick({ ...coreAdminDeps(), store: pmStore() }))
   const mechanic = every('mechanic', 60_000, doing => mechanicTick({ ...coreAdminDeps(), store: pmStore() }, Date.now(), doing))
   const decisions = every('decisions', 30_000, () => decisionsTick(pmStore()))

@@ -6,7 +6,7 @@
 // `decide`; anything that makes it unsafe cancels it. The store and the tick
 // are in server/utils/resumeAtReset.ts.
 import type { NotificationEvent } from './notificationRules'
-import type { Pane, Quotas } from './types'
+import type { Pane, Quota, Quotas } from './types'
 import { limitEnds } from './quotaLimit'
 
 export type ResumeMode = 'snooze' | 'resume'
@@ -128,8 +128,18 @@ export function endPush(a: Pick<ResumeArm, 'mode' | 'text'>, outcome: 'fired' | 
 // A coordinator's wakes wait (server/utils/pmWakes.ts) while its pane shows a
 // limit whose reset is ahead, or an arm waits on it: a wake typed then would
 // hit the limit, and its turn would cancel the arm ('working'). An unknown
-// reset holds nothing: no end to wait for.
-export const wakeHeld = (p: Pick<Pane, 'usageLimit'> | undefined, armed: boolean, now: number) => {
+// reset holds nothing: no end to wait for. A bare time re-read after it passed
+// rolls over to the next day (claudeReset, codexLimitReset): the reset counted
+// is the first one seen for this limit (`first`), or a day earlier when an
+// account reading's own reset passed a day before the screen's.
+const DAY = 86_400_000
+export function wakeHeld(p: Pick<Pane, 'usageLimit'> | undefined, armed: boolean, now: number, first?: number, readings: Pick<Quota, 'limited' | 'at'>[] = []) {
+  if (armed) return true
   const r = p?.usageLimit?.resetsAt
-  return armed || (typeof r === 'number' && r + RESUME_DELAY_MS > now)
+  if (typeof r !== 'number') return false
+  const rolled = readings.some((q) => {
+    const end = limitEnds(q)
+    return end !== null && end <= now && Math.abs(r - DAY - end) <= 3_600_000
+  })
+  return (rolled ? r - DAY : Math.min(r, first ?? r)) + RESUME_DELAY_MS > now
 }

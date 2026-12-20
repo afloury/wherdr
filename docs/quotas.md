@@ -135,7 +135,8 @@ Claude shows *Continuing automatically* (Claude resumes by itself). A new one re
 - **Coordinators**: a coordinator (or Alfred) on its usage limit gets no wake from the engine
   until its reset has passed and any snooze or resume on it has ended: a wake typed then would
   hit the limit, and would cancel the resume. Its wakes are delivered afterwards, as usual. A
-  limit with no known reset holds nothing.
+  limit with no known reset holds nothing, and a limit screen read again after its reset (its bare
+  time then reads as the next day) holds no longer than the reset first seen.
 
 ## Refresh Codex quotas on demand
 

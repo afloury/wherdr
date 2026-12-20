@@ -181,4 +181,13 @@ describe('pushes and coordinator wakes', () => {
     // An unknown reset holds nothing.
     expect(wakeHeld(pane({ usageLimit: limit({ resetsAt: null }) }), false, H)).toBe(false)
   })
+
+  it('a limit screen re-read after its reset (a bare time rolled to the next day) holds no wake', () => {
+    const rolled = pane({ usageLimit: limit({ resetsAt: RESET + 24 * H }) }), now = RESET + H
+    expect(wakeHeld(rolled, false, now)).toBe(true) // what the screen alone says
+    expect(wakeHeld(rolled, false, now, RESET)).toBe(false) // the reset first seen has passed
+    // After a restart: the account reading's own reset passed a day before the screen's.
+    expect(wakeHeld(rolled, false, now, undefined, [{ limited: { resetsAt: RESET }, at: RESET - 2 * H }])).toBe(false)
+    expect(wakeHeld(pane(), false, RESET - H, RESET, [{ limited: { resetsAt: RESET }, at: RESET - 2 * H }])).toBe(true)
+  })
 })
