@@ -1,0 +1,95 @@
+// GitHub calls under load (WHR-796): one shared block per machine and quota
+// bucket, a cap on scripts at once with a slot kept for the user, joined
+// reads, and the pace of a task's PR reads.
+import { beforeEach, describe, expect, it } from 'vitest'
+import { GH_SLOTS, buckets, budgeted, limited, resetGhBudget } from '../server/utils/ghBudget'
+import { SCRIPT, type ShellResult } from '../shared/pm/actions'
+import { MERGED_MS, QUIET_MS, prPace } from '../shared/pm/mechanic'
+
+const LIMIT = { code: 1, out: 'GraphQL: API rate limit already exceeded for user ID 1.' }
+// A shell that records each script it runs and answers from `answer`, or waits for `hold`.
+function shell(answer: (script: string) => ShellResult = () => ({ code: 0, out: 'ok' })) {
+  const ran: string[] = [], held: (() => void)[] = []
+  let hold = false
+  const sh = async (script: string) => {
+    ran.push(script)
+    if (hold && script !== SCRIPT.rateReset) await new Promise<void>(r => held.push(r))
+    return answer(script)
+  }
+  return { sh, ran, held, holdAll: () => { hold = true }, free: () => { hold = false; held.splice(0).forEach(r => r()) } }
+}
+const flush = () => new Promise(r => setTimeout(r, 0))
+
+describe('GitHub budget', () => {
+  beforeEach(resetGhBudget)
+
+  it('sorts gh calls into quota buckets', () => {
+    expect(buckets(SCRIPT.prInfo)).toEqual(['graphql'])
+    expect(buckets(SCRIPT.pr)).toEqual(['core', 'graphql'])
+    expect(buckets(SCRIPT.ghRuns)).toEqual(['core'])
+    expect(buckets(SCRIPT.rateReset)).toEqual([]) // costs no quota, never blocked
+    expect(buckets(SCRIPT.push)).toEqual([])
+    expect(limited('You have exceeded a secondary rate limit.', ['core'])).toEqual(['core', 'graphql', 'search'])
+    expect(limited('HTTP 403: API rate limit exceeded', ['core', 'graphql'])).toEqual(['core'])
+  })
+
+  it('blocks the bucket until the quota resets, for every task of the machine, with one probe', async () => {
+    const reset = Math.floor(Date.now() / 1000) + 600
+    const s = shell(sc => (sc === SCRIPT.rateReset ? { code: 0, out: String(reset) } : sc === SCRIPT.prInfo ? LIMIT : { code: 0, out: 'ok' }))
+    const a = budgeted(s.sh, 'm1')
+    const first = await a(SCRIPT.prInfo, ['wt1', 'b1'])
+    expect(first.err).toMatch(/retry after (59\d|60\d) s/) // the reset, for pmActions' wait
+    // Another task's GraphQL read: refused at once, gh not run.
+    const second = await budgeted(s.sh, 'm1')(SCRIPT.prClosed, ['wt2', 'b2'])
+    expect(second).toMatchObject({ code: 1, out: expect.stringMatching(/^GitHub rate limit: gh not run, retry after \d+ s$/) })
+    expect(s.ran.filter(x => x === SCRIPT.rateReset)).toHaveLength(1)
+    expect(s.ran).not.toContain(SCRIPT.prClosed)
+    // REST and another machine still run.
+    expect((await a(SCRIPT.ghRuns, ['wt1', '', ''])).code).toBe(0)
+    expect((await budgeted(s.sh, 'm2')(SCRIPT.prClosed, ['wt2', 'b2'])).code).toBe(0)
+  })
+
+  it('waits Retry-After when GitHub states it, without asking the quota', async () => {
+    const s = shell(() => ({ code: 1, out: 'You have exceeded a secondary rate limit. Retry-After: 90' }))
+    expect((await budgeted(s.sh, undefined)(SCRIPT.prInfo, ['wt', 'b'])).err).toBe('retry after 90 s')
+    expect(s.ran).not.toContain(SCRIPT.rateReset)
+    expect((await budgeted(s.sh, undefined)(SCRIPT.ghRuns, ['wt', '', ''])).out).toBe('GitHub rate limit: gh not run, retry after 90 s')
+  })
+
+  it('runs at most GH_SLOTS scripts at once, the last slot kept for the user', async () => {
+    const s = shell()
+    s.holdAll()
+    const bg = budgeted(s.sh, undefined), user = budgeted(s.sh, undefined, 'user')
+    const all = Array.from({ length: GH_SLOTS + 1 }, (_, i) => bg(SCRIPT.merge, [`wt${i}`]))
+    await flush()
+    expect(s.ran).toHaveLength(GH_SLOTS - 1)
+    const mine = user(SCRIPT.merge, ['mine'])
+    await flush()
+    expect(s.ran).toHaveLength(GH_SLOTS) // the user's merge goes through while the others wait
+    s.free()
+    await Promise.all([...all, mine])
+    expect(s.ran).toHaveLength(GH_SLOTS + 2)
+  })
+
+  it('joins a read already running with the same arguments', async () => {
+    const s = shell()
+    s.holdAll()
+    const sh = budgeted(s.sh, undefined)
+    const reads = [sh(SCRIPT.prInfo, ['wt', 'b']), sh(SCRIPT.prInfo, ['wt', 'b']), sh(SCRIPT.prInfo, ['wt', 'c'])]
+    await flush()
+    s.free()
+    await Promise.all(reads)
+    expect(s.ran).toHaveLength(2)
+  })
+
+  it('paces a PR read by its state', () => {
+    const pr = { url: 'u', baseRefName: 'main', headRefOid: 'h', mergeStateStatus: 'CLEAN' }
+    expect(prPace(undefined, 'h', 0.5)).toBe(0)
+    expect(prPace({ ...pr, statusCheckRollup: [{ name: 'ci', status: 'IN_PROGRESS' }] }, 'h', 0.5)).toBe(0)
+    expect(prPace({ ...pr, mergeStateStatus: 'UNKNOWN' }, 'h', 0.5)).toBe(0)
+    expect(prPace(pr, 'other', 0.5)).toBe(0) // not pushed yet
+    expect(prPace(pr, 'h', 0.5)).toBe(QUIET_MS)
+    expect(prPace({ ...pr, merged: true }, 'h', 0.5)).toBe(MERGED_MS)
+    expect(prPace(pr, 'h', 0)).toBe(QUIET_MS * 0.75) // ±25%
+  })
+})

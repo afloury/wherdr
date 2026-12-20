@@ -6,6 +6,7 @@
 // step of the user and no guarded action put it on.
 import { PATH_SETUP, type CoreAdminDeps } from './coreCreate'
 import { EXEC_TIMEOUT_SECS, exec } from './pmLaunch'
+import { budgeted, type Priority } from './ghBudget'
 import type { PmStore } from './pmStore'
 import { mayMerge } from '../../shared/pm/guards'
 import { BB_STRATEGY, CODE, CORE_BUSY, RATE_LIMITED, RETRY_MS, SCRIPT, SECONDARY_LIMIT, SLOW, SLOW_SECS, allText, bbReady, errorText, keepsBranch, commandState, guardAction, isTransient, leaks, outputTail, prReady, readPrInfo, receiptId, retryWait, runsState, type ActionResult, type GhRun, type PrInfo, type ShellResult } from '../../shared/pm/actions'
@@ -54,8 +55,9 @@ export const mergesSettled = (ms: number) =>
 
 // The shell of a project's machine, through herdr-core. stdout and stderr
 // stay apart: a warning on stderr (ssh, gh) is never read as the result.
-export const actionShell = (deps: Pick<CoreAdminDeps, 'call'>, on: string | undefined): Shell =>
-  (script, args, input) => exec(deps, on, `${PATH_SETUP}\n${script}`, args, input, SLOW.has(script) ? SLOW_SECS : undefined)
+// Its gh scripts within GitHub's budget (ghBudget.ts); prio 'user': started by your gesture.
+export const actionShell = (deps: Pick<CoreAdminDeps, 'call'>, on: string | undefined, prio?: Priority): Shell =>
+  budgeted((script, args, input) => exec(deps, on, `${PATH_SETUP}\n${script}`, args, input, SLOW.has(script) ? SLOW_SECS : undefined), on, prio)
 
 // What moved in the task's own change (all its files, or its interface files)
 // from commit `from` to `to`: nothing but merges of its base (same), comments
