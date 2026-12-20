@@ -85,15 +85,18 @@ The composer sends with `terminal.send` (never retried), Stop calls
 closing a pane ends its program with `terminal.kill`. Controls that core does not support
 yet are disabled or hidden.
 
-Reference: [published 0.1.16 protocol](https://github.com/herdrdev/herdr-core/blob/v0.1.16/schema/README.md).
+Reference: [published 0.1.23 protocol](https://github.com/herdrdev/herdr-core/blob/v0.1.23/schema/README.md)
+(0.1.23 is recommended; 0.1.16 to 0.1.22 still work, see the
+[0.1.16 protocol](https://github.com/herdrdev/herdr-core/blob/v0.1.16/schema/README.md)).
 Generation 1 and both advertised method lists must support the first v3 terminal
-milestone; later additive versions are accepted. Plain mode is used here;
+milestone; later additive versions are accepted. Newer features are detected from `hello`
+and `rpc.discover`, never from the version number. Plain mode is used here;
 terminal streams negotiate framed mode on their own connection. Probe connections close
 after each reply and have a three-second deadline and a 16 MiB reply limit.
 
 ## Conversations
 
-Claude Code, Codex, Devin, Command Code, Antigravity, Hermes Agent, OpenCode (local machine only for now) and Pi terminals open in conversation mode, as in v2, with the same
+Claude Code, Codex, Devin, Command Code, Antigravity, Hermes Agent, OpenCode and Pi terminals open in conversation mode, as in v2, with the same
 conversation view, search, queued messages and quotas. The conversation file is found
 the way v2 does for Herdr panes, from what core gives: `terminal.get` supplies the
 foreground process and pid (Claude Code's `~/.claude/sessions/<pid>.json` names its
@@ -101,8 +104,11 @@ transcript), the process tree under the terminal's pid (`ps`, for an agent start
 shell), the folder and the start time (Codex claims the rollout created right after its
 terminal appeared). On a remote core machine the files are read with `machine.exec` on that
 machine. A terminal that is not an agent shows only its terminal. Claude Code must keep
-saving transcripts: a core started from inside a Claude Code session inherits
-`CLAUDE_CODE_CHILD_SESSION`, which turns saving off; start core from a plain shell.
+saving transcripts: a core started with an explicit `hc server start` from inside a Claude
+Code session, or any core older than 0.1.23 started from one, inherits
+`CLAUDE_CODE_CHILD_SESSION`, which turns saving off; start it from a plain shell. A core
+0.1.23 started on demand (the first `hc` call while none runs) takes the login environment
+instead.
 
 A local Codex attached to the shared app-server (`~/.codex/app-server-control/`) is read
 from that daemon's paginated history first, so an older thread selected there shows its
@@ -285,8 +291,9 @@ gets sidecars: it opens read-only in place only while Hermes' gateway holds
 Hermes' own Python, without copying the database.
 
 OpenCode (`opencode`, 1.19.6 and later) opens in Conversation view on the local
-machine; on another machine its Conversation view says *Conversation unavailable
-for this agent* with *View terminal*, for now. Its sessions live in one SQLite file for every
+machine and on another core machine. A machine where no OpenCode binary is
+found says *Conversation unavailable for this agent* with *View terminal*, and
+is asked again at most every 8 seconds. Its sessions live in one SQLite file for every
 project (`$XDG_DATA_HOME/opencode/opencode.db`, or `OPENCODE_DB`), and no file
 names the session of a process, so the terminal's session is picked, read-only,
 by `server/utils/opencodeSessions.ts`, never by a guess: the session `-s`
@@ -305,7 +312,18 @@ notice; one page step per message. The session's own row count and last
 update say whether it changed, so other OpenCode sessions writing to the same
 file do not cause a re-read. The default database path is used
 (`~/.local/share/opencode/opencode.db`); `OPENCODE_DB` or `XDG_DATA_HOME` set
-only for the OpenCode process are not followed yet.
+only for the OpenCode process are not followed yet. On another machine the
+same session is read by OpenCode's own binary through `machine.exec`
+(`opencode db "<SELECT>" --format json`; no `sqlite3` or Python needed): the
+pane process's executable (`/proc/<pid>/exe`), else `opencode` on `PATH` or in
+`~/.opencode/bin`. That opens the database as every OpenCode start does (its
+migrations and a passive WAL checkpoint), so it is not a pure read. Messages
+and parts are read in pages after a `rowid` cursor, each up to 1.5 MiB of data
+so every reply stays under the 4 MiB exec limit; a part over 64 KiB keeps only
+what the view shows, cut where the local read cuts it. A database and WAL
+whose size and modification time have not moved since a read made at least
+1.5 s after they were first seen spare starting OpenCode again (a later write
+within a whole-second mtime would not show in them).
 
 An OpenCode started by hand has no API port, so its questions and permission
 requests are read from its screen (`parseOpencodePrompt`). A single question
