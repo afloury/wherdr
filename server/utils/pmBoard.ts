@@ -6,7 +6,7 @@ import { endsMerged, taskGuards, type ActionResult } from '../../shared/pm/actio
 import type { MergeBy, Template } from '../../shared/pm/workflow'
 import { addShot, isImage, needsShots, POINTED_SHOTS, SHOT_FILE_RE, SHOT_TOKEN_HEADER, SHOT_TYPES, shotUrl, type Shot } from '../../shared/pm/shots'
 import { randomUUID, timingSafeEqual } from 'node:crypto'
-import { taskPlan, type Task } from '../../shared/pm/run'
+import { taskPlan, type Run, type Task } from '../../shared/pm/run'
 import { boardOrder } from '../../shared/pm/boardOrder'
 import { weightOf, weightText } from '../../shared/pm/weight'
 import { allowedMachines, type Project } from '../../shared/pm/project'
@@ -57,12 +57,15 @@ const machinesOf = (p: Project, known: MachineInfo[]): BoardMachine[] | undefine
 }
 
 // The cards of these tasks, as the board shows them.
+// Each task's runs and project looked up once: O(tasks + runs), however many tasks were ever started.
 async function cardsOf(store: PmStore, tasks: Task[], known: MachineInfo[]): Promise<Card[]> {
-  const ids = new Set(tasks.map(t => t.id))
   const [projects, templates, all] = [await store.projects(), await templatesOf(store, new Set(tasks.map(t => t.project))), await store.runs()]
-  const runs = all.filter(r => ids.has(r.task))
+  const runsOf = new Map<string, Run[]>(tasks.map(t => [t.id, []]))
+  for (const r of all) runsOf.get(r.task)?.push(r)
+  const projectAt = new Map<string, Project>()
+  for (const p of projects) if (!projectAt.has(p.key)) projectAt.set(p.key, p)
   return tasks.map((task) => {
-    const p = projects.find(x => x.key === task.project)
+    const p = projectAt.get(task.project), runs = runsOf.get(task.id) ?? []
     // A project with several machines: the card names the one its task went to.
     const on = task.machine !== undefined && p && allowedMachines(p).length > 1 ? known.find(m => m.key === task.machine)?.label ?? (task.machine || localMachineLabel()) : undefined
     return withPr({ ...shownTexts(projects, cardOf(task, planOf(templates.get(task.project) ?? null, task, p), runs)), shown: shownTaskId(projects, task.id), ...(p?.color ? { color: p.color } : {}), ...(on ? { machine: on } : {}), ...(task.sameFiles && task.state === 'todo' ? { sameFiles: shownTaskId(projects, task.sameFiles) } : {}) })
@@ -74,8 +77,11 @@ const listedCards = async (store: PmStore, tasks: Task[], known: MachineInfo[]) 
 // The cards of the live tasks (not done, not archived: only they can wait for the user), as the board has
 // them, for the counts that must agree with Tasks to review: the coordinators' workspace rows, so none
 // without a workspace.
+const isLive = (t: Task) => !t.archived && !t.step?.done
 export const countedCards = async (store: PmStore, projects: Pick<Project, 'kind'>[], tasks: Task[]) =>
-  projects.some(isWorkspace) ? listedCards(store, tasks.filter(t => !t.archived && !t.step?.done), []) : []
+  projects.some(isWorkspace) ? listedCards(store, tasks.filter(isLive), []) : []
+// The live tasks' cards in board order, for Tasks to handle (GET /api/pm/handle): no done task is built.
+export const liveCards = async (store: PmStore) => listedCards(store, boardOrder(await store.tasks()).filter(isLive), [])
 
 // The tasks the board lists, in its order: those not done in board order, then the done ones not archived, newest done first.
 const boardTasks = (all: Task[]) => [...all.filter(t => !t.step?.done), ...all.filter(t => t.step?.done && !t.archived).sort((a, b) => doneAt(b) - doneAt(a))]
