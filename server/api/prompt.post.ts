@@ -1,6 +1,7 @@
 import { userMessageTo } from '../utils/pmCoordinator'
 import { pmStore } from '../utils/pmStore'
 import { userWrote } from '../utils/pmTalk'
+import { resumeAtReset } from '../utils/resumeAtReset'
 import { replyTarget, sendThenLog, userRepliedTo, type ReplyTarget } from '../utils/pmReply'
 
 // The user's message. To a project coordinator, it also starts a user turn
@@ -23,6 +24,7 @@ export default defineApi(async (_event, b) => {
     beforeSend => coreSend(deps, b, { holdWhileInstalling: true, beforeSend }),
     async () => {
       userWrote(p?.coreAddress)
+      if (p?.coreAddress) resumeAtReset().cancel(p.coreAddress, 'wrote')
       target = await replyTarget(pmStore(), p?.coreAddress, text).catch(() => undefined)
       await userMessageTo(pmStore(), p?.coreAddress, text, b.tab).catch(() => {})
     },

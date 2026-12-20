@@ -80,6 +80,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Security
 
+- **Resume at reset types only into the conversation it was set on.** An arm was kept by terminal address alone: after Claude or Codex was started again in that terminal, or another terminal took the address, the confirmed message was typed into that other conversation at the reset. An arm now keeps the terminal's creation time and its program's process, and is cancelled when either changes; a resume is refused while herdr-core can not tell them. Your own message or terminal input cancels it at once, so a restart of wherdr no longer brings it back ([Snooze or resume at the reset](docs/quotas.md#snooze-or-resume-at-the-reset), WHR-813).
 - **The file viewer refuses more agents' logins.** Like Claude's and Codex's credentials, `~/.pi/agent/auth.json`, omp's `~/.omp/agent/agent.db` (and its `-wal`), and the login files of Gemini, Qwen, Cursor, OpenCode, Droid and Amp are never shown, unless *Also show protected files* is on.
 
 ## [3.2.4] — 2026-12-15

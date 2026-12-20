@@ -8,12 +8,12 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import type { Pane, Quotas } from '../../shared/types'
-import { accountOf, armRefusal, decide, endPush, restored, type CancelReason, type ResumeArm, type ResumeMode } from '../../shared/resumeAtReset'
+import { accountOf, armRefusal, decide, endPush, restored, type CancelReason, type Identity, type ResumeArm, type ResumeMode } from '../../shared/resumeAtReset'
 import { machineReadings } from '../../shared/usageLimit'
 import { writeJsonAtomicSync } from './atomicWrite'
+import { coreCall } from './core'
 import { DATA_DIR, log } from './env'
 import { HerdrError } from './herdr'
-import { talkOf } from './pmTalk'
 import { cachedQuotas } from './quotas'
 
 export interface ResumeStore { load: () => unknown, save: (arms: ResumeArm[]) => void }
@@ -41,7 +41,8 @@ export interface ResumeDeps {
   // Types the text into that pane (the composer's path); rejects when not typed.
   send: (p: Pane, text: string, id: string) => Promise<unknown>
   quotas: () => Quotas | null
-  wroteAt: (terminal: string) => number | undefined
+  // The terminal's creation time and its program's process now (null: unread).
+  identity: (p: Pane) => Promise<Identity | null>
   now?: () => number
   store?: ResumeStore
   // Each arm that ended (the server's: its push, pushEnd).
@@ -55,6 +56,7 @@ const REFUSED: Record<string, string> = {
   'automatic': 'Claude continues by itself at the reset',
   'busy': 'The agent is busy',
   'empty': 'Nothing to send',
+  'unknown': 'This conversation could not be identified',
 }
 
 export function createResumeAtReset(deps: ResumeDeps) {
@@ -76,26 +78,29 @@ export function createResumeAtReset(deps: ResumeDeps) {
 
   return {
     get: (terminal: string) => arms.get(terminal),
-    arm(p: Pane, mode: ResumeMode, text?: string): ResumeArm {
+    async arm(p: Pane, mode: ResumeMode, text?: string): Promise<ResumeArm> {
+      const id = await deps.identity(p).catch(() => null)
       const t = now()
-      const refused = armRefusal(p, mode, text, t)
+      const refused = armRefusal(p, mode, text, t, id)
       if (refused || !p.coreAddress || !p.usageLimit) throw new HerdrError(`resume_${refused || 'no-limit'}`, REFUSED[refused || 'no-limit']!)
       if (arms.get(p.coreAddress)?.sending) throw new HerdrError('resume_sending', 'Already being sent')
       const l = p.usageLimit
       const a: ResumeArm = {
         terminal: p.coreAddress, mode, program: l.program, resetsAt: l.resetsAt!, armedAt: t,
         account: accountOf(deps.quotas(), l.program, p.machine ?? ''),
+        pane: p.id, ...(id?.born !== undefined ? { born: id.born } : {}), ...(id?.pid !== undefined ? { pid: id.pid } : {}),
         ...(mode === 'resume' ? { text } : {}),
       }
       arms.set(a.terminal, a)
       save()
       return a
     },
-    // The person's Cancel. A send already started is not stopped.
-    cancel(terminal: string): boolean {
+    // The person's Cancel, or their message or terminal input there ('wrote',
+    // at once: saved before a restart could forget it). A send already started is not stopped.
+    cancel(terminal: string, reason: 'user' | 'wrote' = 'user'): boolean {
       const a = arms.get(terminal)
       if (!a || a.sending) return false
-      end(a, 'user')
+      end(a, reason)
       save()
       return true
     },
@@ -116,8 +121,10 @@ export function createResumeAtReset(deps: ResumeDeps) {
         const q = deps.quotas()
         for (const a of [...arms.values()]) {
           const pane = panes.find(p => p.coreAddress === a.terminal)
+          const identity = pane ? await deps.identity(pane).catch(() => null) : null
+          if (arms.get(a.terminal) !== a) continue // cancelled or replaced meanwhile
           const d = decide(a, {
-            pane, wroteAt: deps.wroteAt(a.terminal), now: now(),
+            pane, identity, now: now(),
             account: pane ? accountOf(q, a.program, pane.machine ?? '') : null,
             readings: pane ? machineReadings(q, a.program, pane.machine ?? '') : [],
           })
@@ -154,7 +161,13 @@ export const resumeAtReset = () => one ??= createResumeAtReset({
     return coreSend(coreInputDeps(heldMessages), { pane_id: p.id, text, client_id: id, force: true })
   },
   quotas: cachedQuotas,
-  wroteAt: terminal => talkOf([terminal]).at,
+  identity: async (p) => {
+    if (!p.coreAddress) return null
+    const d = await coreCall(process.env.HC_SOCKET || '', 'terminal.get', { terminal: p.coreAddress }, 3000) as { created_ms?: unknown, pid?: unknown, foreground?: { pid?: unknown } | null }
+    const num = (v: unknown) => typeof v === 'number' ? v : undefined
+    const born = num(d?.created_ms), pid = num(d?.foreground?.pid) ?? num(d?.pid)
+    return { ...(born !== undefined ? { born } : {}), ...(pid !== undefined ? { pid } : {}) }
+  },
   store: resumeFile(path.join(DATA_DIR, 'resume-at-reset.json')),
   ended: e => void pushEnd(e).catch(err => log(`[resume-at-reset] push: ${(err as Error).message}`)),
 })
