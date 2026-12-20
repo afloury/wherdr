@@ -850,15 +850,20 @@ tokens are case-sensitive.
 **Start tasks automatically** (task webhooks only) is off by default: a task
 from that webhook waits in To do, with *Waits for your Start* on its card, until
 you press *Start*; a coordinator cannot start it. Turned on (it asks first), the
-engine starts its tasks within the autopilot's limits and pace.
+engine starts its tasks within the autopilot's limits and pace, and at most 10
+webhook tasks a day in the project, even when the autopilot sets no daily limit.
 
 **Manual merge approval** (task webhooks only) is on by default: the engine
 never merges that webhook's tasks without your approval, whatever the workflow
 says. Turning it off asks first and warns that you accept the risk of an
 outside service's task merging on its own. The project's workflow then decides
-the merge. This holds the engine only: the task's agent runs with the same Git
-and `gh` access as any other, so your Git host's branch protection on the
-protected branches is the real gate.
+the merge. The task's agent is kept off it too: its git refuses a push to the
+task's base branch or a protected branch (a `pre-push` hook from a hooks folder
+of the task's own, set in the agent's environment only; the repository's own
+hooks still run), and a Claude agent is denied `gh pr merge`. That stops the
+plain ways, not an agent set on it (`git push --no-verify`, another tool): the
+agent keeps your Git and `gh` access, so your Git host's branch protection on
+the protected branches is the real gate.
 
 **Calls a day** caps the calls a webhook gets accepted each day (200 for a
 message webhook, 20 for a task webhook by default; up to 1000). All of a

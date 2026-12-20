@@ -27,6 +27,7 @@ export interface Wake {
   coordinator: string // project key
   kind?: WakeKind
   about?: string // a step check's task and step: "CO-1 (deploy)"
+  hook?: string // a webhook's id: its pending messages go as one (names may repeat across a workspace's members)
   reasons: string[]
   createdAt: number
   deliveredAt?: number
@@ -42,9 +43,9 @@ export interface Wake {
 export const WAKE = { QUIET_MS: 60_000, ACK_MS: 15 * 60_000, IDLE_MS: 2 * 60_000, TIMEOUT_MS: 3_600_000, TRIES: 2 } as const
 
 const mine = (q: Wake[], c: string) => q.filter(w => w.coordinator === c)
-const same = (a: Pick<Wake, 'kind' | 'about'>, b: Pick<Wake, 'kind' | 'about'>) => (a.kind ?? 'autopilot') === (b.kind ?? 'autopilot') && a.about === b.about
+const same = (a: Pick<Wake, 'kind' | 'about' | 'hook'>, b: Pick<Wake, 'kind' | 'about' | 'hook'>) => (a.kind ?? 'autopilot') === (b.kind ?? 'autopilot') && a.about === b.about && a.hook === b.hook
 const pendings = (q: Wake[], c: string) => mine(q, c).filter(w => w.deliveredAt === undefined && !w.ended)
-const pendingOf = (q: Wake[], c: string, like?: Pick<Wake, 'kind' | 'about'>) => pendings(q, c).find(w => !like || same(w, like))
+const pendingOf = (q: Wake[], c: string, like?: Pick<Wake, 'kind' | 'about' | 'hook'>) => pendings(q, c).find(w => !like || same(w, like))
 const isOpen = (w: Wake) => w.deliveredAt !== undefined && w.endedAt === undefined
 
 // New reasons join the coordinator's pending wake of the same kind (and step),

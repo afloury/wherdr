@@ -3,9 +3,9 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { github } from '../shared/pm/examples'
-import { HOOK_CLOSE, HOOK_LIMITS, hookFramed, hookPayload } from '../shared/pm/hooks'
-import { DEFAULT_AUTOPILOT, coordinatorStartRefusal } from '../shared/pm/autopilot'
-import { taskPlan } from '../shared/pm/run'
+import { HOOK_CLOSE, HOOK_LIMITS, HOOK_STARTS_PER_DAY, hookFramed, hookPayload } from '../shared/pm/hooks'
+import { DEFAULT_AUTOPILOT, NEW_AUTOPILOT, coordinatorStartRefusal } from '../shared/pm/autopilot'
+import { taskPlan, type Run, type Task } from '../shared/pm/run'
 import { splitWakes, tickWakes, wakeText } from '../shared/pm/wakes'
 import { createPmStore } from '../server/utils/pmStore'
 import { createHookStore } from '../server/utils/pmHooks'
@@ -155,8 +155,9 @@ describe('webhook endpoint', () => {
 
   it('delivers engine wakes before webhook wakes, a hook\'s pending messages as one, none while paced, and drops past the size limit', async () => {
     const t = Date.now(), at = t + 120_000
-    const w = (id: string, kind: 'webhook' | 'engine', about: string | undefined, createdAt: number) => ({ id, coordinator: 'AA', kind, about, reasons: [id], createdAt, tries: 0 })
-    const q = [w('h1', 'webhook', 'Health', t), w('h2', 'webhook', 'Health', t + 1), w('o1', 'webhook', 'Other', t + 2), w('e1', 'engine', undefined, t + 3)]
+    // A workspace's members may each have a hook named Health: hooks are told apart by their id.
+    const w = (id: string, kind: 'webhook' | 'engine', hook: string | undefined, createdAt: number, reasons = [id]) => ({ id, coordinator: 'AA', kind, ...(hook ? { about: 'Health', hook } : {}), reasons, createdAt, tries: 0 })
+    const q = [w('h1', 'webhook', 'id1', t), w('h2', 'webhook', 'id1', t + 1), w('o1', 'webhook', 'id2', t + 2), w('e1', 'engine', undefined, t + 3)]
     expect(tickWakes(q, 'AA', { status: 'idle', now: at }).deliver).toMatchObject({ id: 'e1' })
     expect(tickWakes(q.slice(0, 3), 'AA', { status: 'idle', now: at, paced: true }).deliver).toBeUndefined()
     const r = tickWakes(q.slice(0, 3), 'AA', { status: 'idle', now: at })
@@ -164,6 +165,8 @@ describe('webhook endpoint', () => {
     expect(r.changed.map(x => [x.id, x.ended])).toEqual([['h2', 'merged'], ['h1', undefined]])
     const { token } = await hooks.create('AA', { name: 'Health', kind: 'message' })
     const big = json({ text: 'x'.repeat(HOOK_LIMITS.text) })
+    // Another hook's full buffer, under the same name, takes nothing from this one's.
+    await store.saveWakes([w('b1', 'webhook', 'other', t, ['x'.repeat(HOOK_LIMITS.pending)])])
     for (let i = 0; i < 4; i++) expect((await call(token, big)).status).toBe(202)
     expect(await call(token, big)).toMatchObject({ status: 429, body: { code: 'pending_full' } })
     expect((await store.projectLog('AA')).at(-1)?.text).toMatch(/^refused \(429\): The coordinator has not received this webhook's earlier messages/)
@@ -195,6 +198,18 @@ describe('webhook endpoint', () => {
     const deps = { store, call: async (m: string) => (m === 'machine.exec' ? { code: 0, stdout: Buffer.from(meminfo).toString('base64') } : {}), machines: () => [{ key: 'm1', local: false, label: 'box', status: 'online' }] } as never
     vi.mocked(startTask).mockImplementation(async (_d, x) => store.saveTask({ ...(await store.task(x))!, state: 'working', held: undefined }))
     expect(await startHeld(deps)).toEqual([id])
+  })
+
+  it('starts at most a few webhook tasks a day, even with no daily limit', () => {
+    const now = Date.now()
+    const task = (id: string, origin: 'webhook' | 'user') => ({ id, project: 'AA', title: id, state: 'todo', origin, createdAt: now }) as never as Task
+    const started = Array.from({ length: HOOK_STARTS_PER_DAY }, (_, i) => ({ ...task(`AA-${i}`, 'webhook'), state: 'done' }) as Task)
+    const runs = started.map(x => ({ id: x.id, task: x.id, role: 'worker', attempt: 1, startedAt: now }) as never as Run)
+    const next = task('AA-90', 'webhook'), mine = task('AA-91', 'user')
+    const ap = { ...NEW_AUTOPILOT, on: true }
+    expect(coordinatorStartRefusal(ap, next, [...started, next], runs, now, false, { engine: true })).toBe(`Today's limit for webhook tasks is reached (${HOOK_STARTS_PER_DAY} started)`)
+    expect(coordinatorStartRefusal(ap, next, [...started.slice(1), next], runs.slice(1), now, false, { engine: true })).toBeUndefined()
+    expect(coordinatorStartRefusal(ap, mine, [...started, mine], runs, now, false, { engine: true })).toBeUndefined()
   })
 
   it('makes the merge wait for the user by default, and follows the workflow once the setting is off', async () => {

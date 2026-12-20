@@ -28,6 +28,8 @@ export const manualMergeOn = (h: Pick<Hook, 'manualMerge'>) => h.manualMerge !==
 export const HOOK_PER_DAY: Record<HookKind, number> = { message: 200, task: 20 }
 export const HOOK_PER_DAY_MAX = 1000
 export const HOOK_PROJECT_PER_DAY = 500
+// Webhook tasks the engine starts a day in a project, whatever the autopilot's perDay (autopilot.ts).
+export const HOOK_STARTS_PER_DAY = 10
 export const hookPerDay = (h: Pick<Hook, 'kind' | 'perDay'>) => h.perDay ?? HOOK_PER_DAY[h.kind]
 
 // Refused in a payload: control characters but newline and tab (a lone CR, ESC, DEL, C1

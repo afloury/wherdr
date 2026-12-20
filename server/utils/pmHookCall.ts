@@ -90,13 +90,13 @@ export async function hookCall(deps: HookCallDeps, authorization: string | undef
     const key = coordinatorKey(hook.project, await store.projects()), c = await store.coordinator(key)
     const run = messages.then(async (): Promise<HookAnswer> => {
       // Its undelivered messages hold up to HOOK_LIMITS.pending characters: past that, dropped.
-      const held = (await store.wakes()).filter(w => w.coordinator === key && w.kind === 'webhook' && w.about === hook.name && w.deliveredAt === undefined && !w.ended)
+      const held = (await store.wakes()).filter(w => w.coordinator === key && w.kind === 'webhook' && w.hook === hook.id && w.deliveredAt === undefined && !w.ended)
       if (held.reduce((n, w) => n + w.reasons.join('').length, reason.length) > HOOK_LIMITS.pending) return refuse(429, 'pending_full', `The coordinator has not received this webhook's earlier messages yet (${HOOK_LIMITS.pending} characters wait): this one is dropped, send it later`)
       const capped = await overCap()
       if (capped) return capped
       // Saved as its own record, merged at delivery (wakes.ts tickWakes): a delivery saving
       // the pending wake meanwhile can never drop it.
-      const w: Wake = { id: randomUUID().replace(/-/g, '').slice(0, 8), coordinator: key, kind: 'webhook', about: hook.name, reasons: [reason], createdAt: now, tries: 0 }
+      const w: Wake = { id: randomUUID().replace(/-/g, '').slice(0, 8), coordinator: key, kind: 'webhook', about: hook.name, hook: hook.id, reasons: [reason], createdAt: now, tries: 0 }
       await store.saveWakes([w])
       await log(`message for the coordinator, wake ${w.id}${c?.terminal ? '' : ': the coordinator is not running, the wake waits for it up to an hour'}`)
       return { status: 202, body: { ok: true, wake: w.id, ...(c?.terminal ? {} : { coordinator: 'not running' }) } }
