@@ -3,7 +3,9 @@ import os from 'node:os'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterAll, expect, it } from 'vitest'
+import { type ShellExec, createShellFs } from '../server/utils/fsx'
 import { createOpencodeTranscripts } from '../server/utils/opencodeTranscripts'
+import { createTranscripts } from '../server/utils/transcripts'
 
 // The `session`, `message` and `part` tables of OpenCode 1.19.6 (packages/core/src/session/sql.ts).
 const DDL = `CREATE TABLE \`session\` (
@@ -114,9 +116,38 @@ it('reads in place while OpenCode writes, pages a long session, and searches it'
   } finally { oc.close() }
 })
 
-it('answers unsupported for an OpenCode on another machine', async () => {
-  const { createTranscripts } = await import('../server/utils/transcripts')
-  const remote = { ...(await import('../server/utils/fsx')).localFs }
-  const reader = createTranscripts({ home: '/home/user', herdr: async () => ({}), fs: remote })
-  expect(await reader.chat({ id: 'p1', agent: 'opencode', cwd: '/work/project' })).toEqual({ available: false, reason: 'unsupported' })
+it('reads a remote OpenCode through its own `opencode db`, in pages under the exec limit', async () => {
+  const fx = fixture()
+  const db = new DatabaseSync(fx.file)
+  add(db, 'ses_a', ...reply(Array.from({ length: 24 }, (_, i) => ({ type: 'tool', tool: 'bash', callID: `big_${i}`, state: { status: 'completed', input: { command: `seq ${i}` }, output: `${i}`.repeat(100_000) } }))))
+  db.close()
+  // A fake machine: `opencode db "<SQL>"` runs on the fixture; stat knows nothing.
+  const sql: string[] = []
+  const replies: number[] = []
+  const machine = (hasOpencode: boolean): ShellExec => async (script, args = []) => {
+    if (!script.includes('db "$2" --format json')) return { code: 0, stdout: Buffer.alloc(0), stderr: '' }
+    sql.push(args[1]!)
+    if (!hasOpencode) return { code: 0, stdout: Buffer.from('{"missing":true}\n'), stderr: '' }
+    const conn = new DatabaseSync(fx.file, { readOnly: true })
+    try {
+      const out = Buffer.from(JSON.stringify(conn.prepare(args[1]!).all(), null, 2))
+      replies.push(out.length)
+      return { code: 0, stdout: out, stderr: '' }
+    } finally { conn.close() }
+  }
+  const herdr = async () => ({ process_info: { foreground_processes: [{ pid: 42, name: 'opencode', argv: ['opencode'], cwd: '/work/project' }] } })
+  const pane = { id: 'p1', agent: 'opencode', cwd: '/work/project', title: 'OC | Read the note' }
+  const reader = createTranscripts({ home: '/home/user', herdr, fs: createShellFs(machine(true), { statTtlMs: 0 }) })
+  const remote = await reader.chat(pane)
+  const local = await createOpencodeTranscripts({ sqlite: DatabaseSync as never }).chat({ db: fx.file, session: 'ses_a' })
+  expect(remote.items).toEqual(local.items)
+  expect(texts(remote)).toContain(`tool:seq 23 → ${'23'.repeat(10_000)}…`)
+  expect(sql.filter(q => q.includes('FROM part WHERE session_id = \'ses_a\'')).length).toBeGreaterThan(1)
+  expect(Math.max(...replies)).toBeLessThan(4 * 1024 * 1024)
+
+  sql.length = 0
+  const without = createTranscripts({ home: '/home/user', herdr, fs: createShellFs(machine(false), { statTtlMs: 0 }) })
+  expect(await without.chat(pane)).toEqual({ available: false, reason: 'unsupported' })
+  expect(await without.chat(pane)).toEqual({ available: false, reason: 'unsupported' })
+  expect(sql).toHaveLength(1)
 })
