@@ -108,15 +108,21 @@ async function save() {
     const { lookForWork: _, lookPerDay: __, keepBusy: ___, hours: ____, at: _____, ...kept } = ap.value
     if (agentEdited.value) await api('/api/pm/coordinator-agent', { project: props.c.project, program: program.value })
     if (!KEYS.some(edited)) { saved.value = true; return }
+    const asSent: Form = JSON.parse(JSON.stringify(form))
     const hours = String(form.from).trim() !== '' && String(form.to).trim() !== '' ? { hours: { from: Number(form.from), to: Number(form.to) } } : {}
     try {
       const r = await api<{ autopilot: Autopilot }>('/api/pm/autopilot', {
         project: props.c.project,
         autopilot: { ...kept, goal: form.goal, every: form.every.trim(), routines: form.routines, events: form.events, perDay: orNull(form.perDay), atOnce: orNull(form.atOnce), ...(form.lookForWork ? { lookForWork: true, lookPerDay: Number(form.lookPerDay) } : {}), ...(form.keepBusy ? {} : { keepBusy: false }), ...hours },
       })
-      // The form takes the saved values (the goal trimmed…).
-      if (r?.autopilot) { base.value = formOf(r.autopilot); Object.assign(form, formOf(r.autopilot)) }
-      saved.value = true
+      // The form takes the saved values (the goal trimmed…), except in a field
+      // changed while the save ran: what is typed is kept.
+      if (r?.autopilot) {
+        const next = formOf(r.autopilot)
+        for (const k of KEYS) if (same(form[k], asSent[k])) (form as Record<string, unknown>)[k] = next[k]
+        base.value = next
+      }
+      saved.value = !dirty.value
     } catch (e) {
       saveError.value = (e as Error).message
       if (errorField.value) return
