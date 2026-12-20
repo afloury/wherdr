@@ -43,6 +43,18 @@ export function setMemorySettings(key: string, patch: unknown, file = MEMORY_FIL
   return run
 }
 
+// A renamed machine (coreRenameMachine) keeps its settings under its new key.
+export function renameMemorySettings(from: string, to: string, file = MEMORY_FILE): Promise<void> {
+  const run = queue.then(async () => {
+    const all = await loadMemorySettings(file)
+    if (!from || from === to || !all[from]) return
+    const { [from]: kept, ...rest } = all
+    await writeFileAtomic(file, JSON.stringify({ v: 1, machines: { ...rest, [to]: kept } }) + '\n')
+  })
+  queue = run.catch(() => {})
+  return run
+}
+
 const read = new Map<string, { at: number, mem: MachineCapacity | null }>()
 // Forgets a reading: an agent just started there, its memory is not in it yet.
 export const forgetMemory = (machine: string) => read.delete(machine)
