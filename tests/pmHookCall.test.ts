@@ -83,7 +83,10 @@ describe('webhook endpoint', () => {
     expect((await store.projectLog('AA')).at(-1)).toMatchObject({ by: 'webhook Health', text: `message for the coordinator, wake ${d.id}` })
     // Calls at once each keep their own wake: none is lost.
     await Promise.all(['second', 'third'].map(t => call(token, json({ text: t }))))
-    expect((await store.wakes()).flatMap(w => w.reasons)).toEqual(['auto-heal fired on web-1', 'second', 'third'].map(t => hookFramed('Health', t)))
+    // (Their order between them is not fixed.)
+    const reasons = (await store.wakes()).flatMap(w => w.reasons)
+    expect(reasons[0]).toBe(hookFramed('Health', 'auto-heal fired on web-1'))
+    expect(reasons.slice(1).sort()).toEqual(['second', 'third'].map(t => hookFramed('Health', t)))
   })
 
   it('adds a task the engine starts, and sets aside one that reaches for secrets', async () => {
