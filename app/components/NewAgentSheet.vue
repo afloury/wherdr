@@ -13,6 +13,7 @@ import type { MachineConfig, Pane, QueuedMessage } from '#shared/types'
 import { shortHome, type ProjectDraft } from '#shared/pm/newProject'
 import { machineOf } from '#shared/ids'
 import { selectedAgentKind, visibleAgentKinds } from '~/utils/agentChoices'
+import { newTerminalSize } from '~/utils/viewerGrid'
 import type { SplitResult } from '~/composables/useSpaces'
 
 const open = newAgentOpen
@@ -181,6 +182,7 @@ async function launch() {
       ...(beside ? { beside: beside.id } : {}),
       prompt: prompt.value,
       resume: resume.value && canResume.value,
+      ...newTerminalSize(beside ? 'right' : undefined),
     })
     afterFirstMessage(r, sent)
     resetForm()
