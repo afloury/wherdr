@@ -103,6 +103,9 @@ export const notStarted = (task: Task, runs: { task: string }[]) =>
 // The open tasks that wait for this one (after, or merge after): it cannot be removed while any does.
 export const waitersOf = (id: string, tasks: Pick<Task, 'id' | 'step' | 'after' | 'mergeAfter'>[]) =>
   tasks.filter(t => t.id !== id && !t.step?.done && [...afterIds(t), ...mergeAfterIds(t)].includes(id))
+// The ids some open task waits for, read once for a whole board.
+export const waitedOn = (tasks: Pick<Task, 'id' | 'step' | 'after' | 'mergeAfter'>[]) =>
+  new Set(tasks.filter(t => !t.step?.done).flatMap(t => [...afterIds(t), ...mergeAfterIds(t)].filter(id => id !== t.id)))
 
 export function removeRefusal(task: Task, runs: { task: string }[], tasks: Task[], by: Stopper): string | undefined {
   if (!notStarted(task, runs)) return `${task.id} has started: stop it, then archive it`

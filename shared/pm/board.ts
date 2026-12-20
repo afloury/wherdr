@@ -5,7 +5,7 @@
 import { actionField, type Holder } from './workflow'
 import { caughtUpSettled, stepLabels, waitsToMerge, type PlannedStep, type StepState } from './steps'
 import type { Run, SpecNote, Task, WaitKind } from './run'
-import { notStarted, waitersOf, type Stopped } from './stop'
+import { notStarted, type Stopped } from './stop'
 import { HANDLE_AFTER_MS, stallOf, stallTurn, type Stall } from './blocked'
 import { afterIds, mergeAfterIds } from './advance'
 import { GREEN, type Check, type PrInfo } from './actions'
@@ -113,8 +113,8 @@ export function boardColumns(plans: PlannedStep[][]): string[] {
   return out
 }
 
-// tasks: the others of the board, so a task one of them waits for is not offered for removal.
-export function cardOf(task: Task, plan: PlannedStep[], runs: Run[], now = Date.now(), tasks: Task[] = []): Card {
+// waited: the ids open tasks wait for (stop.ts waitedOn): such a task is not offered for removal.
+export function cardOf(task: Task, plan: PlannedStep[], runs: Run[], now = Date.now(), waited: ReadonlySet<string> = new Set()): Card {
   const s = task.step
   const started = !!s?.started && !!plan.length
   // Working with no step recorded (started before the engine kept it): its worker's step.
@@ -184,7 +184,7 @@ export function cardOf(task: Task, plan: PlannedStep[], runs: Run[], now = Date.
     ...(task.sameFiles && task.state === 'todo' ? { sameFiles: task.sameFiles } : {}),
     ...(task.report ? { report: task.report } : {}),
     ...(task.tldrHeld ? { tldrWaits: true as const } : task.tldr?.text ? { tldr: task.tldr.text } : {}),
-    ...(notStarted(task, runs) && !waitersOf(task.id, tasks).length ? { removable: true as const } : {}),
+    ...(notStarted(task, runs) && !waited.has(task.id) ? { removable: true as const } : {}),
     ...(task.after ? { after: afterIds(task) } : {}),
     ...(task.parked && !s?.done ? { parked: { on: task.parked.on, need: task.parked.need, ...(task.parked.room ? { room: task.parked.room } : {}) } } : {}),
     ...(task.mergeAfter ? { mergeAfter: mergeAfterIds(task) } : {}),
