@@ -534,11 +534,20 @@ evidence.
 
 New opens the usual sheet. A terminal or an agent CLI (Claude, Codex…) is started with
 `terminal.run` in the chosen folder, on this machine or on a core machine (`on`), with no
-inherited parent, `wait: false` and a request label. Agents run through the machine's shell
+inherited parent, `wait: false` and a request label. On a core whose `terminal.run` takes a
+`size` (it says so in `rpc.discover`, herdr-core 0.1.18+), New, "+" and the splits start it at
+the grid of the last terminal this browser fitted (half of it for a split), so its first screen
+is drawn at the right width instead of core's headless 200×120 then resized; an older core, or a
+browser that has shown no terminal yet, keeps core's default. A task's worker gets none. Agents run through the machine's shell
 with the usual user bin folders on `PATH`. Home, folders (browser, Git detection) and
 installed agents of any machine come from `machine.exec`; folders must stay under the
 machine's home. When core does not answer in time, the inventory is searched for the label:
 found means created, not found is shown as "not confirmed" and is never relaunched blindly.
+herdr-core 0.1.22+ may answer `unavailable` while the program already runs (it could not save
+its registry, a full disk): every `terminal.run` of wherdr (New, a task's worker or reviewer,
+a coordinator) then looks for a live terminal with its labels first (each start's own: the
+request, the run, or the coordinator's start label), and takes that one; only
+when none is found is the answer a refusal, so a worker or a coordinator never starts twice.
 Resuming the last conversation and a first message are offered: the first message is sent
 once the program is ready, waits while it shows a dialog (such as trusting the folder), and the
 app says when it was not sent. Worktrees are not offered with core.
