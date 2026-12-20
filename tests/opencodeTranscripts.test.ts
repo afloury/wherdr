@@ -1,3 +1,4 @@
+import { execFile, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -125,7 +126,7 @@ CREATE TABLE session_message (id text PRIMARY KEY, session_id text NOT NULL, typ
 CREATE TABLE session_part (message_id text NOT NULL, session_id text NOT NULL, ordinal integer NOT NULL, type text NOT NULL,
   call_id text, time_created integer NOT NULL, time_updated integer NOT NULL, data text NOT NULL, PRIMARY KEY (message_id, ordinal));`
 
-it('reads a 2.x session from the V2 tables, and a 1.x one left in the same database', async () => {
+function fixtureV2(big = false) {
   const fx = fixture()
   const db = new DatabaseSync(fx.file)
   db.exec(V2_DDL)
@@ -153,7 +154,17 @@ it('reads a 2.x session from the V2 tables, and a 1.x one left in the same datab
   msg('idle', { outcome: 'succeeded' })
   msg('compaction', { status: 'completed', reason: 'auto', summary: 'Earlier work' })
   msg('assistant', { agent: 'build', model, content: [], error: { type: 'APIError', message: 'Rate limited' } })
+  if (big) {
+    const tool = (i: number) => ({ type: 'tool', id: `big_${i}`, name: 'shell', state: { status: 'completed', input: { command: `seq ${i}` }, content: [{ type: 'text', text: `${i}`.repeat(100_000) }] }, time: { created: T } })
+    msg('assistant', { agent: 'build', model, content: [] }, Array.from({ length: 24 }, (_, i) => tool(i)))
+    msg('assistant', { agent: 'build', model, content: [tool(90), tool(91)] })
+  }
   db.close()
+  return fx
+}
+
+it('reads a 2.x session from the V2 tables, and a 1.x one left in the same database', async () => {
+  const fx = fixtureV2()
 
   const reader = createOpencodeTranscripts({ sqlite: DatabaseSync as never })
   const loc = { db: fx.file, session: 'ses_v2' }
@@ -174,6 +185,23 @@ it('reads a 2.x session from the V2 tables, and a 1.x one left in the same datab
   oc.close()
   expect(texts(await reader.chat(loc, { since: r.token }))).toContain('assistant:One more line')
   expect(texts(await reader.chat({ db: fx.file, session: 'ses_a' }))?.[0]).toBe('user:Read note.txt')
+})
+
+it.skipIf(spawnSync('python3', ['-c', 'import sqlite3']).status !== 0)('reads a remote OpenCode 2.x, which has no `opencode db`, with the machine\'s Python', async () => {
+  const fx = fixtureV2(true)
+  // OpenCode 2.x reads `db` as a folder and refuses --format.
+  const bin = fs.mkdtempSync(path.join(tmp, 'bin-'))
+  fs.writeFileSync(path.join(bin, 'opencode'), '#!/bin/sh\necho "Usage: opencode [<directory>]"\necho "ERROR Unrecognized flag: --format in command opencode" >&2\nexit 1\n', { mode: 0o755 })
+  const run: ShellExec = (script, args = []) => new Promise((resolve) => {
+    execFile('sh', ['-c', script, 'sh', ...args], { encoding: 'buffer', env: { ...process.env, PATH: `${bin}:${process.env.PATH}` }, maxBuffer: 1 << 26 },
+      (err, stdout, stderr) => resolve({ code: err ? 1 : 0, stdout, stderr: stderr.toString() }))
+  })
+  const remote = await createOpencodeTranscripts({ fs: createShellFs(run, { statTtlMs: 0 }) }).chat({ db: fx.file, session: 'ses_v2', pid: 42 })
+  const local = await createOpencodeTranscripts({ sqlite: DatabaseSync as never }).chat({ db: fx.file, session: 'ses_v2' })
+  expect(remote.items).toEqual(local.items)
+  expect(texts(remote)).toContain(`tool:seq 23 → ${'23'.repeat(10_000)}…`)
+  expect(texts(remote)).toContain(`tool:seq 91 → ${'91'.repeat(10_000)}…`)
+  expect(fs.readdirSync(fx.dir)).toEqual(['opencode.db'])
 })
 
 it('reads a remote OpenCode through its own `opencode db`, in pages under the exec limit', async () => {

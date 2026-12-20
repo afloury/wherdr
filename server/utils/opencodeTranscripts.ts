@@ -5,9 +5,9 @@
 // error), their parts in `session_part` (since 2.4.6) or inline in `content`,
 // mapped to 1.x's shape (opencodeV2Rows). A session in `session_v2` is read
 // from the 2.x tables, else from the 1.x ones. The database is never written
-// and gets no sidecars (see localOpencodeQuery).
-// On another machine, OpenCode's own `opencode db` reads it (remoteOpencodeQuery),
-// in pages that each stay well under the exec reply limit.
+// and gets no sidecars (see localOpencodeQuery). On another machine, 1.x's
+// own `opencode db`, else (2.x) python3, reads it (remoteOpencodeQuery), in
+// pages that each stay well under the exec reply limit.
 import type { ChatResponse, ModelInfo } from '../../shared/types'
 import { excerpt, matchAt } from '../../shared/searchText'
 import { HerdrError } from './herdr'
@@ -57,6 +57,24 @@ const page = (cols: string, table: string) => `SELECT * FROM (SELECT *, sum(leng
   WHERE acc <= ${PAGE_BYTES} OR acc = len ORDER BY r LIMIT ${PAGE_ROWS}`
 const MESSAGES = page(`id AS mid, time_created AS t, ${MESSAGE} AS d`, 'message')
 const PARTS = page(`id AS pid, message_id AS mid, ${PART} AS d`, 'part')
+// 2.x: a part (of `session_part`, or of a message's inline `content`) over
+// ROW_BYTES keeps its text, a tool's input keys, joined output and error.
+const cutOf = (col: string, p: string) => `substr(json_extract(${col}, '${p}'), 1, 20001)`
+const PART_V2 = (col: string) => `CASE WHEN length(CAST(${col} AS BLOB)) <= ${ROW_BYTES} THEN ${col} ELSE json_set(
+  json_remove(${col}, '$.text', '$.native', '$.state.input', '$.state.content', '$.state.error', '$.state.metadata'),
+  '$.text', ${cutOf(col, '$.text')}, '$.state.error', json_object('message', ${cutOf(col, '$.state.error.message')}),
+  '$.state.content', json_array(json_object('type', 'text', 'text',
+    (SELECT substr(group_concat(json_extract(c.value, '$.text'), char(10)), 1, 20001) FROM json_each(${col}, '$.state.content') c))),
+  '$.state.input', json_object(${INPUT_KEYS.map(k => `'${k}', ${cutOf(col, `$.state.input.${k}`)}`).join(', ')},
+    'questions', json_array(json_object('question', ${cutOf(col, '$.state.input.questions[0].question')}))),
+  '$.state.metadata', json_object('answers', json(json_extract(${col}, '$.state.metadata.answers')))) END`
+const MESSAGE_V2 = `CASE WHEN length(CAST(data AS BLOB)) <= ${ROW_BYTES} THEN data ELSE json_set(
+  json_remove(data, '$.text', '$.content', '$.error', '$.summary', '$.native', '$.snapshot', '$.files'),
+  '$.text', ${cut('$.text')}, '$.error', CASE WHEN json_extract(data, '$.error') IS NULL THEN NULL
+    ELSE json_object('type', ${cut('$.error.type')}, 'message', ${cut('$.error.message')}) END,
+  '$.content', (SELECT json_group_array(json(${PART_V2('e.value')})) FROM json_each(data, '$.content') e)) END`
+const MESSAGES_V2 = page(`id AS mid, seq AS t, type, ${MESSAGE_V2} AS d`, 'session_message')
+const PARTS_V2 = page(`message_id AS mid, ordinal AS o, ${PART_V2('data')} AS d`, 'session_part')
 
 async function pages<T extends { r: number, n: number }>(query: Query, sql: string, session: string): Promise<T[]> {
   const all: T[] = []
@@ -78,6 +96,18 @@ async function remoteRows(query: Query, session: string): Promise<Row[]> {
   return msgs.sort((a, b) => a.t - b.t || cmp(a.mid, b.mid)).flatMap((m): Row[] => {
     const ps = (byMsg.get(m.mid) || []).sort((a, b) => cmp(a.pid, b.pid))
     return ps.length ? ps.map(p => ({ mid: m.mid, mdata: m.d, pdata: p.d })) : [{ mid: m.mid, mdata: m.d, pdata: null }]
+  })
+}
+// The rows of the local 2.x JOIN, in its order (message seq, part ordinal).
+async function remoteV2Rows(query: Query, session: string, stored: boolean): Promise<V2Row[]> {
+  const msgs = await pages<{ r: number, n: number, mid: string, t: number, type: string, d: string }>(query, MESSAGES_V2, session)
+  const parts = stored ? await pages<{ r: number, n: number, mid: string, o: number, d: string }>(query, PARTS_V2, session) : []
+  const byMsg = new Map<string, typeof parts>()
+  for (const p of parts) byMsg.set(p.mid, [...byMsg.get(p.mid) || [], p])
+  return msgs.sort((a, b) => a.t - b.t).flatMap((m): V2Row[] => {
+    const ps = (byMsg.get(m.mid) || []).sort((a, b) => a.o - b.o)
+    const row = { mid: m.mid, type: m.type, mdata: m.d }
+    return ps.length ? ps.map(p => ({ ...row, pdata: p.d })) : [{ ...row, pdata: null }]
   })
 }
 const parse = (s: string | Json | null): Json => {
@@ -217,7 +247,7 @@ export function createOpencodeTranscripts({ fs = localFs, sqlite, now = Date.now
       if (first?.seen !== stamp) remember(observed, loc.db, { seen: stamp, at: now() })
       else if (stamp && now() - first.at >= SETTLE_MS) seen = stamp
     }
-    const tables = await opencodeTables(fs, query)
+    const tables = await opencodeTables(query)
     const stampOf = async (sessions: string, messages: string, parts: string | null) => {
       const count = (t: string) => `(SELECT count(*) || ':' || ifnull(max(time_updated), 0) FROM ${t} WHERE session_id = ?)`
       const [head] = await query<{ s: number, m: string, p: string }>(`SELECT (SELECT count(*) FROM ${sessions} WHERE id = ?) AS s,
@@ -238,7 +268,7 @@ export function createOpencodeTranscripts({ fs = localFs, sqlite, now = Date.now
     const hit = docs.get(key)
     if (hit?.stamp === stamp) { hit.seen = seen; return hit.doc }
     // One statement: one consistent snapshot of the messages and their parts.
-    const rows = remote ? await remoteRows(query, loc.session)
+    const rows = remote ? (v2 ? opencodeV2Rows(await remoteV2Rows(query, loc.session, v2Parts)) : await remoteRows(query, loc.session))
       : v2 ? opencodeV2Rows(await query<V2Row>(v2Parts
         ? `SELECT m.id AS mid, m.type AS type, m.data AS mdata, p.data AS pdata FROM session_message m
           LEFT JOIN session_part p ON p.message_id = m.id WHERE m.session_id = ? ORDER BY m.seq, p.ordinal`

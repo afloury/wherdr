@@ -293,9 +293,9 @@ gets sidecars: it opens read-only in place only while Hermes' gateway holds
 Hermes' own Python, without copying the database.
 
 OpenCode (`opencode`, 1.19.6 to 2.6.6) opens in Conversation view on the local
-machine, and OpenCode 1.x also on another core machine. A machine where no
-OpenCode binary is found, or only a 2.x one, says *Conversation unavailable
-for this agent* with *View terminal*, and is asked again at most every 8 seconds. Its sessions live in one SQLite file for every
+machine and on another core machine. A machine where no OpenCode binary is
+found (for 2.x, or no `python3`) says *Conversation unavailable for this
+agent* with *View terminal*, and is asked again at most every 8 seconds. Its sessions live in one SQLite file for every
 project (`$XDG_DATA_HOME/opencode/opencode.db`, or `OPENCODE_DB`), and no file
 names the session of a process, so the terminal's session is picked, read-only,
 by `server/utils/opencodeSessions.ts`, never by a guess: the session `-s`
@@ -319,11 +319,12 @@ file do not cause a re-read. The default database path is used
 (`~/.local/share/opencode/opencode.db`); `OPENCODE_DB` or `XDG_DATA_HOME` set
 only for the OpenCode process are not followed yet. On another machine the
 same session is read by OpenCode's own binary through `machine.exec`
-(`opencode db "<SELECT>" --format json`, which 2.x no longer has; no `sqlite3`
-or Python needed): the
+(`opencode db "<SELECT>" --format json`; no `sqlite3` or Python needed): the
 pane process's executable (`/proc/<pid>/exe`), else `opencode` on `PATH` or in
 `~/.opencode/bin`. That opens the database as every OpenCode start does (its
-migrations and a passive WAL checkpoint), so it is not a pure read. Messages
+migrations and a passive WAL checkpoint), so it is not a pure read. OpenCode
+2.x has no `opencode db`: there the machine's `python3` runs the same queries
+on the database read-only, opened as the local read opens it. Messages
 and parts are read in pages after a `rowid` cursor, each up to 1.5 MiB of data
 so every reply stays under the 4 MiB exec limit; a part over 64 KiB keeps only
 what the view shows, cut where the local read cuts it. A database and WAL
