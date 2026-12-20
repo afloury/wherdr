@@ -313,7 +313,7 @@ onUnmounted(() => clearInterval(timer))
 </template>
 
 <style scoped>
-.coord-list { display: grid; }
+.coord-list { display: grid; grid-template-columns: minmax(0, 1fr); }
 /* One line per row, on the panel's background like the agent cards; only the
    open one gets the active machine tab's tone, the accent left bar and text. */
 .coord-row { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; width: 100%; min-height: 30px; padding: 4px 10px 4px 12px; border: 0; background: var(--bg-2); color: var(--text); text-align: left; cursor: pointer; }
