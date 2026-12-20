@@ -2,7 +2,7 @@
 // wherdr.* labels on herdr-core, so the engine finds it again after a restart.
 import type { NeedsHuman } from './needsHuman'
 import type { Project } from './project'
-import { checkPrefs, modelMisfit, modelProgram, programName, reviewerCheck, validModel, type ContextSpec, type Program, type TextPref, type WorkflowError, type Prefs, type Step, type Template, type Weight } from './workflow'
+import { checkPrefs, effortArgs, modelMisfit, modelProgram, programName, reviewerCheck, validModel, type ContextSpec, type Program, type TextPref, type WorkflowError, type Prefs, type Step, type Template, type Weight } from './workflow'
 import { commandWords, resolveAgent, type AgentRef, type NamedAgent } from './namedAgents'
 import type { ContextFolder } from './context'
 import { fillBase, planSteps, type StepState } from './steps'
@@ -193,7 +193,7 @@ export function refusedModelOf(text: string): string | undefined {
   return m ? (m[1] ?? m[2] ?? m[3] ?? '') : undefined
 }
 export const isAuthFailure = (text: string) => /not logged in|log ?in again|please (run )?\/?login|authenticat|unauthori[sz]ed|invalid api key|\b401\b/i.test(text)
-export { PROGRAMS, SAME_MODEL, programName } from './workflow'
+export { EFFORTS, PROGRAMS, SAME_MODEL, effortText, programName } from './workflow'
 
 export const runLabels = (install: string, run: Run) =>
   ({ [LABEL.install]: install, [LABEL.task]: run.task, [LABEL.run]: run.id, [LABEL.role]: run.role })
@@ -235,13 +235,14 @@ const quote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`
 // session.resume: the conversation taken up again with that first message,
 // or (true) with none, costing no model turn until the user writes.
 // extra: options after the program's own (Claude's --settings for its resume reporter, programResume.ts).
-export function agentLine(agent: string | AgentRef, model: string, instructions: string, session?: { id: string, resume?: string | true }, then?: string, dirs: string[] = [], extra: string[] = []) {
-  const { program, command } = typeof agent === 'string' ? { program: agent, command: undefined } : agent
+// agent.effort: its reasoning effort, passed the way its program takes it (effortArgs).
+export function agentLine(agent: string | AgentRef & { effort?: string }, model: string, instructions: string, session?: { id: string, resume?: string | true }, then?: string, dirs: string[] = [], extra: string[] = []) {
+  const { program, command, effort } = typeof agent === 'string' ? { program: agent, command: undefined, effort: undefined } : agent
   const own = program === 'claude' && session ? (session.resume ? ['--resume', session.id] : ['--session-id', session.id])
     : program === 'codex' && session?.resume ? ['resume', session.id] : []
   const first = !session?.resume || !own.length ? [`Read ${instructions} and follow it.${then ? ` ${then}` : ''}`] : session.resume === true ? [] : [session.resume]
   const [exe, ...options] = command ? commandWords(command) : [program]
-  return ['exec', exe!, ...options, ...(program === 'codex' ? CODEX_NO_UPDATE : []), ...dirArgs(program, dirs), ...extra, '--model', model, ...own, ...first].map((s, i) => (i < 2 ? s : quote(s))).join(' ')
+  return ['exec', exe!, ...options, ...(program === 'codex' ? CODEX_NO_UPDATE : []), ...dirArgs(program, dirs), ...extra, '--model', model, ...effortArgs(program, effort), ...own, ...first].map((s, i) => (i < 2 ? s : quote(s))).join(' ')
 }
 
 // How a program gets access to folders beside its worktree: the one place that
@@ -314,7 +315,7 @@ function workerModel(levels: (Prefs | undefined)[], program: string, named: read
 // another program's family, refused at task add and task edit too).
 // named: the named agents (Settings › Agents) a pref may name; agent and
 // command then say which one and how to start it.
-export function workerPlan(t: Template, task: Pick<Task, 'type' | 'prefs'>, named: readonly NamedAgent[] = []): AgentRef & { model: string } | { reason: string, misfit?: true } {
+export function workerPlan(t: Template, task: Pick<Task, 'type' | 'prefs'>, named: readonly NamedAgent[] = []): AgentRef & { model: string, effort?: string } | { reason: string, misfit?: true } {
   const tt = t.taskTypes[task.type]
   if (!tt) return { reason: `The template has no task type "${task.type}"` }
   if (!typeSteps(t, task.type).some(s => s.holder === 'worker')) return { reason: `Task type "${task.type}" has no worker step` }
@@ -326,7 +327,8 @@ export function workerPlan(t: Template, task: Pick<Task, 'type' | 'prefs'>, name
   if (!validModel(ref.program, model)) return { reason: model ? `Invalid model "${model}"` : 'No model set: add prefs.model to the template (the model is always pinned)' }
   const misfit = modelMisfit(ref.program, model, `--model or prefs.models.${ref.program}`)
   if (misfit) return { reason: misfit, misfit: true }
-  return { ...ref, model }
+  const effort = prefOf(t, task, 'effort')
+  return { ...ref, model, ...(effort ? { effort } : {}) }
 }
 
 // Why a task's prefs give its worker or its reviewer a model of another
@@ -341,16 +343,19 @@ export function modelRefusal(t: Template, task: Pick<Task, 'type' | 'prefs'>, na
 // out: why the review agent cannot take this review now (its account at its
 // limit). With reviewFallbackAgent and reviewFallbackModel set, the fallback
 // takes it (`switched` says why); without, nothing changes.
-export function reviewerPlan(t: Template, task: Pick<Task, 'type' | 'prefs'>, out?: string, named: readonly NamedAgent[] = []): AgentRef & { model: string, switched?: string } | { reason: string, misfit?: true } {
+export function reviewerPlan(t: Template, task: Pick<Task, 'type' | 'prefs'>, out?: string, named: readonly NamedAgent[] = []): AgentRef & { model: string, effort?: string, switched?: string } | { reason: string, misfit?: true } {
   const worker = workerPlan(t, task, named)
   if ('reason' in worker) return worker
   if (!typeSteps(t, task.type).some(s => s.holder === 'reviewer')) return { reason: `Task type "${task.type}" has no reviewer step` }
   const pick = (k: TextPref) => prefOf(t, task, k)
-  const main = reviewerCheck(worker, pick('reviewAgent') || worker.agent || worker.program, pick('reviewModel'), 'reviewModel', named)
+  // The fallback reviewer thinks as hard as the main one.
+  const effort = pick('reviewEffort')
+  const withEffort = <T extends object>(r: T): T & { effort?: string } => (effort && !('reason' in r) ? { ...r, effort } : r)
+  const main = withEffort(reviewerCheck(worker, pick('reviewAgent') || worker.agent || worker.program, pick('reviewModel'), 'reviewModel', named))
   const agent = pick('reviewFallbackAgent'), model = pick('reviewFallbackModel')
   if (!out || (!agent && !model) || 'reason' in main) return main
   if (!agent || !model) return { reason: 'reviewFallbackAgent and reviewFallbackModel go together' }
-  const fallback = reviewerCheck(worker, agent, model, 'reviewFallbackModel', named)
+  const fallback = withEffort(reviewerCheck(worker, agent, model, 'reviewFallbackModel', named))
   return 'reason' in fallback ? fallback : { ...fallback, switched: out }
 }
 
