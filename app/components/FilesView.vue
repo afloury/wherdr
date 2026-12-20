@@ -332,7 +332,7 @@ function icon(e: FileEntry) {
             <button v-else-if="preview.kind === 'image'" type="button" class="files-image-open" :aria-label="t('Enlarge image')" @click="preview.dataUrl && openLightbox([preview.dataUrl])">
               <img class="files-image" :src="preview.dataUrl" :alt="preview.path">
             </button>
-            <PdfPreview v-else-if="preview.kind === 'pdf'" :key="`${inlineUrl}:${reloads}`" :src="inlineUrl" :title="preview.path" />
+            <LazyPdfPreview v-else-if="preview.kind === 'pdf'" :key="`${inlineUrl}:${reloads}`" :src="inlineUrl" :title="preview.path" />
             <template v-else-if="preview.kind === 'video'">
               <p v-if="videoFailed" class="changes-notice" role="alert">{{ t('This video cannot be played here. Use Open or Download.') }}</p>
               <!-- Streamed in pieces (Range); playsinline: no forced full screen on iPhone. -->

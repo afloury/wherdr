@@ -168,7 +168,8 @@ Claude Code, Codex, omp, Devin, Command Code, Antigravity, Hermes Agent, OpenCod
   row, marked *sent when it finishes*, with Claude's **Send now** under it: never a bubble, never
   a **Send now** with no message.
   While that agent does not run, nothing is typed: its next start's first message lists what you
-  applied or cancelled since.
+  applied or cancelled since, as the same *From the card* row (at Alfred's start too, beside its
+  collapsed start instructions).
 - **Files and screenshots beside the conversation**: an agent can show you a file of its own
   folder (`wherdr pm ui show file docs/plan.md`, a path relative to its folder: never `~`, `..`
   or a path outside it), a coordinator also a file of one of its project's tasks' folders (its
@@ -431,7 +432,8 @@ questions, takes words for the whole card ("yes, and also…"): they go in the s
 last line of their own, `Note: <your words>`, which the agent is told to read and follow; a
 comment alone is enough to send (every question then `skip`). Typing in it or in an Other… field
 never triggers the digit and letter keys. Like choice buttons, the card stays
-live until you answer it, even under a later agent message; once answered it is greyed with the
+live until you answer it, even under a later agent message, and locked while your reply waits
+to be sent (a reopen too); Cancel on that reply puts it back live. Once answered it is greyed with the
 answers given and the comment under them. In
 Tasks to review, the card in the agent's question answers it the same way.
 

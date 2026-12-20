@@ -156,6 +156,11 @@ export default defineNuxtConfig({
     'nitro:config'(config) {
       for (const dir of config.publicAssets || []) if (dir?.baseURL === '/_nuxt/') dir.fallthrough = true
     },
+    // PDF.js (330 KB, PdfPreview.vue) is fetched when a PDF opens, never preloaded
+    // or prefetched by a page that shows none.
+    'build:manifest'(manifest) {
+      for (const m of Object.values(manifest)) if (/^pdf(\.worker)?\.min\./.test(m.file)) { m.preload = false; m.prefetch = false }
+    },
   },
 
   // App code always revalidated (otherwise an iPhone keeps the old version
