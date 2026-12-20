@@ -28,6 +28,7 @@ export function bindOpencodeTerminal(runId: string, terminal: string, exec: Exec
   if (a) access.set(runId, { ...a, terminal, exec })
 }
 // The API of the OpenCode wherdr started in this terminal (the latest one: core reuses addresses).
+// A run saved as ended drops its entry (pmStore's saveRun): never an old run's port.
 export interface OpencodeApi { access: OpencodeAccess, exec: Exec }
 export function opencodeAt(terminal: string | null | undefined): OpencodeApi | undefined {
   const a = terminal ? [...access.values()].findLast(x => x.terminal === terminal) : undefined
@@ -127,12 +128,11 @@ export async function answerOpencode(api: OpencodeApi, identity: string, index: 
   if (done === undefined) throw new HerdrError('unreachable', 'OpenCode refused the answer: answer in its terminal.')
 }
 
-// The task's one-tap allow or deny: its oldest permission request, once or reject.
-// false: none waits; undefined: the API did not answer.
-export async function permitOpencode(api: OpencodeApi, allow: boolean): Promise<boolean | undefined> {
+// The task's one-tap allow or deny, to the request the task shows (Task.waitAsk): once or reject.
+// false: that request no longer waits (answered, or another one came); undefined: the API did not answer.
+export async function permitOpencode(api: OpencodeApi, allow: boolean, id: string): Promise<boolean | undefined> {
   const perms = await opencodeRequest<PermissionRequest[]>(api.exec, api.access, 'GET', '/permission')
   if (!Array.isArray(perms)) return undefined
-  const r = perms[0]
-  if (!r) return false
-  return await opencodeRequest(api.exec, api.access, 'POST', `/permission/${encodeURIComponent(r.id)}/reply`, { reply: allow ? 'once' : 'reject' }) !== undefined || undefined
+  if (!perms.some(r => r.id === id)) return false
+  return await opencodeRequest(api.exec, api.access, 'POST', `/permission/${encodeURIComponent(id)}/reply`, { reply: allow ? 'once' : 'reject' }) !== undefined || undefined
 }

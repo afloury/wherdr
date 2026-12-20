@@ -32,7 +32,7 @@ import { isOpen, type Incident, type Recovery } from '../../shared/pm/incident'
 import { recordGone, type CoreList } from './pmIncidents'
 import { interruptTask } from './pmRecovery'
 import { pmDir } from './pmHome'
-import { bindOpencodeTerminal, forgetOpencodeAccess, newOpencodeAccess, trackOpencodeSession } from './opencodeApi'
+import { bindOpencodeTerminal, newOpencodeAccess, trackOpencodeSession } from './opencodeApi'
 import { INSTRUCTIONS_CAP, repoPath, workspaceInstructions, workspaceOf, workspaceSkills } from '../../shared/pm/workspace'
 import { contextArgs, contextLine, contextMembers, contextRoot, contextSection, taskContext, type ContextFolder } from '../../shared/pm/context'
 import type { Template } from '../../shared/pm/workflow'
@@ -593,7 +593,6 @@ async function startOnce(deps: PmLaunchDeps, id: unknown, { handover, revive, on
       return task.step?.started ? noteBack(store, now, taskPlan(t, now, p), by, `started again by the ${by}`) : now
     }
     await store.saveRun({ ...run, state: 'ended', endedBy: 'exit' })
-    forgetOpencodeAccess(run.id)
     // An agent that exits at once gets one more attempt, never a loop.
     if (run.attempt > 1 || failed.code === NOT_FOUND)
       return wait(store, task, `${plan.program} stopped right after starting (exit code ${failed.code}). Last output:\n${failed.lines || '(none)'}`, isAuthFailure(failed.lines) ? 'auth' : undefined)

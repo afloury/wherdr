@@ -27,7 +27,8 @@ import { createPiTranscripts } from './piTranscripts'
 import { type OpencodeLoc, createOpencodeTranscripts } from './opencodeTranscripts'
 import { isSqliteUnsupported } from './sqliteDb'
 import { opencodeDbPath, opencodeSelect, opencodeSession } from './opencodeSessions'
-import { geminiArgvIndex } from './geminiSessions'
+import { geminiArgvIndex, geminiRoot, geminiSession } from './geminiSessions'
+import { createGeminiTranscripts } from './geminiTranscripts'
 import { readParsedJobs } from './claudeJobs'
 
 const PREVIEW_BYTES = 256 * 1024 // card previews read this much first (latestReply)
@@ -1538,6 +1539,7 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
   const opencode = createOpencodeTranscripts({ fs })
   // OpenCode panes whose machine cannot read OpenCode (no binary, no node:sqlite).
   const opencodeUnsupported = new Set<string>()
+  const gemini = createGeminiTranscripts({ fs })
   const pi = createPiTranscripts({ home, fs, herdr, parse: (lines, h, cwd) => parseOmp(lines, h, [], cwd, 'pi') })
   // File -> state (size, generation) and when this server first saw it, for
   // whole-second mtimes (see SETTLE_MS); `file|size|gen` -> checksum of the
@@ -1947,6 +1949,13 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
           if (!isSqliteUnsupported(e)) throw e
           opencodeUnsupported.add(pane.id)
         }
+      } else if (pane.agent === 'gemini') {
+        // The session file the terminal writes to, never a guess. Gemini's own
+        // GEMINI_CLI_HOME is not read from its process yet.
+        const root = geminiRoot({}, home)
+        const proc = root ? await paneProcess(pane.id, 'gemini') : null
+        const file = proc ? await geminiSession(fs, root!, { argv: proc.argv, argvExact: proc.argvExact, cwd: proc.cwd || pane.cwd, startedAt: proc.startedAt }) : null
+        if (file) loc = { file, session: path.basename(file, '.jsonl') }
       } else if (pane.agent === 'codex') loc = await locateCodexPane(pane)
       else if (pane.agent === 'pi') loc = await pi.locate(pane, true)
       else if (pane.agentSession) {
@@ -2304,6 +2313,7 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
     if (pane.agent === 'agy') return agy.search({ ...pane, agentSession: loc.session }, query, deadline)
     if (pane.agent === 'hermes') return hermes.search(hermesLoc(loc), query, deadline)
     if (pane.agent === 'opencode') return opencode.search(opencodeLoc(loc), query, deadline)
+    if (pane.agent === 'gemini') return gemini.search(loc, query, deadline)
     if (pane.agent === 'pi') return pi.search(loc, query, deadline)
     // The transcript path tells the real kind (closed agent mislabeled).
     const kind = transcriptKind(loc.file) || pane.agent
@@ -2375,6 +2385,12 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
     if (pane.agent === 'opencode') {
       const r = await opencode.chat(opencodeLoc(loc), opts)
       for (const item of r.items || []) if (item.role === 'assistant' && item.ref) replyKeys.set(item, `opencode:${r.session}:${item.ref}`)
+      return r
+    }
+    if (pane.agent === 'gemini') {
+      const r = await gemini.chat(loc, opts)
+      if (!r.available) { locCache.delete(pane.id); lastLoc.delete(pane.id) }
+      for (const item of r.items || []) if (item.role === 'assistant' && item.ref) replyKeys.set(item, `gemini:${r.session}:${item.ref}`)
       return r
     }
     if (pane.agent === 'pi') {
@@ -2528,6 +2544,7 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
     // short-preview path carries generation evidence.
     if (pane.agent === 'cmd') return null
     if (pane.agent === 'agy' || pane.agent === 'hermes' || pane.agent === 'opencode' || pane.agent === 'pi') return null // SQLite or branched tree, not linear JSONL.
+    if (pane.agent === 'gemini') return null // Upserted messages: the end alone is not the conversation.
     if (!hasTranscript(pane.agent)) return null
     const loc = await locate(pane)
     if (!loc) return null
@@ -2570,7 +2587,7 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
     if (!loc || path.basename(loc.file) !== fileId) return null
     if (pane.agent === 'devin') return devin.image({ ...pane, agentSession: loc.session }, fileId, ref, index)
     if (pane.agent === 'agy') return agy.image({ ...pane, agentSession: loc.session }, fileId, ref, index)
-    if (pane.agent === 'hermes' || pane.agent === 'opencode') return null
+    if (pane.agent === 'hermes' || pane.agent === 'opencode' || pane.agent === 'gemini') return null
     const m = /^(\d+):(\d+)$/.exec(String(ref || ''))
     if (!m) return null
     const off = Number(m[1])
@@ -2634,6 +2651,10 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
     if (pane.agent === 'pi') {
       const loc = await locate(pane)
       return loc ? pi.model(loc) : null
+    }
+    if (pane.agent === 'gemini') {
+      const loc = await locate(pane)
+      return loc ? gemini.model(loc) : null
     }
     if (!pane.agent || !['claude', 'codex', 'omp', 'cmd'].includes(pane.agent)) return null
     const loc = await locate(pane)
