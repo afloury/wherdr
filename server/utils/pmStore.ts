@@ -29,6 +29,7 @@ import type { Receipt } from '../../shared/pm/actions'
 import { SHOT_FILE_RE } from '../../shared/pm/shots'
 import { withMark } from '../../shared/pm/times'
 import { HerdrError } from './herdr'
+import { forgetOpencodeAccess } from './opencodeApi'
 import type { FolderOptions } from '../../shared/pm/newProject'
 import type { Elsewhere } from '../../shared/pm/elsewhere'
 import { MAIN, type CoordinatorAgent, type NotedTurn, type Proposal, type ProposalAnswer } from '../../shared/pm/coordinator'
@@ -561,7 +562,8 @@ export function createPmStore(dir = path.join(DATA_DIR, 'projects')) {
       await writeJson(file, next)
       return next
     }),
-    saveRun: (r: Run) => write(() => writeJson(path.join(files.runs, `${r.id}.json`), r)),
+    // An ended run's OpenCode API is forgotten: its address may be reused by another agent.
+    saveRun: (r: Run) => write(() => writeJson(path.join(files.runs, `${r.id}.json`), r)).then(() => { if (r.state === 'ended') forgetOpencodeAccess(r.id) }),
     receipt: (id: string) => readJson<Receipt>(path.join(files.receipts, `${id}.json`)),
     saveReceipt: (r: Receipt) => write(() => writeJson(path.join(files.receipts, `${r.id}.json`), r)),
 

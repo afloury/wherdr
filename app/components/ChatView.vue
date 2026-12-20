@@ -1233,7 +1233,8 @@ function syncQuoted() {
   }
 }
 // `choices` buttons (utils/markdown.ts): a tap sends the option as the user's
-// reply, quoted to the question before them (or to the message). They stay
+// reply, quoted to the question before them (or to the message, with the
+// card's rank after the first, so two cards never share an answer). They stay
 // live until a message answers them, even under a later agent message
 // (a wake, a report); then greyed, the answer given pressed. One still on its
 // way counts (no second answer); cancelled, the card is live again.
@@ -1241,7 +1242,10 @@ function choiceRef(btn: HTMLElement): Reference | null {
   const key = btn.closest<HTMLElement>('[data-hit-key]')?.dataset.hitKey
   const b = key ? blocks.value.find(x => x.key === key) : null
   if (!b || b.k !== 'assistant') return null
-  return btn.dataset.q ? pointRef(btn.dataset.q, b.time, b.rid) : messageRef(b.text.replace(/^```wherdr\n[\s\S]*?^```$/gm, ''), b.time, b.rid)
+  if (btn.dataset.q) return pointRef(btn.dataset.q, b.time, b.rid)
+  // Quoted to the message: a card after the first adds its rank (utils/questionReply.ts markChoices).
+  const card = btn.closest<HTMLElement>('.w-choices, .w-questions')?.dataset.card || null
+  return { ...messageRef(b.text.replace(/^```wherdr\n[\s\S]*?^```$/gm, ''), b.time, b.rid), n: card }
 }
 function sentAnswer(key: string, ref: Reference): string | null {
   const at = blocks.value.findIndex(b => b.key === key)

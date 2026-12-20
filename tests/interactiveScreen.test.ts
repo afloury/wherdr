@@ -46,7 +46,12 @@ describe('terminal fallback after native recognition', () => {
     expect(classifyScreen({ text: ['  ┃  Earlier message', '', '     Hi there.', '', ...field].join('\n'), agent: 'opencode', status: 'idle' })).toBe('input')
     expect(classifyScreen({ text: ['  ┃  Earlier message', '', '     Hi there.'].join('\n'), agent: 'opencode', status: 'idle' })).toBe('terminal')
   })
-  it.each(['gemini', 'kimi', null])('does not infer a menu from an unsupported agent %s', agent => {
+  it('confirms the Gemini CLI 0.74 field, and nothing without its box', () => {
+    const box = ['─'.repeat(44), ' Shift+Tab to accept edits', '▄'.repeat(44), ' > Draft text', '▀'.repeat(44), ' workspace (/directory)    branch', ' ~/project                 main   …']
+    expect(classifyScreen({ text: ['Hi there.', '', ...box].join('\n'), agent: 'gemini', status: 'idle' })).toBe('input')
+    expect(classifyScreen({ text: 'Hi there.\n > not a field', agent: 'gemini', status: 'idle' })).toBe('terminal')
+  })
+  it.each(['kimi', null])('does not infer a menu from an unsupported agent %s', agent => {
     expect(classifyScreen({ text: 'A normal reply without a known input marker', agent })).toBe('unknown')
   })
   it.each([
