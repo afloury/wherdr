@@ -1,0 +1,79 @@
+// A call to a project's inbound webhook (POST /api/pm/hook). The bearer token
+// alone picks the project and the kind (pmHooks.ts byToken, constant-time); the
+// body must match its kind's schema (shared/pm/hooks.ts). message: a wake of the
+// project's coordinator; task: a task the engine starts like any other, unless
+// the light check sets it aside for the user. Every call with a valid token is in
+// the project's log (outcome, why refused or set aside), never the token.
+import { randomUUID } from 'node:crypto'
+import { HOOK_LIMITS, hookFramed, hookLine, hookPayload, manualMergeOn, setAsideWhy, type Hook } from '../../shared/pm/hooks'
+import { enqueue } from '../../shared/pm/wakes'
+import { coordinatorKey } from '../../shared/pm/workspace'
+import type { PmStore } from './pmStore'
+
+export interface HookCallDeps {
+  store: PmStore
+  byToken: (token: string) => Promise<Hook | null>
+  // The user told of a task set aside (a push).
+  notify?: (title: string, body: string, project: string) => Promise<unknown>
+}
+export interface HookAnswer { status: number, body: Record<string, unknown> }
+
+// Per hook: its calls in the last minute, and when a refusal for the rate was last logged.
+const recent = new Map<string, number[]>()
+const rateLogged = new Map<string, number>()
+export const resetHookRates = () => { recent.clear(); rateLogged.clear() }
+function overRate(id: string, now: number) {
+  const calls = (recent.get(id) ?? []).filter(t => now - t < 60_000)
+  const over = calls.length >= HOOK_LIMITS.perMinute
+  recent.set(id, over ? calls : [...calls, now])
+  return over
+}
+
+export const SET_ASIDE_WAIT = (why: string) => `Set aside by the webhook check: ${why}. Read it; start it from its card if it is legitimate, or remove it.`
+
+// body: the raw body, or null when over HOOK_LIMITS.body.
+export async function hookCall(deps: HookCallDeps, authorization: string | undefined, body: Buffer | null, now = Date.now()): Promise<HookAnswer> {
+  const { store } = deps
+  const token = /^Bearer\s+(\S+)\s*$/i.exec(authorization ?? '')?.[1]
+  const hook = token ? await deps.byToken(token) : null
+  // Missing, malformed, wrong, revoked, or its project gone: one answer for all.
+  if (!hook) return { status: 401, body: { error: 'Missing or invalid webhook token', code: 'unauthorized' } }
+  const by = `webhook ${hook.name}`
+  const log = (text: string, task?: string) => store.logProject(hook.project, { by, text, ...(task ? { task } : {}) })
+  const refuse = async (status: number, code: string, error: string) => {
+    await log(`refused (${status}): ${error}`)
+    return { status, body: { error, code } }
+  }
+  if (overRate(hook.id, now)) {
+    // Logged once a minute, not on every call of a flood.
+    if (now - (rateLogged.get(hook.id) ?? 0) >= 60_000) { rateLogged.set(hook.id, now); await log(`refused (429): over ${HOOK_LIMITS.perMinute} calls a minute`) }
+    return { status: 429, body: { error: `At most ${HOOK_LIMITS.perMinute} calls a minute`, code: 'rate_limited' } }
+  }
+  if (!body) return refuse(413, 'too_large', `The body is over ${HOOK_LIMITS.body / 1024} KB`)
+  let json: unknown
+  try { json = JSON.parse(body.toString('utf8')) } catch { return refuse(400, 'bad_json', 'Invalid JSON') }
+  const pay = hookPayload(hook.kind, json)
+  if ('error' in pay) return refuse(400, 'bad_input', pay.error)
+
+  if (pay.kind === 'message') {
+    // A member's: its workspace's coordinator. Delivered as a wake once it is idle, its autopilot on or not.
+    const key = coordinatorKey(hook.project, await store.projects()), c = await store.coordinator(key)
+    const w = enqueue(await store.wakes(), key, [hookFramed(hook.name, pay.text)], now, randomUUID().replace(/-/g, '').slice(0, 8), false, { kind: 'webhook', about: hook.name })
+    await store.saveWakes([w])
+    await log(`message for the coordinator, wake ${w.id}${c?.terminal ? '' : ': the coordinator is not running, the wake waits for it up to an hour'}`)
+    return { status: 202, body: { ok: true, wake: w.id, ...(c?.terminal ? {} : { coordinator: 'not running' }) } }
+  }
+
+  const types = Object.keys((await store.workflow(hook.project))?.taskTypes ?? {})
+  if (!types.length) return refuse(409, 'no_workflow', 'The project has no workflow')
+  if (pay.type && !types.includes(pay.type)) return refuse(400, 'bad_input', `type: one of ${types.join(', ')}`)
+  const why = setAsideWhy(pay)
+  const description = hookFramed(hook.name, pay.source ? `${pay.description}\n\nSource: ${pay.source}` : pay.description)
+  const added = await store.addTask({ project: hook.project, title: hookLine(pay.title), description, type: pay.type ?? types[0], addedBy: by })
+  const mark = { id: hook.id, name: hook.name, ...(manualMergeOn(hook) ? { manualMerge: true as const } : {}), ...(why ? { setAside: why } : {}) }
+  // Not set aside: held for the engine's start (pmMechanic.ts startHeld), within the autopilot's limits and pace.
+  const task = await store.logTask({ ...added, origin: 'webhook', hook: mark, ...(why ? { state: 'waiting' as const, waiting: SET_ASIDE_WAIT(why) } : { held: 'Waits for the engine to start it' }) }, by, why ? `added, set aside: ${why}` : 'added; the engine starts it')
+  await log(why ? `added ${task.id}, set aside: ${why}` : `added ${task.id}`, task.id)
+  if (why) await deps.notify?.(`${task.id} set aside`, `${task.title}: ${why}`, hook.project).catch(() => {})
+  return { status: 202, body: { ok: true, task: task.id, ...(why ? { setAside: why } : {}) } }
+}

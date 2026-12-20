@@ -12,7 +12,7 @@ import { MAIN } from '../../shared/pm/coordinator'
 import { inMergeQueue, mergeAfterWake, mergeOrder, ordinal, queueOut } from '../../shared/pm/mergeQueue'
 import { awaitsHolder } from '../../shared/pm/blocked'
 import { caughtUpSettled, onEvent, reviewedCommit, waitsToMerge, type PlannedStep, type StepEvent } from '../../shared/pm/steps'
-import { LABEL, isLoginPrompt, refusedModelOf, linkedPr, prLink, taskPlan, trustKeys, waitOf, type LabelledTerminal, type Run, type Task } from '../../shared/pm/run'
+import { LABEL, hookGuards, isLoginPrompt, refusedModelOf, linkedPr, prLink, taskPlan, trustKeys, waitOf, type LabelledTerminal, type Run, type Task } from '../../shared/pm/run'
 import { PATH_SETUP } from './coreCreate'
 import { HerdrError } from './herdr'
 import { CoreError } from './core'
@@ -226,7 +226,8 @@ export async function startChained(deps: PmLaunchDeps, now = Date.now()) {
 // starts once a machine the project allows has room, one per machine and tick
 // (the next reading counts the new agent). Chained ones are startChained's. A wake's task
 // still holds to its autopilot (on, limits, hours, pace), an automation's to
-// the pace: over a limit it waits, with why; the autopilot off drops the hold.
+// the pace, a webhook's to the autopilot's limits and pace whether it is on or not:
+// over a limit it waits, with why; the autopilot off drops a wake's hold.
 export async function startHeld(deps: PmLaunchDeps, now = Date.now()) {
   const { store } = deps
   const projects = await store.projects(), started: string[] = [], machines = new Set<string>()
@@ -235,8 +236,10 @@ export async function startHeld(deps: PmLaunchDeps, now = Date.now()) {
     if (!p) return
     const pace = pacedStart(t, 'wake') ? await paceOf(store, p, t, now) : undefined
     // An engine start its machine was out of reach for: already decided, it only waits for a machine.
+    // A webhook's task: the engine's own start, held by the autopilot's limits and pace, its autopilot on or not.
+    const hooked = originOf(t) === 'webhook'
     const why = t.machineWait ? undefined : originOf(t) === 'automation' ? paceRefusal(pace?.verdict)
-      : await pilotOf(store, projects, p.key).then(o => coordinatorStartRefusal(o.ap, t, o.all, runs, now, true, { pace: pace?.verdict, holds: o.holds, every: o.every }))
+      : await pilotOf(store, projects, p.key).then(o => coordinatorStartRefusal(o.ap, t, o.all, runs, now, !hooked, { pace: pace?.verdict, engine: hooked, holds: o.holds, every: o.every }))
     if (why && /autopilot on/.test(why)) { await store.logTask({ ...t, held: undefined }, 'engine', `no longer held: ${why}`); return }
     const placed = why ? { hold: `Waits: ${why}` } : await placeFor(deps, t, { waits: pace?.waits })
     if ('hold' in placed) { if (placed.hold !== t.held) await store.saveTask({ ...t, held: placed.hold }); return }
@@ -501,7 +504,7 @@ async function followTask(deps: PmLaunchDeps, task: Task, projects: Project[], r
   const sh = actionShell(deps, on)
   task = await noteIdle(deps, task, plan, runs, now)
   task = await noteFixWork(deps, task, plan, run, now)
-  const facts: MechFacts = { task, plan, guards: taskGuards(t, task.type), branch: run.branch, agentBusy: false, now }
+  const facts: MechFacts = { task, plan, guards: taskGuards(t, task.type, hookGuards(task)), branch: run.branch, agentBusy: false, now }
   if (task.state === 'waiting' && task.waitKind === 'auth') {
     facts.loggedIn = (await exec(deps, on, `${PATH_SETUP}\n${LOGIN_SCRIPT}`, [run.program]).catch(() => null))?.code === 0
   } else if (task.step && plan.slice(0, task.step.at).some(s => s.action?.kind === 'github.pr')) {
