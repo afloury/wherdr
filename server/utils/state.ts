@@ -28,11 +28,11 @@ import { runLocal, setCodexKnownWeek } from './quotas'
 import { pmStore } from './pmStore'
 import { projectCoordinatorName } from '../../shared/pm/project'
 import { createHeld, heldFile } from './coreHeld'
+import { writeFileAtomic } from './atomicWrite'
 import { resumeAtReset } from './resumeAtReset'
 import { coreInputDeps, coreSend } from './coreInput'
 import { onSubmittingChange } from './submitting'
 
-const fsp = fs.promises
 const hcCall = <T>(method: string, params: object, timeout: number) => coreCall<T>(process.env.HC_SOCKET || '', method, params, timeout)
 
 // Transcripts: the agent's process and start come from core, a remote
@@ -137,8 +137,7 @@ const codexStatus = createCodexStatus({
     const text = JSON.stringify(weeks) + '\n'
     // One write at a time, in order: the last one wins.
     codexWeekWrite = codexWeekWrite
-      .then(() => fsp.mkdir(DATA_DIR, { recursive: true }))
-      .then(() => fsp.writeFile(CODEX_WEEK_FILE, text, { mode: 0o600 }))
+      .then(() => writeFileAtomic(CODEX_WEEK_FILE, text))
       .catch(() => {})
   },
 })

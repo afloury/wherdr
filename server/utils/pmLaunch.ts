@@ -9,7 +9,7 @@ import { projectPlace } from '../../shared/pm/places'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { CoreError } from './core'
 import { HerdrError } from './herdr'
-import { PATH_SETUP, coreCaps, homeOf, kindsOf, launchFailure, machineOn, type CoreAdminDeps } from './coreCreate'
+import { PATH_SETUP, coreCaps, homeOf, kindsOf, launchFailure, machineOn, runTerminal, type CoreAdminDeps } from './coreCreate'
 import { CLAUDE_HOOK, ID, SESSION_VAR, idArg, resumable, withResume } from '../../shared/pm/programResume'
 import { resumeText } from '../../shared/pm/recovery'
 import type { PmStore } from './pmStore'
@@ -571,11 +571,11 @@ async function startOnce(deps: PmLaunchDeps, id: unknown, { handover, revive, on
       : undefined
     let address: string
     try {
-      address = (await deps.call<{ address: string }>('terminal.run', {
+      address = await runTerminal(deps.call, {
         cwd: paths.worktree, ...(on ? { on } : {}), no_parent: true, wait: false,
         env: { ...agentEnv(paths.worktree, oc && { password: oc.password, allow: opencodeAllow(paths.instructions, dirs) }), ...(program === 'claude' ? { [SESSION_VAR]: sessionFile(run) } : {}), ...kept?.env }, labels: runLabels(install, run),
         line: kept?.line ?? `${PATH_SETUP}; ${start}`,
-      }, 30000)).address
+      })
     } catch (e) {
       // Unconfirmed: it may run anyway. The watchdog finds it by its labels, or ends the run (staleStarts).
       if (unconfirmed(e)) return (await store.task(task.id))!
