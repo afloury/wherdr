@@ -167,10 +167,10 @@ it('follows the group tab by default, and keeps the filter picked', async () => 
     await expect.poll(() => q('review-more')?.textContent).toBe('1 more in other projectsShow')
     q('review-show-others')!.click() // the other tab's task after the tab's own, marked
     await expect.poll(shown).toBe('WK-1')
-    expect(q('review-other')?.textContent).toBe('Other project: Work')
+    expect(q('review-other-project')?.textContent).toBe('Other project: Work')
     machineBarSaved.value = '*group:work' // the tab changes: the sheet follows it, from its first
     await expect.poll(shown).toBe('WK-1')
-    expect(q('review-other')).toBeNull()
+    expect(q('review-other-project')).toBeNull()
     reviewFilter.value = 'p:home' // one project, kept like the Board's picker
     await expect.poll(shown).toBe('HO-1')
     reviewFilter.value = '*group:work' // one group, whatever the tab

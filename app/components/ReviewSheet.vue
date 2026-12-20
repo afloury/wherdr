@@ -287,7 +287,7 @@ function onKey(e: KeyboardEvent) {
           <SpaceMenu v-if="!gone" :items="snoozeItems" :title="tl('Snooze')" icon="i-lucide-alarm-clock" :label="tl('Snooze')" size="lg" data-testid="review-snooze" />
           <UButton v-if="!gone" icon="i-lucide-eye-off" color="neutral" variant="ghost" size="lg" class="icon-btn" :disabled="hiding" :aria-label="tl('Dismiss')" :title="tl('Dismiss until something new happens')" data-testid="review-dismiss" @click="hide({ dismiss: true })" />
         </header>
-        <p v-if="otherProject" class="muted review-other" data-testid="review-other">{{ tl(`Other project: ${otherProject}`) }}</p>
+        <p v-if="otherProject" class="muted review-other" data-testid="review-other-project">{{ tl(`Other project: ${otherProject}`) }}</p>
         <p v-if="gone" class="muted review-gone" data-testid="review-gone">{{ tl(`Handled elsewhere: ${gone}`) }}</p>
         <p v-if="card.needsHuman" class="review-needs" data-testid="review-needs">
           <b>{{ tl(`Needs you now: ${card.needsHuman.kind}`) }}</b>
