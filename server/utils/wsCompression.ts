@@ -1,7 +1,8 @@
-// permessage-deflate on /ws/events only. The full state is sent on every change
-// (15 KB of JSON for a handful of agents): compressed, the first frame is about
-// 2.3 KB, and the next ones, which repeat most of it, about 150 B thanks to the
-// window each connection keeps (context takeover).
+// permessage-deflate on /ws/events only. The whole state (about 1 KB of JSON per
+// agent) is sent on connect, then only the panes that changed (shared/stateFrames.ts).
+// Each frame compresses against the window each connection keeps (context
+// takeover); zlib's window is 32 KB at most, so sending the whole state on every
+// change stopped paying past about 30 agents.
 //
 // Nitro has no option for the `ws` server it creates: the plugin
 // (server/plugins/wsCompression.ts) sets crossws' `serverOptions` before the
@@ -17,8 +18,8 @@ export const EVENTS_WS_PATH = '/ws/events'
 export const EVENTS_DEFLATE = {
   // Smaller frames (pong, small updates) are sent as they are (eventSendOptions).
   threshold: 1024,
-  // Full 32 KB window: a whole state frame fits, the next one compresses
-  // against it. memLevel 7 takes 64 KB less than the default for the same
+  // Full 32 KB window: recent frames, which repeat the same panes' fields,
+  // compress against it. memLevel 7 takes 64 KB less than the default for the same
   // output on these frames.
   zlibDeflateOptions: { memLevel: 7 },
   // No clientMaxWindowBits: iOS Safari drops the socket when the answer limits
