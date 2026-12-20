@@ -1842,7 +1842,14 @@ the mechanical blocks itself and wakes it only when that fails:
   (Retry-After), else at the reset time of a spent quota, never sooner than
   1, 2, 4 then 8 minutes and at most an hour apart; after four tries it goes
   to you. The PR step finds its PR through GitHub's REST API, which GitHub's
-  secondary limit on GraphQL does not hold up;
+  secondary limit on GraphQL does not hold up. A limit blocks GitHub for
+  every task of that machine at once, per quota (REST, GraphQL, search):
+  until the reset, no task runs `gh` (each waits instead of failing), and all
+  go on together once it passes. At most 4 GitHub scripts run at once, the
+  last one kept for what you start (a merge, *Check on GitHub*); the same PR
+  read asked twice at once runs once. A task's PR is read each minute while
+  its checks run, about every 5 minutes once quiet, every 30 once merged,
+  and again at once when the task moves;
 - **a stalled agent** (below): nudged, then restarted once.
 - **a task nobody moves**: one task's error never stops the engine's pass
   for the others; it is written once to that task's **History**. A working task

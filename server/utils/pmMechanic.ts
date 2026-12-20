@@ -5,7 +5,7 @@
 // tries to fix a block counts (shared/pm/selfFix.ts): past its tries, or with
 // nothing left to try, the coordinator is woken once, with what was tried.
 import { CODE, SCRIPT, errorText, guardAction, readPrInfo, taskGuards, type PrInfo } from '../../shared/pm/actions'
-import { CATCH_UP_TRIES, catchUpGaveUp, ciOf, infraLog, nextMove, redCiText, type MechFacts, type Move } from '../../shared/pm/mechanic'
+import { CATCH_UP_TRIES, catchUpGaveUp, ciOf, infraLog, nextMove, prPace, redCiText, type MechFacts, type Move } from '../../shared/pm/mechanic'
 import { FIX_MOVE, blockOf, escalation, fixOf, mayTry, noteFix } from '../../shared/pm/selfFix'
 import { addSkip, wakesFor } from '../../shared/pm/wakes'
 import { MAIN } from '../../shared/pm/coordinator'
@@ -475,6 +475,7 @@ async function followTask(deps: PmLaunchDeps, task: Task, projects: Project[], r
   const { store } = deps
   if (task.state === 'todo' || task.step?.done) {
     prSeen.delete(task.id)
+    prReads.delete(task.id)
     if (task.queue) { const { queue: _, queueOut: __, ...t } = task; await store.saveTask(t) }
     return
   }
@@ -498,7 +499,7 @@ async function followTask(deps: PmLaunchDeps, task: Task, projects: Project[], r
   if (task.state === 'waiting' && task.waitKind === 'auth') {
     facts.loggedIn = (await exec(deps, on, `${PATH_SETUP}\n${LOGIN_SCRIPT}`, [run.program]).catch(() => null))?.code === 0
   } else if (task.step && plan.slice(0, task.step.at).some(s => s.action?.kind === 'github.pr')) {
-    const r = await sh(SCRIPT.prInfo, [run.worktree, run.branch])
+    const r = await readPr(task, run, sh, now)
     const info = r.code === 0 ? readPrInfo(r.out) : undefined
     // Its action ran or started while the PR was read: this copy is old, the next tick follows it.
     if (await changed(deps, task)) return
@@ -536,7 +537,7 @@ async function followTask(deps: PmLaunchDeps, task: Task, projects: Project[], r
   } else if (prLink(task)) {
     // A PR its worker opened (no PR step): read for its base only, the branch
     // line's; the one linked, not another PR of the branch. Not found: left as it was.
-    const link = prLink(task), r = await sh(SCRIPT.prInfo, [run.worktree, run.branch]).catch(() => null)
+    const link = prLink(task), r = await readPr(task, run, sh, now).catch(() => null)
     // Unreadable: read again next tick.
     const pr = linkedPr(r?.code === 0 ? readPrInfo(r.out)?.prs ?? [] : [], link)
     if (pr) facts.task = task = await keepPrBase(store, task, pr)
@@ -546,6 +547,20 @@ async function followTask(deps: PmLaunchDeps, task: Task, projects: Project[], r
   facts.task = task = await noteStall(deps, task, plan, runs, run.worktree, sh, now).catch(() => task)
   facts.task = task = await noteCannotFollow(store, task)
   return { facts, run, sh }
+}
+
+// Each task's last readable PR read, reused while its pace lasts (prPace) and
+// the task has not moved since: no new step, log line or branch. Work handed
+// to its agent is read each tick, to see the push.
+const prReads = new Map<string, { until: number, mark: string, r: Awaited<ReturnType<Seen['sh']>> }>()
+async function readPr(task: Task, run: Run, sh: Seen['sh'], now: number) {
+  const mark = JSON.stringify([task.step, task.log?.at(-1), run.worktree, run.branch]), last = prReads.get(task.id)
+  if (last && last.mark === mark && now < last.until && !task.step?.agent) return last.r
+  const r = await sh(SCRIPT.prInfo, [run.worktree, run.branch])
+  const info = r.code === 0 ? readPrInfo(r.out) : undefined
+  if (info) prReads.set(task.id, { until: now + prPace(info.prs[0], info.head), mark, r })
+  else prReads.delete(task.id)
+  return r
 }
 
 // The task moved on since this copy was read (its step action started, ran or
