@@ -91,7 +91,20 @@ describe('choice buttons in the conversation', () => {
       expect(w.find('[data-testid="questions-card"]').classes()).not.toContain('done')
       // The second card's answer carries its rank.
       await second!.findAll('button')[0]!.trigger('click')
-      expect((w.emitted('choose')?.[0]?.[0] as string).split('\n')).toEqual([expect.stringMatching(/^↳ Quote message .*#2.* : Two things to settle\. —$/), 'Tag now'])
+      sent = w.emitted('choose')?.[0]?.[0] as string
+      expect(sent.split('\n')).toEqual([expect.stringMatching(/^↳ Quote message .*#2.* : Two things to settle\. —$/), 'Tag now'])
+    } finally { w.unmount() }
+
+    // Its answer sent, the second card greys with it pressed; the first keeps its own.
+    items.push({ role: 'user', text: sent, ts: '2026-01-01T09:02:00Z' })
+    w = await mount()
+    try {
+      await expect.poll(() => w.findAll('.w-choices').length).toBe(2)
+      const [first, second] = w.findAll('.w-choices')
+      await expect.poll(() => second!.classes()).toContain('done')
+      expect(second!.findAll('button').map(b => b.attributes('aria-pressed'))).toEqual(['true', 'false'])
+      expect(first!.findAll('button').map(b => b.attributes('aria-pressed'))).toEqual(['false', 'true'])
+      expect(w.find('[data-testid="questions-card"]').classes()).not.toContain('done')
     } finally { w.unmount() }
   })
 

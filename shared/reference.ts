@@ -102,8 +102,10 @@ export function refParts(line: string): RefParts | null {
   const q = QUOTE_RE.exec(line)
   if (q) {
     const kind = q[2] as RefKind
-    // A row number belongs to a decision, and a decision has one.
-    if ((kind === 'decision' || kind === 'decisions') !== Boolean(q[4])) return null
+    // A row number belongs to a decision, and a decision has one; a message
+    // may carry the rank of the card answered (ChatView.vue choiceRef), a point none.
+    const table = kind === 'decision' || kind === 'decisions'
+    if (table ? !q[4] : q[4] && (kind !== 'message' || !/^\d+$/.test(q[4]))) return null
     return { ref: { kind, label: '', time: clean(q[3]), n: q[4] ?? null, id: q[5] ?? null, excerpt: q[6]! }, head: q[1]!, tail: q[7]! }
   }
   const t = TASK_RE.exec(line)
