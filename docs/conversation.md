@@ -2,11 +2,11 @@
 
 [Documentation](README.md) · [Project](../README.md)
 
-Claude Code, Codex, Devin, Command Code, Antigravity, Hermes Agent, OpenCode and Pi terminals open in conversation mode; any other terminal shows only its
+Claude Code, Codex, omp, Devin, Command Code, Antigravity, Hermes Agent, OpenCode, Gemini CLI and Pi terminals open in conversation mode; any other terminal shows only its
 [terminal](terminal.md). Command Code conversations are Linux-only for now. How wherdr finds the conversation file on herdr-core is described in
 [herdr-core › Conversations](core.md#conversations).
 
-- **Conversation view**: the agent's real transcript (Claude Code, Codex, Devin, Command Code, Antigravity, Hermes Agent, OpenCode and Pi), rendered as
+- **Conversation view**: the agent's real transcript (Claude Code, Codex, omp, Devin, Command Code, Antigravity, Hermes Agent, OpenCode, Gemini CLI and Pi), rendered as
   Markdown, with grouped tool calls, images (full-screen viewer with pinch / wheel zoom and pan; it closes
   with its cross, Escape, a tap outside the image and, on a phone, a swipe down or the back gesture,
   and closing it leaves the sheet it was opened from open, such as Tasks to review or a task's sheet),
@@ -208,7 +208,8 @@ Claude Code, Codex, Devin, Command Code, Antigravity, Hermes Agent, OpenCode and
   the text. Claude Code's question box (*Type something.* and *Chat about this* up to 2.1.330;
   an *Ask* header and *Type something else* from 2.1.339, its free answer typed on that row),
   its plan approval (*Would you like to proceed?*, *Tell Claude what to change* typed in place)
-  and its permission requests are read on both layouts; tested with Claude Code 2.1.330, 2.1.339
+  and its permission requests are read on both layouts (a multiSelect question in a form of
+  several ends with *Next* instead of *Submit*); tested with Claude Code 2.1.330, 2.1.339
   and 2.1.353. Unrecognized blocking screens offer the real terminal.
 - **Recap**: when you come back to a Claude Code conversation, Claude Code writes a short summary
   of the work in progress (its terminal's *※ recap: …*). It shows where it sits in the
@@ -292,6 +293,9 @@ Claude Code, Codex, Devin, Command Code, Antigravity, Hermes Agent, OpenCode and
   tile in the field (*N lines*), sent to the agent as it is and shown as the same tile in the
   conversation; both open in full with Copy; long typed messages fold with Show more. The
   draft (text, quotes, attachments) is kept per agent, across reloads.
+- **Usage limit card**: while the conversation shows its usage limit, a card above the message
+  field offers *Snooze* and *Resume at reset…*, see
+  [Snooze or resume at the reset](quotas.md#snooze-or-resume-at-the-reset).
 - **omp context**: in the header, after the state, a small gauge with the percentage of omp's
   context window and the estimated tokens (`68% · 136K`); select it for the window, the exact
   percentage and omp's status line (on a phone, the percentage alone, under the title, in place of the agent kind). The
