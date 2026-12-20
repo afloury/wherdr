@@ -1743,8 +1743,8 @@ it follows you across devices like the Board's picker.
   timeout, the Git host's server error or rate limit, a machine offline) has
   only *Try again*, first; its reason keeps herdr-core's error kind and hint,
   as in *herdr-core rejected the request (unavailable: …)*. An action that
-  failed for a reason the engine does not know has *Try again* first and *Ask
-  the agent to fix it* second. The worker gets the block's exact
+  failed for a reason the engine does not know says so in words, its raw text
+  under *Details*, and has only *Try again*: nothing says the fix is the agent's. The worker gets the block's exact
   reason (started again in its worktree if it ended, as a coordinator's
   `tell --fix` does): fix it if it can (merge the base and solve the conflict,
   fix the CI, push), then say it is done; if it needs a decision or access only

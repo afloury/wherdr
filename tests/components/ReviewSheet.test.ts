@@ -287,7 +287,7 @@ it('asks the agent to fix a blocked merge: it leaves at once, and comes back on 
   w.unmount()
 })
 
-it('a merge refused outside the code (herdr-core, the network) has Try again first, and no Ask the agent to fix it', async () => {
+it('a merge refused outside the code (herdr-core, the network) or for an unknown reason has Try again first, and no Ask the agent to fix it', async () => {
   const error = 'merge: herdr-core rejected the request (unavailable)', badge = `Merge: ${error}`
   cards = [card('HO-C', 'home', { yourTurn: badge, state: { at: 2, started: true, proofs: {}, rounds: {}, yourTurn: { reason: 'action', badge, error } } })]
   reviewOpen.value = true
@@ -295,12 +295,11 @@ it('a merge refused outside the code (herdr-core, the network) has Try again fir
   await expect.poll(shown).toBe('HO-C')
   expect(q('todo-retry')?.className).toContain('bg-primary')
   expect(q('todo-fix')).toBeNull()
-  // Failed for a reason nobody knows: Try again first, the agent second.
+  // Failed for a reason nobody knows: said in words, Try again only, the raw text under Details.
   cards = [card('HO-C', 'home', { yourTurn: 'Merge: merge: exit code 1', state: { at: 2, started: true, proofs: {}, rounds: {}, yourTurn: { reason: 'action', badge: 'Merge: merge: exit code 1', error: 'merge: exit code 1' } } })]
   taskSheetTick.value++
-  await expect.poll(() => !!q('todo-fix')).toBe(true)
-  expect(q('todo-fix')?.className).not.toContain('bg-primary')
-  expect(q('todo-retry')?.className).toContain('bg-primary')
+  await expect.poll(() => q('todo-block-detail')?.textContent).toContain('merge: exit code 1')
+  expect([q('task-badge')?.textContent?.startsWith('The step\'s action failed'), q('todo-fix'), q('todo-retry')?.className.includes('bg-primary')]).toEqual([true, null, true])
   w.unmount()
 })
 

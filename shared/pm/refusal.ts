@@ -122,6 +122,7 @@ export const MODEL_REFUSED = /^The agent refused model /
 // end it, the recommended one first. continue: go on with the same model;
 // retry: Try again; fix: Ask the agent to fix it (only when the fix is the
 // agent's, `fixable` from the card); pr: Open the PR. undefined: no such block.
+const UNKNOWN_SAY = 'The step\'s action failed for a reason wherdr does not recognize: try again. If it fails the same way, look at Details or ask the coordinator.'
 export type BlockAct = 'continue' | 'retry' | 'fix' | 'pr'
 export interface Block { say: string, detail?: string, acts: BlockAct[] }
 export function blockSaid(b: { error?: string, waiting?: string, fixable: boolean, pr: boolean, told?: Told }): Block | undefined {
@@ -130,7 +131,10 @@ export function blockSaid(b: { error?: string, waiting?: string, fixable: boolea
     detail: b.waiting, acts: ['continue'],
   }
   if (b.error === undefined) return
-  const said = refusalSaid(b.error, b.told), fix = b.fixable ? actionFix(b.error) : 'outside'
-  const acts: BlockAct[] = fix === 'code' ? ['fix', 'retry'] : fix === 'unknown' ? ['retry', 'fix'] : ['retry']
-  return { say: said.long, ...(said.long !== b.error ? { detail: b.error } : {}), acts: b.pr ? [...acts, 'pr'] : acts }
+  // A failure no pattern knows: a plain sentence, the raw text under Details, and no agent:
+  // nothing says the fix is its.
+  const fix = actionFix(b.error), said = refusalSaid(b.error, b.told)
+  const say = fix === 'unknown' && said.long === b.error ? UNKNOWN_SAY : said.long
+  const acts: BlockAct[] = fix === 'code' && b.fixable ? ['fix', 'retry'] : ['retry']
+  return { say, ...(say !== b.error ? { detail: b.error } : {}), acts: b.pr ? [...acts, 'pr'] : acts }
 }

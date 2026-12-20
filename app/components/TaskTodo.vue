@@ -196,7 +196,7 @@ const ASK_LABEL: Record<WaitKind, [string, string]> = { question: ['Its agent as
       </template>
       <div v-else class="task-sheet-actions todo-buttons">
         <template v-if="block">
-          <UButton v-for="(a, i) in block.acts" :key="a" :color="i === 0 ? 'primary' : 'neutral'" :variant="i === 0 ? 'solid' : 'outline'" size="xl" :icon="confirmed === a ? 'i-lucide-check' : ACT[a].icon" :class="{ confirmed: confirmed === a }"
+          <UButton v-for="(a, i) in block.acts" :key="a" :color="i === 0 ? 'primary' : 'neutral'" :variant="i === 0 ? 'solid' : 'outline'" size="xl" :icon="confirmed === a ? 'i-lucide-check' : ACT[a].icon" :class="['hit-44', { confirmed: confirmed === a }]"
             :loading="a === 'retry' ? pressing : sending(a)" :disabled="a !== 'pr' && busy" :to="a === 'pr' ? pr?.url : undefined" :target="a === 'pr' ? '_blank' : undefined" :data-testid="`todo-${a}`" :data-act="a" @click="ACT[a].fire && act(a, ACT[a].fire)">{{ tl(ACT[a].label) }}</UButton>
         </template>
         <UButton v-else-if="fixes" :color="fixesFirst ? 'primary' : 'neutral'" :variant="fixesFirst ? 'solid' : 'outline'" size="xl" :icon="confirmed === 'fix' ? 'i-lucide-check' : 'i-lucide-wrench'" :class="{ confirmed: confirmed === 'fix' }" :loading="sending('fix')" :disabled="busy" data-testid="todo-fix" @click="act('fix', () => emit('fix'))">{{ tl('Ask the agent to fix it') }}</UButton>
