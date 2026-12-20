@@ -41,7 +41,7 @@ another project's workflow, ask Alfred: it reads that one and proposes it.
    repository is public; correct it if the check is wrong (until it is
    checked, it says *not checked* and nothing more). Then name its coordinator
    (prefilled with the project's name), pick its
-   coordinator's agent and, for Claude, Codex or omp, its model (empty: the agent's
+   coordinator's agent and, for Claude, Codex, omp or OpenCode (`provider/model`), its model (empty: the agent's
    default; you can also change it later in its conversation). Both are kept as
    the project's coordinator default, so a restart uses them again. With several projects, pick the one to set up,
    or add another.
@@ -1842,7 +1842,14 @@ the mechanical blocks itself and wakes it only when that fails:
   (Retry-After), else at the reset time of a spent quota, never sooner than
   1, 2, 4 then 8 minutes and at most an hour apart; after four tries it goes
   to you. The PR step finds its PR through GitHub's REST API, which GitHub's
-  secondary limit on GraphQL does not hold up;
+  secondary limit on GraphQL does not hold up. A limit blocks GitHub for
+  every task of that machine at once, per quota (REST, GraphQL, search):
+  until the reset, no task runs `gh` (each waits instead of failing), and all
+  go on together once it passes. At most 4 GitHub scripts run at once, the
+  last one kept for what you start (a merge, *Check on GitHub*); the same PR
+  read asked twice at once runs once. A task's PR is read each minute while
+  its checks run, about every 5 minutes once quiet, every 30 once merged,
+  and again at once when the task moves;
 - **a stalled agent** (below): nudged, then restarted once.
 - **a task nobody moves**: one task's error never stops the engine's pass
   for the others; it is written once to that task's **History**. A working task
@@ -2029,7 +2036,8 @@ Once the cause is gone, the engine resumes it by itself, every minute:
   in*): each stuck agent ends and starts again, one per machine and minute,
   its card meanwhile *Waiting for login*;
 - **how**: its worker starts again in its worktree. A Claude worker takes its
-  conversation up again (`--resume`, its session id kept from its start) with
+  conversation up again (`--resume`, the conversation it was last in: after a
+  `/clear` or `/resume`, the one it moved to, else the one it started with) with
   *You were interrupted (…): check git status and continue*; Codex, omp, or a
   conversation that cannot be resumed, gets a new agent that reads its
   instructions with a handover note saying the same. A task stopped at the
