@@ -231,6 +231,8 @@ const ASK_LABEL: Record<WaitKind, [string, string]> = { question: ['Its agent as
 .todo-block-label { display: flex; align-items: center; gap: 6px; color: var(--blocked); font: 600 12px/1.4 var(--mono); text-transform: uppercase; letter-spacing: .04em; }
 .todo-block-icon { width: 14px; height: 14px; flex: none; }
 .todo-block-detail summary { display: inline-flex; align-items: center; min-height: 44px; color: var(--muted); font: 12px/1.4 var(--mono); cursor: pointer; }
+.todo-block-detail summary::before { content: '▸'; margin-right: 6px; }
+.todo-block-detail[open] summary::before { content: '▾'; }
 @media (pointer: fine) { .todo-block-detail summary { min-height: 0; } }
 .todo-block-detail p { color: var(--muted); font: 12px/1.5 var(--mono); overflow-wrap: anywhere; }
 .todo-actions { display: flex; flex-direction: column; gap: 10px; }
