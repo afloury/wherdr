@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { CoreError } from '../server/utils/core'
-import { coreAddMachine, coreForgetMachine, coreRenameMachine, coreStatus, coreCreate, sendFirstMessage, sendAfterDialog, coreIsGit, coreListDirs, type CoreAdminDeps } from '../server/utils/coreCreate'
+import { coreAddMachine, coreForgetMachine, coreRenameMachine, coreStatus, coreCreate, sendFirstMessage, sendAfterDialog, coreIsGit, coreListDirs, homeOf, type CoreAdminDeps } from '../server/utils/coreCreate'
 import type { MachineInfo, Pane, Workspace } from '../shared/types'
 import core16 from './fixtures/core-0.1.16.json'
 import core17 from './fixtures/core-0.1.17.json'
@@ -330,5 +330,17 @@ describe('resume and first message', () => {
     let k = 0
     const busy = { ...deps, call: (async (m: string) => m === 'terminal.read' ? { text: String(k++) } : { state: 'live', status: null }) as never, readyWatchMs: 30 }
     expect(await sendFirstMessage(busy, 't3', 'x')).toBe('skipped')
+  })
+})
+
+describe('homeOf', () => {
+  it('reads a machine\'s home once, however many ask at a time, and asks again after a failure', async () => {
+    let n = 0, fail = true
+    const call = (async () => { n++; if (fail) throw new CoreError('unreachable', 'down'); return { code: 0, stdout: b64('/home/w') } }) as CoreAdminDeps['call']
+    await expect(homeOf({ call }, 'cached-box')).rejects.toThrow()
+    fail = false
+    expect(await Promise.all([homeOf({ call }, 'cached-box'), homeOf({ call }, 'cached-box'), homeOf({ call }, 'cached-box')])).toEqual(['/home/w', '/home/w', '/home/w'])
+    expect(await homeOf({ call }, 'cached-box')).toBe('/home/w')
+    expect(n).toBe(2)
   })
 })
