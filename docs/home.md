@@ -289,6 +289,13 @@ nothing are dimmed. On a machine tab where it has nothing, a line says where it 
 button to each of those tabs and to All machines. **All** brings back the usual list. The tab you
 picked is kept on the device, like the machine tab.
 
+Each project tab (a group's tab and **All** too) **remembers the last conversation** you opened
+while it was picked, a coordinator, an agent or Alfred, and picking it again on a computer shows
+that conversation at once, as the machine tabs do. An open conversation the new tab also holds
+stays open (Alfred belongs to every tab); one it does not hold gives way to the tab's last one, or
+to the empty screen when it has none, or when that one is gone or no longer in the tab. Like the
+machine tabs' memory, it is kept on the device. On a phone the list stays first.
+
 Settings › Appearance › Home screen › **Project tabs**, right under Machine tabs, sets them the
 same way: **Show the project tabs** (on by default), the **Auto · Tabs · Picker** style (Auto by
 default), their order (drag the ⠿ handles, or the up and down arrows on them), one checkbox per
