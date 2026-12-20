@@ -14,9 +14,10 @@
   banner "Shown at the size of another screen.", and does not resize the terminal again until
   you **take control**: by typing in the terminal (or in the message field from the
   conversation view, never under the terminal), pressing a key of the key bar, or **Fit to this
-  screen** in the banner. Only the watch-only interactive terminal window opens at the
-  terminal's current size. On the phone, the terminal's rows end above the key-bar toggle (^),
-  which never covers its last cells. A grid whose WebGL canvas is too large for
+  screen** in the banner; a reconnect after sleep or a network change keeps watching until you
+  take control. Only the watch-only interactive terminal window opens at the terminal's current
+  size. On the phone, the terminal's rows end above the key-bar toggle (^), which never covers
+  its last cells. A grid whose WebGL canvas is too large for
   a drawing buffer (for instance, a 200×120 pane on a high-density phone) is drawn by xterm's
   DOM renderer instead, so its text stays visible; **Fit to this screen** shrinks it and WebGL
   comes back. **Take control of this terminal** and
@@ -47,7 +48,8 @@
 
 - **Split right** and **Split down** (pane's **…** menu, absent when its folder is unknown, off
   while its machine is offline): a shell on the same machine and in the same folder, in the same
-  tab, taking the right or bottom half of the pane's cell; the tab view opens on it. The layout is
+  tab, taking the right or bottom half of the pane's cell; the tab view opens on it, unless you
+  went elsewhere while it was being created (it is still placed in the tab). The layout is
   wherdr's own (a synced setting, the same on every open device within a second); herdr-app keeps
   its own and wherdr never writes it. Closing a terminal gives its room to its neighbour.
   On a computer, **Mod+Alt+S** splits the pane being viewed to the right and **Mod+Alt+Shift+S**
