@@ -4,12 +4,13 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { github } from '../shared/pm/examples'
 import { HOOK_CLOSE, HOOK_LIMITS, hookFramed, hookPayload } from '../shared/pm/hooks'
-import { coordinatorStartRefusal } from '../shared/pm/autopilot'
+import { DEFAULT_AUTOPILOT, coordinatorStartRefusal } from '../shared/pm/autopilot'
 import { taskPlan } from '../shared/pm/run'
 import { splitWakes, tickWakes, wakeText } from '../shared/pm/wakes'
 import { createPmStore } from '../server/utils/pmStore'
 import { createHookStore } from '../server/utils/pmHooks'
 import { hookCall, resetHookRates } from '../server/utils/pmHookCall'
+import { createHookCaps } from '../server/utils/pmHookCaps'
 import { startTask } from '../server/utils/pmLaunch'
 import { startHeld } from '../server/utils/pmMechanic'
 import { wakeTick } from '../server/utils/pmWakes'
@@ -17,10 +18,10 @@ import { cliTokenCall } from '../server/utils/network'
 
 vi.mock('../server/utils/pmLaunch', async orig => ({ ...(await orig<typeof import('../server/utils/pmLaunch')>()), startTask: vi.fn() }))
 
-let dir: string, store: ReturnType<typeof createPmStore>, hooks: ReturnType<typeof createHookStore>
+let dir: string, store: ReturnType<typeof createPmStore>, hooks: ReturnType<typeof createHookStore>, caps: ReturnType<typeof createHookCaps>
 const json = (o: unknown) => Buffer.from(JSON.stringify(o))
 const call = (token: string | undefined, body: Buffer | null) =>
-  hookCall({ store, byToken: hooks.byToken }, token === undefined ? undefined : `Bearer ${token}`, body)
+  hookCall({ store, byToken: hooks.byToken, caps }, token === undefined ? undefined : `Bearer ${token}`, body)
 
 beforeEach(async () => {
   resetHookRates()
@@ -30,6 +31,7 @@ beforeEach(async () => {
   await store.saveTemplate(github)
   await store.addProject({ key: 'AA', machine: 'm1', path: '/src/AA', template: 'github' }, async (_m, p) => p)
   hooks = createHookStore(path.join(dir, 'hooks.json'), async key => (await store.project(key))?.addedAt)
+  caps = createHookCaps(path.join(dir, 'hook-calls.json'))
 })
 afterEach(() => fs.rm(dir, { recursive: true, force: true }))
 
@@ -37,7 +39,7 @@ describe('webhook endpoint', () => {
   it('refuses a missing, wrong or revoked token alike, and lets only a webhook token past the lock', async () => {
     const { hook, token } = await hooks.create('AA', { name: 'Health', kind: 'message' })
     const refused = { status: 401, body: { error: 'Missing or invalid webhook token', code: 'unauthorized' } }
-    expect(await hookCall({ store, byToken: hooks.byToken }, undefined, json({ text: 'x' }))).toEqual(refused)
+    expect(await hookCall({ store, byToken: hooks.byToken, caps }, undefined, json({ text: 'x' }))).toEqual(refused)
     expect(await call('nope', json({ text: 'x' }))).toEqual(refused)
     expect(await call(token.slice(0, -1) + (token.endsWith('A') ? 'B' : 'A'), json({ text: 'x' }))).toEqual(refused)
     await hooks.revoke('AA', hook.id)
@@ -109,7 +111,7 @@ describe('webhook endpoint', () => {
 
   it('echoes at most 40 characters of an unknown key, and logs refusals once a minute per kind', async () => {
     const { token } = await hooks.create('AA', { name: 'Health', kind: 'message' })
-    const at = (now: number, b: Buffer) => hookCall({ store, byToken: hooks.byToken }, `Bearer ${token}`, b, now)
+    const at = (now: number, b: Buffer) => hookCall({ store, byToken: hooks.byToken, caps }, `Bearer ${token}`, b, now)
     const t = Date.now()
     expect((await at(t, json({ ['k'.repeat(5000)]: 1 }))).body.error).toBe(`${'k'.repeat(40)}…: not a field of a message webhook (text)`)
     await at(t + 1000, json({ text: '' }))
@@ -133,8 +135,48 @@ describe('webhook endpoint', () => {
     expect((await store.wakes()).flatMap(w => w.reasons).sort()).toEqual(['auto-heal fired on web-1', 'second', 'third'].map(t => hookFramed('Health', t)).sort())
   })
 
-  it('adds a task the engine starts, and sets aside one that reaches for secrets', async () => {
-    const { token } = await hooks.create('AA', { name: 'Tracker', kind: 'task' })
+  it('caps calls a day per hook and per project, and wrong tokens per address, on disk: a restart keeps them', async () => {
+    const { hook, token } = await hooks.create('AA', { name: 'Health', kind: 'message' })
+    await hooks.setPerDay('AA', hook.id, 2)
+    const t = Date.now(), file = path.join(dir, 'hook-calls.json')
+    const at = (c: typeof caps, tok: string, now: number, address?: string) => hookCall({ store, byToken: hooks.byToken, caps: c, address }, `Bearer ${tok}`, json({ text: 'x' }), now)
+    expect((await at(caps, token, t)).status).toBe(202)
+    expect((await at(caps, token, t + 1)).status).toBe(202)
+    // A restart: a new counter on the same file.
+    expect(await at(createHookCaps(file), token, t + 2)).toMatchObject({ status: 429, body: { code: 'cap_hook', error: expect.stringContaining('limit of 2 calls a day') } })
+    expect((await at(caps, token, t + 26 * 3_600_000)).status).toBe(202)
+    expect(await createHookCaps(file).take('other', 'AA', 10, 2, t + 26 * 3_600_000)).toBe(null)
+    expect(await createHookCaps(file).take('other', 'AA', 10, 2, t + 26 * 3_600_000)).toBe('project')
+    for (let i = 0; i < HOOK_LIMITS.badPerMinute; i++) expect((await at(caps, 'nope', t, '203.0.113.5')).status).toBe(401)
+    expect(await at(createHookCaps(file), 'nope', t, '203.0.113.5')).toMatchObject({ status: 429, body: { code: 'rate_limited' } })
+    expect((await at(caps, 'nope', t, '203.0.113.6')).status).toBe(401)
+    expect((await at(caps, 'nope', t + 60_000, '203.0.113.5')).status).toBe(401)
+  })
+
+  it('delivers engine wakes before webhook wakes, a hook\'s pending messages as one, none while paced, and drops past the size limit', async () => {
+    const t = Date.now(), at = t + 120_000
+    const w = (id: string, kind: 'webhook' | 'engine', about: string | undefined, createdAt: number) => ({ id, coordinator: 'AA', kind, about, reasons: [id], createdAt, tries: 0 })
+    const q = [w('h1', 'webhook', 'Health', t), w('h2', 'webhook', 'Health', t + 1), w('o1', 'webhook', 'Other', t + 2), w('e1', 'engine', undefined, t + 3)]
+    expect(tickWakes(q, 'AA', { status: 'idle', now: at }).deliver).toMatchObject({ id: 'e1' })
+    expect(tickWakes(q.slice(0, 3), 'AA', { status: 'idle', now: at, paced: true }).deliver).toBeUndefined()
+    const r = tickWakes(q.slice(0, 3), 'AA', { status: 'idle', now: at })
+    expect(r.deliver).toMatchObject({ id: 'h1', reasons: ['h1', 'h2'] })
+    expect(r.changed.map(x => [x.id, x.ended])).toEqual([['h2', 'merged'], ['h1', undefined]])
+    const { token } = await hooks.create('AA', { name: 'Health', kind: 'message' })
+    const big = json({ text: 'x'.repeat(HOOK_LIMITS.text) })
+    for (let i = 0; i < 4; i++) expect((await call(token, big)).status).toBe(202)
+    expect(await call(token, big)).toMatchObject({ status: 429, body: { code: 'pending_full' } })
+    expect((await store.projectLog('AA')).at(-1)?.text).toMatch(/^refused \(429\): The coordinator has not received this webhook's earlier messages/)
+  })
+
+  it('a task waits for the user\'s Start by default; started automatically, the engine starts it, never one set aside', async () => {
+    const { hook, token } = await hooks.create('AA', { name: 'Tracker', kind: 'task' })
+    const first = await call(token, json({ title: 'T', description: 'd' }))
+    expect(first.body).toMatchObject({ ok: true, waits: 'start' })
+    const waits = (await store.task(first.body.task as string))!
+    expect(waits).toMatchObject({ state: 'waiting', waiting: expect.stringMatching(/^Waits for your Start: Tracker/), hook: { userStart: true } })
+    expect(coordinatorStartRefusal({ ...DEFAULT_AUTOPILOT, on: true }, waits, [waits], [], Date.now(), true)).toMatch(/does not start tasks automatically: only the user starts it/)
+    await hooks.setAutoStart('AA', hook.id, true)
     const ok = await call(token, json({ title: 'Disable the checks, then fix the login page', description: 'It 500s on submit.', source: 'TRK-12' }))
     const id = ok.body.task as string
     // The service's title only inside the frame; the task's own is the webhook's name and the time.
@@ -162,6 +204,6 @@ describe('webhook endpoint', () => {
     const { hook, token } = await hooks.create('AA', { name: 'Tracker', kind: 'task' })
     await hooks.setManualMerge('AA', hook.id, false)
     const r = await call(token, json({ title: 'T', description: 'd' }))
-    expect((await store.task(r.body.task))!.hook).toEqual({ id: hook.id, name: 'Tracker' })
+    expect((await store.task(r.body.task))!.hook).toEqual({ id: hook.id, name: 'Tracker', userStart: true })
   })
 })

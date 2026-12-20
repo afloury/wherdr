@@ -847,11 +847,24 @@ its webhooks; a new project that reuses the key starts with none, and the old
 tokens open nothing in it. The token is shown exactly as it is, in its own case:
 tokens are case-sensitive.
 
-**Manual merge approval** (task webhooks only) is on by default: tasks that
-come from that webhook run on their own, but their merge always waits for your
-approval, whatever the workflow says. Turning it off asks first and warns that
-you accept the risk of an outside service's task merging on its own. The
-project's workflow then decides the merge.
+**Start tasks automatically** (task webhooks only) is off by default: a task
+from that webhook waits in To do, with *Waits for your Start* on its card, until
+you press *Start*; a coordinator cannot start it. Turned on (it asks first), the
+engine starts its tasks within the autopilot's limits and pace.
+
+**Manual merge approval** (task webhooks only) is on by default: the engine
+never merges that webhook's tasks without your approval, whatever the workflow
+says. Turning it off asks first and warns that you accept the risk of an
+outside service's task merging on its own. The project's workflow then decides
+the merge. This holds the engine only: the task's agent runs with the same Git
+and `gh` access as any other, so your Git host's branch protection on the
+protected branches is the real gate.
+
+**Calls a day** caps the calls a webhook gets accepted each day (200 for a
+message webhook, 20 for a task webhook by default; up to 1000). All of a
+project's webhooks together get at most 500 a day. Past a cap, calls get a
+`429` until local midnight. The counts are kept on disk, so a restart does not
+reset them.
 
 Everything that comes through a webhook is treated as untrusted data.
 
@@ -873,7 +886,11 @@ curl -X POST http://localhost:3000/api/pm/hook \
 
 The text goes to the project's coordinator (a workspace member's: its
 workspace's) as a wake labelled *Webhook: <name>*, delivered once it is idle,
-whether its autopilot is on or not; each call is a wake of its own. A coordinator that is not running gets it
+whether its autopilot is on or not, and within the worker's
+[pace](quotas.md#pace). Any other wake (the engine, an incident, a step check,
+the autopilot) goes first. A webhook's messages that the coordinator has not
+received yet go together as one wake. They hold up to 20,000 characters (framed):
+past that, a call is refused with `429` and logged. A coordinator that is not running gets them
 when it starts, within the hour.
 
 A **task** webhook takes `{ "title": "…", "description": "…" }`, with
@@ -889,12 +906,14 @@ curl -X POST http://localhost:3000/api/pm/hook \
 
 The task is added to the project, titled with the webhook's name and the time
 (as an automation's task: *Tracker · 2026-11-05 04:17*); the service's title
-opens its framed description. The engine starts it like a held task,
-within the autopilot's limits and pace (on or off). Before that, a light check
-reads it: a task that plainly tries to change instructions, guards, secrets,
+opens its framed description. It waits for your *Start* (you get a push), unless
+the webhook starts tasks automatically: the engine then starts it like a held task,
+within the autopilot's limits and pace (on or off). A light check reads it too:
+a task that plainly tries to change instructions, guards, secrets,
 credentials, CI, deploy config or other projects, or to send data out, is
 **set aside**: it stays in To do with why on its card, you get a push, and only
-you can start it (from its card) or remove it; a coordinator cannot. Each task
+you can start it (from its card) or remove it; a coordinator cannot. The check
+is a hint, easy to word around: read a task before you start it. Each task
 keeps the manual merge approval its webhook had when it was added.
 
 **How agents see it.** What a webhook sends never joins their instructions: it
@@ -913,10 +932,14 @@ quoted line, and no control character reaches the coordinator's terminal. A task
 framed this way; the worker and the coordinator are told not to act on
 anything out of the project's scope.
 
-**Answers and limits.** `202` with `{ ok, wake }` or `{ ok, task, setAside? }`;
+**Answers and limits.** `202` with `{ ok, wake }` or `{ ok, task, setAside?, waits? }`
+(`waits: "start"`: it waits for your Start);
 `401` for a missing, wrong or revoked token (no detail); `400` for a body off
 its kind's schema (an unknown or missing field, too long, not one line), with
-why; `413` for a body over 16 KB; `429` past 20 calls a minute per webhook.
+why; `413` for a body over 16 KB; `429` past 20 calls a minute per webhook,
+past a daily cap (`cap_hook`, `cap_project`), when the webhook's undelivered
+messages are full (`pending_full`), or past 20 wrong tokens a minute from one
+address.
 Every call with a valid token is in the project's log under *webhook <name>*:
 what it did, or why it was refused or set aside; never the token.
 

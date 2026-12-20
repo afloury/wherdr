@@ -82,8 +82,9 @@ export interface Task {
   auto?: string // the automation that added it
   origin?: TaskOrigin // who made it: only automatic work is held by the pace (pace.ts)
   // The webhook that added it (shared/pm/hooks.ts): manualMerge, its merge is the user's whatever the
-  // workflow says (taken from the hook when added); setAside, why the light check held it for the user.
-  hook?: { id: string, name: string, manualMerge?: true, setAside?: string }
+  // workflow says (taken from the hook when added); setAside, why the light check held it for the user;
+  // userStart, its hook does not start tasks automatically: only the user's Start does.
+  hook?: { id: string, name: string, manualMerge?: true, setAside?: string, userStart?: true }
   addedBy?: string // who added it: 'user', 'automation', or a coordinator's key (MAIN for the main one)
   held?: string // an automatic start waits for memory on its machine (memory.ts): the engine starts it once memory is back
   machineWait?: string // the engine's start found this machine (key) unreachable: held, it starts once a machine that fits is back (startHeld, startChained)

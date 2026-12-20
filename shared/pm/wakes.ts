@@ -8,6 +8,8 @@
 // is open until the coordinator acks it, stays idle 2 min, quits, or 1 h
 // passes; no other wake goes while one is open, except the user's "run now".
 // One still pending an hour after it was made, its coordinator gone, ends unsent.
+// Webhook wakes go after every other kind, only within the pace, and a hook's
+// pending ones go as one (each call is saved as its own record).
 // Not acked within 15 min (and its turn over): delivered once more, then the user is told.
 import { FIXES_PER_STEP, FIX_KINDS, FIX_TEXT, inHours, type Autopilot } from './autopilot'
 
@@ -129,13 +131,14 @@ export const wakeText = (w: Wake, fixes = false) => [
 // What herdr-core says of the coordinator's terminal on this tick.
 export type CoordStatus = 'idle' | 'working' | 'gone'
 // held: its pane is on a usage limit (wakeHeld in shared/resumeAtReset.ts): nothing is delivered.
-export interface TickInput { status: CoordStatus, lastUserAt?: number, now: number, held?: boolean }
+// paced: the worker's account is ahead of its pace: no webhook wake is delivered.
+export interface TickInput { status: CoordStatus, lastUserAt?: number, now: number, held?: boolean, paced?: boolean }
 // changed: wakes to save. deliver: send now. notify: tell the user it does not answer.
 export interface TickResult { changed: Wake[], deliver?: Wake, notify?: Wake }
 
 // One tick for one coordinator: open wakes end, missed acks come back once,
 // then the next pending wake goes if the coordinator may get it now.
-export function tickWakes(q: Wake[], coordinator: string, { status, lastUserAt, now, held }: TickInput): TickResult {
+export function tickWakes(q: Wake[], coordinator: string, { status, lastUserAt, now, held, paced }: TickInput): TickResult {
   const changed = new Map<string, Wake>()
   const cur = () => mine(q, coordinator).map(w => changed.get(w.id) ?? w)
   const put = (w: Wake) => { changed.set(w.id, w); return w }
@@ -162,11 +165,16 @@ export function tickWakes(q: Wake[], coordinator: string, { status, lastUserAt, 
   }
   // Never in the middle of a turn nor on a usage limit; not within a minute of
   // the user's message, nor over an open wake, unless the user asked to run now.
-  const next = pendings(cur(), coordinator).find(w => w.now) ?? pendingOf(cur(), coordinator)
+  // A webhook's after any other kind, oldest first, and not while paced.
+  const waiting = pendings(cur(), coordinator)
+  const next = waiting.find(w => w.now) ?? waiting.find(w => w.kind !== 'webhook') ?? (paced ? undefined : waiting[0])
   let deliver: Wake | undefined
   if (next && status === 'idle' && !held && (next.now || ((lastUserAt === undefined || now - lastUserAt >= WAKE.QUIET_MS) && !cur().some(isOpen)))) {
     for (const w of cur().filter(isOpen)) put({ ...w, endedAt: now, ended: w.ackedAt !== undefined ? 'ack' : 'idle' })
-    deliver = put({ ...next, deliveredAt: now, tries: next.tries + 1, idleSince: undefined, now: undefined })
+    // The same hook's other pending messages go with it, in order.
+    const more = next.kind === 'webhook' ? waiting.filter(w => w !== next && same(w, next)) : []
+    for (const w of more) put({ ...w, ended: 'merged', endedAt: now })
+    deliver = put({ ...next, reasons: [...next.reasons, ...more.flatMap(w => w.reasons)], deliveredAt: now, tries: next.tries + 1, idleSince: undefined, now: undefined })
   }
   return { changed: [...changed.values()], ...(deliver ? { deliver } : {}), ...(notify ? { notify } : {}) }
 }

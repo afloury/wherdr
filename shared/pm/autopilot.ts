@@ -208,6 +208,7 @@ export const WAKE_RETRIES = 2
 export function coordinatorStartRefusal(ap: Autopilot | undefined, task: Task, tasks: Task[], runs: Run[], now: number, wake: boolean, { pace, engine, holds, every }: { pace?: PaceVerdict, engine?: boolean, holds?: SlotOf, every?: Task[] } = {}): string | undefined {
   if (task.kind === 'feature') return `${task.id} is a feature: it runs no agent`
   if (task.hook?.setAside && !task.step?.started) return `${task.id} was set aside by the webhook check (${task.hook.setAside}): only the user starts it`
+  if (task.hook?.userStart && !task.step?.started) return `${task.id} came from a webhook that does not start tasks automatically: only the user starts it`
   const stopped = task.state === 'waiting' && !task.waitKind && !task.step?.done
   if (task.state !== 'todo' && !stopped) return `${task.id} is not to do (${taskStatus(task)})`
   // Starts, not attempts: an agent that exits at once gets a second run in the same start.
