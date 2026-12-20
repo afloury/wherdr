@@ -136,7 +136,8 @@ sent, queued or not delivered and why. Coordinators started together (the v2
 import card) start one after another, each once the one before is up. If the
 message still does not get through, the coordinator's row says *First message
 not delivered* (a stopped one too), its menu offers *Send again* (a new
-conversation when its session ended), and Alfred tells you
+conversation when its session ended; either way it counts as your request, so
+the first reply may still propose the workflow), and Alfred tells you
 (`wherdr alfred coordinator resend <KEY>`). Its next start, whichever, gives
 it the message again. When herdr-core does not confirm the message was typed
 (it did not answer in time), it is never typed a second time on its own: it
@@ -991,7 +992,8 @@ its own (a background task it ran finished), which all show as usual below it.
 Once that turn is over, a routine one-line answer (*Nothing new, …*) sits under the row, smaller and muted.
 Any other answer is a message to you and shows in full, under the row, like any
 message: one with a `wherdr` block (choices, task, status, action), a link,
-more than one line, or a question is never folded. Consecutive routine wakes (no incident, nothing changed: no file edit
+more than one line, or a question (a `?` that ends a sentence, bold or mid-line too) is never folded, nor is a
+turn that holds one, even when its last answer is a routine line. Consecutive routine wakes (no incident, nothing changed: no file edit
 nor `wherdr pm` command beyond `ack`, `read`, `list`, `show`, `incidents`,
 `help`; a one-line answer that asks nothing) fold into one row, *3 checks ✓ 1 merged WHR-12 ◯ 2 quiet*, 08:00–11:00: the
 number of wakes, then each kind with its count and task chips, and their time

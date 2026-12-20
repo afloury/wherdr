@@ -428,7 +428,8 @@ questions, takes words for the whole card ("yes, and also…"): they go in the s
 last line of their own, `Note: <your words>`, which the agent is told to read and follow; a
 comment alone is enough to send (every question then `skip`). Typing in it or in an Other… field
 never triggers the digit and letter keys. Like choice buttons, the card stays
-live until you answer it, even under a later agent message; once answered it is greyed with the
+live until you answer it, even under a later agent message, and locked while your reply waits
+to be sent (a reopen too); Cancel on that reply puts it back live. Once answered it is greyed with the
 answers given and the comment under them. In
 Tasks to review, the card in the agent's question answers it the same way.
 

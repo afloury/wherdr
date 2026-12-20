@@ -37,7 +37,7 @@ import { PLACE_LABELS, stripPosition, type PathFound } from '#shared/filePaths'
 import { resolveWritten, writtenFound } from '~/composables/useWrittenPaths'
 import { turnOpens as openCards } from '#shared/uiOpen'
 import { readAloudEngine, stopSpeaking } from '~/composables/useReadAloud'
-import { foldableReply } from '~/utils/wakeReply'
+import { asksQuestion, foldableReply } from '~/utils/wakeReply'
 import { TONE_ICON, firstSentence, quietStreaks, runSum, wakeSum, type RunSum, type WakeSum } from '~/utils/wakeSummary'
 import { openTaskSheet } from '~/composables/useTaskSheet'
 import { QUESTIONS_HOST, type QuestionsHost } from '~/utils/questionsCard'
@@ -1066,7 +1066,7 @@ function wakeLine(text: string): string {
 const READ_ONLY_PM = /\bwherdr pm (ack|help|incidents|list|read|show)\b/
 const changes = (it: ChatItem) => /^(Edit|Write|MultiEdit|NotebookEdit)$/.test(it.name || '') || (/\bwherdr pm \w/.test(it.text) && !READ_ONLY_PM.test(it.text))
 // Its answer asks the user: a question line, or questions the reply bar offers.
-const asks = (b: Block & { k: 'assistant' }) => /\?\s*$/m.test(b.text) || replyTargets(b.html).questions.length > 0
+const asks = (b: Block & { k: 'assistant' }) => asksQuestion(b.text) || replyTargets(b.html).questions.length > 0
 // A block the user started: it ends a wake's turn.
 const fromUser = (b: Block) => b.k === 'user' || b.k === 'card' || b.k === 'ompRun' || (b.k === 'notice' && !!b.scheduled) || (b.k === 'system' && !!b.cmd)
 const plainLine = (text: string) => text.replace(/[*_`#>]+/g, '').replace(/\s+/g, ' ').trim()
@@ -1117,13 +1117,15 @@ function foldWakes(out: Block[]): Block[] {
     let j = i + 1
     while (j < out.length && !endsWakeTurn(out[j]!) && out[j]!.k !== 'day' && out[j - 1]!.k !== 'turn') j++
     const turn = out.slice(i + 1, j)
-    const last = turn.findLast(x => x.k === 'assistant')
+    const said = turn.filter(x => x.k === 'assistant')
+    const last = said.at(-1)
     const done = j < out.length || turn.at(-1)?.k === 'turn' || wakesDone.has(b.key)
     if (done) wakesDone.add(b.key)
-    const asked = !!last && asks(last)
-    // Only a routine one-liner folds; any other reply shows in full, and so
+    const asked = said.some(asks)
+    // Only a turn of routine one-liners folds (its last one on the row); any
+    // other reply of the turn, an earlier one too, keeps it in full, and so
     // does one that also answers the user's message of the same turn.
-    const fold = done && !!last && !asked && !b.shared && foldableReply(last.text)
+    const fold = done && !!last && !asked && !b.shared && said.every(x => foldableReply(x.text))
     const changed = turn.some(x => x.k === 'tools' && x.list.some(changes))
     const routine = fold && b.wake !== 'incident' && !changed
     if (!routine) endRun()
@@ -1299,7 +1301,8 @@ provide<QuestionsHost>(QUESTIONS_HOST, {
   state(el) {
     const key = el.closest<HTMLElement>('[data-hit-key]')?.dataset.hitKey || ''
     const ref = choiceRef(el)
-    const given = ref ? sentAnswer(key, ref) : null
+    // A reply still queued counts too (as for choices, syncChoices): Cancel makes it live again.
+    const given = ref ? sentAnswer(key, ref) ?? givenAnswer(queuedBubbles.value.map(q => q.raw), ref) : null
     return { live: given === null && !readOnly.value, given }
   },
   send(el, text) {
