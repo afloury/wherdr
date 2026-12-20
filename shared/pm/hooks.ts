@@ -68,8 +68,6 @@ export const HOOK_CLOSE = 'End of webhook message.'
 const MARKER_RE = /external\s+webhook\s+message|end\s+of\s+webhook\s+message/gi
 export const hookQuote = (text: string) =>
   text.replace(MARKER_RE, '[marker removed]').split(/\r?\n/).map(l => `> ${l}`).join('\n')
-// One line of a payload shown outside the frame (a task's title).
-export const hookLine = (s: string) => s.replace(MARKER_RE, '[marker removed]')
 export const hookFramed = (name: string, text: string) => [HOOK_OPEN(name), hookQuote(text), HOOK_CLOSE].join('\n')
 
 // The light check before a hook's task starts: plainly out of bounds, it is set

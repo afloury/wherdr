@@ -873,7 +873,7 @@ curl -X POST http://localhost:3000/api/pm/hook \
 
 The text goes to the project's coordinator (a workspace member's: its
 workspace's) as a wake labelled *Webhook: <name>*, delivered once it is idle,
-whether its autopilot is on or not. A coordinator that is not running gets it
+whether its autopilot is on or not; each call is a wake of its own. A coordinator that is not running gets it
 when it starts, within the hour.
 
 A **task** webhook takes `{ "title": "…", "description": "…" }`, with
@@ -887,7 +887,9 @@ curl -X POST http://localhost:3000/api/pm/hook \
   -d '{"title": "Fix the login page", "description": "It fails on submit.", "source": "TRK-12"}'
 ```
 
-The task is added to the project and the engine starts it like a held task,
+The task is added to the project, titled with the webhook's name and the time
+(as an automation's task: *Tracker · 2026-11-05 04:17*); the service's title
+opens its framed description. The engine starts it like a held task,
 within the autopilot's limits and pace (on or off). Before that, a light check
 reads it: a task that plainly tries to change instructions, guards, secrets,
 credentials, CI, deploy config or other projects, or to send data out, is

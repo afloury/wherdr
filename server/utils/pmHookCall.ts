@@ -5,8 +5,9 @@
 // the light check sets it aside for the user. Every call with a valid token is in
 // the project's log (outcome, why refused or set aside), never the token.
 import { randomUUID } from 'node:crypto'
-import { HOOK_LIMITS, hookFramed, hookLine, hookPayload, manualMergeOn, setAsideWhy, type Hook } from '../../shared/pm/hooks'
-import { enqueue } from '../../shared/pm/wakes'
+import { HOOK_LIMITS, hookFramed, hookPayload, manualMergeOn, setAsideWhy, type Hook } from '../../shared/pm/hooks'
+import type { Wake } from '../../shared/pm/wakes'
+import { minuteStamp } from '../../shared/pm/automations'
 import { coordinatorKey } from '../../shared/pm/workspace'
 import type { PmStore } from './pmStore'
 
@@ -58,7 +59,9 @@ export async function hookCall(deps: HookCallDeps, authorization: string | undef
   if (pay.kind === 'message') {
     // A member's: its workspace's coordinator. Delivered as a wake once it is idle, its autopilot on or not.
     const key = coordinatorKey(hook.project, await store.projects()), c = await store.coordinator(key)
-    const w = enqueue(await store.wakes(), key, [hookFramed(hook.name, pay.text)], now, randomUUID().replace(/-/g, '').slice(0, 8), false, { kind: 'webhook', about: hook.name })
+    // Each call its own wake, never merged into a pending one: two calls at once, or a
+    // delivery saving the pending wake meanwhile, can then never drop a message.
+    const w: Wake = { id: randomUUID().replace(/-/g, '').slice(0, 8), coordinator: key, kind: 'webhook', about: hook.name, reasons: [hookFramed(hook.name, pay.text)], createdAt: now, tries: 0 }
     await store.saveWakes([w])
     await log(`message for the coordinator, wake ${w.id}${c?.terminal ? '' : ': the coordinator is not running, the wake waits for it up to an hour'}`)
     return { status: 202, body: { ok: true, wake: w.id, ...(c?.terminal ? {} : { coordinator: 'not running' }) } }
@@ -68,11 +71,16 @@ export async function hookCall(deps: HookCallDeps, authorization: string | undef
   if (!types.length) return refuse(409, 'no_workflow', 'The project has no workflow')
   if (pay.type && !types.includes(pay.type)) return refuse(400, 'bad_input', `type: one of ${types.join(', ')}`)
   const why = setAsideWhy(pay)
-  const description = hookFramed(hook.name, pay.source ? `${pay.description}\n\nSource: ${pay.source}` : pay.description)
-  const added = await store.addTask({ project: hook.project, title: hookLine(pay.title), description, type: pay.type ?? types[0], addedBy: by })
+  // Everything the service sent, its title too, reaches agents only inside the frame: the
+  // task's own title is the webhook's name and the time, as an automation's.
+  const description = hookFramed(hook.name, [`Title: ${pay.title}`, '', pay.description, ...(pay.source ? ['', `Source: ${pay.source}`] : [])].join('\n'))
   const mark = { id: hook.id, name: hook.name, ...(manualMergeOn(hook) ? { manualMerge: true as const } : {}), ...(why ? { setAside: why } : {}) }
+  // Its marks, its hold or set-aside in the task's first write: never startable without them.
   // Not set aside: held for the engine's start (pmMechanic.ts startHeld), within the autopilot's limits and pace.
-  const task = await store.logTask({ ...added, origin: 'webhook', hook: mark, ...(why ? { state: 'waiting' as const, waiting: SET_ASIDE_WAIT(why) } : { held: 'Waits for the engine to start it' }) }, by, why ? `added, set aside: ${why}` : 'added; the engine starts it')
+  const task = await store.addTask({ project: hook.project, title: `${hook.name} · ${minuteStamp(now)}`, description, type: pay.type ?? types[0], addedBy: by }, {
+    origin: 'webhook', hook: mark, ...(why ? { state: 'waiting', waiting: SET_ASIDE_WAIT(why) } : { held: 'Waits for the engine to start it' }),
+    log: [{ at: now, by, text: why ? `added, set aside: ${why}` : 'added; the engine starts it' }],
+  })
   await log(why ? `added ${task.id}, set aside: ${why}` : `added ${task.id}`, task.id)
   if (why) await deps.notify?.(`${task.id} set aside`, `${task.title}: ${why}`, hook.project).catch(() => {})
   return { status: 202, body: { ok: true, task: task.id, ...(why ? { setAside: why } : {}) } }
