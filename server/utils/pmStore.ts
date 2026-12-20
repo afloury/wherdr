@@ -441,7 +441,7 @@ export function createPmStore(dir = path.join(DATA_DIR, 'projects')) {
       const next = change(task)
       const folder = path.join(files.shots, id)
       await fs.mkdir(folder, { recursive: true, mode: 0o700 })
-      await fs.writeFile(path.join(folder, file), data, { mode: 0o600 })
+      await writeFileAtomic(path.join(folder, file), data)
       return writeTask(next)
     }),
     // Where it is on this machine, for the coordinator to open.
