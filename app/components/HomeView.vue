@@ -223,10 +223,13 @@ const projectEntries = computed<TabEntry[]>(() => projectBarShown.value.map((id)
   const label = group?.name ?? c?.name ?? id
   return { id, label, title: label, status: null, n, group: !!group, color: c?.color, workspace: !!c?.workspace, none: !n }
 }))
+// Each project tab reopens its last conversation, like the machine tabs (useMachineConversation.ts).
+const switchProjectConversation = useProjectConversation()
 function pickProject(id: string) {
   if (id === projectBarPick.value) homeScroll.value?.scrollTo({ top: 0 })
   haptic()
   projectBarSaved.value = id
+  switchProjectConversation()
 }
 // The project picked has nothing on this machine tab: where it runs instead.
 const projectHere = (id: string) => [...projectFocus.value ?? []].some(k => projectTabPlaces.value.has(k) && projectOnBarItem(k, id))

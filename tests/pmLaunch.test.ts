@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createPmStore, type PmStore } from '../server/utils/pmStore'
 import { FETCH_BRANCH_SCRIPT, START_BRANCH_SCRIPT, WORKTREE_SCRIPT, reconcileRuns, startTask, wherdrBase, type PmLaunchDeps } from '../server/utils/pmLaunch'
 import { uploadShot } from '../server/utils/pmBoard'
-import { agentLine, duplicateAgents, publicTask, reconcile, workerPlan, type Run, type Task } from '../shared/pm/run'
+import { agentEnv, agentLine, duplicateAgents, opencodeAllow, publicTask, reconcile, workerPlan, type Run, type Task } from '../shared/pm/run'
 import type { Template } from '../shared/pm/workflow'
 import { wherdr } from '../shared/pm/examples'
 import { planSteps } from '../shared/pm/steps'
@@ -36,10 +36,27 @@ describe('worker plan and command line', () => {
     expect(workerPlan(template, task({ prefs: { model: 'haiku' } }))).toEqual({ program: 'claude', model: 'haiku' })
     expect(workerPlan(template, task({ type: 'talk' }))).toEqual({ reason: 'Task type "talk" has no worker step' })
     expect(workerPlan({ ...template, prefs: { agent: 'claude' } }, task())).toMatchObject({ reason: expect.stringMatching(/^No model set/) })
-    expect(workerPlan(template, task({ prefs: { agent: 'pi' } }))).toEqual({ reason: 'The engine cannot start "pi": claude, codex, omp or a named agent of Settings › Agents' })
+    expect(workerPlan(template, task({ prefs: { agent: 'pi' } }))).toEqual({ reason: 'The engine cannot start "pi": claude, codex, omp, opencode or a named agent of Settings › Agents' })
     // omp starts with a pinned model too (a provider/model name is a valid model).
     expect(workerPlan(template, task({ prefs: { agent: 'omp', model: 'anthropic/claude-sonnet-5-5' } }))).toEqual({ program: 'omp', model: 'anthropic/claude-sonnet-5-5' })
     expect(workerPlan(template, task({ prefs: { model: 'x; rm -rf ~' } }))).toMatchObject({ reason: expect.stringMatching(/^Invalid model/) })
+  })
+
+  it('starts OpenCode on a provider/model only', () => {
+    expect(workerPlan(template, task({ prefs: { agent: 'opencode', model: 'anthropic/claude-sonnet-4-5' } }))).toEqual({ program: 'opencode', model: 'anthropic/claude-sonnet-4-5' })
+    // Another family's bare name is refused, with the fix.
+    expect(workerPlan(template, task({ prefs: { agent: 'opencode', model: 'sonnet' } }))).toMatchObject({ misfit: true, reason: expect.stringMatching(/a Claude model; opencode needs a provider\/model id/) })
+    expect(workerPlan(template, task({ prefs: { agent: 'opencode', model: 'big-pickle' } }))).toMatchObject({ misfit: true, reason: expect.stringMatching(/not a provider\/model id/) })
+  })
+
+  it('launches OpenCode with its first message as --prompt, its port, and the task folder allowed', () => {
+    expect(agentLine('opencode', 'opencode/big-pickle', '/h/t/W-1/instructions.md', undefined, undefined, ['/h/ctx'], ['--port', '20001']))
+      .toBe(`exec opencode '--port' '20001' '--model' 'opencode/big-pickle' '--prompt' 'Read /h/t/W-1/instructions.md and follow it.'`)
+    expect(agentLine('opencode', 'opencode/big-pickle', '/h/i.md', { id: 'ses_1', resume: true })).toBe(`exec opencode '--model' 'opencode/big-pickle' '--session' 'ses_1'`)
+    const env = agentEnv('/w', { password: 'pw', allow: opencodeAllow('/h/t/W-1/instructions.md', ['/h/ctx']) })
+    expect(env).toMatchObject({ DISABLE_AUTOUPDATER: '1', OPENCODE_DISABLE_AUTOUPDATE: '1', OPENCODE_SERVER_USERNAME: 'opencode', OPENCODE_SERVER_PASSWORD: 'pw' })
+    expect(JSON.parse(env.OPENCODE_PERMISSION!)).toEqual({ external_directory: { '/h/t/W-1': 'allow', '/h/t/W-1/*': 'allow', '/h/ctx': 'allow', '/h/ctx/*': 'allow' } })
+    expect(agentEnv('/w')).not.toHaveProperty('OPENCODE_SERVER_PASSWORD')
   })
 
   it('quotes everything after the program', () => {
