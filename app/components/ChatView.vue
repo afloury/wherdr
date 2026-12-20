@@ -24,7 +24,7 @@ import { isStale, noMisses, onError, onUnavailable, type ChatMisses } from '~/ut
 import { findReplyOrigin, parseReply, type ReplyTarget } from '#shared/replyQuote'
 import { messageId, messageOf, messageRef, pointRef, refLine, type Reference } from '#shared/reference'
 import { WAKE_LABEL, splitWakes, wakeKindOf, type WakeKind } from '#shared/pm/wakes'
-import { cardNoteOf } from '#shared/uiActions'
+import { CARD_NOTE, cardNoteOf } from '#shared/uiActions'
 import { isStartPrompt } from '#shared/pm/alfred'
 import type { ProposalAnswer } from '#shared/pm/coordinator'
 import type { AutomationProposal } from '#shared/pm/automations'
@@ -933,7 +933,13 @@ const blocks = computed<Block[]>(() => {
     const { text, srcs, files } = userMessageParts(raw, embedded)
     // Reply to a specific message: the marker becomes a quote linking to the original.
     // Alfred's start message is wherdr's: a collapsed system line.
-    if (isStartPrompt(text)) { out.push({ k: 'system', key, text: tl('Start instructions sent by wherdr'), full: text }); return }
+    // The card notes joined after it at the start (pmCoordinator.ts) keep their own muted row.
+    if (isStartPrompt(text)) {
+      const at = text.indexOf(`\n\n${CARD_NOTE}`)
+      out.push({ k: 'system', key, text: tl('Start instructions sent by wherdr'), full: at < 0 ? text : text.slice(0, at) })
+      if (at >= 0) out.push({ k: 'card', key: `${key}:card`, text: text.slice(at + 2 + CARD_NOTE.length), time: it.ts ? fmtTime(it.ts) : null, at: it.ts ? fmtDateTime(it.ts) : null })
+      return
+    }
     const card = cardNoteOf(text)
     if (card !== null) { out.push({ k: 'card', key, text: card, time: it.ts ? fmtTime(it.ts) : null, at: it.ts ? fmtDateTime(it.ts) : null }); return }
     const parsed = parseReply(text)
