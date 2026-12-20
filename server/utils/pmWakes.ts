@@ -27,6 +27,7 @@ import { projectOf, shownKey, showIds } from '../../shared/pm/projectKey'
 import { coordinatorKey, handledBy } from '../../shared/pm/workspace'
 import { typingInto } from './terminalTurns'
 import { noticeLines } from './pmReply'
+import { noControls } from '../../shared/pm/hooks'
 
 export interface WakeDeps extends CoreAdminDeps { store: PmStore, notify?: (title: string, body: string, project: string) => Promise<unknown> }
 // Is this coordinator terminal on a usage limit (wakeHeld)? Set by
@@ -196,7 +197,9 @@ export async function wakeTick(deps: WakeDeps, now = Date.now()) {
       const { lines: user, ids } = noticeLines(await store.replies(key)), said = new Set(ids)
       const told = visits.length || user.length ? { ...r.deliver, reasons: [...r.deliver.reasons, ...user, ...(visits.length ? [`Other coordinators acted on your project since your last wake (each action is in its task's or the project's log): ${visits.map(v => `${v.by}: ${v.what}`).join('; ')}.`] : [])] } : r.deliver
       try {
-        await deps.call('terminal.send', { terminal: c!.terminal, text: showIds(projects, wakeText(told, key !== MAIN && !!c?.autopilot?.on)) }, 30000)
+        // No control character but newline and tab reaches the terminal: a webhook's ESC
+        // could otherwise rebuild a paste's end and type what follows as keystrokes.
+        await deps.call('terminal.send', { terminal: c!.terminal, text: noControls(showIds(projects, wakeText(told, key !== MAIN && !!c?.autopilot?.on))) }, 30000)
         // Sent: drops what it said, as it is now (a reply recorded meanwhile stays).
         if (last) await store.updateCoordinator(key, f => ({ ...f, visits: f.visits?.filter(v => v.at > last) }))
         if (said.size) await store.updateReplies(key, list => list.filter(e => !said.has(e.id)))
