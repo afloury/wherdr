@@ -26,6 +26,7 @@ import { type HermesLoc, createHermesTranscripts, locateHermes } from './hermesT
 import { createPiTranscripts } from './piTranscripts'
 import { createOpencodeTranscripts } from './opencodeTranscripts'
 import { localOpencodeSelect, opencodeDbPath, opencodeSession } from './opencodeSessions'
+import { geminiArgvIndex } from './geminiSessions'
 import { readParsedJobs } from './claudeJobs'
 
 const PREVIEW_BYTES = 256 * 1024 // card previews read this much first (latestReply)
@@ -1622,15 +1623,17 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
   // ------------------------------------------------------------ localisation
   // Antigravity's binary and core's agent label use several names. OpenCode
   // is one compiled binary, `opencode` (its npm launcher is a node script).
-  const PROCESS_NAMES: Record<string, string[]> = { agy: ['agy', 'antigravity', 'antigravity-cli'], hermes: ['hermes'], opencode: ['opencode'] }
+  // Gemini is a node script, matched past node's flags (geminiArgvIndex).
+  const PROCESS_NAMES: Record<string, string[]> = { agy: ['agy', 'antigravity', 'antigravity-cli'], hermes: ['hermes'], opencode: ['opencode'], gemini: [] }
   async function paneProcess(paneId: string, kind: string) {
     const r = await herdr('pane.process_info', { pane_id: paneId }, 4000)
     const procs: Json[] = (r.process_info && r.process_info.foreground_processes) || []
     const names = PROCESS_NAMES[kind] || [kind]
     // Hermes is a Python script: `python …/bin/hermes`.
     const match = procs.find(p => names.includes(p.name) || names.includes(path.basename((p.argv && p.argv[0]) || ''))
-      || (kind === 'hermes' && names.includes(path.basename((p.argv && p.argv[1]) || ''))))
-    return match || (['devin', 'agy', 'hermes', 'opencode'].includes(kind) ? null : procs[0]) || null
+      || (kind === 'hermes' && names.includes(path.basename((p.argv && p.argv[1]) || '')))
+      || (kind === 'gemini' && geminiArgvIndex(p.argv) >= 0))
+    return match || (['devin', 'agy', 'hermes', 'opencode', 'gemini'].includes(kind) ? null : procs[0]) || null
   }
 
   const encodeCwd = (cwd: string) => cwd.replace(/[^A-Za-z0-9]/g, '-')
