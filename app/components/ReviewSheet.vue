@@ -117,7 +117,9 @@ const card = computed<Card | undefined>(() => held.value ?? items.value[index.va
 // What happened to the one on screen, once it left the list elsewhere.
 const gone = computed(() => (card.value && !held.value && !live.value.some(c => c.id === card.value!.id) ? handledElsewhere(card.value, data.value?.cards.find(c => c.id === card.value!.id)) : ''))
 // Another filter, or another home tab followed: the list again, from its first one.
-watch([filter, machineBarPick, focus], () => { order.value = []; at.value = 0; showOthers.value = false; sync() })
+// The focus by its keys: projectFocus is a new Set each time the coordinators reload (every 30 s).
+const focusKey = computed(() => (focus.value ? [...focus.value].sort().join(' ') : null))
+watch([filter, machineBarPick, focusKey], () => { order.value = []; at.value = 0; showOthers.value = false; sync() })
 const dir = ref(1)
 const go = (step: number) => {
   if (done.value) return
