@@ -329,6 +329,8 @@ function markClaudeFree(options: ChoiceOption[]) {
 // Checkboxes: Space checks or unchecks, without confirming; among them, an
 // option without a box (Claude's Submit, Chat about this) is confirmed by Enter.
 export function keysFor(choices: Choices, index: number): string[] {
+  const own = choices.options[index]?.keys
+  if (own) return [...own]
   const from = choices.options[choices.cursor]?.n
   const to = choices.options[index]?.n
   const d = from && to ? to - from : index - choices.cursor
@@ -803,6 +805,100 @@ function ansiCells(line: string): { text: string, marks: string[] } {
   return { text, marks }
 }
 
+// OpenCode 1.19 started by hand (no API port, WHR-748): its prompt takes the
+// input box's place at the bottom of the screen, behind a "┃" bar.
+//
+//   ┃  Which color do you prefer?               ┃  △ Permission required
+//   ┃                                           ┃    # Shell command
+//   ┃  1. Red                                   ┃
+//   ┃     The color red                         ┃  $ echo hello
+//   ┃  2. Green                                 ┃
+//   ┃  3. Type your own answer                  ┃   Allow once   Allow always   Reject   … enter confirm
+//   ┃
+//   ┃  ↑↓ select  enter submit  esc dismiss
+//
+// Neither draws its cursor as a glyph. A question's digit key picks its option
+// whatever the cursor: only a single question with one answer is read (several
+// questions, checkboxes or the free answer's open field stay in the terminal).
+// A permission offers Allow once (Enter, right only while the first button is
+// the highlighted one: opencodeAllowLit on the colored screen) and Reject (Esc;
+// a subagent's then asks for a reason, left to the terminal). "Allow always"
+// asks to confirm in a second box: not offered.
+const OC_ROW = /^\s*┃(.*)$/
+const OC_QUESTION_FOOTER = /^↑↓ select {2}enter submit {2}esc dismiss$/
+const OC_BUTTONS = /^Allow once {3}Allow always {3}Reject(?: {2,}.*\benter confirm)?$/
+const OC_OPTION = /^ {2}(\d)\. (\S.*)$/
+const OC_HINT = /^ {5}(\S.*)$/
+export const OPENCODE_FREE = 'Type your own answer'
+export function parseOpencodePrompt(text: string | null | undefined, full = false): Choices | null {
+  if (!text) return null
+  const all = text.replace(/\s+$/, '').split('\n')
+  // The prompt's rows: the bar's run at the bottom (blank rows inside it kept).
+  let top = all.length
+  while (top > 0 && OC_ROW.test(all[top - 1]!)) top--
+  const rows = all.slice(top).map(l => OC_ROW.exec(l)![1]!.trimEnd())
+  while (rows.length && !rows[rows.length - 1]!.trim()) rows.pop()
+  const cut = (s: string) => s.slice(0, full ? undefined : 200)
+  const last = rows.length - 1
+  if (last < 0) return null
+  // Narrow (under 80 columns): the key hints wrap below the buttons.
+  const above = rows.findLastIndex((r, i) => i < last && r.trim())
+  const buttons = OC_BUTTONS.test(rows[last]!.trim()) ? last
+    : /\benter confirm$/.test(rows[last]!) && OC_BUTTONS.test(rows[above]?.trim() ?? '') ? above : -1
+  if (buttons >= 0) {
+    const title = rows.findLastIndex((r, i) => i < buttons && /^ {2}△ \S/.test(r))
+    if (title < 0) return null
+    const body = rows.slice(title + 1, buttons).map(r => r.trim()).filter(Boolean)
+    const tool = body.length && /^[#←→] /.test(body[0]!) ? body.shift()!.slice(2) : 'permission'
+    return {
+      question: rows[title]!.trim().slice(2),
+      cursor: 0,
+      options: [{ label: 'Allow once', hint: null, keys: ['enter'] }, { label: 'Reject', hint: null, keys: ['esc'] }],
+      detail: { tool, ...(body.length ? { command: cut(body.join('\n')) } : {}) },
+      unseenCursor: true,
+    }
+  }
+  if (!OC_QUESTION_FOOTER.test(rows[last]!.trim())) return null
+  let i = last - 1
+  while (i >= 0 && !rows[i]!.trim()) i--
+  // Up from the last option; a description (over one row or more) belongs to the option above it.
+  const options: ChoiceOption[] = []
+  let hint: string[] = []
+  for (; i >= 0; i--) {
+    const h = OC_HINT.exec(rows[i]!)
+    if (h) { hint.unshift(h[1]!); continue }
+    const o = OC_OPTION.exec(rows[i]!)
+    if (!o) break
+    options.unshift({ label: cut(o[2]!), hint: hint.length ? cut(hint.join(' ')) : null, n: Number(o[1]) })
+    hint = []
+  }
+  if (hint.length) return null
+  // Numbered 1…n with no gap (every option has its digit key), the question above after a blank row.
+  if (!options.length || options.some((o, k) => o.n !== k + 1)) return null
+  if (i < 0 || rows[i]!.trim()) return null
+  let q = i
+  while (q > 0 && rows[q - 1]!.trim()) q--
+  const question = rows.slice(q, i).map(r => r.trim()).join(' ')
+  if (!question) return null
+  const free = options[options.length - 1]!
+  if (free.label === OPENCODE_FREE) {
+    // Its field open (or holding an answer): a row under it, and digits would be typed there.
+    if (free.hint) return null
+    free.free = true
+  }
+  return { question: cut(question), cursor: 0, options: options.map(o => ({ ...o, keys: [String(o.n)] })) }
+}
+
+// Colored screen: OpenCode's first permission button (Allow once) is the
+// highlighted one, its background differing from both others'. Pure.
+export function opencodeAllowLit(ansi: string | null | undefined): boolean {
+  const rows = String(ansi || '').split('\n').map(ansiCells)
+  const row = rows.findLast(r => OC_BUTTONS.test(OC_ROW.exec(r.text)?.[1]?.trim() ?? ''))
+  if (!row) return false
+  const bg = (label: string) => row.marks[row.text.indexOf(label)]
+  return bg('Allow always') === bg('Reject') && bg('Allow once') !== bg('Reject')
+}
+
 // omp's "ask" call still unanswered (JSON lines of its transcript):
 // its full questions and descriptions. The box folds a long question
 // ("…", ^O to unfold) and only the 1st line of a description can be read there.
@@ -982,7 +1078,7 @@ const VOLATILE = /will automatically block this request in|^\s*[↑↓]\s*\d+\s+
 const identity = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
 export function promptIdentity(screen: string | null | undefined, agent?: string | null): string {
   const text = screen?.split('\n').filter(l => !VOLATILE.test(l)).join('\n')
-  const c = agent === 'omp' ? parseOmpPrompt(text, true) : agent ? parseChoices(text, { full: true, agent }) : parseChoices(text, { full: true }) || parseOmpPrompt(text, true)
+  const c = agent === 'omp' ? parseOmpPrompt(text, true) : agent === 'opencode' ? parseOpencodePrompt(text, true) : agent ? parseChoices(text, { full: true, agent }) : parseChoices(text, { full: true }) || parseOmpPrompt(text, true)
   return identity(c ? { question: c.question, options: c.options.map(({ label, hint, n, free }) => ({ label, hint, n, free })), detail: c.detail, multi: c.multi, tabs: c.tabs } : null)
 }
 
@@ -1036,7 +1132,7 @@ export function pickCall(calls: PendingCall[], text: string, c: Choices): Pendin
 // On-screen prompt re-read before choose/nav; Claude questions can be
 // completed by the pending transcript call after their screen identity is set.
 export function screenChoices(text: string | null | undefined, agent: string | null | undefined, asked: ClaudeAsked[] = []): Choices | null {
-  const c = agent === 'omp' ? parseOmpPrompt(text) : parseChoices(text, { agent }) || parseChoices(text, { strict: true, agent })
+  const c = agent === 'omp' ? parseOmpPrompt(text) : agent === 'opencode' ? parseOpencodePrompt(text) : parseChoices(text, { agent }) || parseChoices(text, { strict: true, agent })
   if (c) c.identity = looseIdentity(c)
   return c && agent === 'claude' ? completeClaudeAsk(c, asked) : c
 }

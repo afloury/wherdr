@@ -298,6 +298,19 @@ folder. Two untitled sessions in one folder give none. The database opens as
 Hermes' does: in place while OpenCode holds its sidecars, otherwise with
 `immutable=1`, never copied.
 
+An OpenCode started by hand has no API port, so its questions and permission
+requests are read from its screen (`parseOpencodePrompt`). A single question
+with one answer becomes a choices card, each option answered by its digit key
+(OpenCode draws no cursor glyph, so the cursor never matters); its *Type your
+own answer* opens OpenCode's field, then sends the text. Several questions at
+once, checkboxes, or an answer field already open stay in the terminal. A
+permission (`△ Permission required`) offers **Allow once** and **Reject**.
+Reject is Esc. Allow once is Enter on the selected button, and the selection
+only shows in color: the card appears, and Allow once is sent, only while the
+colored screen shows *Allow once* still selected. A selection moved in the
+terminal, *Allow always* (which asks to confirm), a subagent's reason box after
+Reject, or any other layout leaves the prompt to the terminal, never a wrong key.
+
 Pi (`pi`, `pi-coding-agent`) is read on `herdr-core` from its tree-branched JSONL sessions under `~/.pi/agent/sessions/<encoded-cwd>/` (or `--agent-dir` / `--session-dir` and `/proc/<pid>/environ` allowlisted exclusively to `PI_CODING_AGENT_DIR` and `PI_CODING_AGENT_SESSION_DIR`). Session matching checks the running `pi` process (including `MainThread` and ancestor shell wrappers) for `--no-session`, `--session`, `--session-id`, and `-c`/`--continue`/`-r`/`--resume`, never guessing past the creation-time slack when no resume flag is present. Transcript reads follow the `id`/`parentId` tree to the latest leaf via an incremental branch index so abandoned branches never leak into messages, search, model, or pending tools, and `compaction` / `branch_summary` entries render as conversation notices. Settings, keys, prompts (`auth.json`, `models.json`, `settings.json`, `prompts/`), and `~/.omp/agent/blobs/` are never accessed; live `pi` panes open in Conversation view with a read-only model status badge and serialized prompt input.
 
 Text left unsent in Claude Code's own input box (a draft or paste never submitted, or the

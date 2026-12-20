@@ -12,7 +12,8 @@ export type AgentStatus = 'working' | 'blocked' | 'done' | 'idle' | 'unknown'
 // `free`: free-text answer (omp's "Other"): chosen with a text, which the server
 // types into the field the option opens (see coreChoose.ts).
 // `n`: number shown before the option (numbered lists).
-export interface ChoiceOption { label: string, hint: string | null, checked?: boolean, free?: boolean, n?: number }
+// keys: what answers this option, whatever the cursor (OpenCode's digit keys).
+export interface ChoiceOption { label: string, hint: string | null, checked?: boolean, free?: boolean, n?: number, keys?: string[] }
 // What a permission request allows: the tool, its description, and the
 // full command (or tool input), or the file touched.
 export interface PromptDetail {
@@ -31,7 +32,7 @@ export interface PromptDetail {
 // cursor stands, no Enter before it.
 // `tabs`: tabs of omp's multi-question "Ask" box (the last one is Submit),
 // `tab` the one shown; ←/→ move between them.
-export interface Choices { identity?: string, unavailable?: boolean, question: string | null, cursor: number, options: ChoiceOption[], kind?: 'self-update', detail?: PromptDetail, multi?: boolean, typing?: boolean, form?: boolean, tabs?: string[], tab?: number }
+export interface Choices { identity?: string, unavailable?: boolean, question: string | null, cursor: number, options: ChoiceOption[], kind?: 'self-update', detail?: PromptDetail, multi?: boolean, typing?: boolean, form?: boolean, tabs?: string[], tab?: number, unseenCursor?: boolean }
 
 // Waiting screen of an agent (Codex at startup: hooks, folder trust,
 // login…). `other`: unrecognized screen,
