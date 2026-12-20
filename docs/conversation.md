@@ -243,7 +243,9 @@ Claude Code, Codex, Devin, Command Code, Antigravity, Hermes Agent, OpenCode and
   Terminal tab. Other agents show no such line.
 - **Composer**: send messages while the agent works (queued: the agent's own queue when it takes
   them, else held by wherdr and sent when the turn ends; a matching Retry from any device uses the
-  existing send while it runs or its receipt while retained. A send whose answer was lost reads **Not confirmed**,
+  existing send while it runs or its receipt while retained. A refused send reads **Not sent** with
+  **Retry** / **Cancel**, even when an earlier message holds its text; Cancel puts it back in the
+  field, and Send then sends it again at once. A send whose answer was lost reads **Not confirmed**,
   and a message with photos or a long text already sent there asks first, **Already sent at
   HH:MM** with **Send anyway** / **Cancel**, see [Conversations on hc](core.md#conversations); a message sent while
   wherdr types a wake or another of its own messages into the agent waits for it, then goes;
@@ -272,11 +274,11 @@ Claude Code, Codex, Devin, Command Code, Antigravity, Hermes Agent, OpenCode and
   never its file path, also when the message was sent again (**Send now**, **Retry**) or waited
   in the agent's queue.
   Slash commands typed in the field (`/compact`, `/clear`…) are sent as text; **+** also lists
-  the common ones of Claude Code, Codex, omp and Antigravity. Typing `/` at the start of an omp or
-  Claude Code field lists the commands and skills that agent has, so that a skill is found without
+  the common ones of Claude Code, Codex, omp and Antigravity. Typing `/` at the start of an omp,
+  Claude Code or OpenCode field lists the commands and skills that agent has, so that a skill is found without
   knowing its name (`/ret` offers `/skill:retro`): the list narrows as you type, `↑` `↓` move, `Tab`
   or `Enter` complete the highlighted one, `Esc` closes it, a tap picks on a phone, and **+** opens it
-  too. It is read from the agent itself, on the pane's own machine and in its folder, followed by a short fixed list of the commands the agent keeps to its screen (`/new`, `/resume`, `/permissions`…; the agent's own entry wins). A command that opens a panel or a
+  too. It is read from the agent itself, on the pane's own machine and in its folder (OpenCode: a short-lived `opencode serve` answering its command list, about a second), followed by a short fixed list of the commands the agent keeps to its screen (`/new`, `/resume`, `/permissions`, OpenCode's `/models`, `/undo`…; the agent's own entry wins). An OpenCode pane's header shows its `provider/model` (`anthropic/claude-sonnet-4-5`) after its state, as OpenCode names it: its session's once wherdr reads it, else the folder's `opencode.json` or the user's config, read again every 30 s. A command that opens a panel or a
   picker (`/context`, `/model`…) shows the interactive terminal over the conversation, once two screen
   reads in a row agree. It opens at the pane's current size and only takes control (and fits the
   terminal to this screen) on your first key, text or tap; a failed screen read leaves it open, and a

@@ -1679,8 +1679,11 @@ const queuedNotes = computed(() => queuedList.value.filter(q => q.note))
 const pendingParts = (q: { body: string }) => [{ type: 'text' as const, text: q.body || ' ' }]
 // A message the server never got: "Cancel" puts the app's copy back into the
 // field, "Retry" sends it again.
+// Its text back in the field, free to go again at once (never "Already sent").
 function cancelQueued(q: { id: string, raw: string }) {
-  restoreDraft(useDraft(props.pane.id), outboxDrop(props.pane.id, q.id) || q.raw)
+  const text = outboxDrop(props.pane.id, q.id) || q.raw
+  releaseSend(props.pane.id, text)
+  restoreDraft(useDraft(props.pane.id), text)
   emit('restored')
 }
 const retrying = ref<string | null>(null)
