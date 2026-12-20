@@ -274,11 +274,11 @@ Claude Code, Codex, Devin, Command Code, Antigravity, Hermes Agent, OpenCode and
   never its file path, also when the message was sent again (**Send now**, **Retry**) or waited
   in the agent's queue.
   Slash commands typed in the field (`/compact`, `/clear`…) are sent as text; **+** also lists
-  the common ones of Claude Code, Codex, omp and Antigravity. Typing `/` at the start of an omp or
-  Claude Code field lists the commands and skills that agent has, so that a skill is found without
+  the common ones of Claude Code, Codex, omp and Antigravity. Typing `/` at the start of an omp,
+  Claude Code or OpenCode field lists the commands and skills that agent has, so that a skill is found without
   knowing its name (`/ret` offers `/skill:retro`): the list narrows as you type, `↑` `↓` move, `Tab`
   or `Enter` complete the highlighted one, `Esc` closes it, a tap picks on a phone, and **+** opens it
-  too. It is read from the agent itself, on the pane's own machine and in its folder, followed by a short fixed list of the commands the agent keeps to its screen (`/new`, `/resume`, `/permissions`…; the agent's own entry wins). A command that opens a panel or a
+  too. It is read from the agent itself, on the pane's own machine and in its folder (OpenCode: a short-lived `opencode serve` answering its command list, about a second), followed by a short fixed list of the commands the agent keeps to its screen (`/new`, `/resume`, `/permissions`, OpenCode's `/models`, `/undo`…; the agent's own entry wins). An OpenCode pane's header shows its `provider/model` (`anthropic/claude-sonnet-4-5`) after its state, as OpenCode names it: its session's once wherdr reads it, else the folder's `opencode.json` or the user's config, read again every 30 s. A command that opens a panel or a
   picker (`/context`, `/model`…) shows the interactive terminal over the conversation, once two screen
   reads in a row agree. It opens at the pane's current size and only takes control (and fits the
   terminal to this screen) on your first key, text or tap; a failed screen read leaves it open, and a
