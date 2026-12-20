@@ -188,9 +188,11 @@ function rename(c: CoordinatorView) {
 // Stop: its agent ends; the next message or wake starts it again.
 async function stop(c: CoordinatorView, p: Pane) {
   if (!(await askConfirm(tl(`Stop ${coordinatorName(c)}? It starts again on the next message or wake.`), t('Stop')))) return
+  // Somewhere else by the time it answers (Settings opened beside it): stays there.
+  const stay = whileHere()
   void run(c, async () => {
     await api('/api/close', { pane_id: p.id })
-    if (curPane.value === p.id) await navigateTo('/')
+    if (curPane.value === p.id) await stay(() => navigateTo('/'))
   })
 }
 function choose(c: CoordinatorView) {
@@ -217,6 +219,8 @@ async function restart() {
   catch (e) { showError(c, e) }
   finally { busy.value = '' }
 }
+// Restart with… the agent that ran its conversation: that conversation resumes (restart's rule).
+const resumes = computed(() => { const c = restarting.value; return !!c && !!pick.value && !!c.ran && c.ran.program === pick.value && canResume(c.ran.program) })
 const sheetOpen = computed({ get: () => !!restarting.value, set: (v) => { if (!v) restarting.value = null } })
 
 let timer: ReturnType<typeof setInterval> | undefined
@@ -293,14 +297,15 @@ onUnmounted(() => clearInterval(timer))
   <AppSheet v-model:open="sheetOpen" :title="restarting ? tl(`Restart ${coordinatorName(restarting)} with…`, `Relancer ${coordinatorName(restarting)} avec…`) : ''">
     <div class="sheet-form" data-testid="coordinator-sheet">
       <p class="coord-note">{{ tl('Its folder and memory stay; the current session stops. The agent you pick becomes its default.', 'Son dossier et sa mémoire restent ; la session en cours s’arrête. L’agent choisi devient son défaut.') }}</p>
-      <KeyWord word="session" class="coord-word" />
+      <p v-if="resumes" class="muted coord-word coord-resumes" data-testid="coordinator-resumes">{{ tl('The agent that ran it: its conversation resumes. Another agent starts a new one.') }}</p>
+      <KeyWord v-else word="session" class="coord-word" />
       <label class="field-label">{{ tl('Agent', 'Agent') }}</label>
       <AgentPicker v-model="pick" :programs="choices" />
     </div>
     <template #footer>
       <div class="sheet-form">
         <UButton block size="xl" color="primary" class="hw-cta" icon="i-lucide-play" :disabled="!choices.some(p => p === pick)" data-testid="coordinator-restart" @click="restart">
-          {{ tl('Restart', 'Relancer') }}
+          {{ resumes ? tl('Resume') : tl('Restart', 'Relancer') }}
         </UButton>
       </div>
     </template>
@@ -370,4 +375,5 @@ onUnmounted(() => clearInterval(timer))
 .coord-stopped .coord-note { margin-bottom: 4px; }
 .coord-note { margin: 0 2px 14px; color: var(--text-2); font-size: 14px; }
 .coord-word { margin: -8px 2px 14px; }
+.coord-resumes { font-size: 13px; line-height: 1.45; }
 </style>
