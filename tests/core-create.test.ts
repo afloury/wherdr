@@ -34,7 +34,7 @@ function setup(reply: (method: string, params: any) => unknown = () => ({})) {
     if (script.includes('$HOME"') && script.startsWith('printf')) return { code: 0, stdout: b64('/home/u') }
     if (script.startsWith('test -d')) return { code: params.argv[4] === '/home/u/missing' ? 1 : 0, stdout: '' }
     if (script.startsWith('test -e')) return { code: 0, stdout: '' }
-    if (script.includes('command -v')) return { code: 0, stdout: b64('claude\ncodex\n') }
+    if (script.includes('command -v')) return { code: 0, stdout: b64('claude\ncodex\nopencode\n') }
     return { code: 0, stdout: b64('g api\nd docs\n') }
   }
   return { deps, calls, runs: () => calls.filter(c => c[0] === 'terminal.run') }
@@ -193,6 +193,13 @@ describe('resume and first message', () => {
     t = setup(() => ({ address: 't3' }))
     await coreCreate(t.deps, { kind: 'claude', cwd: '/home/u' })
     expect(t.runs()[0]![1].line).toMatch(/exec claude$/)
+  })
+  it('gives OpenCode its first message on its command line (--prompt), after -c for a resume', async () => {
+    const t = setup(idle())
+    const r = await coreCreate(t.deps, { kind: 'opencode', cwd: '/home/u', resume: true, prompt: ' it\'s me ' })
+    expect(t.runs()[0]![1].line).toMatch(/exec opencode -c --prompt 'it'\\''s me'$/)
+    expect(r.first_message).toBe('sent')
+    expect(t.calls.some(c => c[0] === 'terminal.send')).toBe(false)
   })
   it('sends the first message once, after the answer, when the agent is idle', async () => {
     const t = setup(idle())
