@@ -10,8 +10,6 @@ export interface CoreCapabilities {
   // A kept terminal comes back running the command its program reported with
   // OSC 7577 (the Program Resume Protocol, core after 0.1.22).
   programResume: boolean
-  // Uploads in pieces on a framed connection: `terminal.put_begin/chunk/finish/abort` (core 0.1.22+).
-  chunkedPut: boolean
 }
 
 // An SSH target that ends with a port: `user@host:2222`, `[::1]:22`.
@@ -34,9 +32,5 @@ function documentsResume(discover: Discover | null | undefined) {
 }
 
 export function coreCapabilities(discover: Discover | null | undefined): CoreCapabilities {
-  return {
-    hostPort: documentsPort(discover),
-    programResume: documentsResume(discover),
-    chunkedPut: !!discover?.methods?.some(m => m?.name === 'terminal.put_begin'),
-  }
+  return { hostPort: documentsPort(discover), programResume: documentsResume(discover) }
 }

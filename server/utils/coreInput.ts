@@ -2,7 +2,6 @@
 // interrupt / kill on the pane's full core address. Never retried: a timeout
 // does not prove the text or key did not reach the program.
 import { coreCall, CoreError } from './core'
-import { openFramed, type FramedCore } from './coreFramed'
 import { HerdrError } from './herdr'
 import { keepPastes } from './pastes'
 import { fieldGap, fieldHolds, fieldHoldsRawPhoto, isBareBang, isSlashCommand, PASTE_TAG, pasteCollapses, uploadNames, withoutUploads } from '../../shared/queuedMatch'
@@ -17,8 +16,6 @@ import type { Pane, QueuedMessage } from '../../shared/types'
 type Call = <T>(method: string, params: object, timeout: number) => Promise<T>
 export interface CoreInputDeps {
   call: Call
-  /** A framed connection, for uploads in pieces (corePut.ts). Left out: one terminal.put. */
-  framed?: () => Promise<Pick<FramedCore, 'call' | 'close'>>
   pane: (id: string) => Pane | undefined
   panes: () => Pane[]
   refresh: () => void
@@ -51,11 +48,6 @@ export function coreInputDeps(held?: CoreInputDeps['held']): CoreInputDeps {
       const endpoint = process.env.HC_SOCKET
       if (!endpoint) return Promise.reject(new CoreError('unavailable', 'Missing core endpoint'))
       return coreCall(endpoint, method, params, timeout)
-    },
-    framed: () => {
-      const endpoint = process.env.HC_SOCKET
-      if (!endpoint) return Promise.reject(new CoreError('unavailable', 'Missing core endpoint'))
-      return openFramed(endpoint)
     },
     pane: id => findPane(id),
     panes: () => getState().panes,
