@@ -1005,8 +1005,25 @@ export async function prepareCoordinator(deps: Deps, key: string, program: Coord
 // first: messages it gets once ready, after its own start prompt.
 // resume: its last conversation again (after its machine restarted, say), with
 // the agent that ran it, instead of a new one.
-export async function startCoordinator(deps: Deps, key: unknown, agent: { program?: unknown, model?: unknown, resume?: unknown }, urls: CoordinatorUrls, first: string[] = []) {
+type StartAgent = { program?: unknown, model?: unknown, resume?: unknown }
+export async function startCoordinator(deps: Deps, key: unknown, agent: StartAgent, urls: CoordinatorUrls, first: string[] = []) {
   if (typeof key !== 'string') throw new HerdrError('not_found', 'Unknown project')
+  return coordinatorLock(key, () => startCoordinatorHeld(deps, key, agent, urls, first))
+}
+
+// One coordinator operation at a time per project (a start, a restart, Make Home):
+// each waits for the one before, ended or failed. A holder calls the *Held functions.
+const locks = new Map<string, Promise<unknown>>()
+export function coordinatorLock<T>(key: string, run: () => Promise<T>): Promise<T> {
+  const mine = (locks.get(key) ?? Promise.resolve()).then(run)
+  const done = mine.catch(() => {})
+  locks.set(key, done)
+  void done.then(() => { if (locks.get(key) === done) locks.delete(key) })
+  return mine
+}
+
+// startCoordinator, its project's lock already held.
+export async function startCoordinatorHeld(deps: Deps, key: string, agent: StartAgent, urls: CoordinatorUrls, first: string[] = []) {
   const projects = await deps.store.projects()
   const ws = coordinatorKey(key, projects)
   if (ws !== key) throw new HerdrError('refused', `${key} is a member of workspace ${ws}, whose coordinator handles its tasks: it has none of its own`)
