@@ -373,7 +373,7 @@ checkboxes, an API that does not answer, or a wherdr restart (the password is
 gone) fall back to the screen as for one started by hand.
 
 Gemini CLI (`gemini`) opens in Conversation view, on this machine and on
-another one (its prompts and dialogs are still answered in the terminal). Its process is recognised also as the node child it relaunches
+another one. Its process is recognised also as the node child it relaunches
 (`node --max-old-space-size=N …/bin/gemini`). Each session is one JSONL file,
 `~/.gemini/tmp/<project>/chats/session-<time>-<id>.jsonl` (`$GEMINI_CLI_HOME/.gemini`
 when set), written from the TUI's start; the folder is the one
@@ -399,6 +399,19 @@ their thoughts folded, each tool call with its result (an edit's diff, a
 shell command's output) and Gemini's notices, with paging, search and the
 model; a session over 64 MB is not read, and a `GEMINI_CLI_HOME` set only in
 Gemini's own environment is not followed yet.
+
+Gemini's question, permission and folder-trust boxes become Your turn cards
+(`parseGeminiPrompt` in `server/utils/choices.ts`), answered with digit keys, which do not
+depend on where its `●` cursor stands. An `ask_user` question shows every option with its
+description, also those its scrolled list hides, from the pending call in the session file
+(the last copy of the message, its call still `scheduled`), and its last option, *Enter a
+custom value*, takes your own words. A checkbox question toggles with digits and ends on
+*Done* (↓ from the cursor, then Enter); several questions show their tabs, then the
+*Review* page is submitted with Enter. A permission offers *Allow once* (1), *Allow for
+this session* (2) and *No, suggest changes* (its digit), with the command the pending call
+names; *Modify with external editor* stays in the terminal. The folder trust question
+offers its three answers. A box laid out otherwise (a text question, no legend) stays in
+the terminal.
 
 Pi (`pi`, `pi-coding-agent`) is read on `herdr-core` from its tree-branched JSONL sessions under `~/.pi/agent/sessions/<encoded-cwd>/` (or `--agent-dir` / `--session-dir` and `/proc/<pid>/environ` allowlisted exclusively to `PI_CODING_AGENT_DIR` and `PI_CODING_AGENT_SESSION_DIR`). Session matching checks the running `pi` process (including `MainThread` and ancestor shell wrappers) for `--no-session`, `--session`, `--session-id`, and `-c`/`--continue`/`-r`/`--resume`, never guessing past the creation-time slack when no resume flag is present. Transcript reads follow the `id`/`parentId` tree to the latest leaf via an incremental branch index so abandoned branches never leak into messages, search, model, or pending tools, and `compaction` / `branch_summary` entries render as conversation notices. Settings, keys, prompts (`auth.json`, `models.json`, `settings.json`, `prompts/`), and `~/.omp/agent/blobs/` are never accessed; live `pi` panes open in Conversation view with a read-only model status badge and serialized prompt input.
 
@@ -491,7 +504,10 @@ records it as sent once it succeeds. One that fails after the paste, or that a w
 interrupts, may be in the terminal: its retry is refused with "check the terminal before sending
 again", never typed a second time. When
 only the answer was lost (the network, no answer in 120 s, a proxy's 502/503/504 or an answer
-that is not JSON while wherdr restarts), the bubble reads **Not confirmed** with Retry instead of **Not sent**. A new message with uploads or 200 characters or more whose
+that is not JSON while wherdr restarts), the app first asks the server for that message's receipt:
+typed, it shows as sent; otherwise the bubble reads **Not confirmed** with Retry instead of **Not sent**.
+A **Not confirmed** message goes once the conversation shows it, a photo Claude turned into an
+image included (also when the server pasted it but could not confirm the send, for a line written while that send ran). A new message with uploads or 200 characters or more whose
 text matches one typed there in the last three days is refused: its bubble reads **Already sent
 at HH:MM** with **Send anyway** and **Cancel** (Cancel puts it back in the field). Short repeats
 (*yes*, *continue*) always go. A message a Stop took back into the field, or one still in

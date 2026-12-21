@@ -239,6 +239,43 @@ export function pendingCodexCalls(lines: string[]): PendingCall[] {
   return [...pending].map(([call, p]) => ({ call, detail: codexCallDetail(p) }))
 }
 
+// ------------------------------------------------------------ Gemini CLI
+// Its JSONL appends a message again (same id) as it progresses, the last copy
+// holding its state; `$rewindTo` drops a message and the ones after it. The calls
+// of the turn (after the last user message) not yet done: `scheduled` while Gemini
+// asks (an ask_user question, a permission).
+export interface GeminiCall { id: string, name: string, title: string, args: Json }
+const GEMINI_DONE = new Set(['success', 'error', 'cancelled'])
+export function geminiPendingTools(lines: string[]): GeminiCall[] {
+  const msgs = new Map<string, Json>()
+  for (const line of lines) {
+    if (!line || line[0] !== '{') continue
+    let r: Json
+    try { r = JSON.parse(line) }
+    catch { continue }
+    if (typeof r?.$rewindTo === 'string') {
+      const ids = [...msgs.keys()]
+      const at = ids.indexOf(r.$rewindTo)
+      if (at >= 0) for (const id of ids.slice(at)) msgs.delete(id)
+    } else if (typeof r?.id === 'string' && typeof r.type === 'string') msgs.set(r.id, r)
+  }
+  const out: GeminiCall[] = []
+  for (const m of [...msgs.values()].reverse()) {
+    if (m.type === 'user') break
+    if (m.type !== 'gemini' || !Array.isArray(m.toolCalls)) continue
+    const calls = m.toolCalls.filter((t: Json) => t && typeof t.id === 'string' && !GEMINI_DONE.has(t.status))
+    out.unshift(...calls.map((t: Json) => ({ id: t.id, name: String(t.name || ''), title: String(t.displayName || t.name || 'tool'), args: t.args && typeof t.args === 'object' ? t.args : {} })))
+  }
+  return out
+}
+export function pendingGeminiCalls(lines: string[]): PendingCall[] {
+  return geminiPendingTools(lines).filter(t => t.name !== 'ask_user').map(t => ({
+    call: t.id,
+    detail: { tool: t.title, ...(typeof t.args.description === 'string' && t.args.description.trim() ? { description: t.args.description.trim() } : {}),
+      ...(typeof t.args.command === 'string' ? body(t.args.command) : typeof t.args.file_path === 'string' ? { file: t.args.file_path } : {}) },
+  }))
+}
+
 // ------------------------------------------------------------ screen
 function dedent(lines: string[]): string[] {
   const ind = Math.min(...lines.filter(l => l.trim()).map(l => l.match(/^\s*/)![0].length))

@@ -2,8 +2,8 @@ import { createHash, type Hash } from 'node:crypto'
 import { imageTagCount, uploadNames, withoutUploads } from '../../shared/queuedMatch'
 import type { ChatItem, ChatResponse, ClaudeQueueEntry, ModelInfo, ToolUpdate } from '../../shared/types'
 import { ompToolCall, ompToolResult, ompUserRun } from './ompTools'
-import { pendingClaudeCalls, pendingCodexCalls, pendingOmpCalls, type PendingCall } from './promptDetail'
-import { type ClaudeAsked, type OmpAsked, pendingClaudeAsk, pendingOmpAsk } from './choices'
+import { pendingClaudeCalls, pendingCodexCalls, pendingGeminiCalls, pendingOmpCalls, type PendingCall } from './promptDetail'
+import { type ClaudeAsked, type OmpAsked, pendingClaudeAsk, pendingGeminiAsk, pendingOmpAsk } from './choices'
 import { pendingCodexAsk } from './codexAsk'
 import { cleanModelName, lastModel, mergeOmpModel, ompLastModel, ompModelComplete, ompModelLabel, ompModelResult } from './models'
 import { type FsStat, type MachineFs, localFs } from './fsx'
@@ -2737,7 +2737,7 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
       const loc = await locate(pane)
       return loc ? pi.pendingTool(loc) : []
     }
-    if (pane.agent !== 'claude' && pane.agent !== 'codex' && pane.agent !== 'omp') return []
+    if (!['claude', 'codex', 'omp', 'gemini'].includes(pane.agent || '')) return []
     const loc = await locate(pane)
     if (!loc) return []
     let size: number
@@ -2750,7 +2750,7 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
       const r = await reads.readRange(loc.file, Math.max(0, size - PENDING_WINDOW), size)
       const lines = r.text.split('\n').map(stripBlobs)
       const kind = transcriptKind(loc.file) || pane.agent
-      calls = kind === 'codex' ? pendingCodexCalls(lines) : kind === 'omp' ? pendingOmpCalls(lines) : pendingClaudeCalls(lines, home)
+      calls = kind === 'codex' ? pendingCodexCalls(lines) : kind === 'omp' ? pendingOmpCalls(lines) : kind === 'gemini' ? pendingGeminiCalls(lines) : pendingClaudeCalls(lines, home)
     } catch { calls = [] }
     pendingCache.set(pane.id, { file: loc.file, size, calls })
     return calls
@@ -2775,10 +2775,10 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
   }
 
   // Claude: the AskUserQuestion call still unanswered (see pendingClaudeAsk); Codex: its
-  // request_user_input_async questions (pendingCodexAsk).
+  // request_user_input_async questions (pendingCodexAsk); Gemini: its ask_user call (pendingGeminiAsk).
   const claudeAskCache = new Map<string, { file: string, size: number, asked: ClaudeAsked[] }>()
   async function pendingClaudeQuestions(pane: TranscriptPane): Promise<ClaudeAsked[]> {
-    if (pane.agent !== 'claude' && pane.agent !== 'codex') return []
+    if (pane.agent !== 'claude' && pane.agent !== 'codex' && pane.agent !== 'gemini') return []
     const loc = await locate(pane)
     if (!loc) return []
     let size: number
@@ -2787,7 +2787,7 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
     const c = claudeAskCache.get(pane.id)
     if (c && c.file === loc.file && c.size === size) return c.asked
     let asked: ClaudeAsked[] = []
-    try { asked = (pane.agent === 'codex' ? pendingCodexAsk : pendingClaudeAsk)((await reads.readRange(loc.file, Math.max(0, size - PENDING_WINDOW), size)).text.split('\n').map(stripBlobs)) }
+    try { asked = (pane.agent === 'codex' ? pendingCodexAsk : pane.agent === 'gemini' ? pendingGeminiAsk : pendingClaudeAsk)((await reads.readRange(loc.file, Math.max(0, size - PENDING_WINDOW), size)).text.split('\n').map(stripBlobs)) }
     catch { asked = [] }
     claudeAskCache.set(pane.id, { file: loc.file, size, asked })
     return asked
