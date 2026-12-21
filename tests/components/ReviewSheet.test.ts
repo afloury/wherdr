@@ -291,7 +291,7 @@ it('asks the agent to fix a blocked merge: it leaves at once, and comes back on 
 
 // WHR-857: Try again's request lasts as long as the merge (the PR's checks): the button loads
 // only until the task is seen to move on, then says Started and the sheet goes on.
-it('stops Try again loading once the task moved on, while its merge still runs, and goes to All done', async () => {
+it('stops Try again loading once the task moved on, while its merge still runs, goes to All done, and a later failure comes back', async () => {
   const badge = 'Merge: GitHub rate limit exceeded'
   cards = [card('HO-L', 'home', { yourTurn: badge, state: { at: 2, started: true, proofs: {}, rounds: {}, yourTurn: { reason: 'action', badge, error: 'API rate limit exceeded' } } })]
   reviewOpen.value = true
@@ -304,6 +304,12 @@ it('stops Try again loading once the task moved on, while its merge still runs, 
   await expect.poll(() => q('todo-retry')?.textContent).toBe('Started')
   expect(q('step-user-busy')).toBeNull()
   await expect.poll(shown).toBe('done')
+  // The merge fails later: the task comes back to the open sheet with its new block.
+  const again = 'Merge: GitHub did not answer'
+  cards = [card('HO-L', 'home', { yourTurn: again, state: { at: 2, started: true, proofs: {}, rounds: {}, yourTurn: { reason: 'action', badge: again, error: 'bad gateway' } } })]
+  taskSheetTick.value++
+  await expect.poll(shown).toBe('HO-L')
+  expect(q('todo-retry')?.textContent).toBe('Try again')
   w.unmount()
 })
 
