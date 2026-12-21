@@ -343,6 +343,13 @@ No
   text on one line; a long one is cut with `…` (a message keeps its start, a passage its start
   and its end).
 - Several references fit in one message, each followed by its answer.
+- A quote taken into another conversation names its source after the code:
+  `↳ Quote point 11:37 ~k3f in api-review@1a2b3c4d : <excerpt> —`. `api-review` is the source
+  agent's name, for you and the new agent; `1a2b3c4d` is the start of its agent session, what
+  wherdr follows (pane ids are reused after a close). The whole passage follows as `> ` lines (up
+  to 2,000 characters), since the new agent cannot read the source conversation. A sent quote
+  shows the source's name beside its time (`11:37 · api-review`). Lines without `in …` are of
+  the same conversation, as before.
 - Anything else is your own text: a `>` at the start of a line, a `↳` line of an unknown type or
   with words after its dash. Text you paste never becomes a reference either: a pasted line that
   reads like one gets a `\` before its `↳`. A long paste, shown as a **Pasted text** tile, is
