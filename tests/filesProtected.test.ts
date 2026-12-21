@@ -96,6 +96,20 @@ describe('protected folders in the file browser', () => {
     await expect(files.readFilePreview(m, project, 'auth-link.json')).rejects.toMatchObject({ code: 'outside' })
   })
 
+  it('never lists a protected folder, nor its name in a listing, symlinks included', async () => {
+    await expect(files.listFiles(m, app, 'data')).rejects.toMatchObject({ code: 'protected' })
+    await expect(files.listFiles(m, home, '.ssh')).rejects.toMatchObject({ code: 'protected' })
+    // Through a symlink: refused on the machine once resolved.
+    await expect(files.listFiles(m, home, 'project/keys')).rejects.toMatchObject({ code: 'protected' })
+    const names = async (cwd: string, rel: string) => (await files.listFiles(m, cwd, rel)).entries.map(e => e.name)
+    expect(await names(app, '')).toEqual(expect.arrayContaining(['README.md', 'wherdr.log']))
+    for (const hidden of ['data', 'wherdr.env', 'wherdr.json', 'secret-link', 'env-link']) expect(await names(app, ''), hidden).not.toContain(hidden)
+    expect(await names(home, '')).not.toContain('.ssh')
+    expect(await names(home, '.config')).toEqual(['other'])
+    expect(await names(path.join(home, 'project'), '')).toEqual([])
+    expect(await names(home, '.codex')).toEqual([])
+  })
+
   it('refuses wherdr\'s settings (wherdr.env, wherdr.json), in ~/wherdr and in WHERDR_DIR', async () => {
     for (const p of ['~/wherdr/wherdr.env', '~/wherdr/wherdr.json', path.join(custom, 'wherdr.env'), '~/custom/./wherdr.env']) {
       await expect(files.readWrittenPreview(m, home, p), p).rejects.toMatchObject({ code: 'protected' })

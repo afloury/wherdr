@@ -351,8 +351,9 @@ its message under the field and keeps what you typed.
   project: it is offered once the machine is online and its check reads *Ready*
   (else it is disabled, with *Check it first*, *Not ready* or *Offline*; not
   for a workspace yet). After your confirmation the coordinator's folder
-  (`memory.md`, notes and what else it keeps) is copied there and its role files
-  written anew. A running coordinator is paused first, so whatever it wrote
+  (`memory.md`, notes and what else it keeps) is copied there, replacing the
+  folder that machine had (a note deleted since is not brought back; the old
+  folder stays until the swap succeeds), and its role files written anew. A running coordinator is paused first, so whatever it wrote
   until then is in the copy; it starts there in a new session on the same
   agent and the paused one ends; the project's folder becomes that machine's
   clone, and the old Home stays one of its machines, its folder as its clone.
@@ -363,7 +364,8 @@ its message under the field and keeps what you typed.
   start or restart, waits for the first to end. The project's log
   records the move. Its switch off pauses it
   for the project instead, its clone kept ([Pause a machine for a project](machines.md#pause-a-machine-for-a-project)). Alfred does the
-  same with `wherdr alfred project machine add|remove` ([Alfred](alfred.md)).
+  same with `wherdr alfred project machine add|remove|home` ([Alfred](alfred.md));
+  `home <KEY> <machine>` is Make Home.
   Each machine's card shows, live (read again every 10 s), what the
   coordinator's `autopilot show` sees: *Online*, *Offline* or *Paused*, its
   available hours, its **memory** as a bar (its agents' estimates, the rest of
@@ -418,8 +420,8 @@ how a task of that type runs. A line on top gives its route in a few words
 to 3 rounds → You press “Merge”*), so two types compare at a glance. The steps
 are cards laid out in rows that snake across the width (three per row on a
 computer, one column on a phone). Each step is a card with its id, its board
-column, who holds it (worker, reviewer or coordinator, with the agent and model
-from the project's agents; the engine; or you), how it ends (a report, a
+column, who holds it (worker, reviewer or coordinator, with the agent, model and
+effort from the project's agents; the engine; or you), how it ends (a report, a
 verdict, your button, or an action such as *Open a GitHub PR to v3* or *Merge
 the GitHub PR · squash · once smoke green*), its timeout, the proofs it needs
 (screenshots, a report, a link) and a sentence saying what happens there. A
@@ -623,9 +625,12 @@ context folders are allowed up front (`OPENCODE_PERMISSION`), so it writes them 
 no permission prompt; it reports done with `hc label` like the others. Each run gets
 its own local API port and a random password, kept in wherdr's server memory only
 (never in the launch line, a log or the board); wherdr finds each run's conversation (worker's or reviewer's)
-through that API within its first minute and takes it up again (`--session`) when the
-engine starts the worker again. Like omp, it has no quota reading and opens no login
-incident.
+through that API within its first minute and takes it up again (`--session`) when its
+released or paused worker starts again; after an incident (a restart, a machine offline) it
+gets a new agent with a handover note, like omp. Its questions and permission requests are
+read and answered through that API (*Allow once*, *Allow always*, *Reject*), and so is the
+task's one-tap allow or deny; no key reaches its terminal ([Conversations](core.md#conversations)).
+Like omp, it has no quota reading and opens no login incident.
 
 They may also name a [named agent](home.md#named-agents) of Settings › Agents
 (`"agent": "omp-sub"`): the engine starts its command and options, then the
@@ -648,7 +653,8 @@ A model of another program's family is refused, at `task add`, at `task edit`
 and at the start (*model sonnet is a Claude model; codex needs a Codex model:
 set --model or prefs.models.codex*): Claude's are `claude-*`, `sonnet`, `opus`,
 `haiku`, Codex's `gpt-*` and `o3`-style names. omp takes any provider's model,
-and a name of no known family is allowed. The reviewer follows the same rule:
+and a name of no known family is allowed. OpenCode needs a `provider/model` id
+(`anthropic/claude-sonnet-4-5`), whatever the name. The reviewer follows the same rule:
 a Codex reviewer needs a Codex `reviewModel`.
 
 One task may use another agent than its workflow says: its coordinator adds it
@@ -1292,7 +1298,8 @@ click, long press, or ••• when it has more than *Open*) offers:
   start on another machine, wherdr checks that machine is ready for the
   project, and refuses the start with what fails there: the clone and its
   origin, `git fetch`, push rights (a dry run), `gh auth status` when the
-  workflow uses GitHub, node and npm (against `.nvmrc` or `engines`), the
+  workflow uses GitHub, node and npm, read inside the clone so a version
+  manager's pinned version counts (against `.nvmrc` or `engines`), the
   clone's dependencies (a warning only: tasks cannot share them, see *Worktree setup* under [General](#general)), the
   worker's and reviewer's agent CLI and login, the `~/.wherdr/pm` folders, 5 GB
   free disk, and for a task with screenshots, reaching wherdr (set `APP_URL`
@@ -2190,6 +2197,9 @@ Once the cause is gone, the engine resumes it by itself, every minute:
   is live again in its terminal: the engine finds it by its labels, takes it back (*herdr-core
   resumed its worker after incident …: not started again*) and starts none. While wherdr runs or
   at its start, a kept terminal herdr-core is bringing back counts as running: no incident;
+  one herdr-core still has not brought back 5 minutes after the first engine pass that saw
+  it, or a bare shell, is killed and the worker starts again (the 5 minutes start over after
+  a wherdr restart);
 - **within the rules**: on its own machine when that machine has room and its
   account's pace lets it ([Machines](machines.md#manage-machines)), one start per machine and
   minute, never a second worker on the task;
