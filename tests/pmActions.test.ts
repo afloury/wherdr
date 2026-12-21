@@ -933,7 +933,6 @@ describe('a PR action cut by GitHub or a restart', () => {
     fs.mkdirSync(bin, { recursive: true })
     fs.writeFileSync(path.join(bin, 'gh'), `#!/bin/sh
 case "$*" in
-  "api rate_limit"*) cat "${dir}/reset";;
   "api "*"state=open"*) n=$(cat "${dir}/limit" 2>/dev/null || echo 0)
     if [ "$n" -gt 0 ]; then echo $((n-1)) > "${dir}/limit"; cat "${dir}/limit.msg" >&2; exit 1; fi
     if [ -e "${dir}/pr" ]; then echo "dev $(cat "${dir}/pr")"; fi;;
@@ -955,12 +954,10 @@ esac
 
   it('waits out a rate limit as GitHub says, then opens the PR once', async () => {
     const s = setup('pr-limited')
-    // Primary, no stated wait: until the spent quota's reset (10 min away).
-    fs.writeFileSync(path.join(s.dir, 'reset'), `${Math.floor(Date.now() / 1000) + 600}`)
-    s.limit(1, 'GraphQL: API rate limit already exceeded for user ID 1.')
+    // Primary: the budget (ghBudget.ts) found the spent quota's reset, 10 min away, and says so.
+    s.limit(1, 'GraphQL: API rate limit already exceeded for user ID 1.\nretry after 600 s')
     expect(await s.go()).toEqual({ ok: true, link: 'https://pr/9' })
-    expect(s.f.sleeps[0]).toBeGreaterThan(590_000)
-    expect(s.f.sleeps[0]).toBeLessThan(610_000)
+    expect(s.f.sleeps[0]).toBe(600_000)
     expect(s.creates()).toBe(1)
     // Secondary: its Retry-After, else the usual step; the quota is not asked.
     const t = setup('pr-secondary')

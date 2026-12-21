@@ -485,7 +485,7 @@ function parseWords(argv: unknown): Command | { error: string } {
 // (they win over its task type's and project's). Whether the name exists, and
 // whether the model fits the agent's program, is checked by the server; ""
 // (task edit) puts back the workflow's.
-export type TaskAgentPrefs = Pick<Prefs, 'agent' | 'model' | 'reviewAgent' | 'reviewModel' | 'effort' | 'reviewEffort'>
+type TaskAgentPrefs = Pick<Prefs, 'agent' | 'model' | 'reviewAgent' | 'reviewModel' | 'effort' | 'reviewEffort'>
 // How task edit's log line names each one.
 export const PREF_WORDS: Record<keyof TaskAgentPrefs, string> = { agent: 'worker', model: 'worker model', reviewAgent: 'reviewer', reviewModel: 'reviewer model', effort: 'worker effort', reviewEffort: 'reviewer effort' }
 const AGENT_FLAGS = [['agent', 'agent'], ['model', 'model'], ['review-agent', 'reviewAgent'], ['review-model', 'reviewModel'], ['effort', 'effort'], ['review-effort', 'reviewEffort']] as const
