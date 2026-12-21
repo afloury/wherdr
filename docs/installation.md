@@ -2,15 +2,17 @@
 
 [Documentation](README.md) · [Project](../README.md)
 
-This page covers **wherdr v3** on herdr-core. The one-command installer, the Herdr plugin, the
-npm and Homebrew packages, the one-tap update and Docker belong to wherdr v2: see the
+This page covers **wherdr v3** on herdr-core: its installer is [`scripts/install.sh`](../scripts/install.sh)
+(below). The Herdr plugin, the npm and Homebrew packages, the one-tap update and Docker belong
+to wherdr v2: see the
 [v2 installation guide](https://github.com/afloury/wherdr/blob/main/docs/installation.md).
 
 ## Requirements
 
 - **An hc session** (herdr-core) running on the server, with protocol generation 1 and the
   methods listed in [herdr-core › Setup](core.md#setup). Know its socket path: wherdr needs it in
-  `HC_SOCKET`. To install hc: `curl -fsSL https://releases.herdr.dev/core/install.sh | sh` (into `~/.local/bin`).
+  `HC_SOCKET`. To install hc: `curl -fsSL https://releases.herdr.dev/core/install.sh | sh` (into `~/.local/bin`),
+  then `hc server start`.
 - **Linux or macOS** (Windows is experimental, see [On Windows](#on-windows-experimental)) with **Node.js 22** or newer and Git. wherdr runs as the user who runs hc.
   The build needs about 1.5 GB of memory: on a small machine (a Raspberry Pi), build with
   `NODE_OPTIONS=--max-old-space-size=1536`.
@@ -45,6 +47,8 @@ prints the plan only; the other options are `install-v3-beside-v2.sh`'s (`--help
 **By hand.** Build and start from source, as in [First launch](quick-start.md#quick-start):
 
 ```sh
+curl -fsSL https://releases.herdr.dev/core/install.sh | sh   # hc, when it is missing
+hc server start
 git clone -b v3 https://github.com/afloury/wherdr.git
 cd wherdr
 npm ci
