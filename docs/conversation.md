@@ -2,11 +2,11 @@
 
 [Documentation](README.md) · [Project](../README.md)
 
-Claude Code, Codex, Devin, Command Code, Antigravity, Hermes Agent, OpenCode and Pi terminals open in conversation mode; any other terminal shows only its
+Claude Code, Codex, omp, Devin, Command Code, Antigravity, Hermes Agent, OpenCode, Gemini CLI and Pi terminals open in conversation mode; any other terminal shows only its
 [terminal](terminal.md). Command Code conversations are Linux-only for now. How wherdr finds the conversation file on herdr-core is described in
 [herdr-core › Conversations](core.md#conversations).
 
-- **Conversation view**: the agent's real transcript (Claude Code, Codex, Devin, Command Code, Antigravity, Hermes Agent, OpenCode and Pi), rendered as
+- **Conversation view**: the agent's real transcript (Claude Code, Codex, omp, Devin, Command Code, Antigravity, Hermes Agent, OpenCode, Gemini CLI and Pi), rendered as
   Markdown, with grouped tool calls, images (full-screen viewer with pinch / wheel zoom and pan; it closes
   with its cross, Escape, a tap outside the image and, on a phone, a swipe down or the back gesture,
   and closing it leaves the sheet it was opened from open, such as Tasks to review or a task's sheet),
@@ -168,7 +168,8 @@ Claude Code, Codex, Devin, Command Code, Antigravity, Hermes Agent, OpenCode and
   row, marked *sent when it finishes*, with Claude's **Send now** under it: never a bubble, never
   a **Send now** with no message.
   While that agent does not run, nothing is typed: its next start's first message lists what you
-  applied or cancelled since.
+  applied or cancelled since, as the same *From the card* row (at Alfred's start too, beside its
+  collapsed start instructions).
 - **Files and screenshots beside the conversation**: an agent can show you a file of its own
   folder (`wherdr pm ui show file docs/plan.md`, a path relative to its folder: never `~`, `..`
   or a path outside it), a coordinator also a file of one of its project's tasks' folders (its
@@ -208,8 +209,10 @@ Claude Code, Codex, Devin, Command Code, Antigravity, Hermes Agent, OpenCode and
   the text. Claude Code's question box (*Type something.* and *Chat about this* up to 2.1.330;
   an *Ask* header and *Type something else* from 2.1.339, its free answer typed on that row),
   its plan approval (*Would you like to proceed?*, *Tell Claude what to change* typed in place)
-  and its permission requests are read on both layouts; tested with Claude Code 2.1.330, 2.1.339
-  and 2.1.353. Unrecognized blocking screens offer the real terminal.
+  and its permission requests are read on both layouts (a multiSelect question in a form of
+  several ends with *Next* instead of *Submit*); tested with Claude Code 2.1.330, 2.1.339
+  and 2.1.353. A Codex MCP tool approval shows the tool and its arguments above *Allow* and
+  *Cancel*. Unrecognized blocking screens offer the real terminal.
 - **Recap**: when you come back to a Claude Code conversation, Claude Code writes a short summary
   of the work in progress (its terminal's *※ recap: …*). It shows where it sits in the
   conversation as a quiet italic line with a small *Recap* label, not a message: it is never an
@@ -292,6 +295,9 @@ Claude Code, Codex, Devin, Command Code, Antigravity, Hermes Agent, OpenCode and
   tile in the field (*N lines*), sent to the agent as it is and shown as the same tile in the
   conversation; both open in full with Copy; long typed messages fold with Show more. The
   draft (text, quotes, attachments) is kept per agent, across reloads.
+- **Usage limit card**: while the conversation shows its usage limit, a card above the message
+  field offers *Snooze* and *Resume at reset…*, see
+  [Snooze or resume at the reset](quotas.md#snooze-or-resume-at-the-reset).
 - **omp context**: in the header, after the state, a small gauge with the percentage of omp's
   context window and the estimated tokens (`68% · 136K`); select it for the window, the exact
   percentage and omp's status line (on a phone, the percentage alone, under the title, in place of the agent kind). The
@@ -311,6 +317,16 @@ item or a paragraph that asks nothing), so that one message answers them all:
 Each `↳` is a button reachable with the keyboard (`Tab`, then `Enter`), and selecting a
 passage still offers **Reply** on it. A quoted question or point shows `✓`.
 
+**Ask in a new agent.** Beside **Reply**, a selected passage offers **New agent** (right after
+the selection on a computer, under the end handle on a phone, below the system's Copy menu).
+It opens the New agent sheet as **Ask in a new agent**: the same machine and folder as this
+conversation, its program picked (another one can be chosen), and the first message already
+holding the quote (its source named, the whole passage below, see below) with the caret under it
+for your question. Nothing starts until **Launch**: closing the sheet costs nothing. On a
+computer the new agent opens to the right of this one in its tab; on a phone its conversation
+opens, and Back returns here. **New agent** is not offered while the machine is offline or the
+pane's folder is unknown.
+
 **One syntax for every reference.** Whatever you reply to, the field gets one line that names it,
 and your answer goes on the lines below:
 
@@ -326,7 +342,7 @@ No
 | Line | Written by |
 | --- | --- |
 | `↳ Quote message <time> ~<code> : <start of the message> —` | **Reply** under an agent message. |
-| `↳ Quote point <time> ~<code> : <excerpt> —` | `↳` on a question or a point, **Reply** on a selected passage. |
+| `↳ Quote point <time> ~<code> : <excerpt> —` | `↳` on a question or a point, **Reply** on a selected passage (**New agent** adds `in <name>@<session>`). |
 | `↳ Quote decision <time> #<n> ~<code> : <question> —` | **Yes**, **No** or `↳` on a row of a decision table. |
 | `↳ Quote decisions <time> #<rows> ~<code> : <questions> —` | **OK to all** on a decision table. |
 
@@ -342,6 +358,13 @@ No
   text on one line; a long one is cut with `…` (a message keeps its start, a passage its start
   and its end).
 - Several references fit in one message, each followed by its answer.
+- A quote taken into another conversation names its source after the code:
+  `↳ Quote point 11:37 ~k3f in api-review@1a2b3c4d : <excerpt> —`. `api-review` is the source
+  agent's name, for you and the new agent; `1a2b3c4d` is the start of its agent session, what
+  wherdr follows (pane ids are reused after a close). The whole passage follows as `> ` lines (up
+  to 2,000 characters), since the new agent cannot read the source conversation. A sent quote
+  shows the source's name beside its time (`11:37 · api-review`). Lines without `in …` are of
+  the same conversation, as before; a source whose agent session is not known yet is not named.
 - Anything else is your own text: a `>` at the start of a line, a `↳` line of an unknown type or
   with words after its dash. Text you paste never becomes a reference either: a pasted line that
   reads like one gets a `\` before its `↳`. A long paste, shown as a **Pasted text** tile, is
@@ -427,7 +450,8 @@ questions, takes words for the whole card ("yes, and also…"): they go in the s
 last line of their own, `Note: <your words>`, which the agent is told to read and follow; a
 comment alone is enough to send (every question then `skip`). Typing in it or in an Other… field
 never triggers the digit and letter keys. Like choice buttons, the card stays
-live until you answer it, even under a later agent message; once answered it is greyed with the
+live until you answer it, even under a later agent message, and locked while your reply waits
+to be sent (a reopen too); Cancel on that reply puts it back live. Once answered it is greyed with the
 answers given and the comment under them. In
 Tasks to review, the card in the agent's question answers it the same way.
 

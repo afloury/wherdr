@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { READY_SCRIPT, readyOf, readyRefusal, sameRepo } from '../shared/pm/ready'
-import { ensureReady, readiness } from '../server/utils/pmReady'
+import { ensureReady, lastReadiness, readiness } from '../server/utils/pmReady'
 import type { PmLaunchDeps } from '../server/utils/pmLaunch'
 import type { Project } from '../shared/pm/project'
 import type { Task } from '../shared/pm/run'
@@ -121,5 +121,27 @@ describe('ensureReady', () => {
     expect(await readiness(deps, project, template, plain, 'm')).toBe('')
     expect(await readiness(deps, project, template, relay, 'm')).toBe('browser relay: not registered')
     expect(checks).toEqual(['0', '1'])
+  })
+})
+
+describe('lastReadiness', () => {
+  it('reads the newest check: a passing check after a failed one of another kind clears the refusal', async () => {
+    const template = { id: 't', prefs: { agent: 'claude', model: 'sonnet' }, taskTypes: { work: { steps: [{ id: 'work', holder: 'worker', ends: 'report' }] } } } as unknown as Template
+    const project = { key: 'LAST', name: 'Project', machine: '', path: '/work/project' } as Project
+    let fail = true
+    const call = async (_: string, p: { argv: string[] }) => {
+      const lines = p.argv[2]!.includes('relay=$6') ? `clone ok ${ORIGIN}\n${fail ? 'disk ok 1048576' : ''}` : ORIGIN
+      return { code: 0, stdout: Buffer.from(lines).toString('base64') }
+    }
+    const deps = { call, machines: () => [{ key: '', label: 'Home', local: true, status: 'online' }, { key: 'm', label: 'M', local: true, status: 'online' }] } as unknown as PmLaunchDeps
+    const now = vi.spyOn(Date, 'now').mockReturnValue(1_000)
+    try {
+      await expect(ensureReady(deps, project, template, { type: 'work' } as Task, 'm', '/work/project')).rejects.toThrow('disk space: 1.0 GB free, 5 GB needed')
+      fail = false
+      now.mockReturnValue(2_000)
+      await ensureReady(deps, project, template, { type: 'work', prefs: { browser: 'relay' } } as Task, 'm', '/work/project')
+      expect(lastReadiness('LAST', 'm')).toBe('')
+    }
+    finally { now.mockRestore() }
   })
 })

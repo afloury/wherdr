@@ -9,7 +9,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { projectPlace } from '../../shared/pm/places'
 import { notesStore, runNotes, type NotesStore } from './notesStore'
-import { COORDINATOR_PROGRAMS, FIRST_REPLY, MAIN, PREF_WORDS, canResume, canRunCoordinator, coordinatorBy, commandList, coordinatorArgs, coordinatorEnv, updateNotice, isCoordinatorProgram, promptAsArg, withFirstMessage, mainRoleFiles, OWN_ROLE_FILES, parseCommand, roleFiles, ROOT_RULE_FILES, isPlainFolder, citedSpecChange, specChangeRefusal, specChangedText, specDiff, tellTarget, stepBackRefusal, stepDoneEvent, templateDiff, templateEditRefusal, type CoordinatorAgent, type CoordinatorProgram, type CoordinatorView, type Proposal, type ProposalAnswer, type ProposalOutcome, type Turn, type NotedTurn, PROPOSAL_ANSWERS, workCounts, workspaceView, type WorkCounts } from '../../shared/pm/coordinator'
+import { COORDINATOR_PROGRAMS, FIRST_REPLY, MAIN, PREF_WORDS, canResume, canRunCoordinator, coordinatorBy, commandList, coordinatorArgs, coordinatorEnv, updateNotice, isCoordinatorProgram, promptAsArg, withFirstMessage, mainRoleFiles, OWN_ROLE_FILES, parseCommand, roleFiles, ROOT_RULE_FILES, isPlainFolder, citedSpecChange, specChangeRefusal, specChangedText, specDiff, tellTarget, stepBackRefusal, stepDoneEvent, templateDiff, templateEditRefusal, type CoordinatorAgent, type CoordinatorProgram, type CoordinatorView, type Proposal, type ProposalAnswer, type ProposalOutcome, type Turn, PROPOSAL_ANSWERS, workCounts, workspaceView, type WorkCounts } from '../../shared/pm/coordinator'
 import { FEATURE, WORKSPACE_FIRST, coordinatorKey, handledBy, isWorkspace, membersOf, ownWorkflow } from '../../shared/pm/workspace'
 import { initialState, onEvent, planSteps, currentStep, durationMs, waitStep } from '../../shared/pm/steps'
 import { templateChanges } from '../../shared/pm/templateText'
@@ -27,9 +27,9 @@ import { allowedMachines, machineNamed, taskMachine, type Project } from '../../
 import { projectOf, showIds, shownKey, shownTaskId, storedTaskId } from '../../shared/pm/projectKey'
 import { effortText, modelRefusal, reviewerPlan, workerPlan, taskPlan, trustKeys, waitOf, type Task } from '../../shared/pm/run'
 import { HerdrError } from './herdr'
+import { firstTurnKind, noteTurn } from './coordinatorTurn'
 import { AGENT_MODEL_SETTINGS, settingsModel } from './models'
 import { cardNotesMessage, tellCardOutcome } from './cardOutcome'
-import { cardNoteOf } from '../../shared/uiActions'
 import { answeredTask, clearQuestion } from './pmAnswer'
 import { PATH_SETUP, homeOf, machineOn, runTerminal, type CoreAdminDeps } from './coreCreate'
 import { startFailure } from './coreInput'
@@ -42,7 +42,7 @@ import { countedCards, userEvent, userStep } from './pmBoard'
 import { ensureVisibility } from './pmVisibility'
 import { refreshGit } from './pmFolder'
 import { boardOrder, orderTasks } from '../../shared/pm/boardOrder'
-import { endAgents, pauseForRoom, removeTask, resumeTask, stopTask } from './pmStop'
+import { endAgents, pauseForRoom, archiveTask, removeTask, resumeTask, stopTask } from './pmStop'
 import { checkOnGithub } from './pmGhCheck'
 import { noteBack } from './pmStall'
 import { reviveWorker } from './pmRelease'
@@ -134,21 +134,6 @@ export async function issueAlfredToken(store: PmStore, home: string) {
 export async function alfredTokenOk(store: PmStore, token: unknown) {
   const h = (await store.coordinator(MAIN))?.cliHash
   return typeof token === 'string' && /^[0-9a-f]{64}$/.test(token) && /^[0-9a-f]{64}$/.test(h ?? '') && timingSafeEqual(Buffer.from(h!, 'hex'), sha(token))
-}
-
-// Called by whatever delivers a message to the coordinator: the user's
-// message from the interface (with its text) or an engine wake; relay and
-// card (shared/pm/coordinator.ts Turn) are refused by every user-only gate.
-// look: a look-for-new-work wake, whose turn counts the tasks it adds.
-// The user's message is kept whole (a long one too) for the proposal it may lead to;
-// a relay's or a card's, for the log only.
-const SAID_MAX = 8000
-// tab: the home tab the user has open (Alfred's `groups` and `brief` read it).
-export async function noteTurn(store: PmStore, key: string, kind: NotedTurn, said?: string, look = false, tab?: string) {
-  const c = await store.coordinator(key)
-  if (!c) throw new HerdrError('not_found', 'No coordinator for this project')
-  const at = Date.now()
-  await store.saveCoordinator({ ...c, turn: { kind, at, ...(kind !== 'wake' && said ? { said: said.slice(0, SAID_MAX) } : {}), ...(kind === 'wake' && look ? { look: true as const } : {}) }, ...(kind !== 'wake' ? { userAt: at } : {}), ...(tab ? { openTab: tab } : {}) })
 }
 
 const TURN_MS = 3_600_000
@@ -630,6 +615,10 @@ async function command(deps: Deps, token: unknown, body: CliBody, visit: { on?: 
       if (cmd.forRoom) return { task: await pauseForRoom(deps, task.id, cmd.reason, by), paused: 'it goes on by itself once its machine has room' }
       return { task: await stopTask(deps, task.id, { who: 'coordinator', wake: turn !== 'user' }, cmd.reason, by) }
     }
+    case 'task archive': {
+      const task = await taskOf(cmd.task)
+      return { task: await archiveTask(deps, task.id, { said: cmd.userSaid, why: cmd.reason, userTurn: turn === 'user' }, by) }
+    }
     case 'task remove': {
       const task = await taskOf(cmd.task)
       return removeTask(deps, task.id, { who: 'coordinator', wake: turn !== 'user' }, cmd.reason, by)
@@ -1084,13 +1073,9 @@ export async function startCoordinatorHeld(deps: Deps, key: string, agent: Start
   const { told: _told, cardNotes: _said, undelivered: _lost, ...rec } = (await deps.store.coordinator(key))!
   await deps.store.saveCoordinator({ ...rec, terminal: address, ran: a, version: wherdrVersion(), ...(key === MAIN ? { agent: a } : {}), ...(!asArg && prompt.length ? { undelivered: queuedFirst(prompt) } : {}) })
   // Its turn follows the user's clicks (issueToken cleared it): it may propose the next card.
-  // Its first reply's workflow proposal follows the user's start. A replayed message
-  // keeps no more than it can show it came with (WHR-512): the start's own proposal,
-  // the user's; card notes, a card's; anything else (a relay, a report), a relay's.
+  // Its first reply's workflow proposal follows the user's start (firstTurnKind).
   const said = [...proposes, ...pending, ...notes]
-  const startProposal = (x: string) => x === FIRST_REPLY || x === WORKSPACE_FIRST
-  const kind = [...proposes, ...pending].some(startProposal) ? 'user' : pending.every(x => cardNoteOf(x) !== null) ? 'card' : 'relay'
-  if (said.length) await noteTurn(deps.store, key, kind, said.join('\n\n'))
+  if (said.length) await noteTurn(deps.store, key, firstTurnKind([...proposes, ...pending]), said.join('\n\n'))
   // Typed one after another once the program is ready (in the background: it may wait
   // on a dialog), each outcome logged; saved first, so that a failure stays on its record.
   // The start queue (startTurn) moves on once its session is up.

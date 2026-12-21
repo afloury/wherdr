@@ -42,7 +42,7 @@ it('not started, no agent yet: a greyed row, and the first tap asks which offere
   await mount()
   expect(w!.find('[data-testid="alfred"]').classes()).not.toContain('on')
   expect(w!.find('[data-testid="alfred-sub"]').attributes('title')).toBe('Not started')
-  expect(w!.find('.alfred-go.play').exists()).toBe(true)
+  expect(w!.find('.alfred-go').exists()).toBe(true)
   await w!.find('[data-testid="alfred-open"]').trigger('click')
   await vi.waitFor(() => expect(document.querySelector('[data-testid="alfred-sheet"]')).not.toBeNull())
   expect(posts).toEqual([])
@@ -124,7 +124,8 @@ it('one line: its state as a square, the emblem, its name with its agent in the 
   await loadAlfred()
   await vi.waitFor(() => expect(sub().attributes('title')).toBe('Ready · Claude'))
   expect(sub().classes()).toContain('idle')
-  expect(w!.find('.alfred-go').exists()).toBe(true)
+  // Running: no chevron, the whole card opens it (WHR-755); only not started has its play icon.
+  expect(w!.find('.alfred-go').exists()).toBe(false)
   herdrState.value = { ok: true, workspaces: [], panes: [{ ...pane('w:p1', 'host/t1'), status: 'working' }] }
   await vi.waitFor(() => expect(sub().attributes('title')).toBe('Working · Claude'))
   expect(sub().classes()).toContain('working')

@@ -22,9 +22,9 @@ import { newestThought } from '~/utils/reasoningReveal'
 import { restoredScrollTop, saveReadingPosition } from '~/utils/readingPosition'
 import { isStale, noMisses, onError, onUnavailable, type ChatMisses } from '~/utils/chatMiss'
 import { findReplyOrigin, parseReply, type ReplyTarget } from '#shared/replyQuote'
-import { messageId, messageOf, messageRef, pointRef, refLine, type Reference } from '#shared/reference'
+import { messageId, messageOf, messageRef, pointRef, quoteForNewAgent, refLine, refSource, type Reference } from '#shared/reference'
 import { WAKE_LABEL, splitWakes, wakeKindOf, type WakeKind } from '#shared/pm/wakes'
-import { cardNoteOf } from '#shared/uiActions'
+import { CARD_NOTE, cardNoteOf } from '#shared/uiActions'
 import { isStartPrompt } from '#shared/pm/alfred'
 import type { ProposalAnswer } from '#shared/pm/coordinator'
 import type { AutomationProposal } from '#shared/pm/automations'
@@ -37,7 +37,7 @@ import { PLACE_LABELS, stripPosition, type PathFound } from '#shared/filePaths'
 import { resolveWritten, writtenFound } from '~/composables/useWrittenPaths'
 import { turnOpens as openCards } from '#shared/uiOpen'
 import { readAloudEngine, stopSpeaking } from '~/composables/useReadAloud'
-import { foldableReply } from '~/utils/wakeReply'
+import { asksQuestion, foldableReply } from '~/utils/wakeReply'
 import { TONE_ICON, firstSentence, quietStreaks, runSum, wakeSum, type RunSum, type WakeSum } from '~/utils/wakeSummary'
 import { openTaskSheet } from '~/composables/useTaskSheet'
 import { QUESTIONS_HOST, type QuestionsHost } from '~/utils/questionsCard'
@@ -933,7 +933,13 @@ const blocks = computed<Block[]>(() => {
     const { text, srcs, files } = userMessageParts(raw, embedded)
     // Reply to a specific message: the marker becomes a quote linking to the original.
     // Alfred's start message is wherdr's: a collapsed system line.
-    if (isStartPrompt(text)) { out.push({ k: 'system', key, text: tl('Start instructions sent by wherdr'), full: text }); return }
+    // The card notes joined after it at the start (pmCoordinator.ts) keep their own muted row.
+    if (isStartPrompt(text)) {
+      const at = text.indexOf(`\n\n${CARD_NOTE}`)
+      out.push({ k: 'system', key, text: tl('Start instructions sent by wherdr'), full: at < 0 ? text : text.slice(0, at) })
+      if (at >= 0) out.push({ k: 'card', key: `${key}:card`, text: text.slice(at + 2 + CARD_NOTE.length), time: it.ts ? fmtTime(it.ts) : null, at: it.ts ? fmtDateTime(it.ts) : null })
+      return
+    }
     const card = cardNoteOf(text)
     if (card !== null) { out.push({ k: 'card', key, text: card, time: it.ts ? fmtTime(it.ts) : null, at: it.ts ? fmtDateTime(it.ts) : null }); return }
     const parsed = parseReply(text)
@@ -1060,7 +1066,7 @@ function wakeLine(text: string): string {
 const READ_ONLY_PM = /\bwherdr pm (ack|help|incidents|list|read|show)\b/
 const changes = (it: ChatItem) => /^(Edit|Write|MultiEdit|NotebookEdit)$/.test(it.name || '') || (/\bwherdr pm \w/.test(it.text) && !READ_ONLY_PM.test(it.text))
 // Its answer asks the user: a question line, or questions the reply bar offers.
-const asks = (b: Block & { k: 'assistant' }) => /\?\s*$/m.test(b.text) || replyTargets(b.html).questions.length > 0
+const asks = (b: Block & { k: 'assistant' }) => asksQuestion(b.text) || replyTargets(b.html).questions.length > 0
 // A block the user started: it ends a wake's turn.
 const fromUser = (b: Block) => b.k === 'user' || b.k === 'card' || b.k === 'ompRun' || (b.k === 'notice' && !!b.scheduled) || (b.k === 'system' && !!b.cmd)
 const plainLine = (text: string) => text.replace(/[*_`#>]+/g, '').replace(/\s+/g, ' ').trim()
@@ -1111,13 +1117,15 @@ function foldWakes(out: Block[]): Block[] {
     let j = i + 1
     while (j < out.length && !endsWakeTurn(out[j]!) && out[j]!.k !== 'day' && out[j - 1]!.k !== 'turn') j++
     const turn = out.slice(i + 1, j)
-    const last = turn.findLast(x => x.k === 'assistant')
+    const said = turn.filter(x => x.k === 'assistant')
+    const last = said.at(-1)
     const done = j < out.length || turn.at(-1)?.k === 'turn' || wakesDone.has(b.key)
     if (done) wakesDone.add(b.key)
-    const asked = !!last && asks(last)
-    // Only a routine one-liner folds; any other reply shows in full, and so
+    const asked = said.some(asks)
+    // Only a turn of routine one-liners folds (its last one on the row); any
+    // other reply of the turn, an earlier one too, keeps it in full, and so
     // does one that also answers the user's message of the same turn.
-    const fold = done && !!last && !asked && !b.shared && foldableReply(last.text)
+    const fold = done && !!last && !asked && !b.shared && said.every(x => foldableReply(x.text))
     const changed = turn.some(x => x.k === 'tools' && x.list.some(changes))
     const routine = fold && b.wake !== 'incident' && !changed
     if (!routine) endRun()
@@ -1184,6 +1192,16 @@ function quote(ref: Reference | null) {
   if (next !== null) draft.text = next
   haptic()
   emit('quote')
+}
+// "New agent" beside "Reply" on a selection: the New agent sheet in quote mode
+// (useSpaces quoteToNewAgent), the passage whole since the new agent cannot read
+// this conversation. Nothing starts before its Launch.
+function quoteInNewAgent() {
+  const s = selReply.value
+  const text = s ? quoteForNewAgent(pointRef(s.text, s.time, s.id), refSource(paneTitle(props.pane), props.pane.agentSession), s.text) : ''
+  selReply.value = null
+  window.getSelection()?.removeAllRanges()
+  if (text) quoteToNewAgent(props.pane, text)
 }
 // "Yes" / "No" of a closed question or of a row of a decision table: refers to
 // it and writes the answer under the reference, as Reply and typing would;
@@ -1293,7 +1311,8 @@ provide<QuestionsHost>(QUESTIONS_HOST, {
   state(el) {
     const key = el.closest<HTMLElement>('[data-hit-key]')?.dataset.hitKey || ''
     const ref = choiceRef(el)
-    const given = ref ? sentAnswer(key, ref) : null
+    // A reply still queued counts too (as for choices, syncChoices): Cancel makes it live again.
+    const given = ref ? sentAnswer(key, ref) ?? givenAnswer(queuedBubbles.value.map(q => q.raw), ref) : null
     return { live: given === null && !readOnly.value, given }
   },
   send(el, text) {
@@ -1309,6 +1328,8 @@ const draftText = computed(() => useDraft(props.pane.id).text)
 watch(draftText, (text) => { if (!text) held = false; clearFresh() })
 watch([() => useDraft(props.pane.id).text, visibleBlocks], () => nextTick(syncQuoted), { flush: 'post' })
 const selReply = ref<{ text: string, time: string | null, id: string | null, sig: string, top: number, left: number } | null>(null)
+// "New agent" beside "Reply" where this pane can be split (machine online, folder known).
+const canAskNew = computed(() => canSplit(props.pane))
 const selBtn = ref<HTMLElement | null>(null)
 const isTouch = () => window.matchMedia('(pointer: coarse)').matches
 // Current selection in an agent message: text, end (last line) and signature.
@@ -1329,7 +1350,7 @@ function showSelectionReply() {
   const cur = currentSelection()
   if (!cur || !listEl.value) { selReply.value = null; return }
   const view = listEl.value.getBoundingClientRect()
-  const pos = selectionReplyPos(cur.end, { width: selBtn.value?.offsetWidth || 104, height: selBtn.value?.offsetHeight || 32 }, { width: window.innerWidth, top: Math.max(0, view.top), bottom: Math.min(window.innerHeight, view.bottom) }, isTouch())
+  const pos = selectionReplyPos(cur.end, { width: selBtn.value?.offsetWidth || (canAskNew.value ? 210 : 104), height: selBtn.value?.offsetHeight || 36 }, { width: window.innerWidth, top: Math.max(0, view.top), bottom: Math.min(window.innerHeight, view.bottom) }, isTouch())
   selReply.value = pos ? { text: cur.text, ...sourceAt(cur.host), sig: cur.sig, ...pos } : null
 }
 const settler = createSelectionSettler({ show: showSelectionReply, hide: () => { selReply.value = null }, touch: isTouch })
@@ -2287,12 +2308,14 @@ defineExpose({ scrollToEnd, reload: () => setTimeout(loadChat, 400), focusSearch
         </div>
 
         <Teleport to="body">
-          <button
-            v-if="selReply" ref="selBtn" type="button" class="sel-reply" :style="{ top: `${selReply.top}px`, left: `${selReply.left}px` }"
-            :aria-label="t('Reply to this passage')" @pointerdown.prevent @mousedown.prevent @click="quote(pointRef(selReply.text, selReply.time, selReply.id))"
-          >
-            <UIcon name="i-lucide-reply" /><span>{{ t('Reply') }}</span>
-          </button>
+          <div v-if="selReply" ref="selBtn" class="sel-reply" :style="{ top: `${selReply.top}px`, left: `${selReply.left}px` }" @pointerdown.prevent @mousedown.prevent>
+            <button type="button" :aria-label="t('Reply to this passage')" @click="quote(pointRef(selReply.text, selReply.time, selReply.id))">
+              <UIcon name="i-lucide-reply" /><span>{{ t('Reply') }}</span>
+            </button>
+            <button v-if="canAskNew" type="button" data-testid="sel-new-agent" :aria-label="t('Ask about this passage in a new agent')" @click="quoteInNewAgent">
+              <UIcon name="i-lucide-bot" /><span>{{ t('New agent') }}</span>
+            </button>
+          </div>
         </Teleport>
         <div v-if="queuedList.length || liveRun || (!readOnly && hasDraft)" class="queued-list">
           <!-- "!" command running: live output read from the screen. Messages sent meanwhile go under it. -->

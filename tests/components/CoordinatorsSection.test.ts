@@ -24,7 +24,8 @@ let views: CoordinatorView[] = []
 registerEndpoint('/api/pm/coordinators', () => views)
 registerEndpoint('/api/pm/coordinator-start', { method: 'POST', handler: async (e) => { posts.push(await readBody(e)); return { terminal: 'host/t9' } } })
 registerEndpoint('/api/pm/project-update', { method: 'POST', handler: async (e) => { posts.push({ update: await readBody(e) }); return {} } })
-registerEndpoint('/api/close', { method: 'POST', handler: async (e) => { posts.push({ close: await readBody(e) }); return {} } })
+let closeHeld: Promise<void> = Promise.resolve()
+registerEndpoint('/api/close', { method: 'POST', handler: async (e) => { posts.push({ close: await readBody(e) }); await closeHeld; return {} } })
 registerEndpoint('/api/pm/coordinator-agent', { method: 'POST', handler: async (e) => { posts.push({ agent: await readBody(e) }); return {} } })
 
 const pane = (id: string, coreAddress: string) => ({ id, coreAddress, status: 'idle', agent: 'claude', workspace: 'w', tab: 't' }) as Pane
@@ -47,6 +48,8 @@ it('lists the running project coordinators (Alfred, the main one, has its own ro
   // Its key badge, then its project's name.
   expect(co.find('[data-testid="project-badge"]').text()).toBe('CO')
   expect(co.find('[data-testid="coordinator-name"]').text()).toBe('co app')
+  // No chevron: the whole card opens it (WHR-755).
+  expect(co.find('.coord-go').exists()).toBe(false)
   // Running: one tap opens its conversation, nothing started.
   await co.trigger('click')
   await vi.waitFor(() => expect(navigate).toHaveBeenCalledWith('/a/w%3Ap1'))
@@ -144,15 +147,18 @@ it('shows a coordinator whose terminal ended as stopped, and resumes its convers
   await vi.waitFor(() => expect(posts).toEqual([{ project: 'CO', resume: true }]))
 })
 
-it('shows the coordinator whose conversation is open as selected, one at a time, following navigation', async () => {
-  herdrState.value = { ok: true, workspaces: [], panes: [pane('w:p1', 'host/t1'), pane('w:p2', 'host/t2'), pane('w:p3', 'host/t3')] }
-  views = [view('CO', { terminal: 'host/t1' }), view('ST', { terminal: 'host/t2' })]
+it('shows the coordinator whose conversation is open as selected on its card box, one at a time, following navigation (WHR-755)', async () => {
+  herdrState.value = { ok: true, workspaces: [], panes: [pane('w:p1', 'host/t1'), pane('w:p2', 'host/t2'), pane('w:p3', 'host/t3'), { ...pane('w:p4', 'host/t4'), task: 'ST-5', status: 'working' }] }
+  views = [view('CO', { terminal: 'host/t1' }), view('ST', { terminal: 'host/t2', work: { working: 1, waiting: [] } })]
   curPane.value = 'w:p2'
   try {
     w = await mountSuspended(CoordinatorsSection)
-    await vi.waitFor(() => expect(w!.findAll('[data-testid="coordinator-row"]')).toHaveLength(2))
-    const current = () => w!.findAll('[data-testid="coordinator-row"]').map(r => [r.classes().includes('sel'), r.attributes('aria-current')])
+    await vi.waitFor(() => expect(w!.find('[data-testid="coordinator-chips-line"]').exists()).toBe(true))
+    const cards = () => w!.findAll('[data-testid="coordinator-card"]')
+    const current = () => cards().map(c => [c.classes().includes('sel'), c.find('[data-testid="coordinator-row"]').attributes('aria-current')])
     expect(current()).toEqual([[false, undefined], [true, 'page']])
+    // One element carries it, the card: not its name line, nor its chips line.
+    expect(w.findAll('.sel').map(e => e.attributes('data-testid'))).toEqual(['coordinator-card'])
     // An agent's conversation opened: no coordinator selected.
     curPane.value = 'w:p3'
     await nextTick()
@@ -231,6 +237,15 @@ it('Restart with… the agent that ran its conversation resumes it, keeping its 
     await vi.waitFor(() => expect(coordinators.value[0]?.ran?.program).toBe('claude'))
     ;(w.findComponent({ name: 'UContextMenu' }).props('items').flat() as { label: string, onSelect: () => void }[]).find(i => i.label === 'Restart with…')!.onSelect()
     await vi.waitFor(() => expect(document.querySelector('[data-testid="coordinator-restart"]')).not.toBeNull())
+    // Said as it is: the preselected agent resumes; another one starts a new session.
+    expect(document.querySelector('[data-testid="coordinator-resumes"]')).not.toBeNull()
+    expect(document.querySelector('[data-testid="key-word-session"]')).toBeNull()
+    expect(document.querySelector('[data-testid="coordinator-restart"]')!.textContent!.trim()).toBe('Resume')
+    ;(document.querySelector('[data-agent="codex"]') as HTMLElement).click()
+    await vi.waitFor(() => expect(document.querySelector('[data-testid="key-word-session"]')).not.toBeNull())
+    expect(document.querySelector('[data-testid="coordinator-restart"]')!.textContent!.trim()).toBe('Restart')
+    ;(document.querySelector('[data-agent="claude"]') as HTMLElement).click()
+    await nextTick()
     ;(document.querySelector('[data-testid="coordinator-restart"]') as HTMLElement).click()
     await vi.waitFor(() => expect(posts).toEqual([{ agent: { project: 'CO', program: 'claude', model: 'm' } }, { project: 'CO', resume: true }]))
   } finally { desk.value = false; coarse.value = false }
@@ -275,6 +290,28 @@ it('its menu opens the board, settings and autopilot, renames it inline, mutes i
   await vi.waitFor(() => expect(posts).toEqual([{ close: { pane_id: 'w:p1' } }]))
   desk.value = false
   menuState.open = false
+})
+
+it('Stop answered after you went elsewhere (Settings opened beside it) leaves you there', async () => {
+  herdrState.value = { ok: true, workspaces: [], panes: [pane('w:p1', 'host/t1')] }
+  views = [view('CO', { terminal: 'host/t1' })]
+  desk.value = true
+  coarse.value = false
+  let release = () => {}
+  closeHeld = new Promise(r => (release = r))
+  try {
+    w = await mountSuspended(CoordinatorsSection, { attachTo: document.body })
+    await vi.waitFor(() => expect(w!.findAll('[data-testid="coordinator-row"]')).toHaveLength(1))
+    curPane.value = 'w:p1'
+    ;(w.findComponent({ name: 'UContextMenu' }).props('items').flat() as { label: string, onSelect: () => void }[]).find(i => i.label === 'Stop the coordinator')!.onSelect()
+    await vi.waitFor(() => expect(confirmState.open).toBe(true))
+    answerConfirm(true)
+    await vi.waitFor(() => expect(posts).toEqual([{ close: { pane_id: 'w:p1' } }]))
+    await useRouter().push({ query: { settings: 'projects' } })
+    release()
+    await new Promise(r => setTimeout(r, 50))
+    expect(navigate).not.toHaveBeenCalled()
+  } finally { closeHeld = Promise.resolve(); curPane.value = null; desk.value = false; await useRouter().push({ query: {} }) }
 })
 
 it("titles a coordinator's pane by its name, not its session title (WHR-15)", () => {

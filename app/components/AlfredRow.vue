@@ -7,8 +7,8 @@
 // program: the same Alfred (home folder, identity, memory), the old session
 // stopped.
 // In the list it is one line (#1174), in the coordinator rows' order: its state
-// square (its agent and state in the tooltip), its emblem, its name, a chevron
-// or, not started, a play icon.
+// square (its agent and state in the tooltip), its emblem, its name and, not started, a play icon
+// (no chevron: the whole card opens it, WHR-755).
 import { MAIN, canResume } from '#shared/pm/coordinator'
 import type { AlfredProgram } from '#shared/pm/alfred'
 
@@ -84,7 +84,7 @@ onUnmounted(() => clearInterval(timer))
       <span class="card-state" :class="tone" :title="sub" data-testid="alfred-sub"><i /></span>
       <span class="alfred-mark"><AlfredEmblem class="alfred-mark-emblem" /></span>
       <b class="alfred-name" data-testid="alfred-name">{{ name }}</b>
-      <UIcon :name="alfredPane ? 'i-lucide-chevron-right' : 'i-lucide-play'" class="alfred-go" :class="{ play: !alfredPane }" />
+      <UIcon v-if="!alfredPane" name="i-lucide-play" class="alfred-go" />
     </button>
   </div>
   </UContextMenu>
@@ -127,18 +127,20 @@ onUnmounted(() => clearInterval(timer))
 .alfred-open { display: flex; flex: 1; align-items: center; gap: 8px; min-width: 0; min-height: 30px; padding: 4px 10px 4px 12px; color: var(--text); text-align: left; cursor: pointer; }
 /* Touch: the row stays a 44 px target. */
 @media (pointer: coarse) { .alfred-open { min-height: 44px; } }
-/* Hover only where a pointer hovers (a tap leaves it stuck on a phone). */
-@media (hover: hover) { .alfred-card:not(.sel) .alfred-open:hover:not(:disabled) { background: var(--surface); } }
+/* The card owns its states, as a coordinator card (WHR-755): hover only where a
+   pointer hovers (a tap leaves it stuck on a phone), press, and the focus ring. */
+@media (hover: hover) { .alfred-card:not(.sel):hover:has(.alfred-open:not(:disabled)) { background: var(--surface); } }
+.alfred-card:active:has(.alfred-open:not(:disabled)) { background: var(--surface-2); }
 .alfred-open:disabled { cursor: progress; }
-.alfred-open:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
+.alfred-open:focus-visible { outline: none; }
+.alfred-card:has(.alfred-open:focus-visible) { outline: 1px solid var(--accent); outline-offset: -1px; }
 .alfred-mark { display: grid; flex: none; place-items: center; width: 18px; height: 18px; border: 1px solid var(--line); background: var(--surface); color: var(--text); }
 .alfred-card:not(.on) .alfred-mark { color: var(--muted); }
 .alfred-mark-emblem { width: 13px; }
 .alfred-name { flex: 0 1 auto; margin-right: auto; min-width: 0; overflow: hidden; font: 600 13.5px/1.25 var(--display); text-overflow: ellipsis; white-space: nowrap; }
 .alfred-card:not(.on) .alfred-name { color: var(--text-2); }
 .alfred-card.sel .alfred-name { color: var(--accent); }
-.alfred-go { flex: none; width: 16px; height: 16px; color: var(--dim); }
-.alfred-go.play { width: 14px; height: 14px; color: var(--text-2); }
+.alfred-go { flex: none; width: 14px; height: 14px; color: var(--text-2); }
 .alfred-error { margin: -14px 0 14px; }
 .alfred-note { margin: 0 2px 14px; color: var(--text-2); font-size: 14px; }
 .alfred-hint { margin: 8px 2px 0; font-size: 13px; }

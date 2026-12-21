@@ -10,6 +10,7 @@ export const settingsSync = createSettingsSync({
   local: safeStorage,
 })
 // The server side (`api`) is plugged in by useHerdr.ts, which imports this file.
+if (import.meta.client) window.addEventListener('storage', e => settingsSync.storage(e.key, e.newValue))
 
 // `read` turns the stored text into the value (the setting's own parser,
 // with its default for null); `write` turns the value back into text.

@@ -114,6 +114,25 @@ describe('opencodeSession', () => {
   })
 })
 
+// OpenCode 2.x keeps sessions in `session_v2` (2.6.6, columns read here), an untitled one with a NULL title.
+it('picks a 2.x session from session_v2, and a 1.x one left from an upgrade', async () => {
+  const file = path.join(tmp, `opencode-${n++}.db`)
+  const db = new DatabaseSync(file)
+  db.exec(PROJECT_DDL)
+  db.exec(SESSION_DDL)
+  db.exec(`INSERT INTO project (id, worktree, time_created, time_updated, sandboxes) VALUES ('prj_1', '/work', 0, 0, '[]')`)
+  db.exec(`CREATE TABLE session_v2 (id text PRIMARY KEY, project_id text NOT NULL, parent_id text, slug text NOT NULL,
+    directory text NOT NULL, title text, version text NOT NULL, time_created integer NOT NULL, time_updated integer NOT NULL, time_archived integer)`)
+  db.exec(`INSERT INTO session (id, project_id, slug, directory, title, version, time_created, time_updated)
+    VALUES ('ses_old', 'prj_1', 's', '${CWD}', 'Older work', '1.19.6', ${START - 60_000}, ${START - 60_000})`)
+  db.exec(`INSERT INTO session_v2 (id, project_id, slug, directory, title, version, time_created, time_updated)
+    VALUES ('ses_new', 'prj_1', 's', '${CWD}', NULL, '2.6.6', ${START + 4000}, ${START + 4000})`)
+  db.close()
+  const select = opencodeSelect(localFs, file, undefined, DatabaseSync as unknown as DatabaseSyncCtor)
+  expect(await opencodeSession(term({ title: 'OpenCode' }), select)).toBe('ses_new')
+  expect(await opencodeSession(term({ argv: ['opencode', '-s', 'ses_old'], title: 'OC | Older work' }), select)).toBe('ses_old')
+})
+
 it('resolves the database path as OpenCode does', () => {
   expect(opencodeDbPath({}, '/home/user')).toBe('/home/user/.local/share/opencode/opencode.db')
   expect(opencodeDbPath({ XDG_DATA_HOME: '/data' }, '/home/user')).toBe('/data/opencode/opencode.db')

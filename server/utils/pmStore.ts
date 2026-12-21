@@ -569,8 +569,9 @@ export function createPmStore(dir = path.join(DATA_DIR, 'projects')) {
 
     taskPrefs,
     // { project, title, description?, type, after?, mergeAfter?, feature?, auto?, origin?, addedBy?, prefs? }: a new task, to do (origin: 'user' when unset).
-    addTask: (raw: unknown) => write(async () => {
-      const task = await newTask(raw)
+    // own: fields set by the server, never from the raw input (a webhook's task: its origin, marks and hold), in the same write.
+    addTask: (raw: unknown, own: Partial<Task> = {}) => write(async () => {
+      const task = { ...await newTask(raw), ...own }
       await writeJson(path.join(files.tasks, `${task.id}.json`), task)
       return task
     }),

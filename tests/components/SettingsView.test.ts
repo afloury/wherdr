@@ -81,6 +81,19 @@ it('shows the same reference component in Settings and the shortcut sheet', asyn
   } finally { w.unmount(); sheet.unmount() }
 })
 
+it('Shortcuts on an Apple browser reporting an iPhone: every row and Default: show ⌘ ⌥, never Ctrl (WHR-839)', async () => {
+  vi.stubGlobal('navigator', { ...navigator, userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15' })
+  shortcutBindings.value = { notes: { mods: ['mod', 'alt'], key: 'j' } }
+  const w = await mountSuspended(ShortcutsReference, { props: { editable: true } })
+  try {
+    const row = (label: string) => w.findAll('.shortcut-row').find(r => r.text().startsWith(label))!.text()
+    expect(row('Focus the neighbouring pane')).toContain('⌘⌥')
+    expect(row('Copy the selection')).toContain('⌘')
+    expect(row('Notes')).toMatch(/Default:\s*⌘⌥P/)
+    expect(w.text()).not.toMatch(/Ctrl|Alt\b/)
+  } finally { w.unmount(); shortcutBindings.value = {} }
+})
+
 it('Shortcuts: Change records new keys, refuses a conflict, Reset and Reset all go back', async () => {
   desk.value = true
   coarse.value = false

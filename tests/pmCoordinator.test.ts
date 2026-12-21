@@ -6,7 +6,8 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Quotas } from '../shared/types'
 import { createPmStore } from '../server/utils/pmStore'
-import { alfredView, answerProposal, coordinatorsView, issueToken, noteTurn, runCommand, setCoordinatorAgent, startCoordinator, takeUpdateNotice, userMessageTo } from '../server/utils/pmCoordinator'
+import { alfredView, answerProposal, coordinatorsView, issueToken, runCommand, setCoordinatorAgent, startCoordinator, takeUpdateNotice, userMessageTo } from '../server/utils/pmCoordinator'
+import { noteTurn } from '../server/utils/coordinatorTurn'
 import { CoreError } from '../server/utils/core'
 import { REMOTE_SCRIPT } from '../server/utils/pmVisibility'
 import { inTurn } from '../server/utils/terminalTurns'
@@ -62,7 +63,8 @@ beforeEach(async () => {
   ] }))
   token = await issueToken(store, 'CO')
 })
-afterEach(() => fs.rm(dir, { recursive: true, force: true }))
+// A start's last background write (its greeting delivered) may land while the folder is removed: retried.
+afterEach(() => fs.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }))
 
 describe('the token', () => {
   it('works for its own project only, and a new one replaces it', async () => {
@@ -1492,6 +1494,24 @@ describe('commands of lot 10', () => {
     // Its number is never given again.
     expect((await store.addTask({ project: 'CO', title: 'New', type: 'feature' })).id).toBe('CO-4')
     await refused(cli(['task', 'remove', 'ST-1', '--reason', 'x']), 'Unknown task')
+  })
+
+  it('task archive: on the user\'s words in their turn, the agent ended, never in a wake nor while others wait', async () => {
+    expect(parseCommand(['task', 'stop', 'CO-1', '--archive', '--user-said', 'drop it'])).toEqual({ name: 'task archive', task: 'CO-1', userSaid: 'drop it' })
+    expect(parseCommand(['task', 'archive', 'CO-1'])).toMatchObject({ error: '--user-said needs the user\'s words' })
+    const [a, b] = [await store.addTask({ project: 'CO', title: 'Old', type: 'feature' }), await store.addTask({ project: 'CO', title: 'Next', type: 'feature', mergeAfter: 'CO-1' })]
+    await store.saveRun({ id: 'r1', task: a.id, role: 'worker', program: 'claude', model: 'opus', machine: '', worktree: '/w', branch: 'b', instructions: '', terminal: '', attempt: 1, state: 'running', startedAt: 1 })
+    await store.saveTask({ ...a, run: 'r1', state: 'working', step: state(1) })
+    await noteTurn(store, 'CO', 'user', 'Stop CO-1')
+    await refused(cli(['task', 'archive', a.id, '--user-said', 'Stop CO-1']), 'CO-2 waits for CO-1 (after): remove it first')
+    await store.saveTask({ ...b, mergeAfter: undefined })
+    await noteTurn(store, 'CO', 'wake')
+    await refused(cli(['task', 'archive', a.id, '--user-said', 'Stop CO-1']), 'only for a turn that comes from the user')
+    await noteTurn(store, 'CO', 'user', 'Stop CO-1')
+    const done = (await cli(['task', 'stop', a.id, '--archive', '--user-said', 'Stop CO-1', '--reason', 'No longer needed.'])).task
+    expect([done.step.done, done.step.abandoned, done.state, !!done.archived]).toEqual([true, true, 'working', true])
+    expect((await store.runs()).find(r => r.id === 'r1')?.state).toBe('ended')
+    expect((await store.task(a.id))!.log?.map(l => [l.by, l.text])).toContainEqual(['coordinator CO', 'archived on the user\'s message "Stop CO-1" (No longer needed.); its worktree goes, its branch stays'])
   })
 
   it('tell: an agent\'s question in a wake; never a permission', async () => {
