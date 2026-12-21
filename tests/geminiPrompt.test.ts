@@ -48,8 +48,13 @@ describe('parseGeminiPrompt', () => {
       ['Auth', true, ['1']], ['Search', false, ['2']], ['All of the above', false, ['3']], ['Enter a custom value', false, ['4']],
       ['Done', undefined, ['down', 'down', 'down', 'enter']],
     ])
-    // The cursor on the free answer: its field is open, the text goes there without a key.
-    expect(keysFor(parseGeminiPrompt(fx('gemini-ask-multi.txt').replace('● 2.', '  2.').replace('  4. [ ]', '● 4. [ ]'))!, 3)).toEqual([])
+    // The cursor on the free answer: its field takes every key (a digit would be typed there),
+    // so only that answer is offered, its text sent without a key, also once completed.
+    const open = parseGeminiPrompt(fx('gemini-ask-multi.txt').replace('● 2.', '  2.').replace('  4. [ ]', '● 4. [ ]'))!
+    expect(open).toMatchObject({ typing: true, cursor: 0, options: [{ label: 'Enter a custom value', free: true, keys: [] }] })
+    expect(keysFor(open, 0)).toEqual([])
+    const single = parseGeminiPrompt(fx('gemini-ask.txt').replace('● 1.', '  1.').replace('  3.  Blue', '● 3.  Enter a custom value').replace('▼', ' '))!
+    expect(completeGeminiAsk(single, pendingGeminiAsk(ask([{ ...color, options: color.options.slice(0, 2) }]))).options.map(o => [o.label, o.keys])).toEqual([['Enter a custom value', []]])
     const db = { question: 'Which database?', header: 'DB', type: 'choice', options: [{ label: 'SQLite' }, { label: 'Postgres' }] }
     const feat = { question: 'Which features should the app have?', header: 'Feat', type: 'choice', multiSelect: true, options: [{ label: 'Auth', description: 'Sign-in and accounts, with a password or a passkey' }, { label: 'Search' }] }
     const done = completeGeminiAsk(c, pendingGeminiAsk(ask([db, feat, { question: 'Keep the API?', header: 'API', type: 'yesno' }])))

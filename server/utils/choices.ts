@@ -1096,13 +1096,16 @@ function readGeminiBox(rows: string[], full: boolean): Choices | null {
     o.keys = o.n ? (o.free && o === cur ? [] : [String(o.n)])
       : o === cur ? ['enter'] : cur.n ? [...Array(last - cur.n + 1).fill('down'), 'enter'] : []
   }
-  const shown = options.filter(o => o.label !== GM_EDITOR)
+  // The cursor on the free answer: its field has the keys (digits, arrows are typed or
+  // kept there), so it alone is offered, an open field (`typing`).
+  const shown = cur.free ? [cur] : options.filter(o => o.label !== GM_EDITOR)
   return {
     question: cut(question),
     cursor: Math.max(0, shown.indexOf(cur)),
     options: shown,
     ...(numbered.some(o => o.checked !== undefined) || above.includes(GM_MULTI) ? { multi: true } : {}),
     ...(ask ? { form: true } : {}),
+    ...(cur.free ? { typing: true } : {}),
     ...(tabs ? { tabs } : {}),
     ...(detail ? { detail } : {}),
   }
@@ -1295,7 +1298,7 @@ export function completeGeminiAsk(choices: Choices, asked: ClaudeAsked[]): Choic
   if (!q || !choices.form) return choices
   const out: Choices = { ...choices, question: q.question, identity: callIdentity(q.call!, q.question), ...(choices.tabs?.length === asked.length + 1 ? { tab: at } : {}) }
   const k = q.options.length
-  if (!k || choices.options.some(o => o.n && o.n <= k && (o.free || !sameLabel(o.label, q.options[o.n - 1]!.label)))) return out
+  if (!k || choices.typing || choices.options.some(o => o.n && o.n <= k && (o.free || !sameLabel(o.label, q.options[o.n - 1]!.label)))) return out
   const hint = (i: number) => q.options[i]!.description?.slice(0, 600) ?? null
   if (q.multi) return { ...out, options: choices.options.map(o => (o.n && o.n <= k ? { ...o, hint: hint(o.n - 1) } : o)) }
   const free = choices.options.find(o => o.free)
