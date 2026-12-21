@@ -12,7 +12,7 @@ import type { Task } from './run'
 export const IN_A_ROW_MS = 60 * 60_000
 
 const resumesWhen = (r: Pick<Recovery, 'cause' | 'label'>) =>
-  r.cause === 'offline' ? `once ${r.label} is back` : r.cause === 'limit' ? 'once the account\'s limit resets' : r.cause === 'login' ? 'once the login is renewed' : 'now'
+  r.cause === 'offline' || r.cause === 'unreachable' ? `once ${r.label} is back` : r.cause === 'limit' ? 'once the account\'s limit resets' : r.cause === 'login' ? 'once the login is renewed' : 'now'
 
 // The task as the incident leaves it: waiting for the engine's resume, or,
 // the same cause again right after one, for the coordinator (escalate: its wake's reason).

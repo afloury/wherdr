@@ -31,7 +31,7 @@ import { namedAgents } from './settings'
 import { agentsMissing } from '../../shared/pm/namedAgents'
 import { LABEL, TMP_DIR, WS_FILES_SCRIPT, parseWsFiles, wsFilesSection, agentEnv, agentLine, hookGuards, opencodeAllow, isAuthFailure, instructionsText, shotStep, startBase, taskPlan, workflowBaseNote, missingBaseNote, startMissing, reconcile, runLabels, taskPaths, tmpRefusal, taskAgents, workerPlan, type Run, type Task } from '../../shared/pm/run'
 import { isOpen, type Incident, type Recovery } from '../../shared/pm/incident'
-import { recordGone, type CoreList } from './pmIncidents'
+import { heldRuns, noteReach, recordGone, type CoreList } from './pmIncidents'
 import { interruptTask } from './pmRecovery'
 import { pmDir } from './pmHome'
 import { bindOpencodeTerminal, newOpencodeAccess, trackOpencodeSession } from './opencodeApi'
@@ -622,9 +622,13 @@ export async function reconcileRuns(deps: PmLaunchDeps) {
   const install = await store.install()
   const list = await deps.call<CoreList>('terminal.list', { all: true, labels: { [LABEL.install]: install } }, 8000)
   const found = reconcile(await store.runs(), list.terminals, install)
+  noteReach(list, Date.now())
+  // Not listed but still there (WHR-863): left as it is, the next ticks read it again.
+  const held = await heldRuns(deps, found.filter(f => f.state === 'lost').map(f => f.run), list).catch(() => new Set<string>())
   // Why each agent is gone, from facts: recorded as incidents, the task waits with it.
-  const why = await recordGone(deps, found.filter(f => f.state !== 'running').map(f => f.run), list).catch(() => new Map<string, Incident>())
+  const why = await recordGone(deps, found.filter(f => f.state !== 'running' && !held.has(f.run.id)).map(f => f.run), list).catch(() => new Map<string, Incident>())
   for (const f of found) {
+    if (held.has(f.run.id)) continue
     const task = await store.task(f.run.task)
     if (f.state === 'running') {
       await store.saveRun({ ...f.run, terminal: f.terminal, state: 'running' })
