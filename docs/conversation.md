@@ -371,6 +371,11 @@ No
   sent exactly as it was pasted.
 - In the conversation, each reference of a sent message shows as a quote; tap it to see the
   message it names. Messages sent earlier with `> ` lines still show as quotes.
+- A quote that names another conversation opens it (on a computer, in its tab beside this one;
+  on a phone, its own conversation, Back returns) and flashes the message it names. If that
+  agent is closed, a toast says *api-review is closed*; if its machine is offline, *api-review:
+  its machine is offline*; a message no longer loaded there gives the usual *not found* toast.
+  The passage itself was sent with the quote, so nothing is lost.
 
 The field draws each of these lines as a token, in the usual field: typing, dictation and
 autocorrect work as with plain text, and the message sent is the text itself.

@@ -75,11 +75,25 @@ const filter = computed({ get: () => reviewPick(known), set: (v: string) => { re
 const handled = ref<string[]>([])
 // Handed to its agent here (Ask the agent to fix it): its badge then, off the list until it changes.
 const fixing = ref<Record<string, string>>({})
+// Started here from its To do (Try again, the step's button): off the list with the badge it was
+// pressed on, until a read shows it left that wait; a new wait or a later failure brings it back.
+const passed = ref<Record<string, string>>({})
+const pressedOn = (c: Card) => c.yourTurn ?? ''
+const stillPassed = (c: Card | undefined) => !!c && reviewWaits(c) && passed.value[c.id] === pressedOn(c)
+// Pressed and not confirmed yet: the ones a read showed out of their wait meanwhile (a failure
+// arriving during the confirmation is then a new wait, never hidden).
+const starting = new Set<string>()
+const departed = new Set<string>()
+watch(data, (b) => {
+  for (const id of starting) { const c = b?.cards.find(x => x.id === id); if (!c || !reviewWaits(c)) departed.add(id) }
+  const keep = Object.entries(passed.value).filter(([id]) => stillPassed(b?.cards.find(x => x.id === id)))
+  if (keep.length !== Object.keys(passed.value).length) passed.value = Object.fromEntries(keep)
+})
 // Answered here from its To do (Try again, a choice): it leaves as the board says, not as handled
 // elsewhere. Only the task on screen, after an action that went through (a refusal clears it).
 let acted = ''
 // Tasks that need the user now (a login, a payment… NeedsYouCard) come first, the rest keep the board's order.
-const waiting = computed(() => (data.value?.cards ?? []).filter(c => reviewWaits(c) && !handled.value.includes(c.id) && fixing.value[c.id] !== c.yourTurn).sort((a, b) => +!!b.needsHuman - +!!a.needsHuman))
+const waiting = computed(() => (data.value?.cards ?? []).filter(c => reviewWaits(c) && !handled.value.includes(c.id) && !stillPassed(c) && fixing.value[c.id] !== c.yourTurn).sort((a, b) => +!!b.needsHuman - +!!a.needsHuman))
 // The project tab's focus, read live: a tab changed while open applies at once.
 const focus = computed(() => (reviewFocused.value ? projectFocus.value : null))
 const showOthers = ref(false)
@@ -106,7 +120,7 @@ const index = computed(() => Math.min(at.value, items.value.length))
 function sync() {
   const cur = items.value[index.value]?.id
   const ids = new Set(live.value.map(c => c.id))
-  const next = order.value.filter(id => !handled.value.includes(id) && (ids.has(id) || (id === cur && id !== acted)))
+  const next = order.value.filter(id => !handled.value.includes(id) && !(id in passed.value) && (ids.has(id) || (id === cur && id !== acted)))
   for (const c of live.value) if (!next.includes(c.id)) next.push(c.id)
   seen.value = { ...seen.value, ...Object.fromEntries(live.value.map(c => [c.id, c])) }
   // One that left the list takes its pending action's state with it.
@@ -153,11 +167,11 @@ const notes = computed(() => (card.value && state.value ? { worker: workerNote(c
 
 const pane = computed(() => (card.value?.terminal ? herdrState.value?.panes.find(p => p.coreAddress === card.value!.terminal) : undefined))
 // Each task's own busy, error and refusal: an action still running on one never shows on the next.
-const { busy, error, pressing, refused, failed, forget, press, start, resume, decide, sendBack, restartReview, startWorker, askCoordinator, askFix, continueModel } = useTaskActions(() => card.value, (id) => { acted = !failed(id) ? id : ''; taskChanged() })
+const { busy, error, pressing, refused, failed, forget, moved, press, start, resume, decide, sendBack, restartReview, startWorker, askCoordinator, askFix, continueModel } = useTaskActions(() => card.value, (id) => { acted = !failed(id) ? id : ''; taskChanged() })
 const rejecting = ref(false)
 watch(() => card.value?.id, () => { rejecting.value = false; acted = '' })
 // Done with the current one: its confirmation, then off the list, the next one shows.
-async function leave(c: Card, how: 'approved' | 'sent' | 'answered' | 'fixing') {
+async function leave(c: Card, how: 'approved' | 'sent' | 'answered' | 'fixing', started = false) {
   if (failed(c.id)) return
   heldAt.value = progress.value
   held.value = c
@@ -166,15 +180,36 @@ async function leave(c: Card, how: 'approved' | 'sent' | 'answered' | 'fixing') 
   await new Promise(r => setTimeout(r, how === 'fixing' ? 3 * DONE_MS : DONE_MS))
   dir.value = 1
   if (how === 'fixing') fixing.value = { ...fixing.value, [c.id]: c.yourTurn ?? '' }
+  else if (started) {
+    // Hidden only while it never left the wait it was pressed on; once seen out of it, it just drops out.
+    const now = data.value?.cards.find(x => x.id === c.id)
+    if (!departed.has(c.id) && now && reviewWaits(now) && pressedOn(now) === pressedOn(c)) passed.value = { ...passed.value, [c.id]: pressedOn(c) }
+  }
   else handled.value = [...handled.value, c.id]
   held.value = undefined
   done.value = ''
+  if (started) sync()
 }
 async function approve() {
   const c = card.value
   if (!c || !acts.value || busy.value || done.value) return
   await press()
   await leave(c, 'approved')
+}
+// The step's button or Try again: a step action runs to its end in its request (a merge waits
+// for its checks), so it went through once the task is seen to leave the list (Handled elsewhere):
+// a check on the button, then the next one. A failure later brings it back to the list.
+watch(gone, (g) => { if (g && card.value) moved(card.value.id) })
+async function pressStep() {
+  const c = card.value
+  if (!c || busy.value || done.value) return
+  departed.delete(c.id)
+  starting.add(c.id)
+  try {
+    await press()
+    await leave(c, 'answered', true)
+  }
+  finally { starting.delete(c.id); departed.delete(c.id) }
 }
 async function reject(note: string, shots: string[]) {
   const c = card.value
@@ -309,7 +344,7 @@ function onKey(e: KeyboardEvent) {
         </template>
         <ReviewQuestion v-else-if="asked" :card="card" :busy="answering || !!gone" :sent="answered" @send="reply" />
         <TaskTodo v-else-if="kind" :card="card" :kind="kind" :pane="pane" :busy="busy || !!gone" :pressing="pressing" :refused="refused" :failed="!!error || !!refused"
-          @press="press" @start="start" @resume="resume" @decide="decide" @back="reject($event, [])" @review="restartReview" @worker="startWorker" @ask="askCoordinator" @fix="fix" @continue="continueModel" @comments="answer()" />
+          @press="pressStep" @start="start" @resume="resume" @decide="decide" @back="reject($event, [])" @review="restartReview" @worker="startWorker" @ask="askCoordinator" @fix="fix" @continue="continueModel" @comments="answer()" />
         <ReviewReject v-if="acts && rejecting" :card="card" :busy="busy" @send="reject" @cancel="rejecting = false" />
         <p v-if="error" class="error" role="alert" data-testid="review-error">{{ error }}</p>
         <p v-if="approves && refused" class="error" role="alert" data-testid="review-refused">{{ stepRefusalText(refused) }}</p>
