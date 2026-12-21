@@ -92,7 +92,27 @@ d=$(mktemp -d "\${TMPDIR:-/tmp}/pi-cmds.XXXXXX") || exit 1
 fifo="$d/out"
 mkfifo "$fifo" || { rm -rf "$d"; exit 1; }
 pid=
-trap 'rc=$?; trap - EXIT HUP INT TERM; [ -n "$pid" ] && kill "$pid" 2>/dev/null; rm -rf "$d"; exit "$rc"' EXIT HUP INT TERM
+cleanup() {
+  rc=$?
+  trap - EXIT
+  trap '' HUP INT TERM
+  if [ -n "$pid" ]; then
+    if kill -TERM "$pid" 2>/dev/null; then
+      for delay in 0.01 0.04 0.05 0.1 0.1 0.1 0.1; do
+        kill -0 "$pid" 2>/dev/null || break
+        sleep "$delay" || break
+      done
+      kill -0 "$pid" 2>/dev/null && kill -KILL "$pid" 2>/dev/null
+    fi
+    wait "$pid" 2>/dev/null || :
+  fi
+  rm -rf "$d"
+  exit "$rc"
+}
+trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 ad="$2"
 case "$ad" in "~") ad="$HOME" ;; "~/"*) ad="$HOME/\${ad#??}" ;; esac
 if [ -n "$ad" ]; then set -- --agent-dir "$ad"; else set --; fi

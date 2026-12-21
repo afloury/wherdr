@@ -272,6 +272,35 @@ exec sleep 15
     expect(list.commands.map(c => c.name)).toEqual(['fix-tests', ...PI_BUILTINS])
   })
 
+  it('terminates a pi process that ignores SIGTERM after reading the get_commands response', async () => {
+    const project = folder()
+    const core = fakeCore()
+    const pidFile = path.join(core.home, 'pi.pid')
+    writeFileSync(path.join(core.home, '.local/bin/pi'), `#!/bin/sh
+trap '' TERM
+printf '%s\\n' "$$" > "$HOME/pi.pid"
+head -n 1 >/dev/null
+printf '%s\\n' '${JSON.stringify({ id: 'cmds', type: 'response', command: 'get_commands', success: true, data: { commands: [{ name: 'fix-tests', description: 'Fix tests', source: 'prompt' }] } })}'
+exec sleep 15
+`, { mode: 0o755 })
+    const commands = createAgentCommands({ call: core.call, pane: id => (id === 'w1:p1' ? pane('w1:p1', 't1', 'pi', project) : undefined) })
+    let pid: number | null = null
+    try {
+      const t0 = performance.now()
+      const list = await commands.list('w1:p1')
+      expect(performance.now() - t0).toBeLessThan(3000)
+      expect(list.agent).toBe('pi')
+      expect(list.commands.map(c => c.name)).toEqual(['fix-tests', ...PI_BUILTINS])
+      pid = Number(readFileSync(pidFile, 'utf8').trim())
+      expect(Number.isInteger(pid) && pid > 0).toBe(true)
+      let err: NodeJS.ErrnoException | null = null
+      try { process.kill(pid, 0) } catch (e) { err = e as NodeJS.ErrnoException }
+      expect(err?.code).toBe('ESRCH')
+    } finally {
+      if (pid) try { process.kill(pid, 'SIGKILL') } catch {}
+    }
+  })
+
   it('forwards pi --agent-dir or PI_CODING_AGENT_DIR and caches separately per agentDir', async () => {
     const project = folder()
     const customA = '/tmp/pi-agent-a'

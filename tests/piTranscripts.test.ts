@@ -272,6 +272,9 @@ describe('piTranscripts', () => {
     expect(await locatePiSession({ fs: mem.api, home: HOME, proc: { argv: ['pi'] } }, { ...base, bornAt: 15_000 })).toBeNull() // stale outside 2s slack
     expect((await locatePiSession({ fs: mem.api, home: HOME, proc: { argv: ['pi', '-c'] } }, { ...base, bornAt: 15_000 }))?.file).toBe(fDef)
     expect((await locatePiSession({ fs: mem.api, home: HOME, proc: { argv: ['pi'] }, usedFiles: new Set([fDef]) }, base))).toBeNull()
+    // An announced id-like agentSession that matches no transcript fails closed instead of guessing the newest file
+    expect(await locatePiSession({ fs: mem.api, home: HOME, proc: { argv: ['pi'] } }, { ...base, agentSession: 'missing-uuid' })).toBeNull()
+    expect((await locatePiSession({ fs: mem.api, home: HOME, proc: { argv: ['pi'] } }, base))?.file).toBe(fDef)
     expect(mem.touched.every(p => !/\.(?:json|md)$/.test(p) && !p.includes('/prompts/') && !p.includes('/blobs/') && !p.includes('/secrets/'))).toBe(true)
     const rdr = createPiTranscripts({ fs: mem.api, home: HOME, parse: parseStub })
     expect(await rdr.locate(base, false, { argv: ['pi', '--session-id', 'not-yet'] })).toBeNull()
