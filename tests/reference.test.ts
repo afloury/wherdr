@@ -217,5 +217,7 @@ describe('quote taken into a new agent', () => {
     expect(long).toHaveLength(2 + PASSAGE_MAX)
     expect(long.endsWith('…')).toBe(true)
     expect(quoteForNewAgent(pointRef(' ', '11:37'), src, 'x')).toBe('')
+    // No agent session to follow: the line names no source.
+    expect(quoteForNewAgent(ref, null, 'x').split('\n')[0]).toBe('↳ Quote point 11:37 ~k3f : Rate limiting is per IP, but limit per project instead. —')
   })
 })

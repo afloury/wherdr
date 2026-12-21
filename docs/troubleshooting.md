@@ -55,6 +55,12 @@
   page gives on the machine: it tells whether `tailscale serve` publishes wherdr's port there.
   For another private name, add the hostname or IP address to `HERDR_WEB_ALLOWED_HOSTS`, or use
   the hostname in `APP_URL`, then restart wherdr.
+- **Tasks say *Waiting for GitHub's limit, retries at …***: the GitHub account's GraphQL quota
+  (5,000 points an hour, shared by wherdr, every task agent that runs `gh` and the coordinators)
+  is spent; they go on by themselves at that time. To see who spends it, read the server log's
+  `[gh]` lines (every 10 minutes per machine: wherdr's own calls there beside that account's points), and
+  `gh api graphql -f query='{rateLimit{used remaining resetAt}}'` for the account now
+  ([What wherdr fixes on its own](project-management.md#what-wherdr-fixes-on-its-own)).
 - **Quotas missing**: see [Claude and Codex quotas](quotas.md#claude-and-codex-quotas).
 - **iPhone layout cut at the bottom** after changing the status bar style: reinstall the home
   screen icon (iOS reads this setting at install time).
