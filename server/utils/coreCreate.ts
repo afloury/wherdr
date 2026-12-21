@@ -16,8 +16,10 @@ import { toAgentName } from '../../shared/ids'
 import { cleanLabel } from '../../shared/spaceActions'
 import { fmt } from '../../shared/message'
 import { placementLabels, splitLabels } from '../../shared/coreLayout'
+import { machineKey } from '../../shared/coreState'
 import { codexInstalling, codexLine } from '../../shared/codexLaunch'
 import { coreCapabilities, hasPort, type CoreCapabilities } from '../../shared/coreCapabilities'
+import { lingerOff } from '../../shared/coreState'
 import type { ChatItem, DirEntry, DirListing, MachineConfig, MachineInfo, Pane, QueuedMessage, Workspace } from '../../shared/types'
 
 export interface CoreAdminDeps {
@@ -65,10 +67,21 @@ async function exec(deps: Pick<CoreAdminDeps, 'call'>, on: string | undefined, s
   } catch (e) { return failure(e) }
 }
 
-export async function homeOf(deps: Pick<CoreAdminDeps, 'call'>, on?: string) {
-  const r = await exec(deps, on, 'printf %s "$HOME"')
-  return r.code === 0 ? r.stdout.trim() : ''
+// Each machine's home, read once (a sweep asks it for every done task, at the same
+// time); a failed or empty read is asked again next time.
+const homes = new Map<string, Promise<string>>()
+export function homeOf(deps: Pick<CoreAdminDeps, 'call'>, on?: string): Promise<string> {
+  const key = on || ''
+  let home = homes.get(key)
+  if (!home) {
+    home = exec(deps, on, 'printf %s "$HOME"').then(r => (r.code === 0 ? r.stdout.trim() : ''))
+    homes.set(key, home)
+    void home.then((h) => { if (!h && homes.get(key) === home) homes.delete(key) }, () => homes.delete(key))
+  }
+  return home
 }
+// Tests: a fake home per test.
+export const forgetHomes = () => homes.clear()
 
 const kindsCache = new Map<string, { at: number, kinds: string[] }>()
 export async function kindsOf(deps: CoreAdminDeps, on?: string) {
@@ -279,6 +292,8 @@ export async function coreCreate(deps: CoreAdminDeps, body: CreateBody) {
   const run = kind === 'shell' && typeof body.run === 'string' ? body.run.trim() : ''
   if (run.length > 4096 || /[\0\n\r]/.test(run)) throw new HerdrError('bad_command', 'Invalid command')
   const request = crypto.randomBytes(8).toString('hex')
+  // OpenCode submits its first message itself (--prompt): nothing to type once it is up.
+  const onLine = kind === 'opencode' && first !== ''
   const placement = body.beside ? await besideLabels(deps, m, String(body.beside)) : creationLabels(deps, m, cwd, body.workspace)
   // Started at the viewer's size when core takes one (0.1.18+): the first paint is at the
   // right width, not 200×120 then a resize. Not asked when no size came.
@@ -286,7 +301,7 @@ export async function coreCreate(deps: CoreAdminDeps, body: CreateBody) {
   const size = asked && (await coreCaps(deps))?.runSize ? asked : null
   const params = {
     cwd, ...(size ? { size } : {}), ...(on ? { on } : {}), ...(name ? { name } : {}), no_parent: true, wait: false,
-    labels: { [REQUEST_LABEL]: request, ...placement }, ...(kind === 'shell' ? (run ? { line: `${PATH_SETUP}; "\${SHELL:-/bin/sh}" -lc ${shq(run)}; exec "\${SHELL:-/bin/sh}" -l` } : {}) : { line: `${PATH_SETUP}; ${launchLine(kind, body.resume === true ? RESUME_ARGS[kind] || [] : [])}` }),
+    labels: { [REQUEST_LABEL]: request, ...placement }, ...(kind === 'shell' ? (run ? { line: `${PATH_SETUP}; "\${SHELL:-/bin/sh}" -lc ${shq(run)}; exec "\${SHELL:-/bin/sh}" -l` } : {}) : { line: `${PATH_SETUP}; ${launchLine(kind, [...(body.resume === true ? RESUME_ARGS[kind] || [] : []), ...(onLine ? ['--prompt', shq(first)] : [])])}` }),
   }
   let address: string
   try {
@@ -308,7 +323,8 @@ export async function coreCreate(deps: CoreAdminDeps, body: CreateBody) {
   // typed. A failure here must not undo the creation.
   let sent: 'sent' | 'skipped' | 'queued' | 'uncertain' | null = null
   let queued: QueuedMessage | undefined
-  if (first) {
+  if (onLine) sent = 'sent'
+  else if (first) {
     const r = await sendFirstMessage(deps, address, first).catch(() => 'skipped' as const)
     sent = r === 'dialog' || r === 'installing' ? 'queued' : r
     // Codex installing: held on the server, listed in the conversation, back into the field if Codex exits.
@@ -366,8 +382,9 @@ function remoteMachine(deps: CoreAdminDeps, key: unknown) {
   return m
 }
 
-// Renames a machine here only (addresses with the old name stop working).
-export async function coreRenameMachine(deps: CoreAdminDeps, body: { key?: unknown, name?: unknown }) {
+// Renames a machine here only (addresses with the old name stop working). Its key
+// comes from its name: `moveKey` then moves what was kept under the old key.
+export async function coreRenameMachine(deps: CoreAdminDeps, body: { key?: unknown, name?: unknown }, moveKey?: (from: string, to: string) => Promise<unknown>) {
   const m = remoteMachine(deps, body.key)
   const name = typeof body.name === 'string' ? body.name.trim() : ''
   if (!NAME_RE.test(name)) throw new HerdrError('bad_name', 'The name uses a-z, 0-9, - _ . (32 at most)')
@@ -375,7 +392,9 @@ export async function coreRenameMachine(deps: CoreAdminDeps, body: { key?: unkno
     if (e instanceof CoreError && e.kind === 'name_taken') throw new HerdrError('name_taken', 'A machine with this name already exists')
     return failure(e)
   }
+  const moved = await moveKey?.(m.key, machineKey(name)).then(() => null, (e: unknown) => (e instanceof Error ? e.message : String(e)))
   await deps.settle()
+  if (moved) throw new HerdrError('rename_partial', fmt('Renamed, but its projects and settings still use the old name: {why}', { why: moved }))
   return { ok: true }
 }
 
@@ -390,11 +409,11 @@ export async function coreForgetMachine(deps: CoreAdminDeps, key: unknown) {
 export async function coreStatus(deps: CoreAdminDeps) {
   try {
     const [s, caps] = await Promise.all([
-      deps.call<{ version: string, pid: number, uptime_ms: number, live: number, finished: number, core?: { name?: string } }>('server.status', {}, 8000),
+      deps.call<{ version: string, pid: number, uptime_ms: number, live: number, finished: number, core?: { name?: string }, keeps_running_after_logout?: boolean, logout_linger_user?: string }>('server.status', {}, 8000),
       coreCaps(deps),
     ])
     // hostPort: null when unknown (Add machine then lets the core answer).
-    return { version: s.version, pid: s.pid, uptimeMs: s.uptime_ms, live: s.live, finished: s.finished, name: s.core?.name ?? null, hostPort: caps?.hostPort ?? null }
+    return { version: s.version, pid: s.pid, uptimeMs: s.uptime_ms, live: s.live, finished: s.finished, name: s.core?.name ?? null, hostPort: caps?.hostPort ?? null, ...lingerOff(s) }
   } catch (e) { return failure(e) }
 }
 

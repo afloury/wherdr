@@ -257,6 +257,10 @@ export interface MachineInfo {
   local: boolean
   status: 'online' | 'connecting' | 'offline'
   error: string | null
+  // herdr-core waits for an SSH login there (it retries after 2, 5, then every 10 min).
+  needsLogin?: true
+  // Its agents stop at logout (systemd linger off): the user to pass to `loginctl enable-linger`, '' if unknown.
+  lingerOff?: string
   target?: string
   version?: string
   os?: string // `uname -s`: 'Darwin' (macOS), 'Linux'…
@@ -270,6 +274,8 @@ export interface HerdrState {
   // false: server just (re)started, state still partial (shared/stateReady.ts).
   ready?: boolean
   error?: string
+  // 'configuration': HC_SOCKET is not set, so starting hc alone does not help.
+  errorKind?: 'configuration'
   version?: string
   session?: string
   workspaces: Workspace[]

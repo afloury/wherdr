@@ -25,6 +25,7 @@ import type { TabEntry } from '~/components/HomeTabRow.vue'
 import { individualAgentRows, individualAgentTitle, isIndividualAgentRow } from '~/utils/homeAgentRows'
 import { BOARD_PATH } from '~/utils/boardEntry'
 import { groupTaskAgents } from '~/utils/taskAgentRow'
+import { FIRST_LAUNCH_URL, coreNoticeHint } from '~/utils/coreNotice'
 const emit = defineEmits<{ search: [] }>()
 onMounted(loadUpdate)
 const homeRoute = useRoute()
@@ -43,6 +44,7 @@ watch(eventsOpen, (v) => { if (v) everOpen.value = true })
 // wherdr's own splits go with it (the cards' mini-maps).
 let shownState = { ...herdrState.value, splits: tabSplits.value }
 const st = computed(() => (homeShown.value ? (shownState = { ...herdrState.value, splits: tabSplits.value }) : shownState))
+const coreHint = computed(() => coreNoticeHint(st.value.errorKind))
 const agents = computed(() => st.value.panes)
 // Mounted only while the list is shown: mounting again reads at once.
 const HomePollers = defineComponent({
@@ -271,7 +273,12 @@ const listApi = computed(() => topApi.value || Boolean(oneMachine.value?.api))
 const machineQuotaBlocks = computed(() => quotaBlocks(onlineMachines.value.map(c => ({ key: c.m.key, name: c.name, quotas: c.quotas, api: c.api }))))
 const homeRoot = ref<HTMLElement | null>(null)
 const homeScroll = ref<HTMLElement | null>(null)
-const swipeDirection = useHomeSwipe(homeRoot, () => barEntries.value.map(b => b.id), () => machineBarPick.value, id => pickBar(id))
+// A swipe switches the tabs row right above where it starts: machines, or projects under their row.
+// Each row slides only its region: everything under the machine row, or what is under the project row.
+const swipeDirection = useHomeSwipe(homeRoot, [
+  { testid: 'machine-bar', region: '.home-content', ids: () => barEntries.value.map(b => b.id), current: () => machineBarPick.value, commit: id => pickBar(id) },
+  { testid: 'project-bar', region: '.project-panes', ids: () => projectEntries.value.map(b => b.id), current: () => projectBarPick.value, commit: pickProject },
+])
 function retireHomeContent(el: Element) {
   ;(el as HTMLElement).inert = true
   el.setAttribute('aria-hidden', 'true')
@@ -402,6 +409,7 @@ const drawerOpen = listDrawer
 const mode = computed(() => listMode({ desk: desk.value, slim: slim.value, collapsed: listCollapsed.value, drawerOpen: drawerOpen.value }))
 const rail = computed(() => mode.value === 'rail')
 const drawer = computed(() => mode.value === 'drawer')
+watch(mode, (m) => { listDocked.value = m === 'docked' }, { immediate: true })
 watch(() => homeRoute.fullPath, () => { drawerOpen.value = slim.value && atHome() }, { immediate: true })
 watch(slim, (v) => { drawerOpen.value = v && atHome() })
 function onDrawerKey(e: KeyboardEvent) {
@@ -533,16 +541,17 @@ function resetListWidth() {
     <AwakePending />
     <HomeTabRow v-if="barShown" :entries="barEntries" :pick="machineBarPick" :bar-style="machineBarStyle" :label="tl('Machines shown', 'Machines affichées')" testid="machine-bar" :menu="barMenuItems" @pick="pickBar" />
     <div class="home-content">
+    <!-- A new machine tab slides a new panel in; a project tab, only what is under its row (.project-panes). -->
     <Transition :name="swipeDirection < 0 ? 'home-next' : 'home-prev'" @before-leave="retireHomeContent">
-    <div :key="machineBarPick ?? BAR_ALL" ref="homeScroll" class="scroll">
+    <div :key="machineBarPick ?? BAR_ALL" ref="homeScroll" class="scroll home-pane">
       <OfflineNote v-if="(offlineView && cachedAt) || netDown" class="home-offline" :label="offlineView && cachedAt ? t('Last known state') : undefined" :at="cachedAt" date-style="medium" />
       <div v-if="linkShown && !st.ok" class="notice">
         {{ t('herdr-core is not responding') }}{{ st.error ? tl(`: ${t(st.error)}`, ` : ${t(st.error)}`) : '' }}.<br>
-        {{ t('Run hc server start for the configured core session.') }}
+        {{ t(coreHint.text) }}<template v-if="coreHint.link"> <a :href="FIRST_LAUNCH_URL" target="_blank" rel="noopener">{{ t(coreHint.link) }}</a>.</template>
       </div>
       <div v-if="showCounters && agents.length" class="stats">
         <div v-for="c in stats" :key="c.s" class="stat" :class="[c.s, { zero: !c.n }]">
-          <b v-if="listShown">{{ c.n }}</b><USkeleton v-else as="b" class="stat-skel" aria-hidden="true" />
+          <b v-if="listShown"><StatNumber :id="c.s" :value="c.n" /></b><USkeleton v-else as="b" class="stat-skel" aria-hidden="true" />
           <span><i />{{ c.label }}</span>
         </div>
       </div>
@@ -559,6 +568,9 @@ function resetListWidth() {
       <AlfredRow v-if="st.ok" />
       <!-- Project tabs: a tap focuses everything under them on that project. -->
       <HomeTabRow v-if="st.ok && projectRowShown" :entries="projectEntries" :pick="projectBarPick" :bar-style="projectBarStyle" :label="tl('Projects shown')" testid="project-bar" @pick="pickProject" />
+      <div class="project-panes">
+      <Transition :name="swipeDirection < 0 ? 'home-next' : 'home-prev'" @before-leave="retireHomeContent">
+      <div :key="projectBarPick ?? BAR_ALL" class="home-pane">
       <div v-if="focusEmpty" class="focus-empty" data-testid="project-focus-empty">
         <p>{{ focusMessage }}</p>
         <div class="focus-empty-acts">
@@ -597,6 +609,9 @@ function resetListWidth() {
       <p v-else-if="onlineMachines.length && !stateGroups.length && !focusEmpty" class="machine-empty state-empty">{{ t('No agents yet.') }}</p>
       <!-- No agent row (Alfred and coordinators have their own): the first project's setup, while there is none. -->
       <HomeSetupHint v-if="st.ok && !stateGroups.length" />
+      </div>
+      </Transition>
+      </div>
       </div>
       <div v-if="stateAway.length" class="state-away" role="group" :aria-label="tl('Machines not connected', 'Machines non connectées')">
         <div v-for="a in stateAway" :key="a.m.key" class="state-away-item" :class="a.m.status" :data-machine="a.m.key || 'local'"

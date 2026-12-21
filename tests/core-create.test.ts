@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { CoreError } from '../server/utils/core'
-import { coreAddMachine, coreForgetMachine, coreRenameMachine, coreStatus, coreCreate, sendFirstMessage, sendAfterDialog, coreIsGit, coreListDirs, type CoreAdminDeps } from '../server/utils/coreCreate'
+import { coreAddMachine, coreForgetMachine, coreRenameMachine, coreStatus, coreCreate, sendFirstMessage, sendAfterDialog, coreIsGit, coreListDirs, homeOf, type CoreAdminDeps } from '../server/utils/coreCreate'
 import type { MachineInfo, Pane, Workspace } from '../shared/types'
 import core16 from './fixtures/core-0.1.16.json'
 import core17 from './fixtures/core-0.1.17.json'
@@ -34,7 +34,7 @@ function setup(reply: (method: string, params: any) => unknown = () => ({})) {
     if (script.includes('$HOME"') && script.startsWith('printf')) return { code: 0, stdout: b64('/home/u') }
     if (script.startsWith('test -d')) return { code: params.argv[4] === '/home/u/missing' ? 1 : 0, stdout: '' }
     if (script.startsWith('test -e')) return { code: 0, stdout: '' }
-    if (script.includes('command -v')) return { code: 0, stdout: b64('claude\ncodex\n') }
+    if (script.includes('command -v')) return { code: 0, stdout: b64('claude\ncodex\nopencode\n') }
     return { code: 0, stdout: b64('g api\nd docs\n') }
   }
   return { deps, calls, runs: () => calls.filter(c => c[0] === 'terminal.run') }
@@ -187,10 +187,18 @@ describe('core creation', () => {
     const t = setup()
     await coreRenameMachine(t.deps, { key: '7667', name: 'box' })
     expect(t.calls.at(-1)).toEqual(['machine.rename', { machine: 'vps', new_name: 'box' }])
+    // Then everything kept under the old key follows it to the new one (hex of the name).
+    const moved: string[][] = []
+    await coreRenameMachine(t.deps, { key: '7667', name: 'box' }, async (from, to) => { moved.push([from, to]) })
+    expect(moved).toEqual([['7667', '626f78']])
+    await expect(coreRenameMachine(t.deps, { key: '7667', name: 'box' }, async () => { throw new Error('disk full') }))
+      .rejects.toMatchObject({ code: 'rename_partial', message: expect.stringContaining('disk full') })
     await expect(coreRenameMachine(t.deps, { key: '7667', name: 'Bad Name' })).rejects.toMatchObject({ code: 'bad_name' })
     await expect(coreRenameMachine(t.deps, { key: '', name: 'box' })).rejects.toMatchObject({ code: 'bad_machine' })
     const taken = setup(() => new CoreError('name_taken', 'x'))
-    await expect(coreRenameMachine(taken.deps, { key: '7667', name: 'off' })).rejects.toMatchObject({ code: 'name_taken' })
+    const never = vi.fn()
+    await expect(coreRenameMachine(taken.deps, { key: '7667', name: 'off' }, never)).rejects.toMatchObject({ code: 'name_taken' })
+    expect(never).not.toHaveBeenCalled()
   })
   it('forgets a remote machine only and reports the core status', async () => {
     const t = setup(m => m === 'server.status' ? { version: '0.1.17', pid: 4, uptime_ms: 5000, live: 2, finished: 0, core: { name: 'me' } } : {})
@@ -218,6 +226,13 @@ describe('resume and first message', () => {
     t = setup(() => ({ address: 't3' }))
     await coreCreate(t.deps, { kind: 'claude', cwd: '/home/u' })
     expect(t.runs()[0]![1].line).toMatch(/exec claude$/)
+  })
+  it('gives OpenCode its first message on its command line (--prompt), after -c for a resume', async () => {
+    const t = setup(idle())
+    const r = await coreCreate(t.deps, { kind: 'opencode', cwd: '/home/u', resume: true, prompt: ' it\'s me ' })
+    expect(t.runs()[0]![1].line).toMatch(/exec opencode -c --prompt 'it'\\''s me'$/)
+    expect(r.first_message).toBe('sent')
+    expect(t.calls.some(c => c[0] === 'terminal.send')).toBe(false)
   })
   it('sends the first message once, after the answer, when the agent is idle', async () => {
     const t = setup(idle())
@@ -315,5 +330,17 @@ describe('resume and first message', () => {
     let k = 0
     const busy = { ...deps, call: (async (m: string) => m === 'terminal.read' ? { text: String(k++) } : { state: 'live', status: null }) as never, readyWatchMs: 30 }
     expect(await sendFirstMessage(busy, 't3', 'x')).toBe('skipped')
+  })
+})
+
+describe('homeOf', () => {
+  it('reads a machine\'s home once, however many ask at a time, and asks again after a failure', async () => {
+    let n = 0, fail = true
+    const call = (async () => { n++; if (fail) throw new CoreError('unreachable', 'down'); return { code: 0, stdout: b64('/home/w') } }) as CoreAdminDeps['call']
+    await expect(homeOf({ call }, 'cached-box')).rejects.toThrow()
+    fail = false
+    expect(await Promise.all([homeOf({ call }, 'cached-box'), homeOf({ call }, 'cached-box'), homeOf({ call }, 'cached-box')])).toEqual(['/home/w', '/home/w', '/home/w'])
+    expect(await homeOf({ call }, 'cached-box')).toBe('/home/w')
+    expect(n).toBe(2)
   })
 })

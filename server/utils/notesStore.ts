@@ -3,7 +3,6 @@
 // it. `wherdr alfred notes …` and `wherdr pm notes …` run here: Alfred and
 // every coordinator read and write every scope; a coordinator's default scope
 // is the home tab its project shows in (shared/notes.ts).
-import { randomUUID } from 'node:crypto'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { MAX_FILE, filePath, noteBody, noteId, noteLinks, noteTabs, noteText, projectScopes, readNote, resolveScope, scopeName, slug, type Note, type NoteScope, type NotesCommand } from '../../shared/notes'
@@ -12,6 +11,7 @@ import { readProjectTabs } from '../../shared/settings'
 import type { Project } from '../../shared/pm/project'
 import type { MachineInfo } from '../../shared/types'
 import { DATA_DIR } from './env'
+import { writeFileAtomic } from './atomicWrite'
 import { HerdrError } from './herdr'
 import { loadSettings, readSettings } from './settings'
 
@@ -31,18 +31,9 @@ export function notesStore(folder = path.join(DATA_DIR, 'notes')) {
     if (!full.startsWith(dir + path.sep)) throw new HerdrError('bad_input', 'Outside the notes folder')
     return full
   }
-  // A whole file at once, through a temporary file of its own. fresh: only
-  // when the file does not exist yet (false when it does).
-  const write = async (rel: string, text: string, fresh = false) => {
-    const full = at(rel), tmp = `${full}.${randomUUID()}.tmp`
-    await fs.mkdir(path.dirname(full), { recursive: true })
-    await fs.writeFile(tmp, text)
-    try {
-      if (!fresh) { await fs.rename(tmp, full); return true }
-      try { await fs.link(tmp, full); return true }
-      catch (e) { if ((e as NodeJS.ErrnoException).code === 'EEXIST') return false; throw e }
-    } finally { await fs.rm(tmp, { force: true }) }
-  }
+  // A whole file at once, durably (atomicWrite.ts). fresh: only when the file
+  // does not exist yet (false when it does).
+  const write = (rel: string, text: string, fresh = false) => writeFileAtomic(at(rel), text, { mode: 0o666, exclusive: fresh })
   const exists = (rel: string) => fs.access(at(rel)).then(() => true, () => false)
   const log = async (by: string, action: string, what: string) => {
     await fs.mkdir(dir, { recursive: true })

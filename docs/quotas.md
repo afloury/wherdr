@@ -115,12 +115,12 @@ While a conversation shows its limit, a card above the message field says why se
 (*Usage limit reached · resets 15:00*) and offers, while the agent is idle:
 
 - **Snooze**: nothing is sent; you are told when the limit lifts.
-- **Resume at reset…**: a window shows exactly what will be typed at the reset: *Continue where
-  you left off.* (editable), or **My draft**, the message field's text copied when you pick it
+- **Resume at reset…**: a window (*Resume at reset*) shows exactly what will be typed at the
+  reset: **Continue**, *Continue where you left off.* (editable), or **My draft**, the message field's text copied when you pick it
   (it leaves the field, so it is not sent twice). Typing in the field afterwards cancels it.
 - When Claude shows *Continuing automatically*, the card mirrors it (*Claude continues by itself
   at 15:01*) and its **Cancel** presses Esc in Claude's terminal; no second resume is offered.
-- With no known reset time there is no timer: **Check limits** (Codex: reads the account's limits)
+- With no known reset time there is no timer: **Check limits** (Codex only: reads the account's limits)
   and **Dismiss**.
 
 Once set, the card shows *Resumes at 15:01* (with the text and when it was set) or *Snoozed until
@@ -130,22 +130,26 @@ of *Limit*.
 The server holds one *snooze* or *resume* per conversation. It is set with `POST /api/resume-at-reset` `{"pane_id", "mode": "snooze" | "resume",
 "text"}` and cancelled with `DELETE /api/resume-at-reset?pane_id=…`. It needs a live limit with a
 known reset time and an idle agent; a *resume* also needs a text to send, and is refused while
-Claude shows *Continuing automatically* (Claude resumes by itself). A new one replaces the old one.
+Claude shows *Continuing automatically* (Claude resumes by itself) or while herdr-core can not say
+which conversation it is (the terminal's creation time and its program's process). A new one
+replaces the old one.
 
 - **Snooze** sends nothing: it ends when the limit lifts.
 - **Resume** types its text once, 1 minute after the reset, through the same path as the
-  composer, if the terminal is still there, the agent is idle, nothing was written there since
+  composer, if the same conversation is still there (same terminal, created at the same time,
+  same program run: herdr-core reuses addresses), the agent is idle, nothing was written there since
   (composer, key bar or terminal), the account is the same and no reading moves the reset. A
   question on screen makes it wait.
-- It is cancelled when you write in that conversation, the agent starts working or exits, the
-  reset moves by more than 5 minutes or the account changes.
+- It is cancelled when you write in that conversation (at once, so a restart does not forget
+  it), the agent starts working or exits, another terminal or a new program run takes its
+  address, the reset moves by more than 5 minutes or the account changes.
 - Kept across restarts (`resume-at-reset.json` in the data folder). wherdr down at the reset: it
   fires on return within 6 hours, else expires. A send cut by a restart, or a failed send, is
   never tried again.
 - **Notifications** follow that conversation's notification settings (none while you have it
-  open, none when it is set): *Usage limit lifted* at a snooze's end and *Resume at reset
-  cancelled* (the reset moved, another account, wherdr down at the reset), *may have been sent*
-  or *failed* count as **Needs you**; *Resumed at the reset* counts as **Finished**. Nothing when
+  open, none when it is set): *Usage limit lifted* at a snooze's end and *Snooze cancelled* /
+  *Resume at reset cancelled* (the reset moved, another account, wherdr down at the reset),
+  *Resume at reset: may have been sent* or *Resume at reset failed* count as **Needs you**; *Resumed at the reset* counts as **Finished**. Nothing when
   you set it, cancel it, write, or the agent starts working or exits.
 - **Coordinators**: a coordinator (or Alfred) on its usage limit gets no wake from the engine
   until its reset has passed and any snooze or resume on it has ended: a wake typed then would

@@ -18,24 +18,34 @@ export interface ResumeArm {
   resetsAt: number
   account: string | null // account key when armed (null: unknown)
   armedAt: number
+  // The conversation it was set on (WHR-813): core reuses addresses, and a new
+  // program can start in the same terminal. `born`: the terminal's creation
+  // time; `pid`: its program's process (core's terminal.get). Not the pane id:
+  // it follows the terminal's space or tab (shared/coreState.ts), not its conversation.
+  born?: number
+  pid?: number
   // Being typed: a restart finds it so and never types it again ('unseen').
   sending?: true
 }
 // What the app shows on the pane (Pane.resumeAt).
 export type ResumeShown = Pick<ResumeArm, 'mode' | 'text' | 'resetsAt' | 'armedAt'>
 
+// What core says of the terminal at that address now (terminal.get).
+export interface Identity { born?: number, pid?: number }
+
 export const RESUME_DELAY_MS = 60_000
 // A reset moved by more than this cancels the arm: the person confirms again.
-export const MOVED_MS = 5 * 60_000
+const MOVED_MS = 5 * 60_000
 // wherdr down at the reset: fired on return within this window, else expired.
 export const LATE_MS = 6 * 3_600_000
 export const RESUME_TEXT = 'Continue where you left off.'
 const MAX_TEXT = 16 * 1024
 
-export type ArmRefusal = 'no-limit' | 'no-reset' | 'passed' | 'automatic' | 'busy' | 'empty'
+type ArmRefusal = 'no-limit' | 'no-reset' | 'passed' | 'automatic' | 'busy' | 'empty' | 'unknown'
 // Why an arm can not be set on this pane now (null: it can). Claude continuing
 // by itself ("Continuing automatically at …") takes no second resume: snooze only.
-export function armRefusal(p: Pick<Pane, 'usageLimit' | 'status'>, mode: ResumeMode, text: string | undefined, now: number): ArmRefusal | null {
+// A resume needs the conversation's identity: without it, the text could be typed into another.
+export function armRefusal(p: Pick<Pane, 'usageLimit' | 'status'>, mode: ResumeMode, text: string | undefined, now: number, id?: Identity | null): ArmRefusal | null {
   const l = p.usageLimit
   if (!l) return 'no-limit'
   if (l.resetsAt === null) return 'no-reset'
@@ -44,6 +54,7 @@ export function armRefusal(p: Pick<Pane, 'usageLimit' | 'status'>, mode: ResumeM
   if (mode === 'resume') {
     if (l.automatic) return 'automatic'
     if (!text?.trim() || text.length > MAX_TEXT) return 'empty'
+    if (id?.born === undefined || id.pid === undefined) return 'unknown'
   }
   return null
 }
@@ -54,28 +65,33 @@ export function accountOf(q: Quotas | null | undefined, program: ResumeArm['prog
 }
 
 // Cancelled silently: 'user' (Cancel), 'wrote' (a message or terminal input
-// since the arm), 'working', 'gone' (terminal or agent gone). With a push to
+// since the arm), 'working', 'gone' (terminal, agent or conversation gone). With a push to
 // the person: 'moved' (reset moved), 'account' (another account), 'late'
 // (wherdr was down past LATE_MS), 'unseen' (a send a restart cut: may have
 // been typed, never again), 'failed' (the send failed: never retried).
 export type CancelReason = 'user' | 'wrote' | 'working' | 'gone' | 'moved' | 'account' | 'late' | 'unseen' | 'failed'
-export const SILENT: readonly CancelReason[] = ['user', 'wrote', 'working', 'gone']
+const SILENT: readonly CancelReason[] = ['user', 'wrote', 'working', 'gone']
 
 export interface Now {
   pane?: Pick<Pane, 'agent' | 'status' | 'usageLimit'> // the pane at that terminal, if any
-  wroteAt?: number // the person's last message or terminal input there (pmTalk.ts)
+  identity?: Identity | null // core's terminal.get there (null: unread)
   account: string | null
   readings: { limited?: { resetsAt: number | null }, at: number }[] // the account readings of that machine
   now: number
 }
-export type Decision = { do: 'wait' } | { do: 'fire' } | { do: 'cancel', reason: CancelReason }
+type Decision = { do: 'wait' } | { do: 'fire' } | { do: 'cancel', reason: CancelReason }
 
 // The tick's decision for one arm, the rows in order.
 export function decide(a: ResumeArm, n: Now): Decision {
   const p = n.pane
   if (a.sending) return { do: 'wait' } // typing now: the store settles it
   if (!p || p.agent !== a.program) return { do: 'cancel', reason: 'gone' }
-  if (n.wroteAt !== undefined && n.wroteAt > a.armedAt) return { do: 'cancel', reason: 'wrote' }
+  // Another conversation at that address: another terminal or program run.
+  // A resume set before identities were kept (no born/pid) is not typed either.
+  const id = n.identity
+  const differs = (k: keyof Identity) => a[k] !== undefined && id?.[k] !== undefined && id[k] !== a[k]
+  if (differs('born') || differs('pid')) return { do: 'cancel', reason: 'gone' }
+  if (a.mode === 'resume' && (a.born === undefined || a.pid === undefined)) return { do: 'cancel', reason: 'gone' }
   if (p.status === 'working') return { do: 'cancel', reason: 'working' }
   if (a.account && n.account && a.account !== n.account) return { do: 'cancel', reason: 'account' }
   // Only before the reset: past it, a screen read again resolves its bare time
@@ -93,6 +109,8 @@ export function decide(a: ResumeArm, n: Now): Decision {
   if (later) return { do: 'cancel', reason: 'moved' }
   // A question or menu on screen: never typed into; waits (until 'late').
   if (p.status === 'blocked') return { do: 'wait' }
+  // Typed only into the very conversation it was set on: unread now, waits (until 'late').
+  if (a.mode === 'resume' && (id?.born !== a.born || id?.pid !== a.pid)) return { do: 'wait' }
   return { do: 'fire' }
 }
 

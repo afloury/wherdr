@@ -15,6 +15,7 @@ import { deliveredMemory } from './delivered'
 import { takeBackInterrupted } from './interruptRestore'
 import { uploadNames } from '../../shared/queuedMatch'
 import { startingState } from '../../shared/stateReady'
+import { createStateFrames } from '../../shared/stateFrames'
 import { type TranscriptPane } from './transcripts'
 import { type CoreTranscripts, createCoreTranscripts } from './coreTranscripts'
 import { coreCall } from './core'
@@ -28,11 +29,12 @@ import { runLocal, setCodexKnownWeek } from './quotas'
 import { pmStore } from './pmStore'
 import { projectCoordinatorName } from '../../shared/pm/project'
 import { createHeld, heldFile } from './coreHeld'
+import { writeFileAtomic } from './atomicWrite'
 import { resumeAtReset } from './resumeAtReset'
 import { coreInputDeps, coreSend } from './coreInput'
 import { onSubmittingChange } from './submitting'
+import { createPaneModels } from './paneModels'
 
-const fsp = fs.promises
 const hcCall = <T>(method: string, params: object, timeout: number) => coreCall<T>(process.env.HC_SOCKET || '', method, params, timeout)
 
 // Transcripts: the agent's process and start come from core, a remote
@@ -74,14 +76,15 @@ export interface EventClient { send: (data: string) => void, pane: string | null
 export const eventClients = new Map<string, EventClient>()
 
 let state: HerdrState = startingState()
-let stateJson = JSON.stringify(state)
-export const getStateJson = () => stateJson
+// The whole state for a client that connects, then only what changed (shared/stateFrames.ts).
+const frames = createStateFrames(state)
+export const getStateJson = () => frames.full()
 export const getState = () => state
 export const findPane = (id: string | null | undefined) => state.panes.find(p => p.id === id)
 
-function broadcastState() {
+function broadcastState(frame: string) {
   for (const c of eventClients.values()) {
-    try { c.send(stateJson) }
+    try { c.send(frame) }
     catch { /* client gone */ }
   }
 }
@@ -137,8 +140,7 @@ const codexStatus = createCodexStatus({
     const text = JSON.stringify(weeks) + '\n'
     // One write at a time, in order: the last one wins.
     codexWeekWrite = codexWeekWrite
-      .then(() => fsp.mkdir(DATA_DIR, { recursive: true }))
-      .then(() => fsp.writeFile(CODEX_WEEK_FILE, text, { mode: 0o600 }))
+      .then(() => writeFileAtomic(CODEX_WEEK_FILE, text))
       .catch(() => {})
   },
 })
@@ -181,6 +183,9 @@ export const heldMessages: ReturnType<typeof createHeld> = createHeld((p, q) => 
   coreInputDeps(heldMessages), { pane_id: p.id, text: q.text, client_id: q.id, force: true }, { held: q },
 ), Date.now, heldFile(path.join(DATA_DIR, 'held.json')))
 
+// OpenCode panes' model (paneModels.ts); modelctl imports this file, so it is loaded on use.
+const paneModels = createPaneModels({ read: p => import('./modelctl').then(m => m.currentModel(p)), changed: () => wakeCorePoll() })
+
 // ---------------------------------------------------------------- poll
 export async function poll() {
   lastCorePoll = Date.now()
@@ -198,10 +203,11 @@ export async function poll() {
   notifyScreenQuestions(coreStatus)
   void coreTranscriptsOf().observe(state.panes)
   corePreviews().apply(state.panes)
+  paneModels.apply(state.panes)
   // A task's question or permission gone from its agent leaves Tasks to review now (pmMechanic.ts).
   if (state.ok !== false) { const panes = state.panes; void import('./pmMechanic').then(m => m.clearGoneWaits(pmStore(), panes)).catch(() => {}) }
-  const json = JSON.stringify(state)
-  if (json !== stateJson) { stateJson = json; broadcastState() }
+  const changed = frames.next(state)
+  if (changed) broadcastState(changed.frame)
 }
 
 // ---------------------------------------------------------------- core events
