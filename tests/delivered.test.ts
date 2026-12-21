@@ -3,7 +3,7 @@
 // message with the same long text or uploads asks first.
 import { describe, expect, it, vi } from 'vitest'
 vi.hoisted(async () => { const { mkdtempSync } = await import('node:fs'); const { tmpdir } = await import('node:os'); process.env.DATA_DIR = mkdtempSync(`${tmpdir()}/wherdr-delivered-`) })
-import { DELIVERED_MAX, DELIVERED_TTL_MS, PASTED_GRACE_MS, checkRepeat, createDelivered, repeatChecked, type DeliveredRecord, type DeliveredStore } from '../server/utils/delivered'
+import { DELIVERED_MAX, DELIVERED_TTL_MS, checkRepeat, createDelivered, repeatChecked, type DeliveredRecord, type DeliveredStore } from '../server/utils/delivered'
 import { coreInput, coreSend, deliveryOutcome, type CoreInputDeps } from '../server/utils/coreInput'
 import { createHeld } from '../server/utils/coreHeld'
 import { CoreError } from '../server/utils/core'
@@ -42,13 +42,14 @@ describe('delivered: the server memory of what it typed', () => {
     mem.begin('m/t1', 'w-a', 'look')
     now = T0 + 30_000
     mem.end('w-a')
-    expect(mem.pasted('m/t1')).toEqual([{ id: 'w-a', from: T0 + 1000, to: T0 + 30_000 + PASTED_GRACE_MS }])
-    // The next paste comes within the grace: the span stops there, receipt or not.
-    now = T0 + 31_000
+    // No margin after its end: a screenshot typed in the terminal a second later is another message.
+    expect(mem.pasted('m/t1')).toEqual([{ id: 'w-a', from: T0 + 1000, to: T0 + 30_000 }])
+    // Any later paste noted before its end cuts the span, receipt or not.
+    now = T0 + 20_000
     mem.begin('m/t1', 'w-c', 'next')
     now = T0 + 40_000
     mem.record('m/t1', 'w-c', 'next')
-    expect(mem.pasted('m/t1')).toEqual([{ id: 'w-a', from: T0 + 1000, to: T0 + 31_000 }])
+    expect(mem.pasted('m/t1')).toEqual([{ id: 'w-a', from: T0 + 1000, to: T0 + 20_000 }])
     // Still running: not yet.
     mem.begin('m/t1', 'w-b', 'look again')
     mem.end('w-b')

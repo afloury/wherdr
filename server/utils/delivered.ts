@@ -28,8 +28,6 @@ export interface DeliveredStore { load: () => unknown, save: (list: DeliveredRec
 
 export const DELIVERED_TTL_MS = 3 * 24 * 3600_000
 export const DELIVERED_MAX = 500
-// Claude writes the line on the send's last Enter, just before the send ends.
-export const PASTED_GRACE_MS = 2000
 export const CLIENT_ID = /^w-[a-z0-9]{1,32}$/
 // Short repeats ("yes", "continue") are legitimate: only a message with
 // uploads or a long text is checked.
@@ -98,16 +96,18 @@ export function createDelivered(store?: DeliveredStore, now = Date.now) {
     // Pasted, its send ended with no receipt: the app may count its photos as
     // Claude's images in the transcript (pendingQueue.ts landedIn). `running`:
     // the ids still being sent, not ended yet.
-    // With the time its paste started (`from`) and its send ended (`to`,
-    // PASTED_GRACE_MS later), cut at the next paste into that terminal: only
-    // this send typed there meanwhile. One whose end is unknown (a restart
+    // With the time its paste started (`from`) and its send ended (`to`), no
+    // margin after it (a screenshot typed in the terminal just after it is
+    // another message), cut at any later paste noted here. In between, wherdr's
+    // other writers wait for this send's turn (terminalTurns.ts), and text
+    // typed at the computer goes into a field that holds this paste. One whose end is unknown (a restart
     // mid-send) is not listed: its paste may have stayed in the field for
     // anything after it, so it stays "Not confirmed".
     pasted: (terminal: string, running: (id: string) => boolean = () => false): PastedSpan[] => {
       const mine = fresh().filter(r => r.terminal === terminal)
       return mine.filter(r => r.state === 'sending' && r.endedAt !== undefined && !running(r.id)).map((r) => {
         const next = Math.min(...mine.filter(x => x !== r).map(x => x.pastedAt ?? x.at).filter(t => t > r.at))
-        return { id: r.id, from: r.at, to: Math.min(r.endedAt! + PASTED_GRACE_MS, next) }
+        return { id: r.id, from: r.at, to: Math.min(r.endedAt!, next) }
       })
     },
     // Its send is over: one still `sending` (no receipt) keeps when it ended.
