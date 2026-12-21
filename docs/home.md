@@ -15,7 +15,9 @@
   **Ready** (idle or done; an agent that reports no status also counts as Ready, as in v2.5).
   A space with several terminals follows its most urgent one. Three counters at the top (your
   turn, working, ready) count what the tab lists: the same rows as the headings, plus Alfred and
-  the tab's running coordinators (one waiting for your answer counts in your turn). When core does not answer, the last
+  the tab's running coordinators (one waiting for your answer counts in your turn). A counter's
+  digits roll to its new number (a tab switch, a live update; none on the first paint or with
+  reduced motion). When core does not answer, the last
   list stays visible, marked offline, and the home says **herdr-core is not responding**.
   An omp card also shows its context usage as a thin line along its bottom edge (green, ochre
   from 60 %, rose from 85 %; paler when it is the last reading); the figures are in the
@@ -268,7 +270,8 @@ the mouse wheel; with a mouse, hovering it shows an arrow on each side that has 
 a click scrolls it. A swipe on the row only scrolls it; a swipe (finger or two-finger trackpad)
 on the list under the tabs moves to the next or previous tab: a swipe switches the tabs row right
 above where it starts, so the machine tabs above the [project tabs](#projects-as-tabs) row, and
-everywhere under them when that row is not shown.
+everywhere under them when that row is not shown. A machine tab slides everything under the
+machine tabs.
 Settings › Appearance › Home screen › **Machine tabs** orders the tabs, hides some of them, or
 hides them all. Its style, kept across devices: **Auto** (the default) shows the tabs while they all
 fit in the row's width and the picker as soon as they would not, again on resize, rename or a
@@ -298,7 +301,9 @@ with nothing under way is dimmed. A picked project the machine tab no longer sho
 its machine unchecked) falls back to **All**. The row hides when it would show a single project, and it scrolls with the list, as the machine tabs
 do not stick either.
 A swipe that starts under this row (finger or two-finger trackpad) moves to the next or previous
-project tab, with the same sliding panel as the machine tabs; above it, a swipe still changes
+project tab. A project tab (swipe or tap) slides only what is under its row (Needs you now, Tasks
+to review, the coordinators and the agents); the counters, quotas, Alfred and the row itself stay
+still. Above it, a swipe still changes
 machine tabs, and with the machine tabs hidden it changes project tabs everywhere. A swipe on the
 row itself only scrolls it.
 

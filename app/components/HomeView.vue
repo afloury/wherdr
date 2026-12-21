@@ -270,9 +270,10 @@ const machineQuotaBlocks = computed(() => quotaBlocks(onlineMachines.value.map(c
 const homeRoot = ref<HTMLElement | null>(null)
 const homeScroll = ref<HTMLElement | null>(null)
 // A swipe switches the tabs row right above where it starts: machines, or projects under their row.
+// Each row slides only its region: everything under the machine row, or what is under the project row.
 const swipeDirection = useHomeSwipe(homeRoot, [
-  { testid: 'machine-bar', ids: () => barEntries.value.map(b => b.id), current: () => machineBarPick.value, commit: id => pickBar(id) },
-  { testid: 'project-bar', ids: () => projectEntries.value.map(b => b.id), current: () => projectBarPick.value, commit: pickProject },
+  { testid: 'machine-bar', region: '.home-content', ids: () => barEntries.value.map(b => b.id), current: () => machineBarPick.value, commit: id => pickBar(id) },
+  { testid: 'project-bar', region: '.project-panes', ids: () => projectEntries.value.map(b => b.id), current: () => projectBarPick.value, commit: pickProject },
 ])
 function retireHomeContent(el: Element) {
   ;(el as HTMLElement).inert = true
@@ -536,9 +537,9 @@ function resetListWidth() {
     <AwakePending />
     <HomeTabRow v-if="barShown" :entries="barEntries" :pick="machineBarPick" :bar-style="machineBarStyle" :label="tl('Machines shown', 'Machines affichées')" testid="machine-bar" :menu="barMenuItems" @pick="pickBar" />
     <div class="home-content">
-    <!-- A new machine or project tab slides a new panel in. -->
+    <!-- A new machine tab slides a new panel in; a project tab, only what is under its row (.project-panes). -->
     <Transition :name="swipeDirection < 0 ? 'home-next' : 'home-prev'" @before-leave="retireHomeContent">
-    <div :key="`${machineBarPick ?? BAR_ALL}|${projectBarPick ?? BAR_ALL}`" ref="homeScroll" class="scroll">
+    <div :key="machineBarPick ?? BAR_ALL" ref="homeScroll" class="scroll home-pane">
       <OfflineNote v-if="(offlineView && cachedAt) || netDown" class="home-offline" :label="offlineView && cachedAt ? t('Last known state') : undefined" :at="cachedAt" date-style="medium" />
       <div v-if="linkShown && !st.ok" class="notice">
         {{ t('herdr-core is not responding') }}{{ st.error ? tl(`: ${t(st.error)}`, ` : ${t(st.error)}`) : '' }}.<br>
@@ -546,7 +547,7 @@ function resetListWidth() {
       </div>
       <div v-if="showCounters && agents.length" class="stats">
         <div v-for="c in stats" :key="c.s" class="stat" :class="[c.s, { zero: !c.n }]">
-          <b v-if="listShown">{{ c.n }}</b><USkeleton v-else as="b" class="stat-skel" aria-hidden="true" />
+          <b v-if="listShown"><StatNumber :id="c.s" :value="c.n" /></b><USkeleton v-else as="b" class="stat-skel" aria-hidden="true" />
           <span><i />{{ c.label }}</span>
         </div>
       </div>
@@ -563,6 +564,9 @@ function resetListWidth() {
       <AlfredRow v-if="st.ok" />
       <!-- Project tabs: a tap focuses everything under them on that project. -->
       <HomeTabRow v-if="st.ok && projectRowShown" :entries="projectEntries" :pick="projectBarPick" :bar-style="projectBarStyle" :label="tl('Projects shown')" testid="project-bar" :menu="projectMenuItems" @pick="pickProject" />
+      <div class="project-panes">
+      <Transition :name="swipeDirection < 0 ? 'home-next' : 'home-prev'" @before-leave="retireHomeContent">
+      <div :key="projectBarPick ?? BAR_ALL" class="home-pane">
       <div v-if="focusEmpty" class="focus-empty" data-testid="project-focus-empty">
         <p>{{ focusMessage }}</p>
         <div class="focus-empty-acts">
@@ -601,6 +605,9 @@ function resetListWidth() {
       <p v-else-if="onlineMachines.length && !stateGroups.length && !focusEmpty" class="machine-empty state-empty">{{ t('No agents yet.') }}</p>
       <!-- No agent row (Alfred and coordinators have their own): the first project's setup, while there is none. -->
       <HomeSetupHint v-if="st.ok && !stateGroups.length" />
+      </div>
+      </Transition>
+      </div>
       </div>
       <div v-if="stateAway.length" class="state-away" role="group" :aria-label="tl('Machines not connected', 'Machines non connectées')">
         <div v-for="a in stateAway" :key="a.m.key" class="state-away-item" :class="a.m.status" :data-machine="a.m.key || 'local'"
