@@ -428,16 +428,16 @@ export const RETRY_MS = [60_000, 120_000, 240_000, 480_000]
 // comes (SCRIPT.rateReset). A wait GitHub states (Retry-After) comes first.
 export const RATE_LIMITED = new RegExp(`rate limit|${NOT_JSON.source}`, 'i')
 export const SECONDARY_LIMIT = new RegExp(`secondary rate limit|abuse detection|${NOT_JSON.source}`, 'i')
-const MAX_WAIT_MS = 60 * 60_000
+export const MAX_WAIT_MS = 60 * 60_000
 // A rate limit is waited out however many tries it takes (it always ends);
 // one lasting longer than this is said on the task's card.
 export const LONG_LIMIT_MS = 30 * 60_000
 // The wait before try i+1 (RETRY_MS, its last step past the end): GitHub's own
-// when it gives one, never shorter than the usual step, at most an hour.
-// reset: a spent quota's reset (epoch seconds).
-export function retryWait(i: number, text: string, now: number, reset?: number) {
+// when it gives one (or the budget's, ghBudget.ts), never shorter than the
+// usual step, at most an hour.
+export function retryWait(i: number, text: string) {
   const after = /retry[- ]after:?\s*(\d+)/i.exec(text)?.[1]
-  const until = after ? Number(after) * 1000 : reset ? reset * 1000 - now + 5_000 : 0
+  const until = after ? Number(after) * 1000 : 0
   return Math.min(Math.max(RETRY_MS[Math.min(i, RETRY_MS.length - 1)]!, until), MAX_WAIT_MS)
 }
 

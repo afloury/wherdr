@@ -133,9 +133,9 @@ export const wakeText = (w: Wake, fixes = false) => [
 export type CoordStatus = 'idle' | 'working' | 'gone'
 // held: its pane is on a usage limit (wakeHeld in shared/resumeAtReset.ts): nothing is delivered.
 // paced: the worker's account is ahead of its pace: no webhook wake is delivered.
-export interface TickInput { status: CoordStatus, lastUserAt?: number, now: number, held?: boolean, paced?: boolean }
+interface TickInput { status: CoordStatus, lastUserAt?: number, now: number, held?: boolean, paced?: boolean }
 // changed: wakes to save. deliver: send now. notify: tell the user it does not answer.
-export interface TickResult { changed: Wake[], deliver?: Wake, notify?: Wake }
+interface TickResult { changed: Wake[], deliver?: Wake, notify?: Wake }
 
 // One tick for one coordinator: open wakes end, missed acks come back once,
 // then the next pending wake goes if the coordinator may get it now.

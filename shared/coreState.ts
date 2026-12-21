@@ -8,7 +8,12 @@ import { LABEL, waitOf } from './pm/run'
 import { CODEX_UPDATED_LABEL, codexInstalling } from './codexLaunch'
 import { canonicalCmdAgent, cmdProgramFromArgv } from './cmdAliases'
 
-export interface CoreMachine { name: string; state: string; why?: string }
+// keeps_running_after_logout / logout_linger_user: herdr-core 0.1.21+, false when
+// systemd stops the user's programs at logout (no linger); absent elsewhere.
+export interface CoreMachine { name: string; state: string; why?: string; keeps_running_after_logout?: boolean; logout_linger_user?: string }
+// What the machine sheet shows about logout: the user whose linger is off, '' when unknown.
+export const lingerOff = (m: { keeps_running_after_logout?: boolean; logout_linger_user?: string }) =>
+  m.keeps_running_after_logout === false ? { lingerOff: m.logout_linger_user ?? '' } : {}
 // Lossless encoding keeps IDs stable across inventory order and core restarts.
 const key = (value: string) => Array.from(new TextEncoder().encode(value), b => b.toString(16).padStart(2, '0')).join('')
 // A machine's key, from its name: a renamed machine gets a new one (coreRenameMachine
@@ -42,7 +47,8 @@ export function coreState(terminals: CoreTerminal[], machines: CoreMachine[], do
   const result: HerdrState = { ok: true, ready: true, workspaces: [], tabs: [], panes: [], machines: [
     { key: '', label: host, local: true, status: 'online', error: null },
     ...machines.map((m): MachineInfo => ({ key: key(m.name), label: m.name, local: false,
-      status: m.state === 'connected' ? 'online' : m.state === 'connecting' ? 'connecting' : 'offline', error: m.why ?? null })),
+      status: m.state === 'connected' ? 'online' : m.state === 'connecting' ? 'connecting' : 'offline', error: m.why ?? null,
+      ...(m.state === 'needs_login' ? { needsLogin: true as const } : {}), ...lingerOff(m) })),
   ] }
   const held = new Map<string, { space: string; tab: string }>()
   for (const [machineName, doc] of Object.entries(docs)) {
