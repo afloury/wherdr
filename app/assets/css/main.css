@@ -2081,7 +2081,7 @@ body.kb .composer { padding-bottom: 8px; }
    content's right edge. The same on the phone and on a computer. */
 .hw-sheet [data-slot="close"] {
   position: static; inset: auto; flex: none; width: 44px; height: 44px; justify-content: center;
-  --head-m: calc((var(--head-line) - 44px) / 2); margin: var(--head-m) -12px var(--head-m) 4px;
+  --head-m: calc((var(--head-line) - 44px) / 2); margin: var(--head-m) -12px var(--head-m) 4px; /* overflow-safe: into .hw-sheet's 16px (phone) / 22px (computer) side padding */
 }
 /* No title: a row with the cross only. */
 .hw-sheet-head.bare > [data-slot="close"] { margin-left: auto; }
