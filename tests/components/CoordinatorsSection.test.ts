@@ -48,6 +48,8 @@ it('lists the running project coordinators (Alfred, the main one, has its own ro
   // Its key badge, then its project's name.
   expect(co.find('[data-testid="project-badge"]').text()).toBe('CO')
   expect(co.find('[data-testid="coordinator-name"]').text()).toBe('co app')
+  // No chevron: the whole card opens it (WHR-755).
+  expect(co.find('.coord-go').exists()).toBe(false)
   // Running: one tap opens its conversation, nothing started.
   await co.trigger('click')
   await vi.waitFor(() => expect(navigate).toHaveBeenCalledWith('/a/w%3Ap1'))
@@ -145,15 +147,18 @@ it('shows a coordinator whose terminal ended as stopped, and resumes its convers
   await vi.waitFor(() => expect(posts).toEqual([{ project: 'CO', resume: true }]))
 })
 
-it('shows the coordinator whose conversation is open as selected, one at a time, following navigation', async () => {
-  herdrState.value = { ok: true, workspaces: [], panes: [pane('w:p1', 'host/t1'), pane('w:p2', 'host/t2'), pane('w:p3', 'host/t3')] }
-  views = [view('CO', { terminal: 'host/t1' }), view('ST', { terminal: 'host/t2' })]
+it('shows the coordinator whose conversation is open as selected on its card box, one at a time, following navigation (WHR-755)', async () => {
+  herdrState.value = { ok: true, workspaces: [], panes: [pane('w:p1', 'host/t1'), pane('w:p2', 'host/t2'), pane('w:p3', 'host/t3'), { ...pane('w:p4', 'host/t4'), task: 'ST-5', status: 'working' }] }
+  views = [view('CO', { terminal: 'host/t1' }), view('ST', { terminal: 'host/t2', work: { working: 1, waiting: [] } })]
   curPane.value = 'w:p2'
   try {
     w = await mountSuspended(CoordinatorsSection)
-    await vi.waitFor(() => expect(w!.findAll('[data-testid="coordinator-row"]')).toHaveLength(2))
-    const current = () => w!.findAll('[data-testid="coordinator-row"]').map(r => [r.classes().includes('sel'), r.attributes('aria-current')])
+    await vi.waitFor(() => expect(w!.find('[data-testid="coordinator-chips-line"]').exists()).toBe(true))
+    const cards = () => w!.findAll('[data-testid="coordinator-card"]')
+    const current = () => cards().map(c => [c.classes().includes('sel'), c.find('[data-testid="coordinator-row"]').attributes('aria-current')])
     expect(current()).toEqual([[false, undefined], [true, 'page']])
+    // One element carries it, the card: not its name line, nor its chips line.
+    expect(w.findAll('.sel').map(e => e.attributes('data-testid'))).toEqual(['coordinator-card'])
     // An agent's conversation opened: no coordinator selected.
     curPane.value = 'w:p3'
     await nextTick()

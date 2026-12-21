@@ -39,6 +39,7 @@ async function quickTab(body: Record<string, unknown>) {
 // whose folder is unknown; off offline.
 export const splitAgentPane = ref<Pane | null>(null)
 const splitOff = (p: Pane) => offlineView.value || (p.machine ? machineInfo(p.machine)?.status !== 'online' : false)
+export const canSplit = (p: Pane) => Boolean(sameTabBody(p, [])) && !splitOff(p)
 export function splitItems(p: Pane): MenuItem[] {
   if (!sameTabBody(p, [])) return []
   const disabled = splitOff(p)
@@ -66,9 +67,18 @@ async function split(p: Pane, body: Record<string, unknown>, dir: SplitDir) {
 export type SplitResult = { pane_id: string, tab_id: string, address?: string }
 // The new terminal `r`, created beside `p`: into the split tree, then the tab view
 // on it, unless the user went elsewhere while it was being created (`stay`).
-export function splitDone(p: Pane, r: SplitResult, dir: SplitDir, stay: ReturnType<typeof whileHere>) {
+// `alone`: its own conversation instead (a phone asking in a new agent).
+export function splitDone(p: Pane, r: SplitResult, dir: SplitDir, stay: ReturnType<typeof whileHere>, alone = false) {
   if (r.address) addSplit(r.tab_id, p, r.address, dir)
-  stay(() => navigateTo({ path: tabPath(r.tab_id), query: { pane: r.pane_id } }))
+  stay(() => navigateTo(alone ? panePath(r.pane_id) : { path: tabPath(r.tab_id), query: { pane: r.pane_id } }))
+}
+// "New agent" on a passage selected in a reply: the sheet in quote mode, beside
+// that pane (its machine, folder and program), the first message holding the
+// quote (shared/reference.ts quoteForNewAgent). Nothing starts before Launch.
+export const newAgentQuote = ref<string | null>(null)
+export function quoteToNewAgent(p: Pane, text: string) {
+  newAgentQuote.value = text
+  splitWithAgent(p)
 }
 export function splitWithAgent(p: Pane) {
   haptic()

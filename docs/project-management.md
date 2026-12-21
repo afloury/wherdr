@@ -1984,16 +1984,30 @@ the mechanical blocks itself and wakes it only when that fails:
   limit lasts (primary or secondary): it goes on by itself, with no wake and
   nothing in Tasks to review. The wait does not count toward the action's
   30-minute hold, so the engine never takes it for a hung action. A merge limited for more than 30 minutes says so
-  on its card: *GitHub is limiting requests: the merge goes on by itself at
-  14:05*. The PR step finds its PR through GitHub's REST API, which GitHub's
+  on its card: *Waiting for GitHub's limit, retries at 14:05*. The engine's
+  own PR reads say the same on the card from the first minute, with one line
+  in the task's **History** when the wait starts and one when it ends (never
+  one per minute). The reset time comes from GitHub's GraphQL count itself:
+  `gh api rate_limit` can show its GraphQL quota far from the truth. The PR step finds its PR through GitHub's REST API, which GitHub's
   secondary limit on GraphQL does not hold up. A limit blocks GitHub for
   every task of that machine at once, per quota (REST, GraphQL, search):
   until the reset, no task runs `gh` (each waits instead of failing), and all
   go on together once it passes. At most 4 GitHub scripts run at once, the
   last one kept for what you start (a merge, *Check on GitHub*); the same PR
-  read asked twice at once runs once. A task's PR is read each minute while
-  its checks run, about every 5 minutes once quiet, every 30 once merged,
-  and again at once when the task moves;
+  read asked twice at once runs once. The open PRs of a project's tasks are
+  read together, in one GraphQL call each minute (20 PRs cost 1 point, where
+  one `gh pr list` of a task's PR with its commits cost about 31). A task's
+  PR is read each minute while its checks run and while it is first in the
+  merge queue; otherwise after 2 minutes, then 4, 8 and at most 10 while
+  nothing on it changes; every 30 minutes once merged; and again at once when
+  the task moves, or, for a PR waiting its turn in the queue, when its base
+  moves, all of them in the same call. Every 10 minutes the server log has
+  one `[gh]` line per machine: the engine's `gh` calls there by quota,
+  purpose and task, how many a limit held back, and the GraphQL points that
+  machine's GitHub account used in the same 10 minutes (read on that machine
+  as each line closes, so the first line after a restart has no starting
+  reading), to tell the engine's spend from everyone else's (task agents,
+  coordinators, you);
 - **a stalled agent** (below): nudged, then restarted once.
 - **a task nobody moves**: one task's error never stops the engine's pass
   for the others; it is written once to that task's **History**. A working task

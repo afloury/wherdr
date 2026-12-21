@@ -29,7 +29,8 @@ describe('engine liveness', () => {
   afterEach(() => fs.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }))
 
   // Two tasks at their merge step; prInfo(branch) answers each task's PR read.
-  async function setup(prInfo: (branch: string) => { code: number, text: string } = () => ({ code: 1, text: '' })) {
+  // batch(branches): the batched read's answer (SCRIPT.prBatch), when given; head: the worktrees' commit.
+  async function setup(prInfo: (branch: string) => { code: number, text: string } = () => ({ code: 1, text: '' }), batch?: (branches: string[]) => string, head = '') {
     const store = createPmStore(dir)
     await store.setEnabled(true)
     await store.saveTemplate(flow)
@@ -39,7 +40,9 @@ describe('engine liveness', () => {
     const call = async (method: string, p: Record<string, unknown>) => {
       if (method === 'machine.exec') {
         const [, , script, , , branch] = p.argv as string[]
+        if (batch && script!.includes('-F owner=')) return out(0, batch((p.argv as string[]).slice(6)))
         if (script!.includes('gh pr list')) { const r = prInfo(String(branch)); return out(r.code, r.text) }
+        if (head && /git rev-parse HEAD$/.test(script!)) return out(0, head)
         if (script!.includes('command -v')) return out(0, 'claude')
         if (script!.includes('$HOME')) return out(0, '/home/u')
         return out(0, '')
@@ -70,6 +73,31 @@ describe('engine liveness', () => {
     expect((await log('WH-1')).filter(l => l.includes('the engine hit an error on this task: herdr-core went away'))).toHaveLength(1)
     expect((await store.task('WH-2'))!.held).toBe(`${READ_HOLD}could not read the PR: gh: HTTP 502`)
     expect((await log('WH-2')).filter(l => l.startsWith(READ_HOLD))).toHaveLength(1)
+  })
+
+  // WHR-854: the tasks' PRs are read in one batched call; a base that moves
+  // has its quiet PRs read in a second batch of the same tick, never one by one.
+  it('reads the PRs whose base moved in a second batch of the same tick, not one gh read each', async () => {
+    resetGhBudget()
+    let tip = 'tip1'
+    const calls: string[] = []
+    const node = (branch: string) => ({ url: `https://pr/${branch}`, baseRefName: 'v3', headRefOid: 'abc', mergeStateStatus: 'BLOCKED', baseRef: { target: { oid: tip } },
+      // WH-1's checks run (read each tick); WH-2 is green and quiet (read every few minutes).
+      tip: { nodes: [{ commit: { statusCheckRollup: { contexts: { nodes: [branch.endsWith('WH-1') ? { name: 'ci', status: 'IN_PROGRESS' } : { name: 'ci', status: 'COMPLETED', conclusion: 'SUCCESS' }] } } } }] } })
+    const batch = (branches: string[]) => {
+      calls.push(`batch ${branches.map(b => b.slice(-4)).join(' ')}`)
+      return JSON.stringify({ data: { repository: Object.fromEntries(branches.map((b, i) => [`p${i}`, { nodes: [node(b)] }])) } })
+    }
+    const { deps } = await setup((branch) => { calls.push(`prInfo ${branch.slice(-4)}`); return { code: 1, text: '' } }, batch, 'abc')
+    const t0 = Date.now()
+    for (let i = 0; i < 3; i++) await mechanicTick(deps, t0 + i * 1000) // the queue's log lines settle
+    calls.length = 0
+    await mechanicTick(deps, t0 + 3000)
+    expect(calls).toEqual(['batch WH-1']) // only the PR whose checks run is due
+    calls.length = 0
+    tip = 'tip2' // a merge moved v3
+    await mechanicTick(deps, t0 + 4000)
+    expect(calls).toEqual(['batch WH-1', 'batch WH-2'])
   })
 
   it('gives back a spent merge move once, backs off, and wakes the coordinator once', async () => {
@@ -137,7 +165,7 @@ describe('engine liveness', () => {
       expect(task.held).toBeUndefined()
       expect(task.step!.limited! - t0).toBeGreaterThanOrEqual(2_400_000)
       expect(task.step!.limited! - t0).toBeLessThan(2_460_000)
-      expect(cardStatus(cardOf(task, taskPlan(flow, task), []))?.text).toMatch(/^GitHub is limiting requests: the merge goes on by itself at \d\d:\d\d$/)
+      expect(cardStatus(cardOf(task, taskPlan(flow, task), []))?.text).toMatch(/^Waiting for GitHub's limit, retries at \d\d:\d\d$/)
       // The limit over: it goes on by itself and ends merged, the card's line gone.
       limited = false
       await vi.advanceTimersByTimeAsync(10 * 60_000)

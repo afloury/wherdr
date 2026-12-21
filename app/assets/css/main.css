@@ -3282,15 +3282,22 @@ body.kb .interactive-terminal { top: var(--vv-top, 0px); bottom: auto; height: v
 .msg-wake[data-kind="card"] { --wake: var(--done); }
 /* Floating "Reply" button near a selected passage. */
 .sel-reply {
-  position: fixed; z-index: 60; display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 10px;
-  font: 500 10px/1 var(--mono); letter-spacing: .06em; text-transform: uppercase;
-  color: var(--text); background: var(--bg-2); border: 1px solid var(--line); border-left: 2px solid var(--accent); border-radius: 0;
-  box-shadow: 0 4px 14px rgb(0 0 0 / .18); cursor: pointer; -webkit-user-select: none; user-select: none;
+  position: fixed; z-index: 60; display: inline-flex; height: 36px;
+  background: var(--bg-2); border: 1px solid var(--line); border-left: 2px solid var(--accent); border-radius: 0;
+  box-shadow: 0 4px 14px rgb(0 0 0 / .18); -webkit-user-select: none; user-select: none;
 }
+/* Reply | New agent: one cell each, a 1 px rule between, a 44 px hit height. */
+.sel-reply > button {
+  position: relative; display: inline-flex; align-items: center; gap: 6px; padding: 0 10px;
+  font: 500 10px/1 var(--mono); letter-spacing: .06em; text-transform: uppercase; white-space: nowrap;
+  color: var(--text); background: none; border: 0; border-radius: 0; cursor: pointer;
+}
+.sel-reply > button + button { border-left: 1px solid var(--line); }
+.sel-reply > button::after { content: ""; position: absolute; inset: -5px 0; }
+.sel-reply > button:hover, .sel-reply > button:focus-visible { background: color-mix(in srgb, var(--accent) 10%, transparent); outline: none; }
 .sel-reply { animation: sel-reply-in 120ms ease-out; }
 @keyframes sel-reply-in { from { opacity: 0; transform: translateY(3px); } }
 @media (prefers-reduced-motion: reduce) { .sel-reply { animation: none; } }
-.sel-reply:hover, .sel-reply:focus-visible { border-color: var(--accent); }
 .sel-reply .iconify, .sel-reply svg { width: 13px; height: 13px; color: var(--accent); }
 /* Reply targets of an agent reply (utils/questionReply.ts): a button after
    each question (`.q-reply`, its words in `.q-text`) and at the end of each
