@@ -69,17 +69,22 @@ export async function coreChoose(deps: CoreChooseDeps, b: Body) {
     if (now.choices.unseenCursor && !(deps.colors && opencodeAllowLit(await deps.colors(p).catch(() => '')))) {
       throw new HerdrError('stale', 'The selection moved in the terminal — answer there.')
     }
-    const keys = keysFor(now.choices, i)
+    let keys = keysFor(now.choices, i)
     // A folded Codex question (codexAsk) is unfolded first, the answer sent once it shows:
     // Codex takes keys arriving together for typing (a digit only moves, an Enter is lost).
+    // The keys then come from the open question, whose cursor reopens where it was left.
     // The bare "Open the question" (no transcript) only unfolds: the open question is another card.
     const unfold = unfoldKey(now.choices)
     if (unfold && keys[0] === unfold && keys.length > 1) {
-      await deps.call('terminal.keys', { terminal: p.coreAddress, keys: [keys.shift()!] }, 10000)
+      await deps.call('terminal.keys', { terminal: p.coreAddress, keys: [unfold] }, 10000)
       for (let tries = 0; ; tries++) {
         await sleep(150)
         const after = await readPrompt(deps, p)
-        if (after.choices && after.choices.identity === now.choices.identity && !unfoldKey(after.choices)) break
+        const open = after.choices
+        if (open && open.identity === now.choices.identity && !unfoldKey(open) && sameOptionLabel(open.options[i]?.label, option.label)) {
+          keys = keysFor(open, i)
+          break
+        }
         if (tries >= 6) throw new HerdrError('stale', 'The question did not open — check the current screen.')
       }
     }
