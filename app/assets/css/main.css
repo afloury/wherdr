@@ -2165,6 +2165,35 @@ body.kb .composer { padding-bottom: 8px; }
 .menu pre.screen.wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
 .menu pre.screen .spinner { display: block; margin: 16px auto; }
 
+/* MenuSheet (`.menu.rows`): one list of full-width rows, edge to edge of the
+   sheet's content, square, a line between rows and around each block. A
+   separator starts a new block, a group labels it; Cancel closes the sheet. */
+.menu.rows { gap: 12px; }
+.menu-block { display: flex; flex-direction: column; }
+.menu.rows .menu-group { padding: 0 0 8px; }
+.menu.rows .menu-group::after { content: none; }
+.menu.rows .menu-note { padding: 0 2px; }
+.menu-list { display: flex; flex-direction: column; border: 1px solid var(--line); background: var(--surface); }
+.menu-list > button { min-height: 52px; padding: 9px 14px; gap: 12px; background: var(--surface); }
+.menu-list > button + button { border-top: 1px solid var(--line); }
+.menu-list > button:active, .menu-list > button:focus-visible, .menu-cancel:active, .menu-cancel:focus-visible { background: var(--surface-2); }
+/* Disabled: its content dimmed, the row's own background and lines kept. */
+.menu-list > button:disabled { opacity: 1; }
+.menu-list > button:disabled > * { opacity: .45; }
+.menu.rows .menu-icon { width: 18px; height: 18px; flex: none; }
+.menu-list > button .menu-text { flex: 1; }
+.menu-list > button .desc { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.menu-chev { flex: none; width: 18px; height: 18px; color: var(--muted); }
+.menu.rows .menu-cancel {
+  min-height: 52px; justify-content: center; border: 1px solid var(--line);
+  font: 600 12px/1 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--muted);
+}
+/* The sheet's full width, whatever its items' length: the title at the left,
+   the cross at the right edge, the rows edge to edge. */
+.hw-sheet:has(.menu.rows) > [data-slot] { align-self: stretch; }
+.hw-sheet:has(.menu.rows) .hw-sheet-title { flex: 1; }
+.hw-sheet:has(.menu.rows) .hw-sheet-lead { align-self: center; margin-top: 0; }
+
 /* A long message scrolls with the sheet's body, its one scroll. */
 .confirm { display: flex; flex-direction: column; }
 .confirm p { margin: 6px 2px 4px; font-size: 16px; line-height: 1.45; }
