@@ -72,7 +72,8 @@ export async function heldRuns(deps: IncidentDeps, runs: Run[], list: CoreList):
   const away = (r: Run) => { const on = onOf(deps, r.machine); return on ? reach.get(on)?.away : undefined }
   for (const r of missing()) hold(r, { away: away(r) })
   for (let i = 0; i < GRACE_TRIES && missing().length; i++) {
-    await new Promise(res => setTimeout(res, deps.graceMs ?? GRACE_MS))
+    const ms = deps.graceMs ?? GRACE_MS
+    if (ms > 0) await new Promise(res => setTimeout(res, ms))
     const again = await deps.call<CoreList>('terminal.list', { all: true, labels: { [LABEL.install]: await deps.store.install() } }, 8000).catch(() => null)
     if (!again) continue
     noteReach(again, Date.now())

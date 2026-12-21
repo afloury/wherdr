@@ -128,9 +128,9 @@ export async function advanceTick(deps: PmLaunchDeps, now = Date.now()) {
   await endDuplicates(deps, terminals).catch(() => {})
   // An agent killed, crashed or gone with its machine while wherdr runs: an incident (an agent that exited with 0 ended on its own).
   const lost = (await store.runs()).filter(r => r.terminal && r.state !== 'ended' && !alive(r) && terminals.find(x => x.address === r.terminal)?.exit_code !== 0)
-  // A terminal not listed but the agent still there (WHR-863): no incident, its task left alone this tick.
+  // A terminal not listed but the agent still there (WHR-863): no incident, its agent left alone this tick.
   const held = lost.length ? await heldRuns(deps, lost, list).catch(() => new Set<string>()) : new Set<string>()
-  const gone = lost.filter(r => !held.has(r.id)), heldTasks = new Set(lost.filter(r => held.has(r.id)).map(r => r.task))
+  const gone = lost.filter(r => !held.has(r.id))
   const why = gone.length ? await recordGone(deps, gone, list, now).catch(() => new Map<string, Incident>()) : new Map<string, Incident>()
   for (const run of await store.runs()) {
     const said = alive(run)?.labels?.[LABEL.report]
@@ -143,7 +143,7 @@ export async function advanceTick(deps: PmLaunchDeps, now = Date.now()) {
   }
   const limited = await readLimits(deps, alive, now).catch(() => new Set<string>())
   // One task's error is logged on it, once, and never stops the others' pass.
-  for (const task of await store.tasks()) if (!heldTasks.has(task.id)) await advance(deps, task.id, alive, why, limited).catch(e => noteTaskError(store, task.id, e))
+  for (const task of await store.tasks()) await advance(deps, task.id, alive, why, limited, held).catch(e => noteTaskError(store, task.id, e))
 }
 
 // A run said it is done: the engine's event for the current step.
@@ -220,7 +220,7 @@ async function endDuplicates(deps: PmLaunchDeps, terminals: LabelledTerminal[]) 
 }
 
 // The task's current step, carried on: its action run, its holder told, or its agents stopped.
-async function advance(deps: PmLaunchDeps, id: string, alive: (r?: Run) => LabelledTerminal | undefined, why = new Map<string, Incident>(), limited = new Set<string>()) {
+async function advance(deps: PmLaunchDeps, id: string, alive: (r?: Run) => LabelledTerminal | undefined, why = new Map<string, Incident>(), limited = new Set<string>(), held = new Set<string>()) {
   const c = await context(deps, id)
   if (!c) return
   const { task, plan } = c, s = task.step!
@@ -256,6 +256,8 @@ async function advance(deps: PmLaunchDeps, id: string, alive: (r?: Run) => Label
   }
   const due = dueText(plan, s)
   if (!due) return
+  // Its agent held this tick (terminal not listed, the agent still there): neither told, ended nor started again.
+  if (held.has((due.holder === 'reviewer' ? rv : latest(runs, id, 'worker'))?.id ?? '')) return
   const told = { ...s, told: s.since }
   if (due.holder === 'reviewer') return oneStart(id, 'reviewer', () => reviewer(deps, c, due.text, alive(rv) && rv)).catch(busy)
   const worker = latest(runs, id, 'worker')
