@@ -74,7 +74,7 @@ onMounted(() => nextTick(reveal))
 
 <template>
   <!-- The picker: a right click on it opens the current tab's menu (a press on touch opens its list). -->
-  <UContextMenu v-if="mode === 'picker'" :disabled="sheetMenus || !pick || !items(pick).length" :items="sheetMenus || !pick ? [] : toDropdown(items(pick))" :ui="{ content: 'hw-dropdown' }">
+  <UContextMenu v-if="mode === 'picker'" :disabled="sheetMenus || pick === null || !items(pick).length" :items="sheetMenus || pick === null ? [] : toDropdown(items(pick))" :ui="{ content: 'hw-dropdown' }">
     <MachineBarPicker :entries="entries" :pick="pick" :label="label" :testid="`${testid}-picker`" @pick="pickTab" />
   </UContextMenu>
   <!-- In Auto, behind the picker: the tabs kept hidden at their natural width, measured. -->

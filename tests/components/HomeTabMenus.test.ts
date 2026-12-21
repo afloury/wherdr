@@ -3,7 +3,9 @@
 // and Add to group… filing a machine in a machine group (ProjectGroupSheet.vue).
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mockNuxtImport, mountSuspended } from '@nuxt/test-utils/runtime'
+import HomeTabRow from '~/components/HomeTabRow.vue'
 import ProjectGroupSheet from '~/components/ProjectGroupSheet.vue'
+import { coarse, desk } from '~/composables/useHerdr'
 import { coordinators } from '~/composables/useCoordinators'
 import { homeTabMenu, tabGrouping } from '~/composables/useHomeTabMenus'
 import { machineBarHidden, machineBarOrder, machineBarSaved, machineGroups } from '~/composables/useMachineBar'
@@ -92,4 +94,20 @@ it('Add to group… from a machine tab files the machine in a machine group', as
   expect(machineGroups.value).toEqual([{ id: '*group:m', name: 'Boxes', machines: ['laptop'] }])
   expect(projectGroups.value).toEqual([])
   w.unmount()
+})
+
+it('the picker\'s right click opens the current tab\'s menu, the local machine (id \'\') included', async () => {
+  desk.value = true
+  coarse.value = false
+  const seen: { disabled?: boolean, items?: unknown[] }[] = []
+  const UContextMenu = { props: ['disabled', 'items', 'ui'], setup(p: { disabled?: boolean, items?: unknown[] }) { seen.push(p); return {} }, template: '<div><slot /></div>' }
+  const entries = [{ id: '*', label: 'All', n: 1, status: null, group: false }, { id: '', label: 'Server', n: 1, status: 'online', group: false }]
+  const w = await mountSuspended(HomeTabRow, {
+    props: { entries, pick: '', barStyle: 'picker', label: 'Machines', testid: 'machine-bar', menu: (id: string) => homeTabMenu('machines', id) },
+    global: { stubs: { UContextMenu } },
+  })
+  expect(seen[0]!.disabled).toBe(false)
+  expect(seen[0]!.items!.length).toBeGreaterThan(0)
+  w.unmount()
+  desk.value = false
 })
