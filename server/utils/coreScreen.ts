@@ -8,7 +8,7 @@ import { codexError } from '../../shared/codexError'
 import { checkLimit, machineReadings, screenLimit, type PaneLimit } from '../../shared/usageLimit'
 import { hasTranscript } from '../../shared/agentKind'
 import { parseOmpStatus } from '../../shared/ompStatus'
-import { parseChoices, parseOmpPrompt, parseOpencodePrompt, opencodeAllowLit, looseIdentity, callIdentity, pickCall, completeClaudeAsk, type ClaudeAsked } from './choices'
+import { parseChoices, parseOmpPrompt, parseOpencodePrompt, parseGeminiPrompt, opencodeAllowLit, looseIdentity, callIdentity, pickCall, completeClaudeAsk, completeGeminiAsk, type ClaudeAsked } from './choices'
 import type { PendingCall } from './promptDetail'
 import { completeCodexAsk, parseCodexQueued } from './codexAsk'
 import { queueSendNow, readDraft, sameText } from './coreDraft'
@@ -76,7 +76,7 @@ export function readCoreScreen(text: string, agent: string | null | undefined, s
     || tail.split('\n').some(l => SPINNER.test(l))
   let choices: Choices | null = null
   if (!working) {
-    choices = agent === 'omp' ? parseOmpPrompt(text) : agent === 'opencode' ? parseOpencodePrompt(text) : parseChoices(text, {
+    choices = agent === 'omp' ? parseOmpPrompt(text) : agent === 'opencode' ? parseOpencodePrompt(text) : agent === 'gemini' ? parseGeminiPrompt(text) : parseChoices(text, {
       agent,
       strict: status !== 'blocked'
         && !(agent === 'claude' && asksTrust(text))
@@ -104,12 +104,13 @@ export interface TranscriptDeps {
 // AskUserQuestion, or the tool call a permission asks for. Its id becomes the
 // card's identity, and its full command the card's detail (never cut by the width).
 export async function withTranscript(deps: TranscriptDeps, p: Pane, choices: Choices, text: string): Promise<Choices> {
-  if ((p.agent === 'claude' || p.agent === 'codex') && deps.asked) {
+  if ((p.agent === 'claude' || p.agent === 'codex' || p.agent === 'gemini') && deps.asked) {
     const pending = await deps.asked(p).catch(() => [])
-    const asked = p.agent === 'codex' ? completeCodexAsk(choices, pending) : completeClaudeAsk(choices, pending)
+    const complete = p.agent === 'codex' ? completeCodexAsk : p.agent === 'gemini' ? completeGeminiAsk : completeClaudeAsk
+    const asked = complete(choices, pending)
     if (asked !== choices) return asked
   }
-  if (!deps.pending || !['claude', 'codex', 'omp', 'pi'].includes(p.agent || '')) return choices
+  if (!deps.pending || !['claude', 'codex', 'omp', 'pi', 'gemini'].includes(p.agent || '')) return choices
   const call = pickCall(await deps.pending(p).catch(() => []), text, choices)
   return call ? { ...choices, detail: call.detail, identity: callIdentity(call.call) } : choices
 }
