@@ -211,7 +211,7 @@ export function refusedModelOf(text: string): string | undefined {
   }
 }
 export const isAuthFailure = (text: string) => /not logged in|log ?in again|please (run )?\/?login|authenticat|unauthori[sz]ed|invalid api key|\b401\b/i.test(text)
-export { EFFORTS, PROGRAMS, SAME_MODEL, effortText, programName } from './workflow'
+export { effortText, programName } from './workflow'
 
 export const runLabels = (install: string, run: Run) =>
   ({ [LABEL.install]: install, [LABEL.task]: run.task, [LABEL.run]: run.id, [LABEL.role]: run.role })
