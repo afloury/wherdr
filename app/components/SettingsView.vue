@@ -117,7 +117,7 @@ function toggleRailLabels() {
   try { localStorage.setItem(RAIL_LABELS_KEY, railLabels.value ? '1' : '0') } catch {}
 }
 function closePanel() {
-  const { section: _s, project: _p, tab: _t, review: _r, library: _l, group: _g, target: _x, ...query } = route.query
+  const { section: _s, project: _p, tab: _t, review: _r, library: _l, group: _g, tabs: _tb, target: _x, ...query } = route.query
   router.replace({ query })
 }
 function openFullPage() {
