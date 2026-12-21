@@ -255,8 +255,16 @@ function trimBlank(lines: string[]): string[] {
 const prose = (l: string) => /^[A-Z][^$|&;<>`=\\{}[\]]*$/.test(l.trim()) && /\s/.test(l.trim())
 
 // Codex: "Reason: …" and "$ command" between the question and the options.
-function codexScreen(between: string[]): PromptDetail | null {
+// An MCP tool approval ('Allow the x MCP server to run tool "y"?') lists the
+// call's arguments there instead, one "key: value" per line: they are its
+// detail, so two calls of the same tool never share a card.
+function codexScreen(question: string, between: string[]): PromptDetail | null {
   const lines = trimBlank(dedent(between))
+  const mcp = question.match(/\brun tool "([^"]+)"/)
+  if (mcp) {
+    const args = lines.filter(l => l.trim())
+    return { tool: mcp[1]!, ...(args.length && /^[\w.-]+:(?:\s|$)/.test(args[0]!) ? body(args.join('\n')) : {}) }
+  }
   let description: string | undefined
   const cmd: string[] = []
   let inCmd = false
@@ -312,5 +320,5 @@ function claudeScreen(lines: string[], q: number): PromptDetail | null {
 // of any neighbouring panel).
 export function screenDetail(lines: string[], q: number, top: number): PromptDetail | null {
   if (q < 0) return null
-  return codexScreen(lines.slice(q + 1, top)) || claudeScreen(lines, q)
+  return codexScreen(lines[q]!, lines.slice(q + 1, top)) || claudeScreen(lines, q)
 }
