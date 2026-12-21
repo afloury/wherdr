@@ -129,8 +129,8 @@ whatever lines it holds (chips, members, a notice): the selected tone and the ac
 full height, and hover, the press on a phone and the keyboard focus ring light the whole card
 (a chip or a member's line, which open something else, only change themselves); Alfred's card
 does the same. Under an active row
-(its agent working or waiting for you, or a task of its project at work or waiting; a workspace's:
-its members' too), chips name its running tasks: each the agent cards' state square (pulsing violet
+(its agent working or waiting for you, or a task of its project at work or waiting, a chip showing
+and leaving with its task's Working card; a workspace's: its members' too), chips name its running tasks: each the agent cards' state square (pulsing violet
 while working, amber while waiting for you, those first) and the task's id, *ABC-12*, side by side,
 wrapping onto the next line (five tasks take two lines), never a sideways scroll; a single machine's
 tab lists that machine's tasks only. A tap on a chip opens its task's sheet (an agent whose task is
