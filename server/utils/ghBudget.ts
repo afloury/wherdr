@@ -7,9 +7,10 @@
 //   running gh, saying "retry after N", which pmActions.ts run waits out;
 // - at most GH_SLOTS scripts at once, one kept for what the user does;
 // - a read already running with the same arguments is joined, not run twice;
-// - what it spends is counted (WHR-854): every 10 minutes a server log line
-//   gives the engine's gh calls per bucket, purpose and task, beside the
-//   account's GraphQL points used meanwhile (GraphQL's own count, one probe).
+// - what it spends is counted (WHR-854): every 10 minutes per machine, a server
+//   log line gives the engine's gh calls there per bucket, purpose and task,
+//   beside that machine's account's GraphQL points used in the same window
+//   (GraphQL's own count, read as each window closes, which starts the next).
 import { GH_READS, MAX_WAIT_MS, RATE_LIMITED, RATE_PROBE, SCRIPT, SECONDARY_LIMIT, allText, type ShellResult } from '../../shared/pm/actions'
 
 type Shell = (script: string, args: string[], input?: string) => Promise<ShellResult>
@@ -45,44 +46,65 @@ const slots = { used: 0, queue: [] as { prio: Priority, go: () => void }[] }
 const reads = new Map<string, Promise<ShellResult>>()
 const probes = new Map<string, Promise<number | undefined>>()
 
-// The engine's spend since the last summary: gh scripts run per bucket, per
-// purpose (its SCRIPT name) and per task (its worktree's folder), and those
-// the block answered without running gh.
+// The engine's spend per machine (its gh account) since its last summary: gh
+// scripts run per bucket, per purpose (its SCRIPT name) and per task (its
+// worktree's folder), those the block answered without running gh, and the
+// account's GraphQL count read on that machine when the window opened (start).
+// Each window is closed by its own machine, with a reading on that machine,
+// which starts the next: calls and points always cover the same account and span.
 const NAMES = new Map(Object.entries(SCRIPT).map(([k, v]) => [v, k]))
 export const SPEND_MS = 10 * 60_000
-const counts = () => ({ since: Date.now(), calls: {} as Record<string, number>, by: {} as Record<string, number>, tasks: {} as Record<string, number>, blocked: 0 })
-let spend = counts(), account: { used: number, reset: number } | undefined, summing = false
-export const ghSpend = () => spend
+export interface Reading { used: number, reset: number }
+const counts = (start?: Reading) => ({ since: Date.now(), calls: {} as Record<string, number>, by: {} as Record<string, number>, tasks: {} as Record<string, number>, blocked: 0, start })
+type Spend = ReturnType<typeof counts>
+const windows = new Map<string, Spend>(), summing = new Set<string>()
+export const ghSpend = (on?: string) => windows.get(on ?? '')
 const add = (m: Record<string, number>, k: string) => { m[k] = (m[k] ?? 0) + 1 }
-function count(script: string, args: string[], used: Bucket[]) {
-  for (const b of used) add(spend.calls, b)
-  add(spend.by, NAMES.get(script) ?? 'other')
-  if (args[0]?.includes('/')) add(spend.tasks, args[0].split('/').filter(Boolean).pop()!)
+async function accountNow(sh: Shell): Promise<Reading | undefined> {
+  const r = await sh(SCRIPT.rateUsed, []).catch(() => undefined)
+  const [used, reset] = (r?.code === 0 ? r.out.trim().split('\n').pop() ?? '' : '').split(' ').map(Number)
+  return Number.isFinite(used) && reset ? { used: used!, reset: reset! } : undefined
+}
+// The machine's window; its first (after a restart) has no reading to start from.
+function windowOf(on: string | undefined) {
+  const key = on ?? ''
+  const w = windows.get(key) ?? counts()
+  windows.set(key, w)
+  return w
+}
+function count(w: Spend, script: string, args: string[], used: Bucket[]) {
+  for (const b of used) add(w.calls, b)
+  add(w.by, NAMES.get(script) ?? 'other')
+  if (args[0]?.includes('/')) add(w.tasks, args[0].split('/').filter(Boolean).pop()!)
 }
 const top = (m: Record<string, number>, n = 6) => Object.entries(m).sort((a, b) => b[1] - a[1]).slice(0, n).map(([k, v]) => `${k} ${v}`).join(', ') || 'none'
-// The summary line; reading: the account's GraphQL count now (SCRIPT.rateUsed), last: at the previous line.
-export function spendLine(s: typeof spend, now: number, reading?: { used: number, reset: number }, last?: { used: number, reset: number }) {
-  const min = Math.max(1, Math.round((now - s.since) / 60_000))
-  const acct = !reading ? 'account: unread' : !last ? `account GraphQL: ${reading.used} points used this hour`
-    : last.reset === reading.reset ? `account GraphQL: ${reading.used - last.used} points meanwhile (${reading.used} this hour)` : `account GraphQL: ${reading.used} points since its hourly reset`
-  return `[gh] engine, last ${min} min: ${top(s.calls) === 'none' ? 'no gh call' : top(s.calls)}; by purpose ${top(s.by)}; by task ${top(s.tasks)}; ${s.blocked} held by a limit; ${acct}`
+// The summary line of one machine's window; end: its account's GraphQL count now (SCRIPT.rateUsed).
+export function spendLine(on: string | undefined, s: Spend, now: number, end?: Reading) {
+  const min = Math.max(1, Math.round((now - s.since) / 60_000)), a = s.start
+  const acct = !end ? 'account: unread'
+    : !a ? `account GraphQL: ${end.used} points this hour (no reading when the window opened)`
+      : a.reset === end.reset && end.used >= a.used ? `account GraphQL: ${end.used - a.used} points meanwhile (${end.used} this hour)`
+        : end.reset > a.reset ? `account GraphQL: ${end.used} points since its hourly reset, within the window`
+          : `account GraphQL: readings disagree (${a.used} then ${end.used} this hour: GitHub answered from another counter)`
+  return `[gh] engine on ${on || 'this machine'}, last ${min} min: ${top(s.calls) === 'none' ? 'no gh call' : top(s.calls)}; by purpose ${top(s.by)}; by task ${top(s.tasks)}; ${s.blocked} held by a limit; ${acct}`
 }
-async function summary(sh: Shell, now: number) {
-  if (summing || now - spend.since < SPEND_MS) return
-  summing = true
-  const done = spend
-  spend = counts()
+// Closes the machine's window once SPEND_MS old: the next opens at once (the
+// call that closed it counts there), its start the reading that ends this one.
+async function summary(sh: Shell, on: string | undefined, now: number) {
+  const key = on ?? '', w = windows.get(key)
+  if (!w || summing.has(key) || now - w.since < SPEND_MS) return
+  summing.add(key)
+  const next = counts()
+  windows.set(key, next)
   try {
-    const r = await sh(SCRIPT.rateUsed, []).catch(() => undefined)
-    const [used, reset] = (r?.code === 0 ? r.out.trim().split('\n').pop() ?? '' : '').split(' ').map(Number)
-    const reading = Number.isFinite(used) && reset ? { used: used!, reset: reset! } : undefined
-    console.info(spendLine(done, now, reading, account))
-    account = reading ?? account
-  } finally { summing = false }
+    const end = await accountNow(sh)
+    next.start ??= end
+    console.info(spendLine(on, w, now, end))
+  } finally { summing.delete(key) }
 }
 
 // Tests: a fresh budget.
-export function resetGhBudget() { blocked.clear(); reads.clear(); probes.clear(); slots.used = 0; slots.queue = []; spend = counts(); account = undefined }
+export function resetGhBudget() { blocked.clear(); reads.clear(); probes.clear(); slots.used = 0; slots.queue = []; windows.clear(); summing.clear() }
 
 // How long the machine's buckets stay blocked from now, 0 when free.
 export function blockedFor(on: string | undefined, used: Bucket[], now = Date.now()) {
@@ -129,9 +151,10 @@ export function budgeted(sh: Shell, on: string | undefined, prio: Priority = 'ba
     if (joined) return joined
     const p = (async (): Promise<ShellResult> => {
       const wait = blockedFor(on, used)
-      if (wait) { spend.blocked++; return { code: 1, out: `GitHub rate limit: gh not run, retry after ${Math.ceil(wait / 1000)} s` } }
-      count(script, args, used)
-      void summary(sh, Date.now())
+      void summary(sh, on, Date.now())
+      const w = windowOf(on)
+      if (wait) { w.blocked++; return { code: 1, out: `GitHub rate limit: gh not run, retry after ${Math.ceil(wait / 1000)} s` } }
+      count(w, script, args, used)
       const release = await take(prio)
       let r: ShellResult
       try { r = await sh(script, args, input) } finally { release() }

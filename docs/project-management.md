@@ -1994,10 +1994,13 @@ the mechanical blocks itself and wakes it only when that fails:
   merge queue; otherwise after 2 minutes, then 4, 8 and at most 10 while
   nothing on it changes; every 30 minutes once merged; and again at once when
   the task moves, or, for a PR waiting its turn in the queue, when its base
-  moves. Every 10 minutes the server log has one `[gh]` line: the engine's
-  `gh` calls by quota, purpose and task, how many a limit held back, and the
-  account's GraphQL points used meanwhile, to tell the engine's spend from
-  everyone else's (task agents, coordinators, you);
+  moves, all of them in the same call. Every 10 minutes the server log has
+  one `[gh]` line per machine: the engine's `gh` calls there by quota,
+  purpose and task, how many a limit held back, and the GraphQL points that
+  machine's GitHub account used in the same 10 minutes (read on that machine
+  as each line closes, so the first line after a restart has no starting
+  reading), to tell the engine's spend from everyone else's (task agents,
+  coordinators, you);
 - **a stalled agent** (below): nudged, then restarted once.
 - **a task nobody moves**: one task's error never stops the engine's pass
   for the others; it is written once to that task's **History**. A working task

@@ -1,7 +1,7 @@
 // GitHub calls under load (WHR-796): one shared block per machine and quota
 // bucket, a cap on scripts at once with a slot kept for the user, joined
 // reads, and the pace of a task's PR reads.
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { GH_SLOTS, SPEND_MS, buckets, budgeted, ghSpend, limited, resetGhBudget, spendLine } from '../server/utils/ghBudget'
 import { LIMIT_LOG, SCRIPT, limitNote, limitUntil, prBatchQuery, readPrBatch, type ShellResult } from '../shared/pm/actions'
 import { IDLE_MAX_MS, MERGED_MS, QUIET_MS, prPace } from '../shared/pm/mechanic'
@@ -12,6 +12,7 @@ function shell(answer: (script: string) => ShellResult = () => ({ code: 0, out: 
   const ran: string[] = [], held: (() => void)[] = []
   let hold = false
   const sh = async (script: string) => {
+    if (script === SCRIPT.rateUsed) return { code: 1, out: '' } // the spend's account reading, apart
     ran.push(script)
     if (hold && script !== SCRIPT.rateReset) await new Promise<void>(r => held.push(r))
     return answer(script)
@@ -142,15 +143,47 @@ describe('GitHub budget', () => {
 
   it('counts the engine\'s gh calls by bucket, purpose and task, beside the account\'s GraphQL points', async () => {
     const s = shell()
-    const sh = budgeted(s.sh, undefined)
+    const sh = budgeted(s.sh, 'm1')
     await sh(SCRIPT.prBatch, ['/home/user/project/worktrees/WH-1', 'q', 'b'])
     await sh(SCRIPT.ghRuns, ['/home/user/project/worktrees/WH-2', 'b', ''])
     await sh(SCRIPT.push, ['/home/user/project/worktrees/WH-2', 'b']) // no gh: not counted
-    const spent = ghSpend()
-    expect(spent).toMatchObject({ calls: { graphql: 1, core: 1 }, by: { prBatch: 1, ghRuns: 1 }, tasks: { 'WH-1': 1, 'WH-2': 1 }, blocked: 0 })
-    const line = spendLine(spent, spent.since + SPEND_MS, { used: 900, reset: 50 }, { used: 400, reset: 50 })
-    expect(line).toBe('[gh] engine, last 10 min: graphql 1, core 1; by purpose prBatch 1, ghRuns 1; by task WH-1 1, WH-2 1; 0 held by a limit; account GraphQL: 500 points meanwhile (900 this hour)')
-    expect(spendLine(spent, spent.since, { used: 30, reset: 99 }, { used: 400, reset: 50 })).toContain('account GraphQL: 30 points since its hourly reset')
+    const w = ghSpend('m1')!
+    expect(w).toMatchObject({ calls: { graphql: 1, core: 1 }, by: { prBatch: 1, ghRuns: 1 }, tasks: { 'WH-1': 1, 'WH-2': 1 }, blocked: 0 })
+    const line = (start: { used: number, reset: number } | undefined, end?: { used: number, reset: number }) => spendLine('m1', { ...w, start }, w.since + SPEND_MS, end)
+    expect(line({ used: 400, reset: 50 }, { used: 900, reset: 50 })).toBe('[gh] engine on m1, last 10 min: graphql 1, core 1; by purpose prBatch 1, ghRuns 1; by task WH-1 1, WH-2 1; 0 held by a limit; account GraphQL: 500 points meanwhile (900 this hour)')
+    expect(line({ used: 400, reset: 50 }, { used: 30, reset: 99 })).toContain('account GraphQL: 30 points since its hourly reset, within the window')
+    // Never a negative spend: a reading from another of GitHub's counters is said as such.
+    expect(line({ used: 100, reset: 50 }, { used: 10, reset: 50 })).toContain('readings disagree (100 then 10 this hour')
+    expect(line(undefined, { used: 10, reset: 50 })).toContain('10 points this hour (no reading when the window opened)')
     expect(buckets(SCRIPT.rateUsed)).toEqual([])
+  })
+
+  // Review of WHR-854: two machines (two gh accounts) never share a window nor a reading.
+  it('keeps each machine\'s calls and account readings apart, each window starting from the reading that closed the last', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {})
+    try {
+      const machine = (readings: number[]) => async (script: string) =>
+        (script === SCRIPT.rateUsed ? { code: 0, out: `${readings.shift()} 50` } : { code: 0, out: 'ok' })
+      const a = budgeted(machine([100, 160]), 'm1'), b = budgeted(machine([10, 12]), 'm2')
+      const later = async () => { vi.setSystemTime(Date.now() + SPEND_MS); await flush() }
+      await a(SCRIPT.prInfo, ['/w/WH-1', 'b'])
+      await b(SCRIPT.prInfo, ['/w/WH-2', 'b'])
+      await later()
+      await a(SCRIPT.ghRuns, ['/w/WH-1', 'b', '']) // closes m1's first window (read: 100), counted in its next
+      await b(SCRIPT.ghRuns, ['/w/WH-2', 'b', ''])
+      await b(SCRIPT.prInfo, ['/w/WH-3', 'b'])
+      await flush()
+      await later()
+      await a(SCRIPT.prInfo, ['/w/WH-1', 'b'])
+      await b(SCRIPT.prInfo, ['/w/WH-2', 'b'])
+      await flush()
+      expect(info.mock.calls.map(c => String(c[0]))).toEqual([
+        '[gh] engine on m1, last 10 min: graphql 1; by purpose prInfo 1; by task WH-1 1; 0 held by a limit; account GraphQL: 100 points this hour (no reading when the window opened)',
+        '[gh] engine on m2, last 10 min: graphql 1; by purpose prInfo 1; by task WH-2 1; 0 held by a limit; account GraphQL: 10 points this hour (no reading when the window opened)',
+        '[gh] engine on m1, last 10 min: core 1; by purpose ghRuns 1; by task WH-1 1; 0 held by a limit; account GraphQL: 60 points meanwhile (160 this hour)',
+        '[gh] engine on m2, last 10 min: core 1, graphql 1; by purpose ghRuns 1, prInfo 1; by task WH-2 1, WH-3 1; 0 held by a limit; account GraphQL: 2 points meanwhile (12 this hour)',
+      ])
+    } finally { info.mockRestore(); vi.useRealTimers() }
   })
 })

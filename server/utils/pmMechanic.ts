@@ -611,37 +611,46 @@ async function readPr(task: Task, run: Run, sh: Seen['sh'], now: number) {
 // GraphQL call per project and machine (PR_BATCH branches a call), instead of
 // one gh pr list each. A branch with no open PR there, or a call that fails,
 // is read by readPr as before (prInfo: a merged PR, the commit it holds). A
-// base whose tip moved (a merge of the queue) has its other PRs read next tick.
+// base whose tip moved (a merge of the queue) has its other PRs read too, in a
+// second batch of the same tick: they never fall back to one read each.
+type Due = { task: Task, run: Run }
 async function prefetchPrs(deps: PmLaunchDeps, tasks: Task[], projects: Project[], runs: Run[], now: number) {
-  const groups = new Map<string, { sh: Seen['sh'], due: { task: Task, run: Run }[] }>()
+  const groups = new Map<string, { sh: Seen['sh'], all: Due[] }>()
   for (const task of tasks) {
     if (task.state === 'todo' || !task.step?.started || task.step.done || task.parked || task.waitKind === 'auth' || actionRunning(task.id)) continue
     const p = projects.find(x => x.key === task.project), t = p ? await deps.store.workflow(p.key) : null, run = workerOf(runs, task.id)
-    if (!p || !t || !run || !readsPr(task, taskPlan(t, task, p)) || fresh(prReads.get(task.id), task, run, now)) continue
+    if (!p || !t || !run || !readsPr(task, taskPlan(t, task, p))) continue
     let on: string | undefined
     try { on = runOn(deps, run) } catch { continue }
-    const key = `${on ?? ''}|${task.project}`, g = groups.get(key) ?? { sh: actionShell(deps, on), due: [] }
-    g.due.push({ task, run })
+    const key = `${on ?? ''}|${task.project}`, g = groups.get(key) ?? { sh: actionShell(deps, on), all: [] }
+    g.all.push({ task, run })
     groups.set(key, g)
   }
   for (const [key, g] of groups) {
-    for (let i = 0; i < g.due.length; i += PR_BATCH) {
-      const part = g.due.slice(i, i + PR_BATCH)
-      const r = await g.sh(SCRIPT.prBatch, [part[0]!.run.worktree, prBatchQuery(part.length), ...part.map(x => x.run.branch)]).catch(() => null)
-      const prs = r?.code === 0 ? readPrBatch(r.out, part.length) : undefined
-      for (const [j, { task, run }] of part.entries()) {
-        const found = prs?.[j]
-        if (!found) continue
-        const h = await g.sh(SCRIPT.head, [run.worktree]).catch(() => null)
-        if (h?.code !== 0) continue
-        const { baseTip, ...pr } = found, tip = `${key}|${pr.baseRefName}`
-        if (baseTip && tips.has(tip) && tips.get(tip) !== baseTip) {
-          for (const [id, read] of prReads) if (read.group === key && read.base === pr.baseRefName && !part.some(x => x.task.id === id)) prReads.set(id, { ...read, until: 0, same: 0 })
-        }
-        if (baseTip) tips.set(tip, baseTip)
-        keepRead(task, run, { code: 0, out: `${lastLine(h.out)}\n${JSON.stringify([pr])}` }, now, key)
-      }
+    const tried = new Set<string>()
+    const due = () => g.all.filter(x => !tried.has(x.task.id) && !fresh(prReads.get(x.task.id), x.task, x.run, now))
+    // Round 1: those due; round 2: those a base move made due in round 1.
+    for (let round = 0, todo = due(); round < 2 && todo.length; round++, todo = due()) {
+      for (const x of todo) tried.add(x.task.id)
+      for (let i = 0; i < todo.length; i += PR_BATCH) await batchPrs(g.sh, key, todo.slice(i, i + PR_BATCH), now)
     }
+  }
+}
+async function batchPrs(sh: Seen['sh'], key: string, part: Due[], now: number) {
+  const r = await sh(SCRIPT.prBatch, [part[0]!.run.worktree, prBatchQuery(part.length), ...part.map(x => x.run.branch)]).catch(() => null)
+  const prs = r?.code === 0 ? readPrBatch(r.out, part.length) : undefined
+  for (const [j, { task, run }] of part.entries()) {
+    const found = prs?.[j]
+    if (!found) continue
+    const h = await sh(SCRIPT.head, [run.worktree]).catch(() => null)
+    if (h?.code !== 0) continue
+    const { baseTip, ...pr } = found, tip = `${key}|${pr.baseRefName}`
+    // The base moved: the PRs on it read earlier are due again (until 0), for round 2.
+    if (baseTip && tips.has(tip) && tips.get(tip) !== baseTip) {
+      for (const [id, read] of prReads) if (read.group === key && read.base === pr.baseRefName && !part.some(x => x.task.id === id)) prReads.set(id, { ...read, until: 0, same: 0 })
+    }
+    if (baseTip) tips.set(tip, baseTip)
+    keepRead(task, run, { code: 0, out: `${lastLine(h.out)}\n${JSON.stringify([pr])}` }, now, key)
   }
 }
 
