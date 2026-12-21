@@ -12,6 +12,7 @@ import { failure, type CoreInputDeps } from './coreInput'
 import { readCoreScreen, withTranscript, type TranscriptDeps } from './coreScreen'
 import { keysFor, sameQuestion, sameOptionLabel, promptIdentity, opencodeAllowLit } from './choices'
 import { answerOpencode, opencodeAt, OPENCODE_ASK } from './opencodeApi'
+import { unfoldKey } from './codexAsk'
 import type { Choices, Pane } from '../../shared/types'
 
 export interface CoreChooseDeps extends CoreInputDeps, TranscriptDeps {
@@ -68,7 +69,25 @@ export async function coreChoose(deps: CoreChooseDeps, b: Body) {
     if (now.choices.unseenCursor && !(deps.colors && opencodeAllowLit(await deps.colors(p).catch(() => '')))) {
       throw new HerdrError('stale', 'The selection moved in the terminal — answer there.')
     }
-    const keys = keysFor(now.choices, i)
+    let keys = keysFor(now.choices, i)
+    // A folded Codex question (codexAsk) is unfolded first, the answer sent once it shows:
+    // Codex takes keys arriving together for typing (a digit only moves, an Enter is lost).
+    // The keys then come from the open question, whose cursor reopens where it was left.
+    // The bare "Open the question" (no transcript) only unfolds: the open question is another card.
+    const unfold = unfoldKey(now.choices)
+    if (unfold && keys[0] === unfold && keys.length > 1) {
+      await deps.call('terminal.keys', { terminal: p.coreAddress, keys: [unfold] }, 10000)
+      for (let tries = 0; ; tries++) {
+        await sleep(150)
+        const after = await readPrompt(deps, p)
+        const open = after.choices
+        if (open && open.identity === now.choices.identity && !unfoldKey(open) && sameOptionLabel(open.options[i]?.label, option.label)) {
+          keys = keysFor(open, i)
+          break
+        }
+        if (tries >= 6) throw new HerdrError('stale', 'The question did not open — check the current screen.')
+      }
+    }
     if (keys.length) await deps.call('terminal.keys', { terminal: p.coreAddress, keys }, 10000)
     if (option.free && now.choices.form) {
       // omp's form types in place: wait for the cursor to reach the row, then send the text.
