@@ -381,14 +381,16 @@ read-only, a short whiteboard. On a computer of
 at least 1280 px they open beside the conversation or Home's list, like Settings (drag the panel's left edge
 to resize it); otherwise in a sheet. On a page without the panel (the board, a settings page) the open
 panel hides rather than turning into a sheet, and is back beside the next conversation. The panel stays open after a reload, on the linked file it
-showed if that file still exists, kept on each device (the sheet does not reopen). They follow the home tab by default (**Follow
-tab**), with a muted line saying which (*Work · following the tab*); the menu at the top shows
-**All** or one tab instead (every group and every machine shown as its own tab, in the bar's
-order), and the choice follows you across devices. A tab shows its own notes and the ones
+showed if that file still exists, kept on each device (the sheet does not reopen). They follow Home's tabs by default (**Follow
+tab**), both rows: the machine tab and the [project tab](#projects-as-tabs), with a muted line saying which
+(*Work · following the tab*, *Work · WHR · following the tabs* once a project tab is picked); the menu at the top shows
+**All** or one tab instead (every group and every machine shown as its own tab, then the project groups and projects, in
+the bars' order), and the choice follows you across devices. A tab shows its own notes and the ones
 scoped All; a group's tab also shows the notes of its machines, so a machine's note stays
-there when the machine joins a group. A tab with no note of its own says so (*No notes for
-Work yet*) above the All notes. Each note shows its title, its
-scope and its lines: headings, `---` separators drawn as a thin rule, checkboxes you cannot tick, project key badges (a task id opens its
+there when the machine joins a group. A project's tab shows that project's notes and those of the project groups holding
+it; a project group's tab shows the group's and its projects'. With the project tab on All, only the machine tab counts.
+The tabs with no note of their own say so (*No notes for Work yet*) above the All notes. Each note shows its title, its
+scope (a project's key badge for a note scoped to a project) and its lines: headings, `---` separators drawn as a thin rule, checkboxes you cannot tick, project key badges (a task id opens its
 sheet), the agents' own badges, and links. A link to a place in wherdr opens it in place, a
 link to another note scrolls to it. A link to a Markdown file the agents wrote under the
 notes folder (`plans/x.md`, see [notes file put](alfred.md#notes)) opens it rendered in the
