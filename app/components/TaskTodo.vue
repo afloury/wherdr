@@ -231,7 +231,8 @@ const ASK_LABEL: Record<WaitKind, [string, string]> = { question: ['Its agent as
 .todo-say { color: var(--text); font-weight: 600; overflow-wrap: anywhere; }
 /* Same band as the TL;DR (TaskTldr), in the blocked colour. */
 .todo-block { display: grid; gap: 6px; min-width: 0; padding: 10px 12px; border: 1px solid var(--line); border-left: 2px solid var(--blocked); background: color-mix(in srgb, var(--blocked) 9%, var(--bg)); }
-.todo-block-label { display: flex; align-items: center; gap: 6px; color: var(--blocked); font: 600 12px/1.4 var(--mono); text-transform: uppercase; letter-spacing: .04em; }
+/* A little of --text keeps the label AA on the tint in every theme. */
+.todo-block-label { display: flex; align-items: center; gap: 6px; color: color-mix(in srgb, var(--blocked) 75%, var(--text)); font: 600 12px/1.4 var(--mono); text-transform: uppercase; letter-spacing: .04em; }
 .todo-block-icon { width: 14px; height: 14px; flex: none; }
 .todo-block-detail summary { display: inline-flex; align-items: center; min-height: 44px; color: var(--muted); font: 12px/1.4 var(--mono); cursor: pointer; }
 .todo-block-detail summary::before { content: '▸'; margin-right: 6px; }
