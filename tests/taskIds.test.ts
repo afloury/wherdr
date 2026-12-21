@@ -1,0 +1,30 @@
+// @vitest-environment happy-dom
+import { describe, expect, it } from 'vitest'
+import { markTaskIds, taskIdParts } from '../app/utils/taskIds'
+
+const known = (key: string) => key === 'ACME' || key === 'WD2'
+
+describe('task ids in a conversation', () => {
+  it('cuts out the ids of a known key, punctuation around them kept as text', () => {
+    expect(taskIdParts('See ACME-12, (WD2-3) and **ACME-4**.', known)).toEqual([
+      'See ', { id: 'ACME-12', key: 'ACME' }, ', (', { id: 'WD2-3', key: 'WD2' }, ') and **', { id: 'ACME-4', key: 'ACME' }, '**.',
+    ])
+  })
+
+  it('leaves unknown keys and ids that are part of a longer word as text', () => {
+    for (const text of ['OTHER-12', 'ACME-12a', 'x-ACME-12', 'ACME-12-3', 'ACME-12.md', 'acme-12', 'A-12']) {
+      expect(taskIdParts(text, known)).toEqual([text])
+    }
+  })
+
+  it('marks the rendered text, never inside code, a link or a code block', () => {
+    const root = document.createElement('div')
+    root.innerHTML = '<p>Done: <strong>ACME-1</strong>, OTHER-2 and <code>ACME-3</code> <a href="https://example.com">ACME-4</a></p><pre><code>ACME-5</code></pre>'
+    const slots = markTaskIds(root, known)
+    expect(slots.map(s => s.dataset.task)).toEqual(['ACME-1'])
+    expect(root.querySelector('strong .md-task-id')?.textContent).toBe('ACME-1')
+    expect(root.textContent).toBe('Done: ACME-1, OTHER-2 and ACME-3 ACME-4ACME-5')
+    // A second pass finds nothing new.
+    expect(markTaskIds(root, known)).toEqual([])
+  })
+})

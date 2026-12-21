@@ -107,6 +107,12 @@ Claude Code, Codex, omp, Devin, Command Code, Antigravity, Hermes Agent, OpenCod
   an action in a task's sheet), never what the message says. A tap opens the task's sheet over
   the conversation. A task that is not on the board says so; a block with any other line stays
   plain code. Alfred and coordinators get this in their instructions.
+- **Task ids as badges**: a task id written in a message, an agent's or your own (`WHR-861`,
+  **WHR-855**), shows as its project's key badge in the project's colour, as a note's `[[KEY-12]]`,
+  when its key (2 to 8 capitals or digits, a capital first) is a project or workspace of this
+  wherdr; any other key stays text. A tap opens the task's sheet over the conversation (one not
+  on the board says so). Code, links, `wherdr` blocks, a quote's reference line and the Terminal
+  view keep the id as text, and copy, quote and read-aloud keep it as written.
 - <a id="places-an-agent-opens-for-you"></a>**Places an agent opens for you**: when you ask Alfred or a project's coordinator to show you
   a place, it can open it in the wherdr you are on (`wherdr alfred ui open
   '#/settings?section=phone'`, `wherdr pm ui open '…'`): of the apps showing its conversation,
