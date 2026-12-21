@@ -49,6 +49,11 @@
 
 ### On a phone
 
+- **Action menus**: a row's, tab's or ⋯ menu opens as a sheet from the bottom: its title on the
+  left (with the project's key badge for a project or a coordinator), the close cross at the right,
+  then the actions as full-width rows (icon, label, a chevron when it opens another place, red
+  when it stops or deletes), in blocks under their small group labels, and a **Cancel** row at the
+  bottom.
 - **Compact agent header**: a 44 px bar holds Back, one two-line identity, Terminal and Options.
   The identity shows the pane name, then its square state indicator, state label and agent kind.
   Tap it (always available, even for a lone pane) for the machine/space context and everything

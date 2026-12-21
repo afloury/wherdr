@@ -183,7 +183,12 @@ the project and task sheets are 920 px wide. The check is
 [core-sheets.spec.ts](../tests/e2e/core-sheets.spec.ts).
 
 Reuse [MenuSheet.vue](../app/components/MenuSheet.vue), `.menu`, `.menu-group`,
-`.menu-sep` and `.menu-note` for action lists and grouped menus. Use
+`.menu-sep` and `.menu-note` for action lists and grouped menus. MenuSheet draws its
+items as `.menu.rows`: square full-width rows (52 px, `--surface`, a 1 px `--line`
+between rows and around each block, `--surface-2` when pressed or focused), a
+`separator` starting a new block 12 px below, a `group` as the block's mono label,
+`nav` items ending with a chevron, and a Cancel row last; `openMenu`'s third
+argument puts a project's key badge before the title. Use
 [SpaceMenu.vue](../app/components/SpaceMenu.vue) as the example of a menu that
 adapts between phone sheets and desktop dropdowns. Avoid parallel sheet or menu
 implementations.

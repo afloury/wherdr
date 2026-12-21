@@ -11,24 +11,24 @@ import { barArrows } from '~/utils/machineBar'
 import { longPress } from '~/utils/longPress'
 import type { BarStyle } from '~/utils/machineBar'
 
-export interface TabEntry { id: string, label: string, n: number, status: string | null, title?: string, group: boolean, color?: string, workspace?: boolean, none?: boolean }
+export interface TabEntry { id: string, label: string, n: number, status: string | null, title?: string, group: boolean, color?: string, badge?: string, workspace?: boolean, none?: boolean }
 const props = defineProps<{ entries: TabEntry[], pick: string | null, barStyle: BarStyle, label: string, testid: string, menu?: (id: string) => MenuItem[] }>()
 const emit = defineEmits<{ pick: [id: string] }>()
 const items = (id: string) => props.menu?.(id) ?? []
 
-let pressed: { id: string, label: string } | null = null
+let pressed: TabEntry | null = null
 const lp = longPress({
   onPress: () => {
     const list = pressed ? items(pressed.id) : []
     if (!pressed || !list.length) return
     haptic()
-    openMenu(list, pressed.label)
+    openMenu(list, pressed.label, pressed.badge ? { text: pressed.badge, color: pressed.color } : undefined)
   },
 })
 // Touch or narrow screen only: otherwise the floating context menu handles it.
 function onDown(e: PointerEvent, b: TabEntry) {
   if (!sheetMenus.value) return
-  pressed = { id: b.id, label: b.label }
+  pressed = b
   lp.down(e)
 }
 function pickTab(id: string) {
