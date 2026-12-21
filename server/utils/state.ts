@@ -313,12 +313,14 @@ const coordinatorAt = async (address: string) => {
 // folder added with --add-dir, at its start: WHR-648): core's alerts never see it, so its
 // push goes from here, once per question. Only once it stayed up SCREEN_ASK_MS: the box of
 // a folder wherdr made is answered by wherdr within that time (answerOwnTrust, syncWaits).
+// Also a Codex question queued mid-turn (codexAsk): core still reports the turn as working.
 const SCREEN_ASK_MS = 10_000
 const screenAsked = new Map<string, { asked: string, at: number, sent?: true }>()
 function notifyScreenQuestions(coreStatus: Map<string, string | null | undefined>, now = Date.now()) {
   for (const p of state.panes) {
     const core = coreStatus.get(p.id)
-    const asked = (!core || core === 'unknown') && p.status === 'blocked' && p.coreAddress && /\bone\s+you\s+trust\?/.test(p.prompt?.question || '') ? p.prompt!.identity || p.prompt!.question! : null
+    const trust = (!core || core === 'unknown') && /\bone\s+you\s+trust\?/.test(p.prompt?.question || '')
+    const asked = (trust || (p.agent === 'codex' && core === 'working')) && p.status === 'blocked' && p.coreAddress && p.prompt ? p.prompt.identity || p.prompt.question || '' : null
     let seen = screenAsked.get(p.id)
     if (asked === null) { screenAsked.delete(p.id); continue }
     if (seen?.asked !== asked) screenAsked.set(p.id, seen = { asked, at: now })

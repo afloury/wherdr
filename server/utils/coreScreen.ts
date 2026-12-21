@@ -10,6 +10,7 @@ import { hasTranscript } from '../../shared/agentKind'
 import { parseOmpStatus } from '../../shared/ompStatus'
 import { parseChoices, parseOmpPrompt, parseOpencodePrompt, opencodeAllowLit, looseIdentity, callIdentity, pickCall, completeClaudeAsk, type ClaudeAsked } from './choices'
 import type { PendingCall } from './promptDetail'
+import { completeCodexAsk, parseCodexQueued } from './codexAsk'
 import { queueSendNow, readDraft, sameText } from './coreDraft'
 import { lastSentText, sendingTo } from './submitting'
 import { fieldHolds } from '../../shared/queuedMatch'
@@ -65,6 +66,9 @@ export interface CoreReading {
 
 // Pure: screen text of an agent -> what to show. `status`: core's own, if any.
 export function readCoreScreen(text: string, agent: string | null | undefined, status: string | null | undefined): CoreReading {
+  // Codex's question asked mid-turn (codexAsk): its turn goes on, the question is Your turn.
+  const queued = agent === 'codex' ? parseCodexQueued(text) : null
+  if (queued) return { status: 'blocked', choices: { ...queued, identity: looseIdentity(queued) }, interaction: 'native' }
   const tail = text.trimEnd().split('\n').slice(-14).join('\n')
   const working = WORKING.test(tail)
     || (agent === 'agy' && !NUMBERED_OPTION.test(tail)
@@ -100,8 +104,9 @@ export interface TranscriptDeps {
 // AskUserQuestion, or the tool call a permission asks for. Its id becomes the
 // card's identity, and its full command the card's detail (never cut by the width).
 export async function withTranscript(deps: TranscriptDeps, p: Pane, choices: Choices, text: string): Promise<Choices> {
-  if (p.agent === 'claude' && deps.asked) {
-    const asked = completeClaudeAsk(choices, await deps.asked(p).catch(() => []))
+  if ((p.agent === 'claude' || p.agent === 'codex') && deps.asked) {
+    const pending = await deps.asked(p).catch(() => [])
+    const asked = p.agent === 'codex' ? completeCodexAsk(choices, pending) : completeClaudeAsk(choices, pending)
     if (asked !== choices) return asked
   }
   if (!deps.pending || !['claude', 'codex', 'omp', 'pi'].includes(p.agent || '')) return choices
@@ -218,7 +223,7 @@ export function createCoreScreens(deps: CoreScreenDeps) {
     async enrich(panes: Pane[]): Promise<void> {
       // OpenCode has no transcript wherdr reads, but its questions are on screen (parseOpencodePrompt).
       const agents = panes.filter(p => p.coreAddress && p.agent && (hasTranscript(p.agent) || p.agent === 'opencode')
-        && (p.status !== 'working' || (p.agent === 'claude' && deps.viewed(p.id))))
+        && (p.status !== 'working' || p.agent === 'codex' || (p.agent === 'claude' && deps.viewed(p.id))))
       // A working omp is read too, for its context gauge only.
       const ompWorking = panes.filter(p => p.coreAddress && p.agent === 'omp' && p.status === 'working')
       const due = [...agents, ...ompWorking].filter(p => {
@@ -264,6 +269,8 @@ export function createCoreScreens(deps: CoreScreenDeps) {
         }
         const parsed = c.parsed
         const r = parsed.r
+        // A working Codex is read for a question it asks mid-turn (codexAsk) only.
+        if (p.agent === 'codex' && p.status === 'working' && !r.choices) continue
         if (!born.has(p.id)) born.set(p.id, c.at)
         const status = r.status || p.status
         c.open = status !== 'blocked' && status !== 'working'

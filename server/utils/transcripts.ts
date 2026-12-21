@@ -4,6 +4,7 @@ import type { ChatItem, ChatResponse, ClaudeQueueEntry, ModelInfo, ToolUpdate } 
 import { ompToolCall, ompToolResult, ompUserRun } from './ompTools'
 import { pendingClaudeCalls, pendingCodexCalls, pendingOmpCalls, type PendingCall } from './promptDetail'
 import { type ClaudeAsked, type OmpAsked, pendingClaudeAsk, pendingOmpAsk } from './choices'
+import { pendingCodexAsk } from './codexAsk'
 import { cleanModelName, lastModel, mergeOmpModel, ompLastModel, ompModelComplete, ompModelLabel, ompModelResult } from './models'
 import { type FsStat, type MachineFs, localFs } from './fsx'
 import { machinePath } from './machinePath'
@@ -2773,10 +2774,11 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
     return asked
   }
 
-  // Claude: the AskUserQuestion call still unanswered (see pendingClaudeAsk).
+  // Claude: the AskUserQuestion call still unanswered (see pendingClaudeAsk); Codex: its
+  // request_user_input_async questions (pendingCodexAsk).
   const claudeAskCache = new Map<string, { file: string, size: number, asked: ClaudeAsked[] }>()
   async function pendingClaudeQuestions(pane: TranscriptPane): Promise<ClaudeAsked[]> {
-    if (pane.agent !== 'claude') return []
+    if (pane.agent !== 'claude' && pane.agent !== 'codex') return []
     const loc = await locate(pane)
     if (!loc) return []
     let size: number
@@ -2785,7 +2787,7 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
     const c = claudeAskCache.get(pane.id)
     if (c && c.file === loc.file && c.size === size) return c.asked
     let asked: ClaudeAsked[] = []
-    try { asked = pendingClaudeAsk((await reads.readRange(loc.file, Math.max(0, size - PENDING_WINDOW), size)).text.split('\n').map(stripBlobs)) }
+    try { asked = (pane.agent === 'codex' ? pendingCodexAsk : pendingClaudeAsk)((await reads.readRange(loc.file, Math.max(0, size - PENDING_WINDOW), size)).text.split('\n').map(stripBlobs)) }
     catch { asked = [] }
     claudeAskCache.set(pane.id, { file: loc.file, size, asked })
     return asked
