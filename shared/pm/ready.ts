@@ -44,7 +44,7 @@ check pm sh -c 'mkdir -p "$1/worktrees" "$1/tasks" && : > "$1/tasks/.ready-check
 say disk ok "$(df -Pk "$pm" 2>/dev/null | awk 'NR==2 { print $4 }')"
 [ -n "$wherdr" ] && check reach curl -fsS -m 5 -o /dev/null "$wherdr/api/health"
 # Browsers: only for a project that uses Playwright (a dependency or a config file).
-pw=; grep -Eq '"(@playwright/test|playwright)"[[:space:]]*:' "$clone/package.json" 2>/dev/null && pw=1
+pw=; [ -f "$clone/package.json" ] && pw=$(cd "$clone" && node -e 'const p = require(process.argv[1]); const d = { ...p.dependencies, ...p.devDependencies, ...p.optionalDependencies, ...p.peerDependencies }; process.stdout.write(d.playwright || d["@playwright/test"] ? "1" : "")' "$clone/package.json" 2>/dev/null)
 for f in "$clone"/playwright.config.*; do [ -f "$f" ] && pw=1; done
 if [ "$visual" = 1 ] && [ -n "$pw" ]; then
   bin=; for b in "$clone/node_modules/.bin/playwright" "$(command -v playwright 2>/dev/null)" "\${npm_config_cache:-$HOME/.npm}"/_npx/*/node_modules/.bin/playwright; do

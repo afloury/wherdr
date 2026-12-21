@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { READY_SCRIPT, readyOf, readyRefusal, sameRepo } from '../shared/pm/ready'
 import { checkMachine, ensureReady, lastReadiness, readiness } from '../server/utils/pmReady'
@@ -86,7 +86,7 @@ describe('READY_SCRIPT', () => {
 })
 
 describe('READY_SCRIPT browsers check', () => {
-  // A visual task's check in a clone with these files, no Playwright anywhere (HOME and PATH bare).
+  // A visual task's check in a clone with these files, no Playwright anywhere (HOME and PATH bare but node).
   function browsers(files: Record<string, string>) {
     const root = mkdtempSync(join(tmpdir(), 'ready-'))
     try {
@@ -94,7 +94,7 @@ describe('READY_SCRIPT browsers check', () => {
       mkdirSync(clone)
       for (const [name, text] of Object.entries(files)) writeFileSync(join(clone, name), text)
       const out = execFileSync('sh', ['-c', READY_SCRIPT, 'sh', clone, '', '', '0', '1', '0'], {
-        cwd: root, encoding: 'utf8', env: { PATH: '/usr/bin:/bin', HOME: root, GIT_CEILING_DIRECTORIES: root },
+        cwd: root, encoding: 'utf8', env: { PATH: `${dirname(process.execPath)}:/usr/bin:/bin`, HOME: root, GIT_CEILING_DIRECTORIES: root },
       })
       return out.split('\n').filter(l => l.startsWith('browsers '))
     } finally { rmSync(root, { recursive: true, force: true }) }
@@ -102,7 +102,7 @@ describe('READY_SCRIPT browsers check', () => {
 
   it('does not apply to a project without Playwright (a JVM screenshot tool, say)', () => {
     expect(browsers({ 'build.gradle.kts': '' })).toEqual([])
-    expect(browsers({ 'package.json': '{ "devDependencies": { "vitest": "4" } }' })).toEqual([])
+    expect(browsers({ 'package.json': '{ "scripts": { "playwright": "echo optional" }, "devDependencies": { "vitest": "4" } }' })).toEqual([])
   })
 
   it('names what to do when a Playwright project lacks it, never an npm log', () => {
