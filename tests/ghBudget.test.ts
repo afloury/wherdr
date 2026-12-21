@@ -31,6 +31,7 @@ describe('GitHub budget', () => {
     expect(buckets(SCRIPT.rateReset)).toEqual([]) // costs no quota, never blocked
     expect(buckets(SCRIPT.push)).toEqual([])
     expect(limited('You have exceeded a secondary rate limit.', ['core'])).toEqual(['core', 'graphql', 'search'])
+    expect(limited("invalid character 'S' looking for beginning of value", ['core'])).toEqual(['core', 'graphql', 'search'])
     expect(limited('HTTP 403: API rate limit exceeded', ['core', 'graphql'])).toEqual(['core'])
   })
 

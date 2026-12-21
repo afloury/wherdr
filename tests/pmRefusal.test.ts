@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { actionFix, agentCatchingUp, refusalSaid, thrownReason, turnText } from '../shared/pm/refusal'
+import { actionFix, agentCatchingUp, refusalSaid, thrownReason, turnText, blockSaid, modelRefusal } from '../shared/pm/refusal'
 import { CoreError } from '../bin/lib/hc.mjs'
 import { initialState } from '../shared/pm/steps'
 
@@ -69,4 +69,19 @@ it('keeps herdr-core\'s kind and hint in a thrown action\'s reason', () => {
   expect(thrownReason(new CoreError('unavailable', 'herdr-core rejected the request', 'machine box is offline'))).toBe('herdr-core rejected the request (unavailable: machine box is offline)')
   expect(thrownReason(new CoreError('rpc', 'herdr-core rejected the request'))).toBe('herdr-core rejected the request')
   expect(thrownReason(new Error('No worktree'))).toBe('No worktree')
+})
+
+it('says each block in one plain sentence, with only the buttons that can end it, the recommended one first', () => {
+  const raw = "pr: invalid character 'S' looking for beginning of value"
+  // A GitHub hiccup: Try again, then Open the PR; never the agent, even where it could be asked.
+  expect(blockSaid({ error: raw, fixable: true, pr: true })).toEqual({ say: 'GitHub did not answer properly: try again in a minute.', detail: raw, acts: ['retry', 'pr'] })
+  expect(blockSaid({ error: 'merge: HTTP 502 Bad Gateway', fixable: true, pr: false })?.acts).toEqual(['retry'])
+  // The agent's to fix: Ask the agent first; not when it cannot be asked (no worker started).
+  expect(blockSaid({ error: 'merge: 2 check(s) failed', fixable: true, pr: true })?.acts).toEqual(['fix', 'retry', 'pr'])
+  expect(blockSaid({ error: 'merge: 2 check(s) failed', fixable: false, pr: false })?.acts).toEqual(['retry'])
+  // Nobody knows: a plain sentence, the raw text under Details, Try again only (nothing says it is the agent's).
+  expect(blockSaid({ error: 'merge: exit code 1', fixable: true, pr: false })).toEqual({ say: expect.stringMatching(/^The step's action failed for a reason wherdr does not recognize: try again\./), detail: 'merge: exit code 1', acts: ['retry'] })
+  // A model refusal: Continue with the same model.
+  expect(blockSaid({ waiting: modelRefusal('x', 'codex'), fixable: true, pr: true })).toMatchObject({ detail: 'The agent refused model x (codex): start it again with another model.', acts: ['continue'] })
+  expect(blockSaid({ waiting: 'Its agent asks a question', fixable: false, pr: false })).toBeUndefined()
 })
