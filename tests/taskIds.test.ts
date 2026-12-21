@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from 'vitest'
-import { markTaskIds, taskIdParts } from '../app/utils/taskIds'
+import { markTaskIds, plainTaskIdParts, taskIdParts } from '../app/utils/taskIds'
 
 const known = (key: string) => key === 'ACME' || key === 'WD2'
 
@@ -26,5 +26,14 @@ describe('task ids in a conversation', () => {
     expect(root.textContent).toBe('Done: ACME-1, OTHER-2 and ACME-3 ACME-4ACME-5')
     // A second pass finds nothing new.
     expect(markTaskIds(root, known)).toEqual([])
+    // A key ending in a digit, alone in its text.
+    root.innerHTML = '<p>WD2-3</p>'
+    expect(markTaskIds(root, known).map(s => s.dataset.task)).toEqual(['WD2-3'])
+  })
+
+  it('keeps code, links and addresses of the user\'s plain text as text', () => {
+    const text = 'Fix ACME-1, not `ACME-2`, [ACME-3](https://example.com) or https://example.com/ACME-5\n```wherdr\ntask ACME-4\n```\nthen ACME-6'
+    expect(plainTaskIdParts(text, known).filter(p => typeof p !== 'string')).toEqual([{ id: 'ACME-1', key: 'ACME' }, { id: 'ACME-6', key: 'ACME' }])
+    expect(plainTaskIdParts(text, known).map(p => (typeof p === 'string' ? p : p.id)).join('')).toBe(text)
   })
 })

@@ -25,6 +25,26 @@ export function taskIdParts(text: string, known: (key: string) => boolean): Task
   return parts
 }
 
+// Plain text as the user typed it (Markdown not rendered): the same parts,
+// code (fenced blocks, `wherdr` ones included, and inline code), Markdown links
+// and web addresses kept whole as text.
+const LITERAL = /```[\s\S]*?(?:```|$)|`[^`\n]*`|\[[^\]\n]*\]\([^)\s]*\)|\b[a-z][\w+.-]*:\/\/\S+/gi
+export function plainTaskIdParts(text: string, known: (key: string) => boolean): TaskIdPart[] {
+  const parts: TaskIdPart[] = []
+  let at = 0
+  for (const m of [...text.matchAll(LITERAL), { index: text.length, 0: '' }]) {
+    parts.push(...taskIdParts(text.slice(at, m.index), known), m[0])
+    at = m.index! + m[0].length
+  }
+  // Neighbouring text pieces joined back.
+  return parts.reduce<TaskIdPart[]>((out, p) => {
+    if (p === '') return out
+    if (typeof p === 'string' && typeof out.at(-1) === 'string') out[out.length - 1] += p
+    else out.push(p)
+    return out
+  }, [])
+}
+
 // Never inside code, a link or a control, nor a `wherdr` block's cards.
 const SKIP = 'code, pre, a, button, .wherdr-block, .w-choices, .w-questions, .code-block, .md-task-id'
 
@@ -37,7 +57,7 @@ export function markTaskIds(root: HTMLElement, known: (key: string) => boolean):
   const texts: Text[] = []
   const walker = doc.createTreeWalker(root, 4 /* NodeFilter.SHOW_TEXT */)
   for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-    if (/[A-Z]-\d/.test(n.nodeValue || '') && !n.parentElement?.closest(SKIP)) texts.push(n as Text)
+    if (/[A-Z0-9]-\d/.test(n.nodeValue || '') && !n.parentElement?.closest(SKIP)) texts.push(n as Text)
   }
   const slots: HTMLElement[] = []
   for (const text of texts) {

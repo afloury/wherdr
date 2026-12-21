@@ -6,14 +6,14 @@
 // project (WHR-12, utils/taskIds.ts) shows as its key badge, a tap opening the
 // task's sheet; a reference line stays as written.
 import { refSegments, type Reference } from '#shared/reference'
-import { taskIdParts } from '~/utils/taskIds'
+import { plainTaskIdParts } from '~/utils/taskIds'
 
 const props = defineProps<{ text: string }>()
 // Blank lines around a quote only set it apart in the message as sent.
 const segments = computed(() => refSegments(props.text)
   .map(s => (s.kind === 'ref' ? s : { ...s, text: s.text.replace(/^\n+|\n+$/g, '') }))
   .filter(s => s.kind === 'ref' || s.text))
-const parts = (text: string) => taskIdParts(text, key => Boolean(projectBadgeOf(key)))
+const parts = (text: string) => plainTaskIdParts(text, key => Boolean(projectBadgeOf(key)))
 function openTask(e: MouseEvent, id: string) {
   if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
   e.preventDefault()
