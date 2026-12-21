@@ -39,6 +39,8 @@ export const allText = (r: ShellResult) => [r.out, r.err].filter(Boolean).join('
 
 // The remote branch $b deleted, only while it is still at commit $r.
 const DELETE_REF = 'git push -q --force-with-lease="refs/heads/$b:$r" origin ":refs/heads/$b" 2>"$_e" || { cat "$_e"; exit 1; }; echo deleted'
+// GitHub's GraphQL quota as GraphQL itself counts it: answers when spent, spends none (ghBudget.ts buckets).
+export const RATE_PROBE = `gh api graphql -f query='{rateLimit{used remaining resetAt}}'`
 // Each script runs in the task's worktree ($1); its other arguments follow.
 // The last line of a successful run is its result (a commit or a link).
 // $_e holds a git or gh call's stderr, printed on stdout only when it fails: a
@@ -119,7 +121,11 @@ fi
 git push -q origin "HEAD:refs/heads/$t" 2>"$_e" || { cat "$_e"; exit 1; }
 git rev-parse HEAD`,
   // The reset time (epoch seconds) of a spent GitHub quota, REST or GraphQL; none spent: nothing.
-  rateReset: `gh api rate_limit --jq '[.resources.core, .resources.graphql | select(.remaining == 0) | .reset] | max // empty' 2>/dev/null`,
+  // GraphQL's own rateLimit answers even when spent; gh api rate_limit can show
+  // its GraphQL bucket far from the truth (WHR-854: 2982 left there, 0 here).
+  rateReset: `{ gh api rate_limit --jq '.resources.core | select(.remaining == 0) | .reset'; ${RATE_PROBE} --jq '.data.rateLimit | select(.remaining == 0) | .resetAt | fromdate'; } 2>/dev/null | sort -n | tail -1`,
+  // The account's GraphQL points used in this hour's window, then the window's reset (epoch seconds).
+  rateUsed: `${RATE_PROBE} --jq '.data.rateLimit | "\\(.used) \\(.resetAt | fromdate)"' 2>/dev/null`,
   push: `${IN} ${CLEAN} git push -q origin "HEAD:refs/heads/$1" 2>"$_e" || { cat "$_e"; exit 1; }; git rev-parse HEAD`,
   // Opens the PR, or puts an open one back on the right base. Body on stdin.
   // A PR of the branch already merged (by hand, or a merge GitHub did but
@@ -173,7 +179,7 @@ printf '%s\\n' "\${cur#* }"`,
   // kept to their oids. Only gh's JSON line is read, its stderr apart; none:
   // gh's output as it was, unreadable, tried again.
   prInfo: `${IN} h=$(git rev-parse HEAD) || exit 1
-o=$(gh pr list --head "$1" --state open --json url,baseRefName,headRefOid,mergeStateStatus,statusCheckRollup,files,additions,deletions,commits -q 'map(.commits |= map({oid}))' 2>"$_e") || { cat "$_e"; exit 1; }
+o=$(gh pr list --head "$1" --state open -L 1 --json url,baseRefName,headRefOid,mergeStateStatus,statusCheckRollup,files,additions,deletions,commits -q 'map(.commits |= map({oid}))' 2>"$_e") || { cat "$_e"; exit 1; }
 j=$(printf '%s\\n' "$o" | grep '^\\[' | tail -1)
 [ -n "$j" ] || { printf '%s\\n' "$h" "$o"; exit 0; }
 if [ "$j" = "[]" ]; then
@@ -186,6 +192,11 @@ EOF
   if [ "$j" = "[]" ] && [ -n "$pj" ]; then j="[$(printf '%s\\n' "\${pj#* }" | sed 's/}$/,"stray":true}/')]"; fi
 fi
 printf '%s\\n' "$h" "$j"`,
+  // The open PR of many task branches in one GraphQL call (WHR-854): the query
+  // ($2, prBatchQuery) takes branch i (the arguments after it) as $bi; the
+  // repository is the worktree's. gh's JSON on stdout, read by readPrBatch.
+  prBatch: `${IN} q=$1; shift; k=$#; i=0; for b do set -- "$@" -f "b$i=$b"; i=$((i + 1)); done; shift $k
+gh api graphql -F owner='{owner}' -F name='{repo}' -f query="$q" "$@" 2>"$_e" || { cat "$_e"; exit 1; }`,
   // The branch's latest PR closed without a merge (--state closed lists merged ones too): its link.
   prClosed: `${IN} gh pr list --head "$1" --state closed --json url,state -q '[.[] | select(.state == "CLOSED")][0].url // empty' 2>"$_e" || { cat "$_e"; exit 1; }`,
   // The step's method ($3), else the first the repo allows: merge commit, squash, rebase.
@@ -315,7 +326,7 @@ ${DELETE_REF}`,
 export const SLOW_SECS = 300
 export const SLOW = new Set<string>([SCRIPT.land, SCRIPT.push, SCRIPT.pr, SCRIPT.catchUp, SCRIPT.merge])
 // Scripts that only read GitHub: one already running with the same arguments is joined (ghBudget.ts).
-export const GH_READS = new Set<string>([SCRIPT.prInfo, SCRIPT.prClosed, SCRIPT.ghRuns, SCRIPT.ghFailed, SCRIPT.failedLog])
+export const GH_READS = new Set<string>([SCRIPT.prInfo, SCRIPT.prBatch, SCRIPT.prClosed, SCRIPT.ghRuns, SCRIPT.ghFailed, SCRIPT.failedLog])
 
 export interface Check { name?: string, context?: string, status?: string, conclusion?: string, state?: string }
 // merged: no PR open, this one of the branch is merged already and holds the
@@ -335,6 +346,61 @@ export function readPrInfo(out: string): { head: string, prs: PrInfo[] } | undef
     } catch { /* an earlier line may be the JSON */ }
   }
 }
+// SCRIPT.prBatch's query for n branches: each one's newest open PR with what
+// SCRIPT.prInfo reads, and its base branch's tip (to see the base move). About
+// 5 GraphQL requests per branch, so up to PR_BATCH branches cost 1 point; one
+// gh pr list of 30 PRs with their commits' authors costs about 31.
+export const PR_BATCH = 20
+export function prBatchQuery(n: number) {
+  const vars = Array.from({ length: n }, (_, i) => `,$b${i}:String!`).join('')
+  const prs = Array.from({ length: n }, (_, i) => `p${i}:pullRequests(headRefName:$b${i},states:OPEN,first:1,orderBy:{field:CREATED_AT,direction:DESC}){nodes{...f}}`).join(' ')
+  return `query($owner:String!,$name:String!${vars}){repository(owner:$owner,name:$name){${prs}}}
+fragment f on PullRequest{url baseRefName headRefOid mergeStateStatus additions deletions baseRef{target{oid}} files(first:100){nodes{path}} commits(first:100){nodes{commit{oid}}} tip:commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){nodes{...on StatusContext{context state} ...on CheckRun{name status conclusion}}}}}}}}`
+}
+type Nodes<T> = { nodes?: (T | null)[] } | null | undefined
+interface GqlPr extends Omit<PrInfo, 'files' | 'commits' | 'statusCheckRollup'> {
+  baseRef?: { target?: { oid?: string } } | null
+  files?: Nodes<{ path: string }>
+  commits?: Nodes<{ commit: { oid: string } }>
+  tip?: Nodes<{ commit: { statusCheckRollup?: { contexts?: Nodes<Check> } | null } }>
+}
+const nodes = <T>(c: Nodes<T>) => (c?.nodes ?? []).filter((x): x is T => !!x)
+// SCRIPT.prBatch's answer: per branch, in order, its open PR as SCRIPT.prInfo
+// gives it, with its base's tip (baseTip); null when it has none open (prInfo
+// then looks for a merged one). Unreadable, or a GraphQL error: undefined.
+export function readPrBatch(out: string, n: number): ((PrInfo & { baseTip?: string }) | null)[] | undefined {
+  let body: { data?: { repository?: Record<string, Nodes<GqlPr>> | null }, errors?: unknown[] }
+  try { body = JSON.parse(out.trim()) } catch { return }
+  const repo = body?.data?.repository
+  if (!repo || body.errors?.length) return
+  const all: ((PrInfo & { baseTip?: string }) | null)[] = []
+  for (let i = 0; i < n; i++) {
+    const c = repo[`p${i}`]
+    if (c === undefined) return
+    const pr = nodes(c)[0]
+    if (!pr) { all.push(null); continue }
+    const { baseRef, files, commits, tip, ...rest } = pr
+    all.push({ ...rest, files: nodes(files), commits: nodes(commits).map(x => ({ oid: x.commit.oid })),
+      statusCheckRollup: nodes(nodes(tip)[0]?.commit.statusCheckRollup?.contexts), ...(baseRef?.target?.oid ? { baseTip: baseRef.target.oid } : {}) })
+  }
+  return all
+}
+
+// The follow path's wait for a GitHub rate limit (WHR-854): until when, from the
+// budget's or gh's words (retryWait, a minute at least); not a limit: undefined.
+export function limitUntil(r: ShellResult, now: number): number | undefined {
+  const text = allText(r)
+  return r.code !== 0 && RATE_LIMITED.test(text) ? now + retryWait(0, text) : undefined
+}
+// The task's change for that wait: its step's limited (the card's "retries at")
+// and a log line only when the wait starts or ends, never one per minute.
+export const LIMIT_LOG = { on: 'waiting for GitHub\'s rate limit: the PR is read again once it passes', off: 'GitHub\'s rate limit passed: the PR is read again' }
+export function limitNote(was: number | undefined, until: number | undefined): { limited?: number, log?: string } | undefined {
+  if (was && until) return was === until ? undefined : { limited: until }
+  if (until) return { limited: until, log: LIMIT_LOG.on }
+  if (was) return { log: LIMIT_LOG.off }
+}
+
 // An output's last lines for an error: what looks private masked, at most 300 characters.
 export const outputTail = (out: string) => maskLeaks(out.trim().split('\n').slice(-3).join(' | ')).slice(-300)
 
