@@ -427,6 +427,12 @@ describe('what a task waits for', () => {
       expect(await store.task(t.id)).toMatchObject({ state: 'waiting', waiting: why })
       const wakes = await store.wakes()
       expect(wakes.map(w => [w.coordinator, w.kind, w.reasons])).toEqual([['CO', 'engine', [`${t.id} (Fix): ${why}`]]])
+      // Continue with the same model (a false refusal): working again where it stands, never flagged again.
+      const { continueModel } = await import('../server/utils/pmMechanic')
+      expect(await continueModel(store, t.id)).toMatchObject({ state: 'working', waiting: undefined })
+      await syncWaits(deps)
+      expect((await store.task(t.id))!.state).toBe('working')
+      await expect(continueModel(store, t.id)).rejects.toThrow('does not wait on a model refusal')
     } finally { await fs.rm(dir, { recursive: true, force: true }) }
   })
 })

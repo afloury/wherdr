@@ -9,9 +9,10 @@
 // a note and screenshots back to its worker; it leaves the list too). Anything
 // else that waits (a question, a failure, a decision, another step of the user's)
 // shows its To do tab's answers (TaskTodo, the same actions as the task's sheet,
-// useTaskActions), Try again for a failed action, and Open the task. An agent's
-// question (ReviewQuestion, with its TaskReview) is answered here; a block its worker could fix has Ask
-// the agent to fix it (TaskTodo, Try again then secondary; Try again first when the failure may be outside the code, none when it is): it leaves with The agent is
+// useTaskActions), and Open the task. An agent's question (ReviewQuestion, with its TaskReview)
+// is answered here; a block says what happened in plain words, with only the buttons that end it
+// (TaskTodo, blockSaid: Try again, Ask the agent to fix it when the fix is its, Continue with the
+// same model on a model refusal, Open the PR; the recommended one first). Asked to fix it, it leaves with The agent is
 // fixing it, back only once its badge changes (the agent's question, a new failure);: its choices or another answer go
 // to the agent (POST /api/pm/answer), it leaves the list like an approved one;
 // Open the task stays. Open the agent (AgentButton) is on every task, whatever
@@ -141,7 +142,6 @@ const motion = computed(() => (still.value || !card.value ? 'review-fade' : dir.
 const kind = computed(() => (card.value ? taskTodo(card.value) : undefined))
 // Only a merge to accept: another step of the user's (Create these tasks…) keeps its own button, in the task's sheet.
 const approves = computed(() => !!card.value && (kind.value === 'merge' || kind.value === 'step') && mayAccept(card.value))
-const fixes = computed(() => !!card.value && fixFirst(card.value, kind.value))
 const acts = computed(() => approves.value && !gone.value)
 const row = computed<ToHandle | undefined>(() => (card.value ? taskRow(card.value) : undefined))
 const shotStep = computed(() => (card.value ? shotSteps(card.value)[0] : undefined))
@@ -153,7 +153,7 @@ const notes = computed(() => (card.value && state.value ? { worker: workerNote(c
 
 const pane = computed(() => (card.value?.terminal ? herdrState.value?.panes.find(p => p.coreAddress === card.value!.terminal) : undefined))
 // Each task's own busy, error and refusal: an action still running on one never shows on the next.
-const { busy, error, pressing, refused, failed, forget, press, start, resume, decide, sendBack, restartReview, startWorker, askCoordinator, askFix } = useTaskActions(() => card.value, (id) => { acted = !failed(id) ? id : ''; taskChanged() })
+const { busy, error, pressing, refused, failed, forget, press, start, resume, decide, sendBack, restartReview, startWorker, askCoordinator, askFix, continueModel } = useTaskActions(() => card.value, (id) => { acted = !failed(id) ? id : ''; taskChanged() })
 const rejecting = ref(false)
 watch(() => card.value?.id, () => { rejecting.value = false; acted = '' })
 // Done with the current one: its confirmation, then off the list, the next one shows.
@@ -309,7 +309,7 @@ function onKey(e: KeyboardEvent) {
         </template>
         <ReviewQuestion v-else-if="asked" :card="card" :busy="answering || !!gone" :sent="answered" @send="reply" />
         <TaskTodo v-else-if="kind" :card="card" :kind="kind" :pane="pane" :busy="busy || !!gone" :pressing="pressing" :refused="refused" :failed="!!error || !!refused"
-          @press="press" @start="start" @resume="resume" @decide="decide" @back="reject($event, [])" @review="restartReview" @worker="startWorker" @ask="askCoordinator" @fix="fix" @comments="answer()" />
+          @press="press" @start="start" @resume="resume" @decide="decide" @back="reject($event, [])" @review="restartReview" @worker="startWorker" @ask="askCoordinator" @fix="fix" @continue="continueModel" @comments="answer()" />
         <ReviewReject v-if="acts && rejecting" :card="card" :busy="busy" @send="reject" @cancel="rejecting = false" />
         <p v-if="error" class="error" role="alert" data-testid="review-error">{{ error }}</p>
         <p v-if="approves && refused" class="error" role="alert" data-testid="review-refused">{{ stepRefusalText(refused) }}</p>
@@ -344,7 +344,6 @@ function onKey(e: KeyboardEvent) {
             <UButton color="error" variant="outline" size="xl" :icon="done === 'sent' ? 'i-lucide-check' : 'i-lucide-undo-2'" :class="{ confirmed: done === 'sent' }" :disabled="busy || rejecting || done === 'approved'" data-testid="review-reject-open" @click="!done && (rejecting = true)">{{ done === 'sent' ? tl('Sent back') : tl('Reject') }}</UButton>
           </template>
           <template v-else>
-            <UButton v-if="kind === 'refused' && !gone" :color="fixes ? 'neutral' : 'primary'" :variant="fixes ? 'outline' : 'solid'" size="xl" icon="i-lucide-rotate-ccw" :loading="pressing" :disabled="busy" data-testid="review-retry" @click="press">{{ tl('Try again') }}</UButton>
             <UButton color="neutral" variant="outline" size="xl" icon="i-lucide-square-arrow-out-up-right" data-testid="review-answer" @click="answer()">{{ tl('Open the task') }}</UButton>
           </template>
           <AgentButton :card="card" @opened="open = false" />
