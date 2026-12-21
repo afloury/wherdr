@@ -19,6 +19,7 @@ import { createDevinTranscripts } from './devinTranscripts'
 import { devinSession } from './devinSessions'
 import { codexDaemonReplyKey, type CodexHistory } from './codexDaemon'
 import { clip, isNoise } from './transcriptText'
+import { isMissing } from './transcriptReader'
 import { ANCHOR_BYTES, anchorHash, createBoundedReads, MAX_READ_BYTES, PAGE_ITEMS, WINDOW_BYTES, type BottomRead } from './boundedRead'
 import { createAgyTranscripts } from './agyTranscripts'
 import { agySession } from './agySessions'
@@ -1500,18 +1501,6 @@ export function extractImage(d: Json, index: number, kind?: string | null): Tran
   const lower = String(img.type).toLowerCase()
   const type = IMAGE_TYPES.test(lower) ? lower : 'application/octet-stream'
   return 'blob' in img ? { type, blob: img.blob } : { type, body: Buffer.from(img.data, 'base64') }
-}
-
-// `fs`: disk of the machine where the agents run (local, or remote over SSH).
-// File really missing, as opposed to a failed read (SSH cut,
-// timeout): only absence means "no conversation". Remotely,
-// Shell reads use an explicit missing-path exit code; retain the message
-// fallback for other remote filesystem implementations.
-export function isMissing(e: unknown): boolean {
-  const err = e as { code?: string, message?: string } | null
-  if (!err) return false
-  if (err.code === 'ENOENT' || err.code === 'ENOTDIR') return true
-  return err.code === 'remote' && /no such file|not a directory|introuvable/i.test(err.message || '')
 }
 
 // omp's name for a terminal in ~/.omp/agent/terminal-sessions: the tty without
