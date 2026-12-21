@@ -11,7 +11,9 @@
 // instead, with why (the worker fixes them, or waits to). A step the coordinator holds that
 // waits on the user says what waits, and Ask the coordinator sends it the user's message.
 // The button pressed alone shows it sends (loading) until the server answered, the others
-// disabled meanwhile; once through, a check on it for a moment (DONE_MS), Send back's says Sent back.
+// disabled meanwhile; once through, a check on it for a moment (DONE_MS), Send back's says Sent back,
+// Try again's Started. A step action (Try again's merge) is through once the task left that wait
+// (useTaskActions), not when its request ends after the PR's checks.
 // Under the step's line, below the TL;DR (its `review` slot), every step that is not a stop or a decision
 // shows TaskReview: the task's links and screenshots to look at, one tap each (no screenshots chip above a gallery).
 import { adviceChoices } from '#shared/pm/decisions'
@@ -197,7 +199,7 @@ const ASK_LABEL: Record<WaitKind, [string, string]> = { question: ['Its agent as
       <div v-else class="task-sheet-actions todo-buttons">
         <template v-if="block">
           <UButton v-for="(a, i) in block.acts" :key="a" :color="i === 0 ? 'primary' : 'neutral'" :variant="i === 0 ? 'solid' : 'outline'" size="xl" :icon="confirmed === a ? 'i-lucide-check' : ACT[a].icon" :class="['hit-44', { confirmed: confirmed === a }]"
-            :loading="a === 'retry' ? pressing : sending(a)" :disabled="a !== 'pr' && busy" :to="a === 'pr' ? pr?.url : undefined" :target="a === 'pr' ? '_blank' : undefined" :data-testid="`todo-${a}`" :data-act="a" @click="ACT[a].fire && act(a, ACT[a].fire)">{{ tl(ACT[a].label) }}</UButton>
+            :loading="a === 'retry' ? pressing : sending(a)" :disabled="a !== 'pr' && busy" :to="a === 'pr' ? pr?.url : undefined" :target="a === 'pr' ? '_blank' : undefined" :data-testid="`todo-${a}`" :data-act="a" @click="ACT[a].fire && act(a, ACT[a].fire)">{{ confirmed === 'retry' && a === 'retry' ? tl('Started') : tl(ACT[a].label) }}</UButton>
         </template>
         <UButton v-else-if="fixes" :color="fixesFirst ? 'primary' : 'neutral'" :variant="fixesFirst ? 'solid' : 'outline'" size="xl" :icon="confirmed === 'fix' ? 'i-lucide-check' : 'i-lucide-wrench'" :class="{ confirmed: confirmed === 'fix' }" :loading="sending('fix')" :disabled="busy" data-testid="todo-fix" @click="act('fix', () => emit('fix'))">{{ tl('Ask the agent to fix it') }}</UButton>
         <StepButton v-if="card.userLabel && kind !== 'refused' && !stepAbove" :card="card" :busy="busy" :loading="sending('press')" @press="act('press', () => emit('press'))" />

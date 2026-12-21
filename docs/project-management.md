@@ -1209,8 +1209,7 @@ acts.
 
 A coordinator writes [notes](alfred.md#notes) with `wherdr pm notes list|show|add|edit|remove|file put|file remove`,
 the same commands as Alfred's. It lists, edits, moves (`edit --scope`) and removes any note, whatever its scope. Left out,
-`--scope` of `notes add` is the home tab its project shows in (`all` when it shows in every tab; when it shows in several
-but not all, it names one). Its help asks it to rewrite a note to keep it short rather than add another, and to change or
+`--scope` of `notes add` is its own project (a note then shows under that project's tab and its groups'). Its help asks it to rewrite a note to keep it short rather than add another, and to change or
 remove another project's note only when it is outdated or you ask. Each change is logged with the coordinator's name.
 
 ### Coordinators on other projects
@@ -1693,7 +1692,10 @@ something (Approve, Send back, an answer's choice or *Send*, *Ask the
 coordinator*, *Try again*…) shows a loader from the tap until the server
 answered, on that button and that task only, the others disabled meanwhile, so
 a second tap sends nothing; the task sheet's To do tab does the same, a check on
-the button once it went through. Approve and Send back
+the button once it went through. A step's action that runs long (*Try again* on a
+merge, which waits for the PR's checks) went through as soon as the task leaves that
+wait: *Started* on the button, then the next task; the merge goes on as the task's
+step (*Merging*), and a later failure brings it back to the list. Approve and Send back
 say so on their button (*Approved*, *Sent back*) for a moment, then the next
 task slides in (the arrows slide too, without it; a fade if your system reduces
 motion); a failed action keeps the task with its error. After the last one:

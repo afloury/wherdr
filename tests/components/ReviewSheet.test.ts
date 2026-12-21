@@ -34,6 +34,8 @@ registerEndpoint('/api/pm/handle', () => toHandle(cards))
 registerEndpoint('/api/pm/step-user', { method: 'POST', handler: async (e) => {
   const { id } = await readBody(e) as { id: string }
   if (id === 'HO-X') throw createError({ statusCode: 409, statusMessage: 'The PR has conflicts' })
+  // A merge retried: the task moves on to Merging at once, its request runs on through the checks.
+  if (id === 'HO-L') { cards = cards.map(c => (c.id === id ? { ...c, yourTurn: undefined, column: 'Merging', state: { ...c.state!, yourTurn: undefined, acting: true } } : c)); return new Promise(() => {}) }
   if (id === 'HO-R') return { task: { id, step: { yourTurn: { reason: 'action', badge: 'Merge refused: conflict' } } } }
   accepted.push(id)
   cards = cards.filter(c => c.id !== id)
@@ -284,6 +286,51 @@ it('asks the agent to fix a blocked merge: it leaves at once, and comes back on 
   cards = [{ ...blocked(conflict), yourTurn: 'Its agent asks a question' }, cards[1]!]
   taskSheetTick.value++
   await expect.poll(progress).toBe('1 of 2')
+  w.unmount()
+})
+
+// WHR-857: Try again's request lasts as long as the merge (the PR's checks): the button loads
+// only until the task is seen to move on, then says Started and the sheet goes on.
+it('stops Try again loading once the task moved on, while its merge still runs, goes to All done, and a later failure comes back', async () => {
+  const badge = 'Merge: GitHub rate limit exceeded'
+  cards = [card('HO-L', 'home', { yourTurn: badge, state: { at: 2, started: true, proofs: {}, rounds: {}, yourTurn: { reason: 'action', badge, error: 'API rate limit exceeded' } } })]
+  reviewOpen.value = true
+  const w = await mountSuspended(Home)
+  await expect.poll(shown).toBe('HO-L')
+  q('todo-retry')!.click()
+  await expect.poll(() => !!q('step-user-busy') && cards[0]!.column).toBe('Merging')
+  // The board reads it at Merging: it went through, though its request is still pending.
+  taskSheetTick.value++
+  await expect.poll(() => q('todo-retry')?.textContent).toBe('Started')
+  expect(q('step-user-busy')).toBeNull()
+  await expect.poll(shown).toBe('done')
+  w.unmount()
+})
+
+it('brings back a retried task whose merge fails again while Started shows, even with the same badge', async () => {
+  const badge = 'Merge: GitHub rate limit exceeded'
+  const blocked = () => card('HO-L', 'home', { yourTurn: badge, state: { at: 2, started: true, proofs: {}, rounds: {}, yourTurn: { reason: 'action', badge, error: 'API rate limit exceeded' } } })
+  cards = [blocked()]
+  reviewOpen.value = true
+  const w = await mountSuspended(Home)
+  await expect.poll(shown).toBe('HO-L')
+  q('todo-retry')!.click()
+  await expect.poll(() => cards[0]!.column).toBe('Merging')
+  taskSheetTick.value++
+  await expect.poll(() => q('todo-retry')?.textContent).toBe('Started')
+  // It fails again before the confirmation ends: a new wait, back in the open sheet.
+  cards = [blocked()]
+  taskSheetTick.value++
+  await new Promise(r => setTimeout(r, 600)) // past the confirmation
+  taskSheetTick.value++ // read again: still there
+  await new Promise(r => setTimeout(r, 100))
+  expect([shown(), q('todo-retry')?.textContent]).toEqual(['HO-L', 'Try again'])
+  // The merge fails later: the task comes back to the open sheet with its new block.
+  const again = 'Merge: GitHub did not answer'
+  cards = [card('HO-L', 'home', { yourTurn: again, state: { at: 2, started: true, proofs: {}, rounds: {}, yourTurn: { reason: 'action', badge: again, error: 'bad gateway' } } })]
+  taskSheetTick.value++
+  await expect.poll(shown).toBe('HO-L')
+  expect(q('todo-retry')?.textContent).toBe('Try again')
   w.unmount()
 })
 

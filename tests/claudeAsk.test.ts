@@ -296,6 +296,19 @@ describe('AskUserQuestion of Claude Code 2.1.339+', () => {
     expect(n.identity).toBeTruthy()
   })
 
+  it('keeps the 2.1.339+ layout once the "Ask" header scrolled out (short pane)', () => {
+    const tail = (s: string, n: number) => s.replace(/\s+$/, '').split('\n').slice(-n).join('\n')
+    for (const screen of [core('claude-question-2.1.353'), fx('claude-ask-2.1.353-typed.txt')]) {
+      const c = completeClaudeAsk(parseChoices(tail(screen, 11))!, [FRUIT])
+      expect(c.form).toBe(true)
+      expect(c.options.map(o => o.label)).toEqual(['Apple', 'Pear', 'Banana', CLAUDE_FREE])
+      expect(keysFor({ ...c, cursor: 0 }, 3)).toEqual(['down', 'down', 'down'])
+    }
+    const m = completeClaudeAsk(parseChoices(tail(core('claude-question-multi-2.1.353'), 11))!, [PETS])
+    expect(m.form).toBe(true)
+    expect(m.options.map(o => o.label)).toEqual(['Cat', 'Dog', 'Fish', CLAUDE_FREE, 'Submit'])
+  })
+
   it('reads the plan approval: its feedback typed in place', () => {
     const c = parseChoices(core('claude-plan-2.1.353'))!
     expect(c).toMatchObject({ question: 'Would you like to proceed?', form: true })
