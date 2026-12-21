@@ -151,6 +151,12 @@ describe('runAction', () => {
     const h = fakeDeps([info('COMPLETED'), { code: 0, out: 'same' }])
     expect(await runAction(h.deps, job({ step: 'merge', action: { kind: 'github.merge' }, halted: async () => true }))).toEqual({ ok: false, error: 'merge: the task was stopped' })
     expect(h.calls.length).toBe(2)
+    // Stopped or archived while a rate-limited merge waits to try again: no second merge call.
+    let off = false
+    const rl = fakeDeps([info('COMPLETED'), { code: 0, out: 'same' }, { code: 1, out: 'You have exceeded a secondary rate limit. Retry-After: 60' }])
+    rl.deps.sleep = async () => { off = true }
+    expect(await runAction(rl.deps, job({ step: 'merge', action: { kind: 'github.merge' }, halted: async () => off }))).toEqual({ ok: false, error: 'merge: the task was stopped' })
+    expect(rl.calls.length).toBe(3)
     // Pushed, but the remote branch did not move: refused at once, no wait.
     const stale = { code: 0, out: `abc\n${JSON.stringify([{ url: 'https://pr/1', baseRefName: 'dev', headRefOid: 'old' }])}` }, behind = { code: 0, out: 'behind' }
     const n = fakeDeps([stale, behind, { code: 0, out: 'abc' }, stale, behind, { code: 0, out: 'old' }])
@@ -962,6 +968,12 @@ esac
     u.limit(1, 'You have exceeded a secondary rate limit. Please wait a few minutes before you try again.')
     expect(await u.go()).toEqual({ ok: true, link: 'https://pr/9' })
     expect(u.f.sleeps).toEqual([60_000])
+    // GitHub answers the PR lookup with a page that is not JSON: gh api --jq says only
+    // this (as `gh api zen --jq .` does, WHR-844); tried again like a secondary limit.
+    const j = setup('pr-not-json')
+    j.limit(1, "invalid character 'S' looking for beginning of value")
+    expect(await j.go()).toEqual({ ok: true, link: 'https://pr/9' })
+    expect([j.f.sleeps, j.creates()]).toEqual([[60_000], 1])
     // Limited past every usual try: still waited out, one PR.
     const v = setup('pr-limited-long')
     v.limit(9, 'You have exceeded a secondary rate limit.')
