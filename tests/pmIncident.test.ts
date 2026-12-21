@@ -103,7 +103,11 @@ describe('diagnose: an agent not found but still there, a machine out of reach (
     expect(reachStep(r, true, at(5), at(12)).away).toBe(at(0))
     r = { ...r, power: powerEvents(`${log}\n${pm(at(12), 'Wake', 'Wake from Deep Idle due to UserActivity')}`, r.away!), powerAt: at(12, 5) }
     expect(reachStep(r, true, at(5), at(12, 50)).away).toBe(at(0)) // 50 s after the full wake: not back yet
-    r = reachStep(r, true, at(5), at(13, 1))
+    // A minute after the full wake, its power log read before that minute ran: not back (a DarkWake may have come since).
+    expect(reachStep(r, true, at(5), at(13, 1)).away).toBe(at(0))
+    const dark = { ...r, power: powerEvents(`${log}\n${pm(at(12), 'Wake', 'Wake')}\n${pm(at(12, 50), 'DarkWake', 'DarkWake due to Maintenance')}`, r.away!), powerAt: at(13, 1) }
+    expect(reachStep(dark, true, at(5), at(13, 2)).away).toBe(at(0))
+    r = reachStep({ ...r, powerAt: at(13, 1) }, true, at(5), at(13, 2))
     expect(r.away).toBeUndefined()
     expect(r.gap).toMatchObject({ from: at(0), to: at(12), brief: 1 })
     const [i] = diagnose([agent('1', { machine: 'b', startedAt: at(-5) })], [host, { ...remote, live: 1, reach: r }], noLimit, NOW)

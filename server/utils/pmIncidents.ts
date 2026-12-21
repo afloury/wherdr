@@ -1,7 +1,7 @@
 // Agents gone: the facts read on herdr-core (its machines, the terminals'
 // exit, the local core's start time) and the account's limit data, then the
 // incidents shared/pm/incident.ts decides, recorded once per run.
-import { diagnose, isOpen, limitText, powerEvents, reachStep, slept, stillThere, type GoneAgent, type Reach, type Incident, type LimitAt, type MachineFacts, type TerminalFacts } from '../../shared/pm/incident'
+import { BACK_MS, diagnose, isOpen, limitText, powerEvents, reachStep, slept, stillThere, type GoneAgent, type Reach, type Incident, type LimitAt, type MachineFacts, type TerminalFacts } from '../../shared/pm/incident'
 import { accountQuota } from '../../shared/pm/pace'
 import { LABEL, type LabelledTerminal, type Run } from '../../shared/pm/run'
 import type { Quotas } from '../../shared/types'
@@ -45,9 +45,10 @@ const GRACE_TRIES = 2, GRACE_MS = 3000
 // A remote core's start, from its own `hc server status`.
 const CORE_UP_SCRIPT = 'PATH="$HOME/.local/bin:$PATH"; hc server status --json 2>/dev/null'
 
-// A machine answering again but not back yet: its power log, read at once and then each minute (a DarkWake holds it away).
+// A machine answering again but not back yet: its power log, read at once, each minute, and once its minute ran
+// (only that read lets reachStep count it back: a DarkWake or Sleep after an older read holds it away).
 export async function readPower(deps: IncidentDeps, now = Date.now()) {
-  await Promise.all([...reach].filter(([, r]) => r.away != null && r.back != null && (r.powerAt == null || r.powerAt < r.back || now - r.powerAt > POWER_EVERY_MS)).map(async ([name, r]) => {
+  await Promise.all([...reach].filter(([, r]) => r.away != null && r.back != null && (r.powerAt == null || r.powerAt < r.back || now - r.powerAt > POWER_EVERY_MS || (now - r.back >= BACK_MS && r.powerAt < r.back + BACK_MS))).map(async ([name, r]) => {
     const power = powerEvents(await sh(deps, name, SLEEP_SCRIPT, [], 20), r.away!)
     const cur = reach.get(name)
     if (cur?.away === r.away) reach.set(name, { ...cur, power, powerAt: Date.now() })

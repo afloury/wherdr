@@ -99,7 +99,8 @@ export const darkWakes = (ev: Power[]) => ev.flatMap((e, i) => {
 // A machine's reachability as the engine reads it: ok = its last read answering;
 // away = since when it is out of reach (its last read answering before), through
 // brief wakes (counted), until back = answering since, BACK_MS in a row, with its
-// power log read since (powerAt) and no DarkWake or Sleep last. gap: its last
+// power log read again once that minute ran (powerAt: an older read may miss a
+// DarkWake or Sleep after it) and no DarkWake or Sleep last. gap: its last
 // time away, once back.
 export interface Reach { ok?: number, away?: number, back?: number, brief?: number, power?: Power[], powerAt?: number, gap?: Gap }
 export interface Gap { from: number, to: number, brief: number, power: Power[] }
@@ -111,7 +112,7 @@ export function reachStep(r: Reach, connected: boolean, since: number | null | u
   if (away == null) return { ...r, ok: now }
   const last = r.power?.at(-1)
   const back = Math.max(r.back ?? at, last?.kind === 'Wake' ? last.at : 0)
-  if (now - back < BACK_MS || r.powerAt == null || r.powerAt < back || (last && last.kind !== 'Wake')) return { ...r, ok: now, away, back }
+  if (now - back < BACK_MS || r.powerAt == null || r.powerAt < back + BACK_MS || (last && last.kind !== 'Wake')) return { ...r, ok: now, away, back }
   return { ok: now, gap: { from: away, to: back, brief: r.brief ?? 0, power: r.power ?? [] } }
 }
 
