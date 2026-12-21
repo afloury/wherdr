@@ -3,7 +3,6 @@
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import type { ChatItem, ChatResponse, ConversationHit, ModelInfo } from '../../shared/types'
-import { excerpt, matchAt } from '../../shared/searchText'
 import { SEARCH_DEADLINE_MS } from './conversationSearch'
 import { type MachineFs, localFs } from './fsx'
 import { parseEnviron } from './hermesSessions'
@@ -11,6 +10,7 @@ import { machinePath } from './machinePath'
 import { lastModel } from './models'
 import type { PendingCall } from './promptDetail'
 import { type PageOptions, type PageStep, hash12, pageSteps } from './stepPages'
+import { isMissing, searchSteps } from './transcriptReader'
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any
 export const MAX_PI_FILES = 64, MAX_PI_SESSION_BYTES = 24 * 1024 * 1024
@@ -40,7 +40,6 @@ const baseOf = (s: string) => s.split(/[/\\]/).pop() || '', isPiBin = (s: string
 export const isPiArgv = (a: readonly string[] | undefined) => Boolean(a?.length && (isPiBin(a[0]!) || (/^(?:node(?:js)?|bun|tsx|npx)$/.test(baseOf(a[0]!)) && a[1] && isPiBin(a[1]))))
 const hasFlags = (a: readonly string[] | undefined) => Boolean(a?.some(x => /^(?:--no-session|-c|--continue|-r|--resume|(?:--agent-dir|--session-dir|--session|--session-id)(?:=|$))/.test(x)))
 const isJsonl = (f: string) => Boolean(f) && !f.includes('\0') && f.endsWith('.jsonl')
-const isMissing = (e: unknown) => { const x = e as { code?: string, message?: string } | null; return Boolean(x && (x.code === 'ENOENT' || x.code === 'ENOTDIR' || (x.code === 'remote' && /no such file|not a directory|introuvable/i.test(x.message || '')))) }
 const stripBlobs = (s: string) => (s.length > 50000 ? s.replace(/"data"\s*:\s*"[A-Za-z0-9+/=]{500,}"/g, '"data":""').replace(/"data:image\/[^"]{500,}"/g, '""') : s)
 
 /** Validate a pi `--session-id` token (traversal-safe). */
@@ -334,12 +333,7 @@ export function createPiTranscripts(deps: PiTranscriptsDeps) {
   async function search(target: PiLoc | PiPane, query: string, deadline = Date.now() + SEARCH_DEADLINE_MS, opts?: PiLocateSource): Promise<{ hits: Omit<ConversationHit, 'pane' | 'agent' | 'title'>[], limited: boolean, kind: string }> {
     if (Date.now() >= deadline) return { hits: [], limited: true, kind: 'pi' }
     const r = await readTarget(target, opts); if ('miss' in r) return { hits: [], limited: false, kind: 'pi' }; if ('err' in r) throw r.err
-    const hits: Omit<ConversationHit, 'pane' | 'agent' | 'title'>[] = []
-    for (let i = r.b.steps.length - 1; i >= 0; i--) {
-      if (Date.now() >= deadline) return { hits, limited: true, kind: 'pi' }
-      for (const item of r.b.steps[i]!.items) { if (item.role !== 'user' && item.role !== 'assistant') continue; const at = matchAt(item.text || '', query); if (at < 0) continue; hits.push({ role: item.role, text: item.text!.slice(0, 180), excerpt: excerpt(item.text!, at, 120, query), ts: item.ts ?? null, offset: r.b.steps[i]!.idx }); if (hits.length === 8) return { hits, limited: i > 0, kind: 'pi' } }
-    }
-    return { hits, limited: false, kind: 'pi' }
+    return searchSteps(r.b.steps, query, deadline, 'pi')
   }
   return { locate, chat, model, pendingTool, search, forget }
 }

@@ -2,8 +2,9 @@ import { createHash, type Hash } from 'node:crypto'
 import { imageTagCount, uploadNames, withoutUploads } from '../../shared/queuedMatch'
 import type { ChatItem, ChatResponse, ClaudeQueueEntry, ModelInfo, ToolUpdate } from '../../shared/types'
 import { ompToolCall, ompToolResult, ompUserRun } from './ompTools'
-import { pendingClaudeCalls, pendingCodexCalls, pendingOmpCalls, type PendingCall } from './promptDetail'
-import { type ClaudeAsked, type OmpAsked, pendingClaudeAsk, pendingOmpAsk } from './choices'
+import { pendingClaudeCalls, pendingCodexCalls, pendingGeminiCalls, pendingOmpCalls, type PendingCall } from './promptDetail'
+import { type ClaudeAsked, type OmpAsked, pendingClaudeAsk, pendingGeminiAsk, pendingOmpAsk } from './choices'
+import { pendingCodexAsk } from './codexAsk'
 import { cleanModelName, lastModel, mergeOmpModel, ompLastModel, ompModelComplete, ompModelLabel, ompModelResult } from './models'
 import { type FsStat, type MachineFs, localFs } from './fsx'
 import { machinePath } from './machinePath'
@@ -19,11 +20,17 @@ import { createDevinTranscripts } from './devinTranscripts'
 import { devinSession } from './devinSessions'
 import { codexDaemonReplyKey, type CodexHistory } from './codexDaemon'
 import { clip, isNoise } from './transcriptText'
+import { isMissing } from './transcriptReader'
 import { ANCHOR_BYTES, anchorHash, createBoundedReads, MAX_READ_BYTES, PAGE_ITEMS, WINDOW_BYTES, type BottomRead } from './boundedRead'
 import { createAgyTranscripts } from './agyTranscripts'
 import { agySession } from './agySessions'
 import { type HermesLoc, createHermesTranscripts, locateHermes } from './hermesTranscripts'
 import { createPiTranscripts } from './piTranscripts'
+import { type OpencodeLoc, createOpencodeTranscripts } from './opencodeTranscripts'
+import { isSqliteUnsupported } from './sqliteDb'
+import { opencodeDbPath, opencodeSelect, opencodeSession } from './opencodeSessions'
+import { geminiArgvIndex, geminiRoot, geminiSession } from './geminiSessions'
+import { createGeminiTranscripts } from './geminiTranscripts'
 import { readParsedJobs } from './claudeJobs'
 
 const PREVIEW_BYTES = 256 * 1024 // card previews read this much first (latestReply)
@@ -38,8 +45,9 @@ export interface TranscriptPane {
   title?: string | null
 }
 
-export interface Loc { file: string, session: string, guessed?: boolean, python?: string }
+export interface Loc { file: string, session: string, guessed?: boolean, python?: string, pid?: number }
 const hermesLoc = (loc: Loc): HermesLoc => ({ db: loc.file, session: loc.session, ...(loc.python ? { python: loc.python } : {}) })
+const opencodeLoc = (loc: Loc): OpencodeLoc => ({ db: loc.file, session: loc.session, ...(loc.pid ? { pid: loc.pid } : {}) })
 interface CodexRollout { file: string, id: string, ts: number, mtimeMs: number }
 // Window in which a Codex's conversation is created around its appearance.
 const CODEX_BIRTH_BEFORE = 5000
@@ -1496,18 +1504,6 @@ export function extractImage(d: Json, index: number, kind?: string | null): Tran
   return 'blob' in img ? { type, blob: img.blob } : { type, body: Buffer.from(img.data, 'base64') }
 }
 
-// `fs`: disk of the machine where the agents run (local, or remote over SSH).
-// File really missing, as opposed to a failed read (SSH cut,
-// timeout): only absence means "no conversation". Remotely,
-// Shell reads use an explicit missing-path exit code; retain the message
-// fallback for other remote filesystem implementations.
-export function isMissing(e: unknown): boolean {
-  const err = e as { code?: string, message?: string } | null
-  if (!err) return false
-  if (err.code === 'ENOENT' || err.code === 'ENOTDIR') return true
-  return err.code === 'remote' && /no such file|not a directory|introuvable/i.test(err.message || '')
-}
-
 // omp's name for a terminal in ~/.omp/agent/terminal-sessions: the tty without
 // `/dev/`, `/` -> `-` (`pts/3` -> `pts-3`, `ttys003` stays). `ps` may print
 // the macOS tty as `s003` and a process without terminal as `?`/`??`/`-`.
@@ -1530,6 +1526,10 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
   const cmd = createCommandCodeState({ fs })
   const agy = createAgyTranscripts({ home, fs, now })
   const hermes = createHermesTranscripts({ fs })
+  const opencode = createOpencodeTranscripts({ fs })
+  // OpenCode panes whose machine cannot read OpenCode (no binary, no node:sqlite).
+  const opencodeUnsupported = new Set<string>()
+  const gemini = createGeminiTranscripts({ fs })
   const pi = createPiTranscripts({ home, fs, herdr, parse: (lines, h, cwd) => parseOmp(lines, h, [], cwd, 'pi') })
   // File -> state (size, generation) and when this server first saw it, for
   // whole-second mtimes (see SETTLE_MS); `file|size|gen` -> checksum of the
@@ -1617,16 +1617,19 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
   }
 
   // ------------------------------------------------------------ localisation
-  // Antigravity's binary and core's agent label use several names.
-  const PROCESS_NAMES: Record<string, string[]> = { agy: ['agy', 'antigravity', 'antigravity-cli'], hermes: ['hermes'] }
+  // Antigravity's binary and core's agent label use several names. OpenCode
+  // is one compiled binary, `opencode` (its npm launcher is a node script).
+  // Gemini is a node script, matched past node's flags (geminiArgvIndex).
+  const PROCESS_NAMES: Record<string, string[]> = { agy: ['agy', 'antigravity', 'antigravity-cli'], hermes: ['hermes'], opencode: ['opencode'], gemini: [] }
   async function paneProcess(paneId: string, kind: string) {
     const r = await herdr('pane.process_info', { pane_id: paneId }, 4000)
     const procs: Json[] = (r.process_info && r.process_info.foreground_processes) || []
     const names = PROCESS_NAMES[kind] || [kind]
     // Hermes is a Python script: `python …/bin/hermes`.
     const match = procs.find(p => names.includes(p.name) || names.includes(path.basename((p.argv && p.argv[0]) || ''))
-      || (kind === 'hermes' && names.includes(path.basename((p.argv && p.argv[1]) || ''))))
-    return match || (kind === 'devin' || kind === 'agy' || kind === 'hermes' ? null : procs[0]) || null
+      || (kind === 'hermes' && names.includes(path.basename((p.argv && p.argv[1]) || '')))
+      || (kind === 'gemini' && geminiArgvIndex(p.argv) >= 0))
+    return match || (['devin', 'agy', 'hermes', 'opencode', 'gemini'].includes(kind) ? null : procs[0]) || null
   }
 
   const encodeCwd = (cwd: string) => cwd.replace(/[^A-Za-z0-9]/g, '-')
@@ -1922,6 +1925,27 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
         const screen = async () => String((await herdr('pane.screen', { pane_id: pane.id }, 4000)).text || '')
         const h = proc ? await locateHermes(fs, home, proc, screen) : null
         if (h) loc = { file: h.db, session: h.session, ...(h.python ? { python: h.python } : {}) }
+      } else if (pane.agent === 'opencode') {
+        // The session the terminal shows, never a guess; on another machine,
+        // read by the pane's own OpenCode binary.
+        const db = opencodeDbPath({}, home)
+        const proc = db ? await paneProcess(pane.id, 'opencode') : null
+        const pid = fs !== localFs && Number.isSafeInteger(proc?.pid) ? proc!.pid as number : undefined
+        try {
+          const id = proc && db ? await opencodeSession({ argv: proc.argv, argvExact: proc.argvExact, cwd: proc.cwd || pane.cwd, startedAt: proc.startedAt, title: pane.title }, opencodeSelect(fs, db, pid)) : null
+          if (id) loc = { file: db!, session: id, ...(pid ? { pid } : {}) }
+          opencodeUnsupported.delete(pane.id)
+        } catch (e) {
+          if (!isSqliteUnsupported(e)) throw e
+          opencodeUnsupported.add(pane.id)
+        }
+      } else if (pane.agent === 'gemini') {
+        // The session file the terminal writes to, never a guess. Gemini's own
+        // GEMINI_CLI_HOME is not read from its process yet.
+        const root = geminiRoot({}, home)
+        const proc = root ? await paneProcess(pane.id, 'gemini') : null
+        const file = proc ? await geminiSession(fs, root!, { argv: proc.argv, argvExact: proc.argvExact, cwd: proc.cwd || pane.cwd, startedAt: proc.startedAt }) : null
+        if (file) loc = { file, session: path.basename(file, '.jsonl') }
       } else if (pane.agent === 'codex') loc = await locateCodexPane(pane)
       else if (pane.agent === 'pi') loc = await pi.locate(pane, true)
       else if (pane.agentSession) {
@@ -2278,6 +2302,8 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
     if (pane.agent === 'devin') return devin.search({ ...pane, agentSession: loc.session }, query, deadline)
     if (pane.agent === 'agy') return agy.search({ ...pane, agentSession: loc.session }, query, deadline)
     if (pane.agent === 'hermes') return hermes.search(hermesLoc(loc), query, deadline)
+    if (pane.agent === 'opencode') return opencode.search(opencodeLoc(loc), query, deadline)
+    if (pane.agent === 'gemini') return gemini.search(loc, query, deadline)
     if (pane.agent === 'pi') return pi.search(loc, query, deadline)
     // The transcript path tells the real kind (closed agent mislabeled).
     const kind = transcriptKind(loc.file) || pane.agent
@@ -2330,7 +2356,7 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
       if (history) return history
     }
     const loc = await locate(pane, Boolean(opts.fresh))
-    if (!loc) return { available: false, reason: 'not_found' }
+    if (!loc) return { available: false, reason: pane.agent === 'opencode' && opencodeUnsupported.has(pane.id) ? 'unsupported' : 'not_found' }
     if (pane.agent === 'devin') {
       const r = await devin.chat({ ...pane, agentSession: loc.session }, opts)
       for (const item of r.items || []) if (item.role === 'assistant' && item.ref) replyKeys.set(item, `devin:${r.session}:${item.ref}`)
@@ -2344,6 +2370,17 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
     if (pane.agent === 'hermes') {
       const r = await hermes.chat(hermesLoc(loc), opts)
       for (const item of r.items || []) if (item.role === 'assistant' && item.ref) replyKeys.set(item, `hermes:${r.session}:${item.ref}`)
+      return r
+    }
+    if (pane.agent === 'opencode') {
+      const r = await opencode.chat(opencodeLoc(loc), opts)
+      for (const item of r.items || []) if (item.role === 'assistant' && item.ref) replyKeys.set(item, `opencode:${r.session}:${item.ref}`)
+      return r
+    }
+    if (pane.agent === 'gemini') {
+      const r = await gemini.chat(loc, opts)
+      if (!r.available) { locCache.delete(pane.id); lastLoc.delete(pane.id) }
+      for (const item of r.items || []) if (item.role === 'assistant' && item.ref) replyKeys.set(item, `gemini:${r.session}:${item.ref}`)
       return r
     }
     if (pane.agent === 'pi') {
@@ -2496,7 +2533,8 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
     // Command Code previews come from the guarded chat itself until the
     // short-preview path carries generation evidence.
     if (pane.agent === 'cmd') return null
-    if (pane.agent === 'agy' || pane.agent === 'hermes' || pane.agent === 'pi') return null // SQLite or branched tree, not linear JSONL.
+    if (pane.agent === 'agy' || pane.agent === 'hermes' || pane.agent === 'opencode' || pane.agent === 'pi') return null // SQLite or branched tree, not linear JSONL.
+    if (pane.agent === 'gemini') return null // Upserted messages: the end alone is not the conversation.
     if (!hasTranscript(pane.agent)) return null
     const loc = await locate(pane)
     if (!loc) return null
@@ -2539,7 +2577,7 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
     if (!loc || path.basename(loc.file) !== fileId) return null
     if (pane.agent === 'devin') return devin.image({ ...pane, agentSession: loc.session }, fileId, ref, index)
     if (pane.agent === 'agy') return agy.image({ ...pane, agentSession: loc.session }, fileId, ref, index)
-    if (pane.agent === 'hermes') return null
+    if (pane.agent === 'hermes' || pane.agent === 'opencode' || pane.agent === 'gemini') return null
     const m = /^(\d+):(\d+)$/.exec(String(ref || ''))
     if (!m) return null
     const off = Number(m[1])
@@ -2596,9 +2634,17 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
       const loc = await locate(pane)
       return loc ? hermes.model(hermesLoc(loc)) : null
     }
+    if (pane.agent === 'opencode') {
+      const loc = await locate(pane)
+      return loc ? opencode.model(opencodeLoc(loc)) : null
+    }
     if (pane.agent === 'pi') {
       const loc = await locate(pane)
       return loc ? pi.model(loc) : null
+    }
+    if (pane.agent === 'gemini') {
+      const loc = await locate(pane)
+      return loc ? gemini.model(loc) : null
     }
     if (!pane.agent || !['claude', 'codex', 'omp', 'cmd'].includes(pane.agent)) return null
     const loc = await locate(pane)
@@ -2691,7 +2737,7 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
       const loc = await locate(pane)
       return loc ? pi.pendingTool(loc) : []
     }
-    if (pane.agent !== 'claude' && pane.agent !== 'codex' && pane.agent !== 'omp') return []
+    if (!['claude', 'codex', 'omp', 'gemini'].includes(pane.agent || '')) return []
     const loc = await locate(pane)
     if (!loc) return []
     let size: number
@@ -2704,7 +2750,7 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
       const r = await reads.readRange(loc.file, Math.max(0, size - PENDING_WINDOW), size)
       const lines = r.text.split('\n').map(stripBlobs)
       const kind = transcriptKind(loc.file) || pane.agent
-      calls = kind === 'codex' ? pendingCodexCalls(lines) : kind === 'omp' ? pendingOmpCalls(lines) : pendingClaudeCalls(lines, home)
+      calls = kind === 'codex' ? pendingCodexCalls(lines) : kind === 'omp' ? pendingOmpCalls(lines) : kind === 'gemini' ? pendingGeminiCalls(lines) : pendingClaudeCalls(lines, home)
     } catch { calls = [] }
     pendingCache.set(pane.id, { file: loc.file, size, calls })
     return calls
@@ -2728,10 +2774,11 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
     return asked
   }
 
-  // Claude: the AskUserQuestion call still unanswered (see pendingClaudeAsk).
+  // Claude: the AskUserQuestion call still unanswered (see pendingClaudeAsk); Codex: its
+  // request_user_input_async questions (pendingCodexAsk); Gemini: its ask_user call (pendingGeminiAsk).
   const claudeAskCache = new Map<string, { file: string, size: number, asked: ClaudeAsked[] }>()
   async function pendingClaudeQuestions(pane: TranscriptPane): Promise<ClaudeAsked[]> {
-    if (pane.agent !== 'claude') return []
+    if (pane.agent !== 'claude' && pane.agent !== 'codex' && pane.agent !== 'gemini') return []
     const loc = await locate(pane)
     if (!loc) return []
     let size: number
@@ -2740,7 +2787,7 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
     const c = claudeAskCache.get(pane.id)
     if (c && c.file === loc.file && c.size === size) return c.asked
     let asked: ClaudeAsked[] = []
-    try { asked = pendingClaudeAsk((await reads.readRange(loc.file, Math.max(0, size - PENDING_WINDOW), size)).text.split('\n').map(stripBlobs)) }
+    try { asked = (pane.agent === 'codex' ? pendingCodexAsk : pane.agent === 'gemini' ? pendingGeminiAsk : pendingClaudeAsk)((await reads.readRange(loc.file, Math.max(0, size - PENDING_WINDOW), size)).text.split('\n').map(stripBlobs)) }
     catch { asked = [] }
     claudeAskCache.set(pane.id, { file: loc.file, size, asked })
     return asked
@@ -2751,6 +2798,7 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
     const last = lastLoc.get(paneId)
     if (last) agy.forgetFile(last.file)
     pi.forget(paneId)
+    opencodeUnsupported.delete(paneId)
     locCache.delete(paneId)
     lastLoc.delete(paneId)
     selections.delete(paneId)

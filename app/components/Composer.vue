@@ -408,6 +408,7 @@ async function interrupt() {
     if (r.restored !== undefined) {
       restoreDraft(draft, r.restored)
       outboxTakenBack(props.paneId, r.restored)
+      releaseSend(props.paneId, r.restored)
       focusEnd()
       const back = tl('Stopped: your message is back in the field', 'Arrêté : ton message est revenu dans le champ')
       if (r.lost) toast(back, true, lostPhotosText(r.lost))
@@ -615,7 +616,7 @@ async function pasteFromClipboard() {
 
 // ------------------------------------------------------------ "/" list
 // "/" at the start of the field lists what the agent offers after it, commands and skills (omp,
-// Claude Code and pi say what they have: composables/useSlashCommands.ts), narrowing as the word
+// Claude Code, OpenCode and pi say what they have: composables/useSlashCommands.ts), narrowing as the word
 // grows. Up and Down move, Tab and Enter complete the highlighted one (a tap does too), Escape
 // closes the list. For another agent, a message that goes on past its first word, or while
 // there is no answer, the field is as it always was.

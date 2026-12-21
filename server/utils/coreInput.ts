@@ -5,7 +5,7 @@ import { coreCall, CoreError } from './core'
 import { HerdrError } from './herdr'
 import { keepPastes } from './pastes'
 import { fieldGap, fieldHolds, fieldHoldsRawPhoto, isBareBang, isSlashCommand, PASTE_TAG, pasteCollapses, uploadNames, withoutUploads } from '../../shared/queuedMatch'
-import { corePaint, pasting, readDraft, sameText } from './coreDraft'
+import { corePaint, noField, pasting, readDraft, sameText } from './coreDraft'
 import { noteSubmitting, type Submitting } from './submitting'
 import { clearKeys } from './unqueue'
 import { inTurn, typingInto } from './terminalTurns'
@@ -21,7 +21,7 @@ export interface CoreInputDeps {
   refresh: () => void
   /** After a Stop from the conversation: the prompt Claude put back into its field, taken out of it. */
   takeBack?: (p: Pane) => Promise<{ text: string, lost: number } | null>
-  /** Claude: text in its input field now (its gray suggestion left out), null when empty. */
+  /** Claude: text in its input field now (its gray suggestion left out), null when empty; throws `no_field` while a menu covers it. */
   field?: (p: Pane) => Promise<string | null>
   /** Claude: its plain screen, to tell an empty field from a Claude reading nothing (see `unread`). */
   screen?: (p: Pane) => Promise<string | undefined>
@@ -61,6 +61,8 @@ export function coreInputDeps(held?: CoreInputDeps['held']): CoreInputDeps {
       if (typed && sameText(typed.text, seen.text)) return typed.text
       // Empty while Claude takes in a paste: not read yet, the text is coming.
       if (pasting(plain)) throw new HerdrError('pasting', 'Claude is still pasting')
+      // A picker or menu (/resume, /model…) is no empty field: never typed into (WHR-765).
+      if (noField(plain)) throw new HerdrError('no_field', MENU_OPEN)
       return null
     },
     screen: async p => ((await coreCall(process.env.HC_SOCKET || '', 'terminal.read', { terminal: p.coreAddress, lines: 0 }, 4000)) as { text?: string }).text,
@@ -207,12 +209,14 @@ export async function coreSend(deps: CoreInputDeps, b: { pane_id?: unknown, text
     paste: () => mem.begin(terminal, id, text),
     none: () => mem.drop(id),
     done: () => mem.record(terminal, id, text),
-  }).finally(() => sending.delete(id))
+  }).finally(() => { sending.delete(id); mem.end(id) })
   sending.set(id, { terminal, text, at, run })
   return run
 }
 const unconfirmedDelivery = () => Object.assign(new HerdrError('delivery_unconfirmed', 'Delivery was not confirmed: check the terminal before sending again'), { unconfirmed: true })
 const sending = new Map<string, { terminal: string, text: string, at: number, run: ReturnType<typeof sendOnce> }>()
+// Still being sent here (its record `sending` is not over yet).
+export const isSending = (id: string) => sending.has(id)
 
 // Read only the evidence tied to this ID and terminal. The pane's current
 // status and its transcript do not link a turn or a reply to a client ID.
@@ -285,6 +289,8 @@ export const holdEnter = (text: string) => (uploadNames(text).length && !pasteCo
 // pasted again without it rather than sent with it.
 const hidesHold = (field: string, text: string) => PASTE_TAG.test(field) && holdEnter(text) !== text
 
+export const MENU_OPEN = 'Claude is showing a menu: close it, then send again.'
+
 // Behind another writer (or just after it), Claude may still be taking its
 // text out of the field: a few looks before calling the field busy.
 const BUSY_LOOKS = 5
@@ -315,8 +321,9 @@ async function typeIn(deps: CoreInputDeps, p: Pane, text: string, pastes: unknow
   for (let i = 0; field; i++) {
     const seen = await field(p).then(t => (t ? 'text' : null), (e: unknown) => e)
     if (seen === null) break
-    if (Date.now() >= startBy) throw new HerdrError('input_busy', 'Claude’s input could not be confirmed empty in time: nothing was typed, send again.')
+    if (Date.now() >= startBy) throw new HerdrError('input_busy', (seen as HerdrError)?.code === 'no_field' ? MENU_OPEN : 'Claude’s input could not be confirmed empty in time: nothing was typed, send again.')
     if (seen === 'text' ? !waited || i >= BUSY_LOOKS : i >= BUSY_LOOKS) {
+      if ((seen as HerdrError)?.code === 'no_field') throw new HerdrError('input_busy', MENU_OPEN)
       if (seen === 'text' || (seen as HerdrError)?.code === 'pasting') throw new HerdrError('input_busy', 'Claude’s input still holds text that was not sent: send it or clear it first, then send again.')
       failure(seen)
     }
@@ -442,10 +449,13 @@ async function submitLeftInput(deps: CoreInputDeps, p: Pane, field: (p: Pane) =>
   const deadline = started + waitMs
   let last: string | undefined
   let raw = false
+  const slash = isSlashCommand(text)
   const look = async (times = 1) => {
     await new Promise(res => setTimeout(res, settle * times))
-    // A failed read is no empty field: not taken, no Enter on it either.
-    const now = await field(p).catch(() => undefined)
+    // A failed read is no empty field: not taken, no Enter on it either. Nor is
+    // a missing field (a menu opened), except after a slash command: the
+    // command itself opened that menu, so it was taken (WHR-765).
+    const now = await field(p).catch((e: unknown) => (slash && (e as HerdrError)?.code === 'no_field' ? null : undefined))
     if (now) last = now
     return now === '' ? null : now
   }

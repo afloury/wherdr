@@ -2,6 +2,7 @@
 // (see coreTerm.ts). An open stream keeps a task's agent from its release,
 // what is typed in it counts as the user's message to it (pmTalk.ts).
 import { streamOpen, userWrote } from '../../utils/pmTalk'
+import { resumeAtReset } from '../../utils/resumeAtReset'
 
 const sessions = new Map<string, TermSession>()
 const addresses = new Map<string, string>()
@@ -24,7 +25,8 @@ export default defineWebSocketHandler({
   message(peer, message) {
     const raw = messageText(message)
     if (raw) sessions.get(peer.id)?.onMessage(raw)
-    if (raw?.includes('"terminal.input"')) userWrote(addresses.get(peer.id))
+    const address = addresses.get(peer.id)
+    if (address && raw?.includes('"terminal.input"')) { userWrote(address); resumeAtReset().cancel(address, 'wrote') }
   },
   close(peer, details) {
     unwatchPeer(peer)

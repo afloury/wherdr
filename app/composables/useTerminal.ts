@@ -5,6 +5,7 @@
 // kept and scrolled by xterm; the server owns the size and gets credit back
 // once xterm has written each frame (see server/utils/coreTerm.ts).
 import { createSocketProbe } from '~/utils/socketProbe'
+import { backoff } from '~/utils/backoff'
 import { DESK_QUERY } from '~/utils/layoutMode'
 // Types only: the code is loaded when a terminal is shown (utils/xtermLoader.ts).
 import type { Terminal } from '@xterm/xterm'
@@ -13,6 +14,7 @@ import type { WebglAddon } from '@xterm/addon-webgl'
 import { loadWebgl, loadXterm } from '~/utils/xtermLoader'
 import { offerNewBuild } from '~/composables/useAppVersion'
 import { proposeTerminalSize, terminalPixelWidth } from '~/utils/terminalSize'
+import { noteViewerGrid } from '~/utils/viewerGrid'
 import { writeTerminalFrame } from '~/utils/terminalFrame'
 import { guardWebglCanvasSize, MAX_WEBGL_PIXELS, webglBufferOf, webglBufferUnusable } from '~/utils/terminalRenderer'
 import { bindTerminalSelection } from '~/utils/terminalSelection'
@@ -101,8 +103,12 @@ export function createTerminal(paneId: string, opts: { setBanner: (b: Banner | n
   let controlPending = false
   // Watch-only until this viewer first types or takes control: no fit banner meanwhile.
   let watching = Boolean(opts.watchOnly)
+  // The socket dropped while another viewer owned the size: the automatic
+  // reconnect keeps watching (takeover=0) instead of taking the size back.
+  let resumeWatching = false
   function takeControl() {
     watching = false
+    resumeWatching = false
     if (coreStream && sendTerm({ type: 'take.control' })) controlPending = false
     else controlPending = true
   }
@@ -178,10 +184,21 @@ export function createTerminal(paneId: string, opts: { setBanner: (b: Banner | n
     sizeBanner = {
       text: tl('Shown at the size of another screen.', 'Affiché à la taille d’un autre écran.'),
       btn: tl('Fit to this screen', 'Adapter à cet écran'),
-      fn: () => { sizeBanner = null; opts.setBanner(null); takeControl() },
+      fn: () => fitThenControl(takeControl),
     }
     opts.setBanner(sizeBanner)
   }
+  // Taking control from under the banner (Fit to this screen, typing, a key of
+  // the keybar): fit to the full height once the banner is gone, then take
+  // control, so the program is resized once, to its final size. `watching`
+  // keeps that fit from offering the banner again before control is taken.
+  function fitThenControl(take: () => void) {
+    sizeBanner = null
+    opts.setBanner(null)
+    nextTick(() => { watching = true; fitNow(true); take() })
+  }
+  // Typing under the banner waits for that fit, in order.
+  let heldInput: unknown[] | null = null
 
   const wsBase = () => `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}`
 
@@ -365,8 +382,19 @@ export function createTerminal(paneId: string, opts: { setBanner: (b: Banner | n
   })
 
   function sendTerm(obj: unknown): boolean {
+    const typing = ['terminal.input', 'paste', 'keys'].includes((obj as { type?: string })?.type || '')
+    if (typing && heldInput) { heldInput.push(obj); return true }
+    if (typing && sizeBanner && tws?.readyState === 1) {
+      heldInput = [obj]
+      fitThenControl(() => {
+        const held = heldInput || []
+        heldInput = null
+        for (const o of held) sendTerm(o)
+      })
+      return true
+    }
     if ((obj as { type?: string })?.type === 'paste') clearVirtualModifiers()
-    if (['terminal.input', 'paste', 'keys'].includes((obj as { type?: string })?.type || '')) watching = false
+    if (typing) { watching = false; resumeWatching = false }
     if (smoothTouchScrolling.value && ['terminal.input', 'paste'].includes((obj as { type?: string })?.type || '')) {
       scrollInputVersion.value++
       cancelTouchScroll()
@@ -444,11 +472,14 @@ export function createTerminal(paneId: string, opts: { setBanner: (b: Banner | n
     // pane keeps its size, and the close fits back to it as a no-op. Typing
     // into the terminal itself still resizes: the prompt must stay visible.
     const covered = kbOpen.value && !kbdOn.value && d.cols === lastSize.cols
+    if (!covered) noteViewerGrid(d.cols, d.rows)
     if (!coreStream && !covered && (d.cols !== term.cols || d.rows !== term.rows)) {
       term.resize(d.cols, d.rows)
       scheduleRepaint()
     }
-    if (send && !covered && (d.cols !== lastSize.cols || d.rows !== lastSize.rows)) {
+    // Under the size banner the measure is short by the banner's height: never
+    // stored as this viewer's size, or taking control would resize twice.
+    if (send && !covered && !sizeBanner && (d.cols !== lastSize.cols || d.rows !== lastSize.rows)) {
       if (sendTerm({ type: 'terminal.resize', cols: d.cols, rows: d.rows })) lastSize = { cols: d.cols, rows: d.rows }
     }
     if (coreStream && !covered) offerFit()
@@ -608,7 +639,7 @@ export function createTerminal(paneId: string, opts: { setBanner: (b: Banner | n
     const asked = { cols: term.cols, rows: term.rows }
     const q = new URLSearchParams({ pane: paneId, cols: String(asked.cols), rows: String(asked.rows) })
     if (takeover) q.set('takeover', '1')
-    else if (watching) q.set('takeover', '0')
+    else if (watching || resumeWatching) q.set('takeover', '0')
     loading.value = true
     twsIntent = true
     let closedReason: string | null = null
@@ -706,6 +737,7 @@ export function createTerminal(paneId: string, opts: { setBanner: (b: Banner | n
       clearTimeout(handshake)
       clearTimeout(frameWait)
       tws = null
+      if (coreStream) resumeWatching = !coreControl
       forgetStream()
       followCursor()
       loading.value = false
@@ -729,7 +761,7 @@ export function createTerminal(paneId: string, opts: { setBanner: (b: Banner | n
         const why = lastErr || closedReason
         return opts.setBanner({ text: terminalUnavailableText(why), btn: t('Retry'), fn: () => { opts.setBanner(null); connect(false) } })
       }
-      twsTimer = setTimeout(() => connect(false), Math.min(6000, 400 * 2 ** twsRetry++))
+      twsTimer = setTimeout(() => connect(false), backoff(400, 6000, twsRetry++))
     }
   }
 
