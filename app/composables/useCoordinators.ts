@@ -117,9 +117,9 @@ const coordinatorSettingsPath = (project: string, tab: string) => `/settings?sec
 export function coordinatorPlaceItems(c: CoordinatorView): MenuItem[] {
   const pilot = !!c.autopilot?.on
   return [
-    { label: t('Open the board'), icon: 'i-lucide-kanban', run: () => navigateTo(coordinatorBoardPath(c.project)) },
-    { label: c.workspace ? t('Workspace settings') : t('Project settings'), icon: 'i-lucide-settings-2', run: () => navigateTo(coordinatorSettingsPath(c.project, 'general')) },
-    { label: t('Autopilot'), icon: pilot ? 'i-lucide-check' : 'i-lucide-plane', desc: pilot ? t('On') : t('Off'), run: () => navigateTo(coordinatorSettingsPath(c.project, 'autopilot')) },
+    { label: t('Open the board'), icon: 'i-lucide-kanban', nav: true, run: () => navigateTo(coordinatorBoardPath(c.project)) },
+    { label: c.workspace ? t('Workspace settings') : t('Project settings'), icon: 'i-lucide-settings-2', nav: true, run: () => navigateTo(coordinatorSettingsPath(c.project, 'general')) },
+    { label: t('Autopilot'), icon: pilot ? 'i-lucide-check' : 'i-lucide-plane', desc: pilot ? t('On') : t('Off'), nav: true, run: () => navigateTo(coordinatorSettingsPath(c.project, 'autopilot')) },
   ]
 }
 // The same items for a pane that is a project's or workspace's coordinator, then a

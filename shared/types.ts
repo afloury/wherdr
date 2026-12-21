@@ -268,6 +268,8 @@ export interface MachineInfo {
   needsLogin?: true
   // Its agents stop at logout (systemd linger off): the user to pass to `loginctl enable-linger`, '' if unknown.
   lingerOff?: string
+  // When it last slept while agents worked, read in its own sleep log (macOS, WHR-863): the last 24 h.
+  slept?: number
   target?: string
   version?: string
   os?: string // `uname -s`: 'Darwin' (macOS), 'Linux'…

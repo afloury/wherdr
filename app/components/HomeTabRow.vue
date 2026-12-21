@@ -3,31 +3,34 @@
 // tabs with their count, in a band that scrolls sideways when it overflows
 // (arrows on hover, the mouse wheel), or one compact picker (MachineBarPicker),
 // by its style: Auto (tabs while they fit, useFitTabs.ts), Tabs or Picker.
-// A tab's menu (`menu`) opens on a right click, or a long press on touch.
+// A tab's menu (`menu`, useHomeTabMenus.ts) opens on a right click, or a long
+// press on touch; on the picker, a right click opens the current tab's.
+// Like the Home rows (`.press-row`), a long press opens the menu only: no
+// text selection, no iOS callout, no icon drag, on the tabs and the picker.
 // A tab shows a machine's state dot, a project's color square, a group's or a
 // workspace's icon; `none` dims a tab with nothing for the current choice.
 import { barArrows } from '~/utils/machineBar'
 import { longPress } from '~/utils/longPress'
 import type { BarStyle } from '~/utils/machineBar'
 
-export interface TabEntry { id: string, label: string, n: number, status: string | null, title?: string, group: boolean, color?: string, workspace?: boolean, none?: boolean }
+export interface TabEntry { id: string, label: string, n: number, status: string | null, title?: string, group: boolean, color?: string, badge?: string, workspace?: boolean, none?: boolean }
 const props = defineProps<{ entries: TabEntry[], pick: string | null, barStyle: BarStyle, label: string, testid: string, menu?: (id: string) => MenuItem[] }>()
 const emit = defineEmits<{ pick: [id: string] }>()
 const items = (id: string) => props.menu?.(id) ?? []
 
-let pressed: { id: string, label: string } | null = null
+let pressed: TabEntry | null = null
 const lp = longPress({
   onPress: () => {
     const list = pressed ? items(pressed.id) : []
     if (!pressed || !list.length) return
     haptic()
-    openMenu(list, pressed.label)
+    openMenu(list, pressed.label, pressed.badge ? { text: pressed.badge, color: pressed.color } : undefined)
   },
 })
 // Touch or narrow screen only: otherwise the floating context menu handles it.
 function onDown(e: PointerEvent, b: TabEntry) {
   if (!sheetMenus.value) return
-  pressed = { id: b.id, label: b.label }
+  pressed = b
   lp.down(e)
 }
 function pickTab(id: string) {
@@ -72,11 +75,14 @@ onMounted(() => nextTick(reveal))
 </script>
 
 <template>
-  <MachineBarPicker v-if="mode === 'picker'" :entries="entries" :pick="pick" :label="label" :testid="`${testid}-picker`" @pick="pickTab" />
+  <!-- The picker: a right click on it opens the current tab's menu (a press on touch opens its list). -->
+  <UContextMenu v-if="mode === 'picker'" :disabled="sheetMenus || pick === null || !items(pick).length" :items="sheetMenus || pick === null ? [] : toDropdown(items(pick))" :ui="{ content: 'hw-dropdown' }">
+    <MachineBarPicker class="press-row" :entries="entries" :pick="pick" :label="label" :testid="`${testid}-picker`" @pick="pickTab" @selectstart.prevent />
+  </UContextMenu>
   <!-- In Auto, behind the picker: the tabs kept hidden at their natural width, measured. -->
   <div
-    v-if="mode === 'tabs' || barStyle === 'auto'" ref="wrap" class="machine-bar-wrap" :data-testid="testid"
-    :class="[`${testid}-row`, { measure: mode === 'picker' }]" :inert="mode === 'picker'" :aria-hidden="mode === 'picker' || undefined"
+    v-if="mode === 'tabs' || barStyle === 'auto'" ref="wrap" class="machine-bar-wrap press-row" :data-testid="testid"
+    :class="[`${testid}-row`, { measure: mode === 'picker' }]" :inert="mode === 'picker'" :aria-hidden="mode === 'picker' || undefined" @selectstart.prevent
   >
     <nav ref="row" class="machine-bar" :aria-label="label" @wheel="onWheel" @scroll.passive="measure">
       <UContextMenu

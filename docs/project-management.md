@@ -343,7 +343,8 @@ its message under the field and keeps what you typed.
   machines and takes the path of the repository's clone there (`~/project`); once
   saved, wherdr runs that machine's readiness check (see *Start on…* under
   [Board](#board)) and shows *Ready* or what is missing. Each machine shows its
-  last check (*Not checked yet* before the first); ↻ runs it again. Each machine also
+  last check (*Not checked yet* before the first); ↻ runs it again at once,
+  the browsers check included when the workflow takes screenshots. Each machine also
   shows its memory as placement reads it: *5.2 GB free of 16.0 GB*, on macOS
   *pressure normal, ≈8.3 GB available of 18.0 GB*. ✕ removes a machine:
   new tasks no longer start there, tasks already there stay. **Make Home**
@@ -1302,8 +1303,13 @@ click, long press, or ••• when it has more than *Open*) offers:
   clone's dependencies (a warning only: tasks cannot share them, see *Worktree setup* under [General](#general)), the
   worker's and reviewer's agent CLI and login, the `~/.wherdr/pm` folders, 5 GB
   free disk, and for a task with screenshots, reaching wherdr (set `APP_URL`
-  behind a proxy) and Playwright's Chromium. A machine found ready is not
-  checked again for 10 minutes; the menu shows the last check's result. A task
+  behind a proxy) and, for a project that uses Playwright (a `playwright` or
+  `@playwright/test` dependency, or a `playwright.config.*` file), Playwright
+  (the clone's `node_modules`, a global install or the npx cache) and its
+  Chromium; a project without it (a JVM screenshot tool, say) skips that
+  check. A result is trusted for 10 minutes (placement does not check a machine
+  not ready again before then); the menu shows the last check's result, and ↻
+  under the machine in the project sheet checks it again at once. A task
   stays on the machine it first started on. The coordinator does the same with
   `task start <task> --on <machine>`;
 - **Stop…**, on a running task: its agent ends, the worktree, branch and work
@@ -1675,8 +1681,8 @@ takes the board's order.
 Anything else that waits (a failure, a decision, another
 step of yours such as *Create these tasks*) shows the answers of its To do tab
 (its choices), and *Open the task*. A block (a failed action, a model refusal)
-shows a **Blocked** label, then one plain sentence saying what happened and
-what to do (*GitHub did not answer properly: try again in a minute.*), the raw
+shows, in an orange tinted band shaped like the TL;DR, a **Blocked** label,
+then one plain sentence saying what happened and what to do (*GitHub did not answer properly: try again in a minute.*), the raw
 text under a small *Details*, and only the buttons that can end it, the
 recommended one first: a GitHub or engine hiccup has **Try again** and *Open the
 PR*; a block its worker could fix (red checks, a conflict) has **Ask the agent
@@ -1773,8 +1779,8 @@ it follows you across devices like the Board's picker.
   recording a verdict): one sentence says so, and **Restart the review** ends
   the reviewer if it is still there and starts a new one on the PR's latest
   commit, from the start. The step's time limit starts again.
-- **A refused merge or a blocked task**: a *Blocked* label, the reason in one
-  plain sentence (the raw text under *Details*), and only the buttons that can
+- **A refused merge or a blocked task**: an orange tinted band with a *Blocked*
+  label, the reason in one plain sentence (the raw text under *Details*), and only the buttons that can
   end it, the recommended one first (start it, open its agent). A failed action
   step (a merge GitHub refused) has *Try again*, which runs it again and
   writes its result in the task's History each time, even when it fails the
@@ -2169,10 +2175,16 @@ When a task's agents are gone (after a restart, or while wherdr runs), the
 engine decides the cause from facts it reads, never a guess:
 
 - **machine offline or unreachable**: its herdr-core does not answer;
-- **herdr-core or wherdr restarted** (or the machine rebooted): every agent's
-  terminal of a machine gone at once (none still running there), herdr-core
-  started after the agents, or
-  herdr-core ended them itself (a stop, a restart, the host shutting down);
+- **machine out of reach for a while**: herdr-core could not read the
+  machine's terminals for a time (its link dropped or stalled, or the machine
+  slept), with that time's start, end and length; *slept* only when the
+  machine's own power log shows it (macOS `pmset -g log`, read through
+  herdr-core), else *nothing read shows the machine slept*;
+- **herdr-core or wherdr restarted** (or the machine rebooted): only with the
+  restart's own fact: herdr-core started after the agents (the host's, or a
+  remote's own `hc server status`), or herdr-core ended them itself (a stop, a
+  restart, the host shutting down). Every terminal of a machine missing at
+  once is not a restart: it is what a machine out of reach looks like;
 - **agent killed or crashed**: its terminal ended with an exit code or a
   signal; **out of memory** when its last output says so;
 - **account limit reached**: only when the account's reading at that time
@@ -2186,6 +2198,17 @@ engine decides the cause from facts it reads, never a guess:
   once) and *I logged in*;
 - **unknown**, said as such, when the facts do not decide (an agent that
   exited with 0, a terminal missing on a core older than it).
+
+No incident for an agent that is still there. A terminal herdr-core does not
+list is read again twice, a few seconds apart; an agent in its first 30
+seconds, one whose conversation was written in the last minute, and one whose
+machine is out of reach (for up to 30 minutes) keep their run with no incident
+and no wake. A machine out of reach counts as back only after it answered a
+minute in a row; on a Mac whose power log wherdr reads, a *DarkWake*
+(maintenance, Power Nap) never counts, only a full *Wake*. Until then it shows
+*Connecting…* and nothing starts or resumes there. Every drop of one machine
+joins its one open incident, so the coordinator gets one wake: once the
+machine is back, or once if it stays away.
 
 Each one is recorded as an **incident**, per machine: when, the cause, the
 facts used, the tasks and agents hit. The task waits with the cause (*The
