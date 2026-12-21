@@ -259,8 +259,12 @@ online or offline) with its count: the total of its counters (its rows,
 Alfred and its coordinators). A tap shows that machine alone, with its projects' coordinators
 and tasks to review,
 with its Claude and Codex quotas at the top; an offline or reconnecting machine says so there.
-The tabs hide when they would show a single machine. A machine's actions (New agent here, Keep awake,
-Reconnect, Machine settings) open on a right click or long press of its tab. With the tabs hidden,
+The tabs hide when they would show a single machine. Each tab has a **menu**, on a right click or
+a long press: a machine's tab its actions (New agent here, Keep awake, Reconnect, Machine settings),
+then *Add to group…* (an existing machine group or a new one named there), *Hide this tab* and
+*Tab settings…* (Settings › Appearance › Home screen › Machine tabs); a group's tab *Edit group…*,
+*Delete group* (after a confirm) and *Tab settings…*; **All** *Tab settings…* only. With the
+*Picker* style, a right click on the picker opens the current tab's menu. With the tabs hidden,
 the list shows no machine chips while every machine is online: the New sheet picks the machine.
 An offline or reconnecting machine gets one compact line at the bottom (state, name, known
 agents) with **Reconnect**. A task's agent on it keeps its card in its group (Working, say), its square grey
@@ -322,6 +326,13 @@ that conversation at once, as the machine tabs do. An open conversation the new 
 stays open (Alfred belongs to every tab); one it does not hold gives way to the tab's last one, or
 to the empty screen when it has none, or when that one is gone or no longer in the tab. Like the
 machine tabs' memory, it is kept on the device. On a phone the list stays first.
+
+Each project tab has a **menu**, on a right click or a long press, like the machine tabs: *Open the
+board*, *Project settings* (its sheet), *Add to group…* (an existing project group or a new one
+named there, as in a coordinator row's menu), *Hide this tab* (it still shows under All and in its
+groups) and *Tab settings…* (Settings › Appearance › Home screen › Project tabs). A group's tab has
+*Edit group…* (its members, its name), *Delete group* (after a confirm) and *Tab settings…*;
+**All** has *Tab settings…* only.
 
 Settings › Appearance › Home screen › **Project tabs**, right under Machine tabs, sets them the
 same way: **Show the project tabs** (on by default), the **Auto · Tabs · Picker** style (Auto by

@@ -478,8 +478,8 @@ onMounted(() => {
               <span><b>{{ t('Show quotas') }}</b><small>{{ t('Show Claude and Codex quotas on the home screen.') }}</small></span>
               <USwitch v-model="quotasOn" size="xl" />
             </label>
-            <MachineBarSettings />
-            <MachineBarSettings projects />
+            <MachineBarSettings data-ui-target="appearance.machine-tabs" />
+            <MachineBarSettings projects data-ui-target="appearance.project-tabs" />
           </div>
 
           <div data-ui-target="appearance.quotas" class="settings-group">

@@ -3,7 +3,8 @@
 // tabs with their count, in a band that scrolls sideways when it overflows
 // (arrows on hover, the mouse wheel), or one compact picker (MachineBarPicker),
 // by its style: Auto (tabs while they fit, useFitTabs.ts), Tabs or Picker.
-// A tab's menu (`menu`) opens on a right click, or a long press on touch.
+// A tab's menu (`menu`, useHomeTabMenus.ts) opens on a right click, or a long
+// press on touch; on the picker, a right click opens the current tab's.
 // A tab shows a machine's state dot, a project's color square, a group's or a
 // workspace's icon; `none` dims a tab with nothing for the current choice.
 import { barArrows } from '~/utils/machineBar'
@@ -72,7 +73,10 @@ onMounted(() => nextTick(reveal))
 </script>
 
 <template>
-  <MachineBarPicker v-if="mode === 'picker'" :entries="entries" :pick="pick" :label="label" :testid="`${testid}-picker`" @pick="pickTab" />
+  <!-- The picker: a right click on it opens the current tab's menu (a press on touch opens its list). -->
+  <UContextMenu v-if="mode === 'picker'" :disabled="sheetMenus || pick === null || !items(pick).length" :items="sheetMenus || pick === null ? [] : toDropdown(items(pick))" :ui="{ content: 'hw-dropdown' }">
+    <MachineBarPicker :entries="entries" :pick="pick" :label="label" :testid="`${testid}-picker`" @pick="pickTab" />
+  </UContextMenu>
   <!-- In Auto, behind the picker: the tabs kept hidden at their natural width, measured. -->
   <div
     v-if="mode === 'tabs' || barStyle === 'auto'" ref="wrap" class="machine-bar-wrap" :data-testid="testid"

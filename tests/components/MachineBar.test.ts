@@ -397,22 +397,18 @@ describe('a tab showing one machine', () => {
     expect(w.find('[data-bar-id="devbox"]').classes()).toContain('offline')
   })
 
-  it('a group\'s menu opens its settings', async () => {
+  it('a machine group\'s menu edits it, All\'s opens the tab settings', async () => {
     machineGroups.value = [{ id: '*group:solo', name: 'Solo', machines: ['laptop'] }]
     machineBarSaved.value = '*group:solo'
     const w = await mountHome()
     await press(w.find('[data-bar-id="*group:solo"]').element)
-    expect(menuState.items.map(i => i.label)).toEqual(['Group settings'])
-    navigate.mockClear()
-    menuState.items[0]!.run!()
-    expect(navigate).toHaveBeenCalledWith({ path: '/settings', query: { section: 'appearance', group: '*group:solo' } })
+    expect(menuState.items.map(i => i.label)).toEqual(['Edit group…', 'Delete group', undefined, 'Tab settings…'])
     menuState.open = false
-    // "All" has no menu.
     await press(w.find('[data-bar-id="*"]').element)
-    expect(menuState.open).toBe(false)
+    expect(menuState.items.map(i => i.label)).toEqual(['Tab settings…'])
   })
 
-  it('Settings › Group settings opens that group\'s editor', async () => {
+  it('Settings › Edit group… opens that group\'s editor', async () => {
     machineGroups.value = [{ id: '*group:solo', name: 'Solo', machines: ['laptop'] }]
     navigate.mockClear()
     const w = track(await mountSuspended(MachineBarSettings, { route: { path: '/settings', query: { section: 'appearance', group: '*group:solo' } } }))

@@ -248,18 +248,14 @@ function barMachine(id: string): MachineInfo | null {
   const listed = machines.value.filter(m => baseKeyOf(m) === id)
   return listed.find(m => m.key === id) ?? listed[0] ?? (id === soloMachine.value.key ? soloMachine.value : null)
 }
-// Right click (computer) or long press (phone) on a bar item: a machine's
-// actions (those of its "…" menu), a group's settings. "All" has none.
+// Right click (computer) or long press (phone) on a tab (useHomeTabMenus.ts):
+// a machine's own actions (those of its "…" menu) come first.
 function barMenuItems(id: string): MenuItem[] {
-  const group = machineGroups.value.find(g => g.id === id)
-  if (group) {
-    return [
-      { label: tl('Group settings', 'Réglages du groupe'), icon: 'i-lucide-settings-2', run: () => navigateTo({ path: '/settings', query: { section: 'appearance', group: group.id } }) },
-    ]
-  }
   const m = barMachine(id)
-  return m ? machineMenuItems(m) : []
+  return homeTabMenu('machines', id, m ? machineMenuItems(m) : [])
 }
+const projectMenuItems = (id: string) => homeTabMenu('projects', id)
+const tabGroupingOpen = computed({ get: () => !!tabGrouping.value, set: (v) => { if (!v) tabGrouping.value = null } })
 // A single tab, or "All" and the only machine (the same list): no bar.
 const barShown = computed(() => {
   const tabs = barEntries.value.filter(b => b.id !== BAR_ALL)
@@ -567,7 +563,7 @@ function resetListWidth() {
       <!-- Reviews first: right under Alfred, above a long Coordinators section. -->
       <AlfredRow v-if="st.ok" />
       <!-- Project tabs: a tap focuses everything under them on that project. -->
-      <HomeTabRow v-if="st.ok && projectRowShown" :entries="projectEntries" :pick="projectBarPick" :bar-style="projectBarStyle" :label="tl('Projects shown')" testid="project-bar" @pick="pickProject" />
+      <HomeTabRow v-if="st.ok && projectRowShown" :entries="projectEntries" :pick="projectBarPick" :bar-style="projectBarStyle" :label="tl('Projects shown')" testid="project-bar" :menu="projectMenuItems" @pick="pickProject" />
       <div class="project-panes">
       <Transition :name="swipeDirection < 0 ? 'home-next' : 'home-prev'" @before-leave="retireHomeContent">
       <div :key="projectBarPick ?? BAR_ALL" class="home-pane">
@@ -641,5 +637,6 @@ function resetListWidth() {
         @pointerdown="onListGrab" @dblclick="resetListWidth" @keydown="onListKey"
       />
     </Teleport>
+    <ProjectGroupSheet v-model:open="tabGroupingOpen" :project="tabGrouping?.id ?? ''" :name="tabGrouping?.name ?? ''" :machines="tabGrouping?.bar === 'machines'" />
   </section>
 </template>
