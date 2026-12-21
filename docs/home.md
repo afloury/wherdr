@@ -264,7 +264,9 @@ a long press: a machine's tab its actions (New agent here, Keep awake, Reconnect
 then *Add to group…* (an existing machine group or a new one named there), *Hide this tab* and
 *Tab settings…* (Settings › Appearance › Home screen › Machine tabs); a group's tab *Edit group…*,
 *Delete group* (after a confirm) and *Tab settings…*; **All** *Tab settings…* only. With the
-*Picker* style, a right click on the picker opens the current tab's menu. With the tabs hidden,
+*Picker* style, a right click on the picker opens the current tab's menu. As on the rows, a long
+press on a tab, a group's tab or the picker opens the menu only: no text selection, no iOS callout.
+With the tabs hidden,
 the list shows no machine chips while every machine is online: the New sheet picks the machine.
 An offline or reconnecting machine gets one compact line at the bottom (state, name, known
 agents) with **Reconnect**. A task's agent on it keeps its card in its group (Working, say), its square grey
