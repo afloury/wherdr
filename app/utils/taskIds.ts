@@ -35,10 +35,9 @@ const LITERAL_TOKENS = new Set(['code', 'codespan', 'link', 'html'])
 const DEFINITION = /^[ \t>]*\[[^\]\n]+\]:[^\n]*/gm
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 // Where a token's raw text stands in `text`, from `from`: inside a list item or
-// a quote marked hands it back without the indent or `>` of its lines.
+// a quote marked hands it back without the indent or `>` of its lines. The
+// first match wins, indented or not: an exact copy further on is another token.
 function findRaw(text: string, raw: string, from: number): [number, number] | null {
-  const i = text.indexOf(raw, from)
-  if (i >= 0) return [i, i + raw.length]
   const re = new RegExp(raw.split('\n').map(escapeRe).join('\\n[ \\t>]*'), 'g')
   re.lastIndex = from
   const m = re.exec(text)

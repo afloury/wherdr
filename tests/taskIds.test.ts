@@ -35,5 +35,7 @@ describe('task ids in a conversation', () => {
     const text = 'Fix ACME-1, not `ACME-2`, ``a `ACME-3` b``, [ACME-4](https://example.com "title"), [ACME-5][ref], https://example.com/ACME-7\n```wherdr\ntask ACME-9\n```\n~~~\nACME-10\n~~~\n\n    ACME-11\n\nthen **ACME-6**\n\n- ```\n  ACME-13\n  ```\n> ```\n> ACME-14\n> ```\n\n[ref]: https://example.com/ACME-12'
     expect(plainTaskIdParts(text, known).filter(p => typeof p !== 'string')).toEqual([{ id: 'ACME-1', key: 'ACME' }, { id: 'ACME-6', key: 'ACME' }])
     expect(plainTaskIdParts(text, known).map(p => (typeof p === 'string' ? p : p.id)).join('')).toBe(text)
+    // The same code twice, indented in a list item then not: both stay text.
+    expect(plainTaskIdParts('- ```\n  ACME-9\n  ```\n\n```\nACME-9\n```', known).every(p => typeof p === 'string')).toBe(true)
   })
 })
