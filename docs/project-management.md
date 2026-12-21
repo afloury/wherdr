@@ -2169,10 +2169,16 @@ When a task's agents are gone (after a restart, or while wherdr runs), the
 engine decides the cause from facts it reads, never a guess:
 
 - **machine offline or unreachable**: its herdr-core does not answer;
-- **herdr-core or wherdr restarted** (or the machine rebooted): every agent's
-  terminal of a machine gone at once (none still running there), herdr-core
-  started after the agents, or
-  herdr-core ended them itself (a stop, a restart, the host shutting down);
+- **machine out of reach for a while**: herdr-core could not read the
+  machine's terminals for a time (its link dropped or stalled, or the machine
+  slept), with that time's start, end and length; *slept* only when the
+  machine's own power log shows it (macOS `pmset -g log`, read through
+  herdr-core), else *nothing read shows the machine slept*;
+- **herdr-core or wherdr restarted** (or the machine rebooted): only with the
+  restart's own fact: herdr-core started after the agents (the host's, or a
+  remote's own `hc server status`), or herdr-core ended them itself (a stop, a
+  restart, the host shutting down). Every terminal of a machine missing at
+  once is not a restart: it is what a machine out of reach looks like;
 - **agent killed or crashed**: its terminal ended with an exit code or a
   signal; **out of memory** when its last output says so;
 - **account limit reached**: only when the account's reading at that time
@@ -2186,6 +2192,17 @@ engine decides the cause from facts it reads, never a guess:
   once) and *I logged in*;
 - **unknown**, said as such, when the facts do not decide (an agent that
   exited with 0, a terminal missing on a core older than it).
+
+No incident for an agent that is still there. A terminal herdr-core does not
+list is read again twice, a few seconds apart; an agent in its first 30
+seconds, one whose conversation was written in the last minute, and one whose
+machine is out of reach (for up to 30 minutes) keep their run with no incident
+and no wake. A machine out of reach counts as back only after it answered a
+minute in a row; on a Mac whose power log wherdr reads, a *DarkWake*
+(maintenance, Power Nap) never counts, only a full *Wake*. Until then it shows
+*Connecting…* and nothing starts or resumes there. Every drop of one machine
+joins its one open incident, so the coordinator gets one wake: once the
+machine is back, or once if it stays away.
 
 Each one is recorded as an **incident**, per machine: when, the cause, the
 facts used, the tasks and agents hit. The task waits with the cause (*The

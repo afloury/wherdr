@@ -566,7 +566,9 @@ describe('reconcileRuns after a restart', () => {
     await reconcileRuns(list([{ address: 'm/t9', labels: { 'wherdr.install': install, 'wherdr.run': t.run } }]))
     expect((await restarted.runs())[0]).toMatchObject({ id: t.run, terminal: 'm/t9', state: 'running' })
     expect(await restarted.task('WEB-1')).toMatchObject({ state: 'working' })
-    await reconcileRuns(list([]))
+    // Started an hour ago (a terminal not listed in an agent's first seconds is not lost), no grace wait.
+    await restarted.saveRun({ ...(await restarted.runs())[0]!, startedAt: Date.now() - 3_600_000 })
+    await reconcileRuns({ ...list([]), graceMs: 0 } as PmLaunchDeps)
     expect(await restarted.task('WEB-1')).toMatchObject({ state: 'waiting', waiting: expect.stringContaining('gone') })
     expect((await restarted.runs())[0]).toMatchObject({ state: 'ended', endedBy: 'lost' })
     // Recorded as an incident, with the facts it used.
