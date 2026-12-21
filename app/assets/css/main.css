@@ -2043,9 +2043,9 @@ body.kb .composer { padding-bottom: 8px; }
   /* A long title (a task's, AppSheet `clamp`): two lines in smaller type, cut
      with an ellipsis, a tap shows it whole; one line once the body is scrolled
      or a field is typed in (`compact`), so the keyboard leaves room to write. */
-  .hw-sheet-title.clamp { font-size: 18px; line-height: 1.15; }
+  .hw-sheet-title.clamp { font-size: 18px; }
   .hw-sheet-head.compact .hw-sheet-title.clamp { -webkit-line-clamp: 1; line-clamp: 1; }
-  .hw-sheet-lead:has(+ .hw-sheet-title.clamp) { margin-top: 0; }
+  .hw-sheet > .hw-sheet-head:has(> .hw-sheet-title.clamp) { --head-line: 20.7px; } /* 18px × 1.15 */
   .hw-sheet > .hw-sheet-head.compact { padding-bottom: 6px; }
   /* Typing (AppSheet `.typing`): a text area grows up to part of the visible
      area, then scrolls inside itself, the caret line always in sight. */
@@ -2053,7 +2053,10 @@ body.kb .composer { padding-bottom: 8px; }
 }
 .hw-sheet > * { border-top: 0 !important; border-bottom: 0 !important; }
 /* Keep wrapped titles above the scrolling body when the sheet reaches its height limit. */
-.hw-sheet > [data-slot="header"] { padding: 4px 0 10px; min-height: 0; flex: none; border: 0; order: 1; display: flex; align-items: center; justify-content: space-between; }
+/* Header items hang on the title's first line (--head-line, its line height): the
+   close cross and the ⋯ actions are centred on it, so a wrapped or clamped title
+   grows downwards and the cross stays at the top right. */
+.hw-sheet > [data-slot="header"] { --head-line: 24px; padding: 4px 0 10px; min-height: 0; flex: none; border: 0; order: 1; display: flex; align-items: flex-start; }
 .hw-sheet > [data-slot="body"] { padding: 0 0 var(--sheet-end); order: 2; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; flex: 1; min-height: 0; scroll-padding-bottom: 16px; }
 /* A body whose content fills the sheet's height (a task's), still its one scroll. */
 .hw-sheet > [data-slot="body"]:has(> .task-sheet) { display: flex; flex-direction: column; }
@@ -2068,19 +2071,27 @@ body.kb .composer { padding-bottom: 8px; }
 .hw-sheet-title { min-width: 0; font: 850 24px/1 var(--display); letter-spacing: -.035em; word-spacing: .06em; color: var(--text); overflow-wrap: anywhere; }
 /* A long title (a task's, AppSheet `clamp`): two lines at most, cut with an
    ellipsis, a tap shows it whole (the Description keeps it in full). */
-.hw-sheet-title.clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; cursor: pointer; line-height: 1.1; }
+.hw-sheet-title.clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; cursor: pointer; line-height: var(--head-line); }
 .hw-sheet .hw-sheet-title.clamp.open { display: block; overflow: visible; }
-.hw-sheet [data-slot="close"] { position: static; inset: auto; }
-/* A two-line title (a task's): the close cross stays at the top right, beside its first line.
-   Its block margins keep it from making the header taller than the badge (one-line, compact). */
-.hw-sheet-head:has(> .hw-sheet-title.clamp) > .hw-sheet-close { align-self: flex-start; flex: none; margin: -4px 0 -4px 6px; }
-/* The sheet's own controls (a project's ⋯ menu): at the header's right, just before the cross.
-   Their block margins keep the 44 px button from making the header taller. */
-.hw-sheet-actions { flex: none; display: flex; align-items: center; margin: -4px 4px -4px auto; }
-.hw-sheet-actions + .hw-sheet-close { flex: none; }
-/* Before the title (a task's id badge): the title follows it. */
-.hw-sheet-lead { flex: none; align-self: flex-start; margin: 3px 10px 0 0; }
-.hw-sheet-lead + .hw-sheet-title { flex: 1; }
+.hw-sheet-head > .hw-sheet-title { flex: 1; }
+/* A clamped title's line height is --head-line itself (24px × 1.1; 18px × 1.15 on
+   the phone), so the cross and the badge are centred on its first line. */
+.hw-sheet-head:has(> .hw-sheet-title.clamp) { --head-line: 26.4px; }
+/* The close cross, on every sheet (a title or not): a 44 px square at the header's
+   right, centred on the title's first line; its block margins keep it from making
+   the header taller than that line, its end margin puts the drawn cross on the
+   content's right edge. The same on the phone and on a computer. */
+.hw-sheet [data-slot="close"] {
+  position: static; inset: auto; flex: none; width: 44px; height: 44px; justify-content: center;
+  --head-m: calc((var(--head-line) - 44px) / 2); margin: var(--head-m) -12px var(--head-m) 4px; /* overflow-safe: into .hw-sheet's 16px (phone) / 22px (computer) side padding */
+}
+/* No title: a row with the cross only. */
+.hw-sheet-head.bare > [data-slot="close"] { margin-left: auto; }
+/* The sheet's own controls (a project's ⋯ menu): just before the cross, centred
+   on the same line (44 px buttons, the same block margins). */
+.hw-sheet-actions { flex: none; display: flex; align-items: center; --head-m: calc((var(--head-line) - 44px) / 2); margin: var(--head-m) 0 var(--head-m) 4px; }
+/* Before the title (a task's id badge): centred on its first line too. */
+.hw-sheet-lead { flex: none; display: flex; align-items: center; height: var(--head-line); margin: 0 10px 0 0; }
 /* Handle at the top of the sheet, on the phone: tap or swipe down to close.
    The bar is drawn small; the button around it is a 44 px touch target. */
 .hw-sheet-handle {
@@ -2113,7 +2124,7 @@ body.kb .composer { padding-bottom: 8px; }
   }
   body.kb .hw-sheet.screen { top: var(--vv-top, 0px); height: var(--vv-h, 100%); max-height: none; --sheet-safe: 0px; --sheet-end: 10px; }
   .hw-sheet.screen .hw-sheet-handle { display: none; }
-  .hw-sheet.screen > [data-slot="header"] { padding: 6px 0 12px; margin: 0 -16px; padding-left: 16px; padding-right: 8px; border-bottom: 1px solid var(--line-soft) !important; } /* overflow-safe: .hw-sheet has the same side padding */
+  .hw-sheet.screen > [data-slot="header"] { padding: 6px 0 12px; margin: 0 -16px; padding-left: 16px; padding-right: 16px; border-bottom: 1px solid var(--line-soft) !important; } /* overflow-safe: .hw-sheet has the same side padding */
   .hw-sheet.screen > [data-slot="body"] { padding-top: 4px; }
   .hw-sheet.screen > .hw-sheet-head:has(.files-located) { padding-top: 2px; padding-bottom: 4px; }
   .hw-sheet.screen .hw-sheet-head:has(.files-located) .hw-sheet-title { grid-column: 1 / 3; }
@@ -2164,6 +2175,30 @@ body.kb .composer { padding-bottom: 8px; }
    terminal; long lines wrap instead of hiding behind a horizontal scroll. */
 .menu pre.screen.wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
 .menu pre.screen .spinner { display: block; margin: 16px auto; }
+
+/* MenuSheet (`.menu.rows`): one list of full-width rows, edge to edge of the
+   sheet's content, square, a line between rows and around each block. A
+   separator starts a new block, a group labels it; the header's cross closes it. */
+.menu.rows { gap: 12px; }
+.menu-block { display: flex; flex-direction: column; }
+.menu.rows .menu-group { padding: 0 0 8px; }
+.menu.rows .menu-group::after { content: none; }
+.menu.rows .menu-note { padding: 0 2px; }
+.menu-list { display: flex; flex-direction: column; border: 1px solid var(--line); background: var(--surface); }
+.menu-list > button { min-height: 52px; padding: 9px 14px; gap: 12px; background: var(--surface); }
+.menu-list > button + button { border-top: 1px solid var(--line); }
+.menu-list > button:active, .menu-list > button:focus-visible { background: var(--surface-2); }
+/* Disabled: its content dimmed, the row's own background and lines kept. */
+.menu-list > button:disabled { opacity: 1; }
+.menu-list > button:disabled > * { opacity: .45; }
+.menu.rows .menu-icon { width: 18px; height: 18px; flex: none; }
+.menu-list > button .menu-text { flex: 1; }
+.menu-list > button .desc { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.menu-chev { flex: none; width: 18px; height: 18px; color: var(--muted); }
+/* The sheet's full width, whatever its items' length: the title at the left,
+   the cross at the right edge, the rows edge to edge. */
+.hw-sheet:has(.menu.rows) > [data-slot] { align-self: stretch; }
+
 
 /* A long message scrolls with the sheet's body, its one scroll. */
 .confirm { display: flex; flex-direction: column; }

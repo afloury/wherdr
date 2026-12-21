@@ -223,7 +223,7 @@ const projectEntries = computed<TabEntry[]>(() => projectBarShown.value.map((id)
   const group = projectGroups.value.find(g => g.id === id)
   const c = projectCoordinators.value.find(x => x.project === id)
   const label = group?.name ?? c?.name ?? id
-  return { id, label, title: label, status: null, n, group: !!group, color: c?.color, workspace: !!c?.workspace, none: !n }
+  return { id, label, title: label, status: null, n, group: !!group, color: c?.color, badge: c ? c.label ?? c.project : undefined, workspace: !!c?.workspace, none: !n }
 }))
 // Each project tab reopens its last conversation, like the machine tabs (useMachineConversation.ts).
 const switchProjectConversation = useProjectConversation()

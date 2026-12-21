@@ -148,6 +148,8 @@ const rowMenu = useRowMenu()
 const restarting = ref<CoordinatorView | null>(null)
 const pick = ref('')
 const choices = computed(() => (restarting.value ? offerCoordinators(undefined, restarting.value.project) : []))
+// The menu sheet's title badge: the row's own (none on the main coordinator's).
+const keyBadge = (c: CoordinatorView) => (c.main ? undefined : { text: c.label ?? c.project, color: c.color })
 const menu = (c: CoordinatorView) => (): MenuItem[] => {
   const p = coordinatorPane(c)
   return [
@@ -248,7 +250,7 @@ onUnmounted(() => clearInterval(timer))
         <button
           v-else type="button" class="coord-row" :class="{ joined: hasStrip(c) || chips.length }" :aria-current="selected(c) ? 'page' : undefined"
           :disabled="!!busy" data-testid="coordinator-row" :title="`${tl(`Coordinator of ${c.name}`)} · ${state(c)}`" :aria-label="`${coordinatorName(c)}: ${state(c)}`"
-          v-on="rowMenu.on(menu(c), coordinatorName(c))" @click="open(c)"
+          v-on="rowMenu.on(menu(c), coordinatorName(c), keyBadge(c))" @click="open(c)"
         >
           <span class="card-state" :class="tone(c)" data-testid="coordinator-state"><i /></span>
           <ProjectBadge v-if="!c.main" :text="c.label ?? c.project" :color="c.color" />
@@ -275,7 +277,7 @@ onUnmounted(() => clearInterval(timer))
             </li>
           </ul>
         </template>
-        <CoordinatorChips v-if="chips.length" :chips="chips" v-on="rowMenu.on(menu(c), coordinatorName(c))" @open="open(c)" @menu="menuFromChips" />
+        <CoordinatorChips v-if="chips.length" :chips="chips" v-on="rowMenu.on(menu(c), coordinatorName(c), keyBadge(c))" @open="open(c)" @menu="menuFromChips" />
         <button
           type="button" data-grip class="coord-grip" :aria-label="tl(`Move ${coordinatorName(c)}: up and down arrows`)" :title="t('Drag to reorder')"
           @pointerdown.stop="dnd.grab(c.project, $event)" @keydown="dnd.key(c.project, $event)"
