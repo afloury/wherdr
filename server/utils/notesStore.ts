@@ -2,12 +2,11 @@
 // link to in folders (plans/x.md), and .log.jsonl, every change with who made
 // it. `wherdr alfred notes …` and `wherdr pm notes …` run here: Alfred and
 // every coordinator read and write every scope; a coordinator's default scope
-// is the home tab its project shows in (shared/notes.ts).
+// is its own project (shared/notes.ts).
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import { MAX_FILE, filePath, noteBody, noteId, noteLinks, noteTabs, noteText, projectScopes, readNote, resolveScope, scopeName, slug, type Note, type NoteScope, type NotesCommand } from '../../shared/notes'
-import { groupedBarItems, readBarList, readMachineGroups } from '../../app/utils/machineBar'
-import { readProjectTabs } from '../../shared/settings'
+import { MAX_FILE, filePath, noteBody, noteId, noteLinks, noteTabs, noteText, projectNoteTabs, projectScope, readNote, resolveScope, scopeName, slug, type Note, type NoteScope, type NotesCommand } from '../../shared/notes'
+import { groupedBarItems, readBarList, readMachineGroups, readProjectGroups } from '../../app/utils/machineBar'
 import type { Project } from '../../shared/pm/project'
 import type { MachineInfo } from '../../shared/types'
 import { DATA_DIR } from './env'
@@ -106,7 +105,7 @@ export type NotesStore = ReturnType<typeof notesStore>
 
 // Who runs the command: Alfred, or a project's coordinator (its project sets
 // the default scope of notes add).
-export interface NotesWriter { by: string, project?: Pick<Project, 'key' | 'machine' | 'machines' | 'paused'> }
+export interface NotesWriter { by: string, project?: Pick<Project, 'key'> }
 
 // machines: Herdr's machines, for the machines shown as their own home tab
 // (the bar's items the user has not taken off it).
@@ -124,22 +123,20 @@ export async function homeTabs(settingsFile?: string, machines: readonly Machine
   return { s, groups, label, tabs }
 }
 
-export async function runNotes(store: NotesStore, cmd: NotesCommand, input: unknown, who: NotesWriter, settingsFile?: string, machines: readonly MachineInfo[] = []) {
-  const { s, groups, label, tabs } = await homeTabs(settingsFile, machines, loadSettings)
-  const name = (scope: string) => scopeName(scope, tabs, label)
+// projects: every project (its fixed key, its shown one), for the project tabs
+// a note may be scoped to, each project and project group.
+export async function runNotes(store: NotesStore, cmd: NotesCommand, input: unknown, who: NotesWriter, settingsFile?: string, machines: readonly MachineInfo[] = [], projects: readonly Pick<Project, 'key' | 'label'>[] = []) {
+  const { s, label, tabs } = await homeTabs(settingsFile, machines, loadSettings)
+  const projectGroups = readProjectGroups(s.projectGroups ?? null)
+  const projectTabs = projectNoteTabs([...projectGroups.map(g => g.id), ...projects.map(p => p.key)], projectGroups, k => projects.find(p => p.key === k)?.label ?? k)
+  const name = (scope: string) => scopeName(scope, [...tabs, ...projectTabs], label)
   const scopeOf = (raw: string) => {
-    const r = resolveScope(raw, tabs)
+    const r = resolveScope(raw, tabs, projectTabs)
     if (typeof r !== 'string') throw new HerdrError('bad_input', r.error)
     return r
   }
-  // The default: all for Alfred; for a coordinator, the home tab its project
-  // shows in (all when it shows in every tab or none); several: it names one.
-  const defaultScope = () => {
-    if (!who.project) return 'all'
-    const mine = projectScopes(who.project, readProjectTabs(s.projectTabs)[who.project.key], groups, tabs)
-    if (mine.length <= 1 || mine[0] === 'all') return mine[0] ?? 'all'
-    throw new HerdrError('bad_input', `Name the scope: --scope ${mine.map(name).join('|')}`)
-  }
+  // The default: all for Alfred, its own project for a coordinator.
+  const defaultScope = () => (who.project ? projectScope(who.project.key) : 'all')
   const shown = (n: Note) => ({ ...n, scope: name(n.scope) })
   const lines = async () => {
     const body = noteBody(input)
