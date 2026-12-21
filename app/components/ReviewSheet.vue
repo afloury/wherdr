@@ -75,18 +75,25 @@ const filter = computed({ get: () => reviewPick(known), set: (v: string) => { re
 const handled = ref<string[]>([])
 // Handed to its agent here (Ask the agent to fix it): its badge then, off the list until it changes.
 const fixing = ref<Record<string, string>>({})
-// Started here from its To do (Try again, the step's button): off the list until a read shows it
-// left Your turn; then a new wait or a later failure brings it back.
-const passed = ref<Record<string, true>>({})
+// Started here from its To do (Try again, the step's button): off the list with the badge it was
+// pressed on, until a read shows it left that wait; a new wait or a later failure brings it back.
+const passed = ref<Record<string, string>>({})
+const pressedOn = (c: Card) => c.yourTurn ?? ''
+const stillPassed = (c: Card | undefined) => !!c && reviewWaits(c) && passed.value[c.id] === pressedOn(c)
+// Pressed and not confirmed yet: the ones a read showed out of their wait meanwhile (a failure
+// arriving during the confirmation is then a new wait, never hidden).
+const starting = new Set<string>()
+const departed = new Set<string>()
 watch(data, (b) => {
-  const left = Object.keys(passed.value).filter((id) => { const c = b?.cards.find(x => x.id === id); return !c || !reviewWaits(c) })
-  if (left.length) passed.value = Object.fromEntries(Object.keys(passed.value).filter(id => !left.includes(id)).map(id => [id, true as const]))
+  for (const id of starting) { const c = b?.cards.find(x => x.id === id); if (!c || !reviewWaits(c)) departed.add(id) }
+  const keep = Object.entries(passed.value).filter(([id]) => stillPassed(b?.cards.find(x => x.id === id)))
+  if (keep.length !== Object.keys(passed.value).length) passed.value = Object.fromEntries(keep)
 })
 // Answered here from its To do (Try again, a choice): it leaves as the board says, not as handled
 // elsewhere. Only the task on screen, after an action that went through (a refusal clears it).
 let acted = ''
 // Tasks that need the user now (a login, a payment… NeedsYouCard) come first, the rest keep the board's order.
-const waiting = computed(() => (data.value?.cards ?? []).filter(c => reviewWaits(c) && !handled.value.includes(c.id) && !passed.value[c.id] && fixing.value[c.id] !== c.yourTurn).sort((a, b) => +!!b.needsHuman - +!!a.needsHuman))
+const waiting = computed(() => (data.value?.cards ?? []).filter(c => reviewWaits(c) && !handled.value.includes(c.id) && !stillPassed(c) && fixing.value[c.id] !== c.yourTurn).sort((a, b) => +!!b.needsHuman - +!!a.needsHuman))
 // The project tab's focus, read live: a tab changed while open applies at once.
 const focus = computed(() => (reviewFocused.value ? projectFocus.value : null))
 const showOthers = ref(false)
@@ -113,7 +120,7 @@ const index = computed(() => Math.min(at.value, items.value.length))
 function sync() {
   const cur = items.value[index.value]?.id
   const ids = new Set(live.value.map(c => c.id))
-  const next = order.value.filter(id => !handled.value.includes(id) && !passed.value[id] && (ids.has(id) || (id === cur && id !== acted)))
+  const next = order.value.filter(id => !handled.value.includes(id) && !(id in passed.value) && (ids.has(id) || (id === cur && id !== acted)))
   for (const c of live.value) if (!next.includes(c.id)) next.push(c.id)
   seen.value = { ...seen.value, ...Object.fromEntries(live.value.map(c => [c.id, c])) }
   // One that left the list takes its pending action's state with it.
@@ -174,9 +181,9 @@ async function leave(c: Card, how: 'approved' | 'sent' | 'answered' | 'fixing', 
   dir.value = 1
   if (how === 'fixing') fixing.value = { ...fixing.value, [c.id]: c.yourTurn ?? '' }
   else if (started) {
-    // Hidden only while the last read still shows it waiting; already moved on, it just drops out.
+    // Hidden only while it never left the wait it was pressed on; once seen out of it, it just drops out.
     const now = data.value?.cards.find(x => x.id === c.id)
-    if (now && reviewWaits(now)) passed.value = { ...passed.value, [c.id]: true }
+    if (!departed.has(c.id) && now && reviewWaits(now) && pressedOn(now) === pressedOn(c)) passed.value = { ...passed.value, [c.id]: pressedOn(c) }
   }
   else handled.value = [...handled.value, c.id]
   held.value = undefined
@@ -196,8 +203,13 @@ watch(gone, (g) => { if (g && card.value) moved(card.value.id) })
 async function pressStep() {
   const c = card.value
   if (!c || busy.value || done.value) return
-  await press()
-  await leave(c, 'answered', true)
+  departed.delete(c.id)
+  starting.add(c.id)
+  try {
+    await press()
+    await leave(c, 'answered', true)
+  }
+  finally { starting.delete(c.id); departed.delete(c.id) }
 }
 async function reject(note: string, shots: string[]) {
   const c = card.value

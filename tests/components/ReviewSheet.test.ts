@@ -304,6 +304,27 @@ it('stops Try again loading once the task moved on, while its merge still runs, 
   await expect.poll(() => q('todo-retry')?.textContent).toBe('Started')
   expect(q('step-user-busy')).toBeNull()
   await expect.poll(shown).toBe('done')
+  w.unmount()
+})
+
+it('brings back a retried task whose merge fails again while Started shows, even with the same badge', async () => {
+  const badge = 'Merge: GitHub rate limit exceeded'
+  const blocked = () => card('HO-L', 'home', { yourTurn: badge, state: { at: 2, started: true, proofs: {}, rounds: {}, yourTurn: { reason: 'action', badge, error: 'API rate limit exceeded' } } })
+  cards = [blocked()]
+  reviewOpen.value = true
+  const w = await mountSuspended(Home)
+  await expect.poll(shown).toBe('HO-L')
+  q('todo-retry')!.click()
+  await expect.poll(() => cards[0]!.column).toBe('Merging')
+  taskSheetTick.value++
+  await expect.poll(() => q('todo-retry')?.textContent).toBe('Started')
+  // It fails again before the confirmation ends: a new wait, back in the open sheet.
+  cards = [blocked()]
+  taskSheetTick.value++
+  await new Promise(r => setTimeout(r, 600)) // past the confirmation
+  taskSheetTick.value++ // read again: still there
+  await new Promise(r => setTimeout(r, 100))
+  expect([shown(), q('todo-retry')?.textContent]).toEqual(['HO-L', 'Try again'])
   // The merge fails later: the task comes back to the open sheet with its new block.
   const again = 'Merge: GitHub did not answer'
   cards = [card('HO-L', 'home', { yourTurn: again, state: { at: 2, started: true, proofs: {}, rounds: {}, yourTurn: { reason: 'action', badge: again, error: 'bad gateway' } } })]
