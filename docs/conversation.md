@@ -317,6 +317,16 @@ item or a paragraph that asks nothing), so that one message answers them all:
 Each `↳` is a button reachable with the keyboard (`Tab`, then `Enter`), and selecting a
 passage still offers **Reply** on it. A quoted question or point shows `✓`.
 
+**Ask in a new agent.** Beside **Reply**, a selected passage offers **New agent** (right after
+the selection on a computer, under the end handle on a phone, below the system's Copy menu).
+It opens the New agent sheet as **Ask in a new agent**: the same machine and folder as this
+conversation, its program picked (another one can be chosen), and the first message already
+holding the quote (its source named, the whole passage below, see below) with the caret under it
+for your question. Nothing starts until **Launch**: closing the sheet costs nothing. On a
+computer the new agent opens to the right of this one in its tab; on a phone its conversation
+opens, and Back returns here. **New agent** is not offered while the machine is offline or the
+pane's folder is unknown.
+
 **One syntax for every reference.** Whatever you reply to, the field gets one line that names it,
 and your answer goes on the lines below:
 
@@ -332,7 +342,7 @@ No
 | Line | Written by |
 | --- | --- |
 | `↳ Quote message <time> ~<code> : <start of the message> —` | **Reply** under an agent message. |
-| `↳ Quote point <time> ~<code> : <excerpt> —` | `↳` on a question or a point, **Reply** on a selected passage. |
+| `↳ Quote point <time> ~<code> : <excerpt> —` | `↳` on a question or a point, **Reply** on a selected passage (**New agent** adds `in <name>@<session>`). |
 | `↳ Quote decision <time> #<n> ~<code> : <question> —` | **Yes**, **No** or `↳` on a row of a decision table. |
 | `↳ Quote decisions <time> #<rows> ~<code> : <questions> —` | **OK to all** on a decision table. |
 
@@ -354,7 +364,7 @@ No
   wherdr follows (pane ids are reused after a close). The whole passage follows as `> ` lines (up
   to 2,000 characters), since the new agent cannot read the source conversation. A sent quote
   shows the source's name beside its time (`11:37 · api-review`). Lines without `in …` are of
-  the same conversation, as before.
+  the same conversation, as before; a source whose agent session is not known yet is not named.
 - Anything else is your own text: a `>` at the start of a line, a `↳` line of an unknown type or
   with words after its dash. Text you paste never becomes a reference either: a pasted line that
   reads like one gets a `\` before its `↳`. A long paste, shown as a **Pasted text** tile, is

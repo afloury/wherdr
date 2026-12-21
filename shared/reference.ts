@@ -123,9 +123,10 @@ export function refLine(r: Reference): string {
 // First message of a new agent asked about a passage of another conversation:
 // the reference with its source, the whole passage as "> " lines (capped,
 // since the new agent cannot read the source), and an empty line for the
-// question. '' when there is nothing to quote.
-export function quoteForNewAgent(ref: Reference, src: RefSource, passage: string): string {
-  const line = refLine({ ...ref, src })
+// question. '' when there is nothing to quote. Without a source (a pane with no
+// agent session yet) the line names none: the passage still carries the quote.
+export function quoteForNewAgent(ref: Reference, src: RefSource | null, passage: string): string {
+  const line = refLine(src ? { ...ref, src } : ref)
   if (!line) return ''
   const body = String(passage || '').replace(/\r\n?/g, '\n').trim()
   const capped = body.length > PASSAGE_MAX ? `${body.slice(0, PASSAGE_MAX - 1).trimEnd()}…` : body
