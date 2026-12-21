@@ -42,7 +42,7 @@ import { countedCards, userEvent, userStep } from './pmBoard'
 import { ensureVisibility } from './pmVisibility'
 import { refreshGit } from './pmFolder'
 import { boardOrder, orderTasks } from '../../shared/pm/boardOrder'
-import { endAgents, pauseForRoom, removeTask, resumeTask, stopTask } from './pmStop'
+import { endAgents, pauseForRoom, archiveTask, removeTask, resumeTask, stopTask } from './pmStop'
 import { checkOnGithub } from './pmGhCheck'
 import { noteBack } from './pmStall'
 import { reviveWorker } from './pmRelease'
@@ -614,6 +614,10 @@ async function command(deps: Deps, token: unknown, body: CliBody, visit: { on?: 
       const task = await taskOf(cmd.task)
       if (cmd.forRoom) return { task: await pauseForRoom(deps, task.id, cmd.reason, by), paused: 'it goes on by itself once its machine has room' }
       return { task: await stopTask(deps, task.id, { who: 'coordinator', wake: turn !== 'user' }, cmd.reason, by) }
+    }
+    case 'task archive': {
+      const task = await taskOf(cmd.task)
+      return { task: await archiveTask(deps, task.id, { said: cmd.userSaid, why: cmd.reason, userTurn: turn === 'user' }, by) }
     }
     case 'task remove': {
       const task = await taskOf(cmd.task)
