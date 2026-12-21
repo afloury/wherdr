@@ -40,6 +40,7 @@ const MAX_BYTES = 4 * 1024 * 1024
 // A listing is kept this long per machine, agent and folder; a failure for less, so a missing
 // install or a sleeping machine is tried again soon.
 const OK_TTL_MS = 60_000
+const DIR_TTL_MS = 15_000
 const FAIL_TTL_MS = 10_000
 const MAX_ENTRIES = 100
 const MAX_DESC = 240
@@ -250,31 +251,32 @@ export function createAgentCommands(deps: AgentCommandsDeps): AgentCommands {
   // unbounded while one is being asked (a second request waits for it instead of starting the
   // agent again).
   const entries = new Map<string, { at: number, ttl: number, list: Promise<SlashList> }>()
+  // Short per-pane cache of resolved pi agentDir so repeated "/" lookups skip terminal.get / ps.
+  const paneDirs = new Map<string, { at: number, ttl: number, dir: Promise<string | null> }>()
   const procDirs = new Map<string, { at: number, dir: string }>()
 
-  async function piAgentDir(shell: ShellExec, machine: string, address: string): Promise<string> {
+  async function resolvePiAgentDir(shell: ShellExec, machine: string, address: string): Promise<string | null> {
     const d = await deps.call<CoreDetail>('terminal.get', { terminal: address }, 4000).catch(() => null)
-    if (!d) return ''
+    if (!d) return null
     const info = processInfo(d).process_info
     const procs = info.foreground_processes
     let proc = collectPiProc(info)
     if (!procs.some(isPiProc) && !isPiProc({ argv: proc.argv }) && !proc.inlineEnv?.PI_CODING_AGENT_DIR && typeof d.pid === 'number') {
       const psR = await shell('ps -e -o pid=,ppid=,args=', [], { timeoutMs: 4000, maxBytes: 131_072 }).catch(() => null)
-      if (psR?.code === 0) {
-        const ps = psR.stdout.toString('utf8')
-        const desc = agentDescendants(ps, d.pid).filter(isPiProc)
-        if (desc.length) {
-          const fgPid = d.foreground && typeof d.foreground.pid === 'number' && d.foreground.pid !== d.pid ? d.foreground.pid : null
-          const underFg = fgPid ? new Set(agentDescendants(ps, fgPid).map(p => p.pid)) : null
-          const beforeFg = underFg ? desc.filter(p => underFg.has(p.pid)) : desc
-          const afterFg = underFg ? desc.filter(p => !underFg.has(p.pid)) : []
-          procs.splice(0, 0, ...beforeFg)
-          if (afterFg.length) procs.splice(beforeFg.length + 1, 0, ...afterFg)
-          proc = collectPiProc(info)
-        }
+      if (psR?.code !== 0) return null
+      const ps = psR.stdout.toString('utf8')
+      const desc = agentDescendants(ps, d.pid).filter(isPiProc)
+      if (desc.length) {
+        const fgPid = d.foreground && typeof d.foreground.pid === 'number' && d.foreground.pid !== d.pid ? d.foreground.pid : null
+        const underFg = fgPid ? new Set(agentDescendants(ps, fgPid).map(p => p.pid)) : null
+        const beforeFg = underFg ? desc.filter(p => underFg.has(p.pid)) : desc
+        const afterFg = underFg ? desc.filter(p => !underFg.has(p.pid)) : []
+        procs.splice(0, 0, ...beforeFg)
+        if (afterFg.length) procs.splice(beforeFg.length + 1, 0, ...afterFg)
+        proc = collectPiProc(info)
       }
     }
-    if (proc.failClosed) return ''
+    if (proc.failClosed) return null
     const parsed = parsePiArgs(proc.argv)
     if (parsed.agentDir) return parsed.agentDir
     if (proc.inlineEnv?.PI_CODING_AGENT_DIR) return proc.inlineEnv.PI_CODING_AGENT_DIR
@@ -283,12 +285,32 @@ export function createAgentCommands(deps: AgentCommandsDeps): AgentCommands {
     const pHit = procDirs.get(pKey)
     if (pHit && now() - pHit.at < OK_TTL_MS) return pHit.dir
     const envR = await shell(PI_ENVIRON_SH, [String(proc.pid)], { timeoutMs: 4000, maxBytes: 8192 }).catch(() => null)
-    if (envR?.code !== 0) return ''
+    if (envR?.code !== 0) return null
     const dir = parsePiEnviron(envR.stdout.toString('utf8')).PI_CODING_AGENT_DIR || ''
     procDirs.delete(pKey)
     procDirs.set(pKey, { at: now(), dir })
     if (procDirs.size > MAX_ENTRIES) procDirs.delete(procDirs.keys().next().value!)
     return dir
+  }
+
+  async function piAgentDir(shell: ShellExec, machine: string, address: string, bornAt?: number): Promise<string> {
+    const key = [machine, address, bornAt ?? ''].join('\0')
+    const hit = paneDirs.get(key)
+    if (hit && now() - hit.at < hit.ttl) return (await hit.dir) ?? ''
+    const asked = resolvePiAgentDir(shell, machine, address).catch(() => null)
+    const entry = { at: now(), ttl: Infinity, dir: asked }
+    void asked.then((dir) => {
+      if (dir === null) {
+        if (paneDirs.get(key) === entry) paneDirs.delete(key)
+      } else {
+        entry.at = now()
+        entry.ttl = DIR_TTL_MS
+      }
+    })
+    paneDirs.delete(key)
+    paneDirs.set(key, entry)
+    if (paneDirs.size > MAX_ENTRIES) paneDirs.delete(paneDirs.keys().next().value!)
+    return (await entry.dir) ?? ''
   }
 
   async function list(paneId: string): Promise<SlashList> {
@@ -300,7 +322,7 @@ export function createAgentCommands(deps: AgentCommandsDeps): AgentCommands {
     const cwd = p.cwd || ''
     // A local terminal (no machine in its address) runs on the machine of herdr-core itself.
     const shell = coreShell(deps.call, machine || null)
-    const agentDir = agent === 'pi' ? await piAgentDir(shell, machine, p.coreAddress) : ''
+    const agentDir = agent === 'pi' ? await piAgentDir(shell, machine, p.coreAddress, p.bornAt) : ''
     const key = agent === 'pi' && agentDir ? [machine, agent, cwd, agentDir].join('\0') : [machine, agent, cwd].join('\0')
     const hit = entries.get(key)
     if (hit && now() - hit.at < hit.ttl) return hit.list

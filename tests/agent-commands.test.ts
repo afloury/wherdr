@@ -344,6 +344,70 @@ exec sleep 15
     expect(core.execs()).toHaveLength(3)
   })
 
+  it('caches resolved pi agentDir per pane briefly, shares in-flight probes, expires cleanly, and retries immediately after failure', async () => {
+    const project = folder()
+    const core = fakeCore()
+    core.install('pi', piOutput)
+    let termGetCalls = 0
+    let psCalls = 0
+    let currentDir = '/tmp/pi-cache-1'
+    let failTermGet = false
+    const call = async <T>(method: string, params: object): Promise<T> => {
+      if (method === 'terminal.get') {
+        termGetCalls++
+        if (failTermGet) throw new CoreError('unreachable', 'transient')
+        return { pid: 100, argv: ['-bash'], foreground: { pid: 102, name: 'sh', argv: ['sh', '-c', 'sleep 5'] } } as T
+      }
+      const exec = params as ExecParams
+      if (method === 'machine.exec' && exec.argv[2]?.startsWith('ps -e')) {
+        psCalls++
+        const ps = `  101 100 pi --agent-dir ${currentDir}\n  102 101 sh -c sleep 5\n`
+        return { code: 0, stdout: Buffer.from(ps).toString('base64'), stderr: '' } as T
+      }
+      return await core.call<T>(method, params)
+    }
+    const clock = { at: 1_000_000 }
+    const p1 = { ...pane('w1:p1', 't1', 'pi', project), bornAt: 100 }
+    const p2 = { ...pane('w1:p2', 't2', 'pi', project), bornAt: 200 }
+    const commands = createAgentCommands({ call, pane: id => (id === 'w1:p1' ? p1 : id === 'w1:p2' ? p2 : undefined), now: () => clock.at })
+
+    // Concurrent calls share a single terminal.get + ps probe and one pi RPC run.
+    const [a, b] = await Promise.all([commands.list('w1:p1'), commands.list('w1:p1')])
+    expect(a).toBe(b)
+    expect(termGetCalls).toBe(1)
+    expect(psCalls).toBe(1)
+    expect(core.execs()).toHaveLength(1)
+    expect(core.ran('pi').argv).toEqual(['--mode', 'rpc', '--no-session', '--no-extensions', '--no-mcp', '--agent-dir', '/tmp/pi-cache-1'])
+
+    // Sequential cache hit within DIR_TTL_MS (15s) skips terminal.get and ps completely.
+    clock.at += 14_000
+    await commands.list('w1:p1')
+    expect(termGetCalls).toBe(1)
+    expect(psCalls).toBe(1)
+    expect(core.execs()).toHaveLength(1)
+
+    // After DIR_TTL_MS expires, a changed agentDir is re-probed and triggers a fresh listing.
+    clock.at += 2_000
+    currentDir = '/tmp/pi-cache-2'
+    await commands.list('w1:p1')
+    expect(termGetCalls).toBe(2)
+    expect(psCalls).toBe(2)
+    expect(core.execs()).toHaveLength(2)
+    expect(core.ran('pi').argv).toEqual(['--mode', 'rpc', '--no-session', '--no-extensions', '--no-mcp', '--agent-dir', '/tmp/pi-cache-2'])
+
+    // Transient terminal.get failure is not cached: an immediate retry re-probes and picks up agentDir.
+    failTermGet = true
+    await commands.list('w1:p2')
+    expect(termGetCalls).toBe(3)
+    expect(core.ran('pi').argv).toEqual(['--mode', 'rpc', '--no-session', '--no-extensions', '--no-mcp'])
+    failTermGet = false
+    currentDir = '/tmp/pi-cache-3'
+    await commands.list('w1:p2')
+    expect(termGetCalls).toBe(4)
+    expect(psCalls).toBe(3)
+    expect(core.ran('pi').argv).toEqual(['--mode', 'rpc', '--no-session', '--no-extensions', '--no-mcp', '--agent-dir', '/tmp/pi-cache-3'])
+  })
+
   it('does not cache transient PI_ENVIRON_SH failures across retry recovery', async () => {
     const project = folder()
     const core = fakeCore()
