@@ -1,12 +1,13 @@
 // WHR-862: the phone's action sheet reads as a list of full-width rows: a
 // block per separator, a group's label above its block, notes between blocks,
-// a chevron on an item that opens another place, and a Cancel row.
+// a chevron on an item that opens another place. WHR-865: no Cancel row, the
+// header's close cross closes it, even on a menu without a title.
 import { expect, it, vi } from 'vitest'
 import { mountSuspended } from '@nuxt/test-utils/runtime'
 import MenuSheet from '~/components/MenuSheet.vue'
 import { menuState, openMenu } from '~/composables/useUi'
 
-it('renders each item kind as rows in blocks, and Cancel closes', async () => {
+it('renders each item kind as rows in blocks, and the cross closes', async () => {
   const rename = vi.fn()
   const w = await mountSuspended(MenuSheet, { attachTo: document.body })
   openMenu([
@@ -39,10 +40,12 @@ it('renders each item kind as rows in blocks, and Cancel closes', async () => {
   expect(rename).toHaveBeenCalled()
   expect(menuState.open).toBe(false)
 
-  openMenu([{ label: 'Rename…', run: rename }], 'Tab')
-  await vi.waitFor(() => expect(document.querySelector('[data-testid="menu-cancel"]')).toBeTruthy())
+  openMenu([{ label: 'Rename…', run: rename }])
+  await vi.waitFor(() => expect(document.querySelector('.menu.rows')).toBeTruthy())
   expect(document.querySelector('.hw-sheet-lead')).toBeFalsy()
-  ;(document.querySelector('[data-testid="menu-cancel"]') as HTMLElement).click()
+  expect(document.querySelector('[data-testid="sheet-title"]')).toBeFalsy()
+  expect([...document.querySelectorAll('.hw-sheet button')].some(b => b.textContent?.trim() === 'Cancel')).toBe(false)
+  ;(document.querySelector('.hw-sheet-head [data-slot="close"]') as HTMLElement).click()
   expect(menuState.open).toBe(false)
   expect(rename).toHaveBeenCalledTimes(1)
   w.unmount()

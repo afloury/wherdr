@@ -2,8 +2,8 @@
 // Menu as a sheet: actions (rename, close…), agent commands. `top`: it opens
 // from inside other sheets (a project sheet's ⋯), so it shows above them.
 // The items read as one list of full-width rows: a separator starts a new
-// block, a group labels the block under it, a note sits between blocks; a
-// Cancel row closes the sheet.
+// block, a group labels the block under it, a note sits between blocks. The
+// header's close cross closes the sheet (no Cancel row: one way to do it).
 import type { MenuItem } from '~/composables/useUi'
 
 type Part = { note: string } | { label?: string, rows: MenuItem[] }
@@ -53,7 +53,6 @@ function run(item: MenuItem) {
           </div>
         </div>
       </template>
-      <button type="button" class="menu-cancel" data-testid="menu-cancel" @click="menuState.open = false">{{ t('Cancel') }}</button>
     </div>
   </AppSheet>
 </template>
