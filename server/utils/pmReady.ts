@@ -66,8 +66,10 @@ export async function readiness(deps: PmLaunchDeps, p: Project, t: Template | nu
   return (await runCheck(deps, p, t, task, machine, clone)).refused ?? ''
 }
 
-// An allowed machine's check for the project (its sheet, after adding it):
-// each check's result, and refused when one fails.
+// An allowed machine's check for the project (its sheet, after adding it, or
+// its ↻): each check's result, and refused when one fails. It runs as a task
+// with screenshots when the workflow has one (so the browsers check runs too),
+// and drops the machine's earlier results: placement checks again at once.
 export async function checkMachine(deps: PmLaunchDeps, key: unknown, machine: unknown) {
   const p = await deps.store.project(key)
   if (!p) throw new HerdrError('not_found', 'Unknown project')
@@ -75,5 +77,8 @@ export async function checkMachine(deps: PmLaunchDeps, key: unknown, machine: un
   const { on } = machineOn(deps, m)
   const clone = cloneOn(p, m, await homeOf(deps, on))
   if (!clone) throw new HerdrError('bad_input', 'This machine is not allowed for the project, or has no clone path')
-  return runCheck(deps, p, await deps.store.workflow(p.key), undefined, m, clone)
+  const t = await deps.store.workflow(p.key)
+  const shots = t && Object.keys(t.taskTypes ?? {}).find(type => shotStep(t, type))
+  for (const v of [false, true]) for (const x of [false, true]) last.delete(keyOf(p.key, m, v, x))
+  return runCheck(deps, p, t, shots ? { type: shots } as Task : undefined, m, clone)
 }

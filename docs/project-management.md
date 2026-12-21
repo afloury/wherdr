@@ -343,7 +343,8 @@ its message under the field and keeps what you typed.
   machines and takes the path of the repository's clone there (`~/project`); once
   saved, wherdr runs that machine's readiness check (see *Start on…* under
   [Board](#board)) and shows *Ready* or what is missing. Each machine shows its
-  last check (*Not checked yet* before the first); ↻ runs it again. Each machine also
+  last check (*Not checked yet* before the first); ↻ runs it again at once,
+  the browsers check included when the workflow takes screenshots. Each machine also
   shows its memory as placement reads it: *5.2 GB free of 16.0 GB*, on macOS
   *pressure normal, ≈8.3 GB available of 18.0 GB*. ✕ removes a machine:
   new tasks no longer start there, tasks already there stay. **Make Home**
@@ -1302,8 +1303,13 @@ click, long press, or ••• when it has more than *Open*) offers:
   clone's dependencies (a warning only: tasks cannot share them, see *Worktree setup* under [General](#general)), the
   worker's and reviewer's agent CLI and login, the `~/.wherdr/pm` folders, 5 GB
   free disk, and for a task with screenshots, reaching wherdr (set `APP_URL`
-  behind a proxy) and Playwright's Chromium. A machine found ready is not
-  checked again for 10 minutes; the menu shows the last check's result. A task
+  behind a proxy) and, for a project that uses Playwright (a `playwright` or
+  `@playwright/test` dependency, or a `playwright.config.*` file), Playwright
+  (the clone's `node_modules`, a global install or the npx cache) and its
+  Chromium; a project without it (a JVM screenshot tool, say) skips that
+  check. A result is trusted for 10 minutes (placement does not check a machine
+  not ready again before then); the menu shows the last check's result, and ↻
+  under the machine in the project sheet checks it again at once. A task
   stays on the machine it first started on. The coordinator does the same with
   `task start <task> --on <machine>`;
 - **Stop…**, on a running task: its agent ends, the worktree, branch and work
