@@ -2124,6 +2124,21 @@ missing, a setup that failed…), the machine takes new tasks again, and the
 coordinator is woken. From its sheet you can
 still **Resume now** (past the cap) or **Stop** it.
 
+### A task the coordinator archives
+
+When you tell a coordinator to drop or abandon a task ("Stop WHR-12, we don't
+need it"), it archives the task with your words instead of only stopping it:
+`wherdr pm task archive <task> --user-said "<your words>" [--reason "<one sentence>"]`,
+or `wherdr pm task stop <task> --archive --user-said "<your words>"` for one that
+runs. It ends the task as the sheet's **Archive** does: its agent ends, its
+worktree is removed, its branch is kept, nothing is merged, and the task leaves
+the board as archived, without passing through your **Tasks to review**. The
+task's log keeps your words and the coordinator's name. It runs only in a turn
+that follows your own message: a wake, an automation or a webhook is refused,
+and a coordinator never archives on its own initiative. A task other tasks wait
+for (*after*, *merge after*) is refused with Delete's message; a task never
+started is removed instead (`task remove`).
+
 ### Why agents are gone
 
 When a task's agents are gone (after a restart, or while wherdr runs), the

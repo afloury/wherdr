@@ -51,7 +51,7 @@ machine, its coordinator), Alfred makes the change only when you asked for it. A
 coordinator needs no workflow to start: a project without one has the minimal default, and its
 coordinator's first conversation proposes one. No `wherdr alfred`
 command deletes anything but its own [notes](#notes) (removing a project's machine leaves its clone and tasks there): removing a project or a setting stays yours, in Settings.
-The one removal a coordinator has is `wherdr pm task remove`, for a task never started.
+The one removal a coordinator has is `wherdr pm task remove`, for a task never started; a started one it only archives on your words (`wherdr pm task archive`, branch kept).
 
 Proposing and delegating (no `--apply`):
 
