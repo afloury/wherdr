@@ -24,7 +24,7 @@
 import { canResume, liveCounts, type CoordinatorView } from '#shared/pm/coordinator'
 import type { Pane } from '#shared/types'
 import { orderKeys, placeShown } from '#shared/pm/coordinatorOrder'
-import { coordinatorActive, workChips } from '~/utils/coordinatorChips'
+import { coordinatorChips } from '~/utils/coordinatorChips'
 
 const busy = ref('')
 const error = ref('')
@@ -35,12 +35,12 @@ const sorted = computed(() => {
   const by = new Map(rows.value.map(c => [c.project, c]))
   return orderKeys([...by.keys()], coordinatorOrder.value).map(k => by.get(k)!)
 })
-// Active: its agent at work or waiting for the user, or its project's tasks (a workspace's: its members' too).
-const active = (c: CoordinatorView) => {
+// Its state for coordinatorActive: its agent's, and its project's task counts (a workspace's: its members' too).
+const rowState = (c: CoordinatorView) => {
   const p = coordinatorPane(c), w = c.workspace ?? c.work, n = w ? liveCounts(w, taskAgentWorking) : undefined
-  return coordinatorActive({ status: p && !paneOfflineLabel(p) ? statusKey(p) : undefined, working: n?.working, waiting: n?.waiting.length })
+  return { status: p && !paneOfflineLabel(p) ? statusKey(p) : undefined, working: n?.working, waiting: n?.waiting.length }
 }
-// Its chips: active rows only (a workspace's: its members' tasks too).
+// Its chips: active rows only, a live task agent making it active at once (a workspace's: its members' tasks too).
 const livePanes = computed(() => (herdrState.value?.panes ?? []).filter(p => !paneStale(p)))
 const chipSource = computed(() => ({
   agentOf: (p: Pane) => taskAgentOf(p) || undefined,
@@ -48,7 +48,7 @@ const chipSource = computed(() => ({
   machineLabel: (p: Pane) => machineName(p.machine),
   selection: machineBarSelection.value,
 }))
-const chipsOf = (c: CoordinatorView) => (c.main || !active(c) ? [] : workChips(livePanes.value, new Set([c.project, ...(c.workspace?.members.map(m => m.key) ?? [])]), chipSource.value))
+const chipsOf = (c: CoordinatorView) => (c.main ? [] : coordinatorChips(rowState(c), livePanes.value, new Set([c.project, ...(c.workspace?.members.map(m => m.key) ?? [])]), chipSource.value))
 const shownChips = computed(() => sorted.value.map(c => ({ c, chips: chipsOf(c) })))
 const list = ref<HTMLElement | null>(null)
 // A drop: the rows shown (a tab may show only some) swap places among themselves.
