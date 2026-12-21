@@ -66,6 +66,24 @@ test('board: Your turn, the reviewer\'s state and the step button', async ({ pag
     await expect(page).not.toHaveURL(/task=/)
     await core.open(page, '/#/board')
     const card = (id: string) => page.locator(`#board [data-task="${id}"]`)
+    // WHR-817: at 390 px the header keeps one line with every control on screen; the project and
+    // tag pickers and Machines go behind one Filters button, which counts the filters on.
+    const header = page.locator('.board-top')
+    const filters = page.getByTestId('board-filters-button')
+    await expect(filters).toHaveText('Filters')
+    await expect.poll(() => header.evaluate(h => ({
+      height: Math.round(h.getBoundingClientRect().height),
+      out: [...h.children].filter(e => !e.closest('.measure') && e.getBoundingClientRect().right > innerWidth).map(e => e.className),
+    }))).toEqual({ height: 44, out: [] })
+    await filters.click()
+    await page.getByTestId('board-filter-project').click()
+    await page.getByRole('option', { name: /Company/ }).click()
+    await expect(filters).toHaveText('Filters · 1')
+    await page.getByTestId('board-filter-project').click()
+    await page.getByRole('option', { name: 'All projects' }).click()
+    await expect(filters).toHaveText('Filters')
+    await page.locator('.hw-sheet-close').click()
+    await expect(page.getByTestId('board-filters-sheet')).toHaveCount(0)
     await expect(page.locator('[data-lane="your-turn"]').locator('[data-task="CM-1"]')).toContainText('Create these tasks')
     await expect(card('CO-1').getByTestId('holder-state')).toHaveAttribute('aria-label', /^Reviewer: /)
     await expect(card('CM-1').getByTestId('holder-state')).toHaveCount(0)

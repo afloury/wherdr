@@ -11,8 +11,9 @@ import { addSkip, wakesFor } from '../../shared/pm/wakes'
 import { MAIN } from '../../shared/pm/coordinator'
 import { inMergeQueue, mergeAfterWake, mergeOrder, ordinal, queueOut } from '../../shared/pm/mergeQueue'
 import { awaitsHolder } from '../../shared/pm/blocked'
+import { MODEL_REFUSED, modelRefusal } from '../../shared/pm/refusal'
 import { caughtUpSettled, onEvent, reviewedCommit, waitsToMerge, type PlannedStep, type StepEvent } from '../../shared/pm/steps'
-import { LABEL, isLoginPrompt, refusedModelOf, linkedPr, prLink, taskPlan, trustKeys, waitOf, type LabelledTerminal, type Run, type Task } from '../../shared/pm/run'
+import { LABEL, hookGuards, isLoginPrompt, refusedModelOf, linkedPr, prLink, taskPlan, trustKeys, waitOf, type LabelledTerminal, type Run, type Task } from '../../shared/pm/run'
 import { PATH_SETUP } from './coreCreate'
 import { HerdrError } from './herdr'
 import { CoreError } from './core'
@@ -84,7 +85,7 @@ export async function syncWaits(deps: PmLaunchDeps) {
     const run = runs.find(r => r.id === task.run)
     const term = run?.terminal && run.state !== 'ended' ? terminals.find(x => x.address === run.terminal) : undefined
     if (!term || term.state === 'finished') continue
-    if (task.state === 'working' && await refusedModel(deps, task, run!)) continue
+    if (task.state === 'working' && await refusedModel(deps, task, run!, term)) continue
     const kind = waitOf(term) ?? (trustAsked.has(run!.id) ? 'permission' : undefined)
     // A login prompt, not a permission: one login incident for the machine's account, the task waits for the engine.
     if (kind === 'permission' && (task.state === 'working' || task.waitKind === 'permission')) {
@@ -149,17 +150,29 @@ const sameWait = (fresh: Task, read: Task) => fresh.state === read.state && fres
 // the quick-exit retry never fires: the task waits with why, its coordinator
 // woken once (none: the user's). No retry, the same model would be refused again.
 const refused = new Set<string>() // runs already said to have refused their model
-async function refusedModel(deps: PmLaunchDeps, task: Task, run: Run, now = Date.now()) {
-  if (refused.has(run.id) || now - run.startedAt > 10 * 60_000) return false
+// Only an agent at rest (idle, done): a working one is not refusing, whatever its screen shows (WHR-831).
+async function refusedModel(deps: PmLaunchDeps, task: Task, run: Run, term: { status?: string | { state?: string } | null }, now = Date.now()) {
+  const state = typeof term.status === 'string' ? term.status : term.status?.state
+  if (state === 'working' || state === 'blocked' || refused.has(run.id) || now - run.startedAt > 10 * 60_000) return false
   const screen = String((await deps.call<{ text?: string }>('terminal.read', { terminal: run.terminal, lines: 30 }, 3000).catch(() => null))?.text || '')
   const named = refusedModelOf(screen)
   if (named === undefined) return false
   refused.add(run.id)
   const model = named || run.model || 'its default model'
-  const why = `The agent refused model ${model} (${run.program}): start it again with another model.`
+  const why = modelRefusal(model, run.program)
   const woken = await wakeCoordinators(deps, task, showIds(await deps.store.projects(), `${task.id} (${task.title}): ${why}`), now)
   await deps.store.logTask({ ...task, state: 'waiting', waiting: why, waitKind: undefined }, 'engine', `${why} ${woken.length ? `Woke ${woken.join(' and ')}.` : 'In Your turn.'}`)
   return true
+}
+
+// The user's Continue with the same model on a model refusal (often a false
+// one: the agent had done its work): the task works again where it stands, its
+// run never flagged again; a report it left is read as usual, so the next step runs.
+export async function continueModel(store: PmStore, id: string): Promise<Task> {
+  const task = await store.task(id)
+  if (!task || task.state !== 'waiting' || !MODEL_REFUSED.test(task.waiting ?? '')) throw new HerdrError('refused', 'The task does not wait on a model refusal')
+  if (task.run) refused.add(task.run)
+  return store.logTask({ ...task, state: 'working', waiting: undefined }, 'user', 'continued with the same model')
 }
 
 // A task with "after" starts once those tasks are done, within its
@@ -226,7 +239,8 @@ export async function startChained(deps: PmLaunchDeps, now = Date.now()) {
 // starts once a machine the project allows has room, one per machine and tick
 // (the next reading counts the new agent). Chained ones are startChained's. A wake's task
 // still holds to its autopilot (on, limits, hours, pace), an automation's to
-// the pace: over a limit it waits, with why; the autopilot off drops the hold.
+// the pace, a webhook's to the autopilot's limits and pace whether it is on or not:
+// over a limit it waits, with why; the autopilot off drops a wake's hold.
 export async function startHeld(deps: PmLaunchDeps, now = Date.now()) {
   const { store } = deps
   const projects = await store.projects(), started: string[] = [], machines = new Set<string>()
@@ -235,8 +249,10 @@ export async function startHeld(deps: PmLaunchDeps, now = Date.now()) {
     if (!p) return
     const pace = pacedStart(t, 'wake') ? await paceOf(store, p, t, now) : undefined
     // An engine start its machine was out of reach for: already decided, it only waits for a machine.
+    // A webhook's task: the engine's own start, held by the autopilot's limits and pace, its autopilot on or not.
+    const hooked = originOf(t) === 'webhook'
     const why = t.machineWait ? undefined : originOf(t) === 'automation' ? paceRefusal(pace?.verdict)
-      : await pilotOf(store, projects, p.key).then(o => coordinatorStartRefusal(o.ap, t, o.all, runs, now, true, { pace: pace?.verdict, holds: o.holds, every: o.every }))
+      : await pilotOf(store, projects, p.key).then(o => coordinatorStartRefusal(o.ap, t, o.all, runs, now, !hooked, { pace: pace?.verdict, engine: hooked, holds: o.holds, every: o.every }))
     if (why && /autopilot on/.test(why)) { await store.logTask({ ...t, held: undefined }, 'engine', `no longer held: ${why}`); return }
     const placed = why ? { hold: `Waits: ${why}` } : await placeFor(deps, t, { waits: pace?.waits })
     if ('hold' in placed) { if (placed.hold !== t.held) await store.saveTask({ ...t, held: placed.hold }); return }
@@ -501,7 +517,7 @@ async function followTask(deps: PmLaunchDeps, task: Task, projects: Project[], r
   const sh = actionShell(deps, on)
   task = await noteIdle(deps, task, plan, runs, now)
   task = await noteFixWork(deps, task, plan, run, now)
-  const facts: MechFacts = { task, plan, guards: taskGuards(t, task.type), branch: run.branch, agentBusy: false, now }
+  const facts: MechFacts = { task, plan, guards: taskGuards(t, task.type, hookGuards(task)), branch: run.branch, agentBusy: false, now }
   if (task.state === 'waiting' && task.waitKind === 'auth') {
     facts.loggedIn = (await exec(deps, on, `${PATH_SETUP}\n${LOGIN_SCRIPT}`, [run.program]).catch(() => null))?.code === 0
   } else if (task.step && plan.slice(0, task.step.at).some(s => s.action?.kind === 'github.pr')) {

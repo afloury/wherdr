@@ -260,6 +260,7 @@ export function parseChoices(text: string | null | undefined, { strict = false, 
     options.splice(at < 0 ? options.length : at, 0, submit)
   }
   if (options.length < 2 || options.length > 12) return null
+  if (agent === 'codex') splitCodexHints(options)
   const cursor = options.findIndex(o => o.line === c)
   if (cursor < 0) return null
 
@@ -313,10 +314,14 @@ export function parseChoices(text: string | null | undefined, { strict = false, 
   if (ask && out.options.some(o => o.free)) out.form = true
   if (answers.length) out.options[0] = { ...out.options[0]!, hint: answers.join(' · ').slice(0, full ? undefined : 300) }
   // Plan approval (2.1.339+): its last option is a feedback typed in place.
-  const change = out.options.findIndex(o => o.n && o.hint === PLAN_CHANGE_HINT)
+  // A feedback too long for its row wraps in front of the hint: the rest of it is typed text too.
+  // Checked on the whole hint: a long feedback would push the phrase past the 300-character cut.
+  const change = out.options.findIndex((o, i) => o.n && options[i]!.hint?.endsWith(PLAN_CHANGE_HINT))
   if (change >= 0) {
     const o = out.options[change]!
-    out.options[change] = { ...o, label: PLAN_CHANGE, hint: o.label === PLAN_CHANGE ? null : o.label, free: true }
+    const raw = options[change]!
+    const typed = [raw.label, raw.hint!.slice(0, -PLAN_CHANGE_HINT.length).trim()].filter(Boolean).join(' ')
+    out.options[change] = { ...o, label: PLAN_CHANGE, hint: typed === PLAN_CHANGE ? null : typed.slice(0, full ? undefined : 300), free: true }
     out.form = true
   }
   // Last step of several questions ("Review your answers", "● question",
@@ -338,10 +343,26 @@ export function parseChoices(text: string | null | undefined, { strict = false, 
   return out
 }
 
+// Codex draws an option's description on its own line, in a column aligned
+// after the longest label ("Allow   Run the tool and continue" above
+// "Cancel  Cancel this tool call"): the first run of 3+ spaces gives that
+// column, and every label with 2+ spaces just before it is split there.
+function splitCodexHints(options: RawOption[]) {
+  const at = options.map(o => o.label.match(/^(.*?\S) {3,}(?=\S)/)).find(Boolean)
+  if (!at) return
+  const col = at[0].length
+  for (const o of options) {
+    if (o.hint || o.label.length <= col || !/\S {2,}$/.test(o.label.slice(0, col)) || o.label[col] === ' ') continue
+    o.hint = o.label.slice(col).trim()
+    o.label = o.label.slice(0, col).trim()
+  }
+}
+
 // Question wrapped over several lines: the lines just above in the same
 // paragraph, with the same indentation (Claude's "│" bar included), that do not
 // end a sentence ("Bash command" above "Do you want to proceed?" stays apart).
 const BAR = /^(\s*)(│ ?)?/
+const FIELD_HEAD = /^Field \d+\/\d+$/
 function joinQuestion(lines: string[], at: number): string {
   const lead = (l: string) => l.match(BAR)![0]
   const text = (l: string) => l.slice(lead(l).length).trim()
@@ -349,7 +370,8 @@ function joinQuestion(lines: string[], at: number): string {
   for (let i = at - 1; i >= Math.max(0, at - 6); i--) {
     const l = lines[i]!
     const t = text(l)
-    if (!t || RULE.test(l) || lead(l) !== lead(lines[at]!) || /[.?!:)]$/.test(t)) break
+    // Codex's form header ("Field 1/1") is not part of the question.
+    if (!t || RULE.test(l) || lead(l) !== lead(lines[at]!) || /[.?!:)]$/.test(t) || FIELD_HEAD.test(t)) break
     parts.unshift(t)
   }
   return parts.join(' ')

@@ -9,11 +9,9 @@
 // trimmed to what the view shows.
 import path from 'node:path'
 import type { ChatItem, ChatResponse, ModelInfo } from '../../shared/types'
-import { excerpt, matchAt } from '../../shared/searchText'
-import { HerdrError } from './herdr'
-import { ompModelLabel } from './models'
 import { type MachineFs, localFs } from './fsx'
-import { type PageOptions, type PageStep, hash12, pageSteps } from './stepPages'
+import { type PageOptions, type PageStep, hash12 } from './stepPages'
+import { createChatReplies, firstLine, isMissing, modelInfo, remember, searchSteps, str } from './transcriptReader'
 import { clip } from './transcriptText'
 
 export interface GeminiLoc { file: string, session: string }
@@ -26,13 +24,9 @@ interface Doc { ino?: number, size: number, read: number, msgs: Map<string, Msg>
 const CHUNK = 2 * 1024 * 1024
 // A session past this is not read (a host may be a Raspberry Pi).
 const MAX_BYTES = 64 * 1024 * 1024
-const CACHE_ENTRIES = 8
 // User content Gemini's own session list hides (core/src/utils/sessionUtils.ts).
 const HIDDEN = /^(?:\/|\?|<session_context>|<hook_context>)/
 
-const str = (v: unknown) => (typeof v === 'string' ? v : '')
-const firstLine = (s: string) => s.trim().split('\n')[0]!.slice(0, 300)
-const isMissing = (e: unknown) => ['ENOENT', 'ENOTDIR'].includes(String((e as { code?: string } | null)?.code))
 
 // A PartListUnion's text: a string, a part, or a list of them.
 function partsText(v: unknown): string {
@@ -151,12 +145,7 @@ export function geminiSteps(msgs: Iterable<Msg>): PageStep[] {
 
 export function createGeminiTranscripts({ fs = localFs }: { fs?: MachineFs } = {}) {
   const docs = new Map<string, Doc>()
-  const lastGood = new Map<string, string>()
-  function remember<T>(cache: Map<string, T>, key: string, value: T) {
-    cache.delete(key)
-    cache.set(key, value)
-    if (cache.size > CACHE_ENTRIES) cache.delete(cache.keys().next().value!)
-  }
+  const reply = createChatReplies('Gemini')
 
   // Reads what was appended since the last read; a shrunk or replaced file
   // (another inode) is read again from its start.
@@ -200,43 +189,21 @@ export function createGeminiTranscripts({ fs = localFs }: { fs?: MachineFs } = {
     return { doc, steps: doc.steps, gen: doc.gen! }
   }
 
-  async function chat(loc: GeminiLoc, opts: PageOptions = {}): Promise<ChatResponse> {
-    try {
-      const { doc, steps: all, gen } = await steps(loc.file)
-      const reply = { ...pageSteps(all, { file: path.posix.basename(loc.file), size: doc.read, gen }, opts), session: loc.session }
-      if (opts.before == null && reply.token) remember(lastGood, loc.file, reply.token)
-      return reply
-    } catch (e) {
-      if (isMissing(e)) { docs.delete(loc.file); return { available: false, reason: 'not_found' } }
-      // A dropped connection: an unchanged client keeps its view.
-      if (opts.before == null && opts.since && lastGood.get(loc.file) === opts.since) {
-        return { available: true, session: loc.session, file: path.posix.basename(loc.file), token: opts.since, unchanged: true }
-      }
-      throw new HerdrError('internal', 'Unable to read Gemini conversation')
-    }
-  }
+  // A dropped connection: an unchanged client keeps its view.
+  const chat = (loc: GeminiLoc, opts: PageOptions = {}): Promise<ChatResponse> =>
+    reply(loc.file, { session: loc.session, file: path.posix.basename(loc.file) }, opts,
+      () => steps(loc.file).then(s => ({ steps: s.steps, size: s.doc.read, gen: s.gen })),
+      e => { if (!isMissing(e)) return; docs.delete(loc.file); return { available: false, reason: 'not_found' } })
 
   async function search(loc: GeminiLoc, text: string, deadline: number) {
     const all = Date.now() < deadline ? (await steps(loc.file).catch(e => { if (isMissing(e)) return null; throw e }))?.steps : undefined
-    const hits: { role: 'user' | 'assistant', text: string, excerpt: string, ts: string | null, offset: number }[] = []
-    const list = all || []
-    for (let i = list.length - 1; i >= 0; i--) {
-      if (Date.now() >= deadline) return { hits, limited: true, kind: 'gemini' }
-      for (const item of list[i]!.items) {
-        if (item.role !== 'user' && item.role !== 'assistant') continue
-        const at = matchAt(item.text || '', text)
-        if (at < 0) continue
-        hits.push({ role: item.role, text: item.text.slice(0, 180), excerpt: excerpt(item.text, at, 120, text), ts: item.ts ?? null, offset: list[i]!.idx })
-        if (hits.length === 8) return { hits, limited: i > 0, kind: 'gemini' }
-      }
-    }
-    return { hits, limited: all === undefined, kind: 'gemini' }
+    return all ? searchSteps(all, text, deadline, 'gemini') : { hits: [], limited: true, kind: 'gemini' }
   }
 
   async function model(loc: GeminiLoc): Promise<ModelInfo | null> {
     const doc = await load(loc.file).catch(() => null)
     const id = doc ? [...doc.msgs.values()].reverse().find(m => m.model)?.model : null
-    return id ? { id, label: ompModelLabel(id) } : null
+    return modelInfo(id)
   }
 
   return { chat, search, model }
