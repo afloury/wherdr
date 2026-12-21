@@ -111,3 +111,23 @@ it('the picker\'s right click opens the current tab\'s menu, the local machine (
   w.unmount()
   desk.value = false
 })
+
+// WHR-861: a long press on a tab or the picker opens the menu only, as on the rows.
+it('the tabs and the picker take no text selection nor iOS callout (.press-row, selectstart prevented)', async () => {
+  const entries = [{ id: '*', label: 'All', n: 1, status: null, group: false }, { id: 'WEB', label: 'Web', n: 1, status: null, group: false }]
+  const props = { entries, pick: '*', label: 'Projects', testid: 'project-bar', menu: (id: string) => homeTabMenu('projects', id) }
+  const selectStart = (el: Element) => {
+    const ev = new Event('selectstart', { bubbles: true, cancelable: true })
+    el.dispatchEvent(ev)
+    return ev.defaultPrevented
+  }
+  const tabs = await mountSuspended(HomeTabRow, { props: { ...props, barStyle: 'tabs' } })
+  expect(tabs.find('[data-testid="project-bar"]').classes()).toContain('press-row')
+  expect(selectStart(tabs.find('[data-bar-id="WEB"] .machine-bar-label').element)).toBe(true)
+  tabs.unmount()
+  const picker = await mountSuspended(HomeTabRow, { props: { ...props, barStyle: 'picker' } })
+  const root = picker.find('.machine-bar-picker')
+  expect(root.classes()).toContain('press-row')
+  expect(selectStart(root.element)).toBe(true)
+  picker.unmount()
+})
