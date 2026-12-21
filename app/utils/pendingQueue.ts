@@ -7,7 +7,7 @@
 // shared/queuedMatch.ts). Claude's queue only keeps "[Image #1]": an entry of
 // it gets the photos of wherdr's record of the same message, from the server
 // (`sent`) or remembered here.
-import type { ChatItem, ClaudeQueueEntry, ClaudeScreen } from '../../shared/types'
+import type { ChatItem, ClaudeQueueEntry, ClaudeScreen, PastedSpan } from '../../shared/types'
 import type { OutboxItem } from './outbox'
 import { type QueuedPhase, queuedPhases } from '../../shared/queuedPhase'
 import { fieldHolds, photosLanded, photosOnly, uploadNames, withoutImageTags, withoutUploads } from '../../shared/queuedMatch'
@@ -82,24 +82,26 @@ export function rememberSent(paneId: string, list: OutboxItem[]): OutboxItem[] {
 // caption with other photos would match): a photo counted as an image only
 // counts when the server confirmed it typed this very send (`receipt` true:
 // Pane.delivered), never for photos alone. A send the server pasted but could
-// not confirm (`receipt` 'pasted': Pane.unconfirmed, an error after the paste
-// while the app lost the answer, WHR-858) counts too, only for a line written
-// while that send could still be going (PASTED_MS): a later one with the same
-// caption may be other photos.
+// not confirm (`receipt` a PastedSpan: Pane.unconfirmed, an error after the
+// paste while the app lost the answer, WHR-858) counts too, only for a line
+// Claude wrote while that very send ran, from its paste to its end
+// (PASTED_GRACE_MS after): an earlier screenshot with that caption, or a later
+// one, is another message. The terminal's sends never overlap (its turns), and
+// a paste left in Claude's field after it is not counted: it stays "Not confirmed".
 // Stricter than pendingQueue's display match, since the record is then
 // deleted (useOutbox.ts outboxLanded): a false match would lose a message that
 // truly failed.
 export const LANDED_SKEW_MS = 10000
-// The server's send ends within SEND_DEADLINE_MS of the tap (outbox.ts); its
-// Enters may land a moment after.
-export const PASTED_MS = 150_000
-export type Receipt = boolean | 'pasted'
+// Claude writes the line on the send's last Enter, just before the send ends.
+export const PASTED_GRACE_MS = 2000
+export type Receipt = boolean | Pick<PastedSpan, 'from' | 'to'>
 const bareText = (text: string) => normText(withoutImageTags(withoutUploads(text)))
-function samePhotos(names: string[], i: ChatItem, sent: string, receipt: Receipt, at: number): boolean {
+function samePhotos(names: string[], i: ChatItem, sent: string, receipt: Receipt): boolean {
   const found = uploadNames(i.text)
   if (found.some(n => !names.includes(n))) return false
   if (found.length === names.length) return true
-  const counted = receipt === true || (receipt === 'pasted' && Date.parse(i.ts!) <= at + PASTED_MS)
+  const ts = Date.parse(i.ts!)
+  const counted = receipt === true || (typeof receipt === 'object' && ts >= receipt.from && ts <= receipt.to + PASTED_GRACE_MS)
   return counted && Boolean(sent) && found.length + (i.images || 0) === names.length
 }
 // A send the server refused outright ("Not sent", "Already sent at…": not
@@ -114,7 +116,7 @@ export function landedIn(q: Pick<OutboxItem, 'text' | 'at' | 'state' | 'local' |
   if (!q.at || (!names.length && !sent)) return false
   const from = q.at - (refused(q, receipt) ? 0 : LANDED_SKEW_MS)
   return items.some(i => i.role === 'user' && Boolean(i.ts) && Date.parse(i.ts!) >= from
-    && bareText(i.text) === sent && samePhotos(names, i, sent, receipt, q.at!))
+    && bareText(i.text) === sent && samePhotos(names, i, sent, receipt))
 }
 
 type Entry = OutboxItem & { missing?: number }

@@ -133,6 +133,9 @@ export interface CoreDraft {
   lines: number
 }
 
+// A send the server pasted, from its paste (`from`) to its end (`to`), ms.
+export interface PastedSpan { id: string, from: number, to: number }
+
 export interface Pane {
   coreAddress?: string // Authoritative hc address; interface IDs are presentation only.
   // w1:p1 (local) ou <machine>~w1:p1 (distant, see shared/ids.ts).
@@ -171,9 +174,10 @@ export interface Pane {
   queued?: QueuedMessage[]
   // Ids of the app's messages the server typed there lately (server/utils/delivered.ts).
   delivered?: string[]
-  // Ids it pasted there whose send ended unconfirmed (an error after the paste,
-  // a restart mid-send): maybe typed, never retyped (delivered.ts `pasted`).
-  unconfirmed?: string[]
+  // The app's messages it pasted there whose send ended unconfirmed (an error
+  // after the paste, a restart mid-send): maybe typed, never retyped, with
+  // when that paste started and its send ended (delivered.ts `pasted`).
+  unconfirmed?: PastedSpan[]
   prompt?: Choices
   // Live usage limit on this pane's screen (server/utils/coreScreen.ts), cross-checked
   // with the account reading; independent of the account-wide quota gauges.

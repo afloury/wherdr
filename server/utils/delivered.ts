@@ -20,14 +20,16 @@ import { uploadNames } from '../../shared/queuedMatch'
 import { writeJsonAtomicSync } from './atomicWrite'
 import { DATA_DIR } from './env'
 import { HerdrError } from './herdr'
-import type { QueuedMessage } from '../../shared/types'
+import type { PastedSpan, QueuedMessage } from '../../shared/types'
 
-export interface DeliveredRecord { id: string, terminal: string, hash: string, textHash?: string, at: number, state?: 'sending' }
+export interface DeliveredRecord { id: string, terminal: string, hash: string, textHash?: string, at: number, state?: 'sending', endedAt?: number }
 // `required`: a failed write throws (the note before a paste), else it is only lost after a restart.
 export interface DeliveredStore { load: () => unknown, save: (list: DeliveredRecord[], required?: boolean) => void }
 
 export const DELIVERED_TTL_MS = 3 * 24 * 3600_000
 export const DELIVERED_MAX = 500
+// From the paste, a send ends within SEND_BUDGET_MS plus its last step (coreInput.ts).
+export const PASTE_END_MS = 120_000
 export const CLIENT_ID = /^w-[a-z0-9]{1,32}$/
 // Short repeats ("yes", "continue") are legitimate: only a message with
 // uploads or a long text is checked.
@@ -94,8 +96,18 @@ export function createDelivered(store?: DeliveredStore, now = Date.now) {
     // Pasted, its send ended with no receipt: the app may count its photos as
     // Claude's images in the transcript (pendingQueue.ts landedIn). `running`:
     // the ids still being sent, not ended yet.
-    pasted: (terminal: string, running: (id: string) => boolean = () => false) =>
-      fresh().filter(r => r.state === 'sending' && r.terminal === terminal && !running(r.id)).map(r => r.id),
+    // With the time its paste started and its send ended (`to`; a restart
+    // mid-send: PASTE_END_MS after the paste, the longest a send lasts).
+    pasted: (terminal: string, running: (id: string) => boolean = () => false): PastedSpan[] =>
+      fresh().filter(r => r.state === 'sending' && r.terminal === terminal && !running(r.id))
+        .map(r => ({ id: r.id, from: r.at, to: r.endedAt ?? r.at + PASTE_END_MS })),
+    // Its send is over: one still `sending` (no receipt) keeps when it ended.
+    end(id: string) {
+      const r = list.findLast(x => x.id === id)
+      if (!r || r.state !== 'sending' || r.endedAt !== undefined) return
+      list = list.map(x => (x === r ? { ...x, endedAt: now() } : x))
+      store?.save(list)
+    },
     // When the same text last went to this terminal, if it did.
     sentAt: (terminal: string, text: string) => {
       const h = hashOf(text.trim())

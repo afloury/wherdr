@@ -140,8 +140,8 @@ export function outboxFor(paneId: string): OutboxItem[] { return boxes.get(paneI
 export function outboxLanded(paneId: string, items: ChatItem[]) {
   const p = herdrState.value.panes.find(x => x.id === paneId)
   const receipts = new Set(p?.delivered || [])
-  const pasted = new Set(p?.unconfirmed || [])
-  const landed = (q: OutboxItem) => landedIn(q, items, receipts.has(q.id) || (pasted.has(q.id) && 'pasted'))
+  const pasted = new Map((p?.unconfirmed || []).map(s => [s.id, s]))
+  const landed = (q: OutboxItem) => landedIn(q, items, receipts.has(q.id) || (pasted.get(q.id) ?? false))
   const lost = unsure.get(paneId)
   if (lost) {
     unsure.delete(paneId)
@@ -177,7 +177,7 @@ function deliver(p: Pane | undefined, paneId: string, id: string, text: string, 
       // (askReceipt): typed, it is a sent message; otherwise "Not confirmed",
       // its Retry never types it twice.
       else if (!(err instanceof ApiError) || err.unanswered) {
-        const ask = () => api<{ delivery?: string }>(`/api/delivery?pane_id=${encodeURIComponent(paneId)}&client_id=${encodeURIComponent(id)}`)
+        const ask = (signal: AbortSignal) => api<{ delivery?: string }>(`/api/delivery?pane_id=${encodeURIComponent(paneId)}&client_id=${encodeURIComponent(id)}`, undefined, signal)
         return askReceipt(ask, ms => new Promise(res => setTimeout(res, ms))).then((seen) => {
           if (seen === 'sent') { update(paneId, l => settle(l, id, null, Date.now())); return null }
           update(paneId, l => failLocal(l, id, { lost: true }))

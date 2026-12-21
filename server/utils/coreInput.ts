@@ -209,7 +209,7 @@ export async function coreSend(deps: CoreInputDeps, b: { pane_id?: unknown, text
     paste: () => mem.begin(terminal, id, text),
     none: () => mem.drop(id),
     done: () => mem.record(terminal, id, text),
-  }).finally(() => sending.delete(id))
+  }).finally(() => { sending.delete(id); mem.end(id) })
   sending.set(id, { terminal, text, at, run })
   return run
 }
