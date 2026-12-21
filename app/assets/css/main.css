@@ -2190,6 +2190,10 @@ body.kb .composer { padding-bottom: 8px; }
   min-height: 52px; justify-content: center; border: 1px solid var(--line);
   font: 600 12px/1 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--muted);
 }
+/* The sheet's full width, whatever its items' length: the title at the left,
+   the cross at the right edge, the rows edge to edge. */
+.hw-sheet:has(.menu.rows) > [data-slot] { align-self: stretch; }
+.hw-sheet:has(.menu.rows) .hw-sheet-title { flex: 1; }
 .hw-sheet:has(.menu.rows) .hw-sheet-lead { align-self: center; margin-top: 0; }
 
 /* A long message scrolls with the sheet's body, its one scroll. */
