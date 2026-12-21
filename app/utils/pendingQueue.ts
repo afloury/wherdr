@@ -84,16 +84,15 @@ export function rememberSent(paneId: string, list: OutboxItem[]): OutboxItem[] {
 // Pane.delivered), never for photos alone. A send the server pasted but could
 // not confirm (`receipt` a PastedSpan: Pane.unconfirmed, an error after the
 // paste while the app lost the answer, WHR-858) counts too, only for a line
-// Claude wrote while that very send ran, from its paste to its end
-// (PASTED_GRACE_MS after): an earlier screenshot with that caption, or a later
-// one, is another message. The terminal's sends never overlap (its turns), and
-// a paste left in Claude's field after it is not counted: it stays "Not confirmed".
+// Claude wrote while that very send ran, from its paste to its end (the server
+// cuts it at the next paste into that terminal, and lists no send whose end it
+// does not know): an earlier screenshot with that caption, or a later one, is
+// another message. A paste left in Claude's field after it is not counted: it
+// stays "Not confirmed".
 // Stricter than pendingQueue's display match, since the record is then
 // deleted (useOutbox.ts outboxLanded): a false match would lose a message that
 // truly failed.
 export const LANDED_SKEW_MS = 10000
-// Claude writes the line on the send's last Enter, just before the send ends.
-export const PASTED_GRACE_MS = 2000
 export type Receipt = boolean | Pick<PastedSpan, 'from' | 'to'>
 const bareText = (text: string) => normText(withoutImageTags(withoutUploads(text)))
 function samePhotos(names: string[], i: ChatItem, sent: string, receipt: Receipt): boolean {
@@ -101,7 +100,7 @@ function samePhotos(names: string[], i: ChatItem, sent: string, receipt: Receipt
   if (found.some(n => !names.includes(n))) return false
   if (found.length === names.length) return true
   const ts = Date.parse(i.ts!)
-  const counted = receipt === true || (typeof receipt === 'object' && ts >= receipt.from && ts <= receipt.to + PASTED_GRACE_MS)
+  const counted = receipt === true || (typeof receipt === 'object' && ts >= receipt.from && ts <= receipt.to)
   return counted && Boolean(sent) && found.length + (i.images || 0) === names.length
 }
 // A send the server refused outright ("Not sent", "Already sent at…": not

@@ -3,7 +3,7 @@
 // message with the same long text or uploads asks first.
 import { describe, expect, it, vi } from 'vitest'
 vi.hoisted(async () => { const { mkdtempSync } = await import('node:fs'); const { tmpdir } = await import('node:os'); process.env.DATA_DIR = mkdtempSync(`${tmpdir()}/wherdr-delivered-`) })
-import { DELIVERED_MAX, DELIVERED_TTL_MS, PASTE_END_MS, checkRepeat, createDelivered, repeatChecked, type DeliveredRecord, type DeliveredStore } from '../server/utils/delivered'
+import { DELIVERED_MAX, DELIVERED_TTL_MS, PASTED_GRACE_MS, checkRepeat, createDelivered, repeatChecked, type DeliveredRecord, type DeliveredStore } from '../server/utils/delivered'
 import { coreInput, coreSend, deliveryOutcome, type CoreInputDeps } from '../server/utils/coreInput'
 import { createHeld } from '../server/utils/coreHeld'
 import { CoreError } from '../server/utils/core'
@@ -33,17 +33,26 @@ describe('delivered: the server memory of what it typed', () => {
     expect(again.sentAt('m/t1', LONG)).toBeUndefined()
   })
 
-  it('lists the sends pasted with no receipt, once they are over, with their paste and end', () => {
+  it('lists the sends pasted with no receipt, once over, from their paste to their end or the next paste', () => {
     let now = T0
     const mem = createDelivered(memoryStore(), () => now)
-    mem.begin('m/t1', 'w-a', 'look')
-    mem.begin('m/t1', 'w-b', 'look again')
+    // Restart mid-send (no end known): never listed.
     mem.begin('m/t1', 'w-d', 'restart mid-send')
-    mem.record('m/t1', 'w-c', 'done')
+    now = T0 + 1000
+    mem.begin('m/t1', 'w-a', 'look')
     now = T0 + 30_000
     mem.end('w-a')
-    mem.end('w-c')
-    expect(mem.pasted('m/t1', id => id === 'w-b')).toEqual([{ id: 'w-a', from: T0, to: T0 + 30_000 }, { id: 'w-d', from: T0, to: T0 + PASTE_END_MS }])
+    expect(mem.pasted('m/t1')).toEqual([{ id: 'w-a', from: T0 + 1000, to: T0 + 30_000 + PASTED_GRACE_MS }])
+    // The next paste comes within the grace: the span stops there, receipt or not.
+    now = T0 + 31_000
+    mem.begin('m/t1', 'w-c', 'next')
+    now = T0 + 40_000
+    mem.record('m/t1', 'w-c', 'next')
+    expect(mem.pasted('m/t1')).toEqual([{ id: 'w-a', from: T0 + 1000, to: T0 + 31_000 }])
+    // Still running: not yet.
+    mem.begin('m/t1', 'w-b', 'look again')
+    mem.end('w-b')
+    expect(mem.pasted('m/t1', id => id === 'w-b').map(s => s.id)).toEqual(['w-a'])
     expect(mem.pasted('m/t2')).toEqual([])
     expect(mem.ids('m/t1')).toEqual(['w-c'])
   })

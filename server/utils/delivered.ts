@@ -22,14 +22,14 @@ import { DATA_DIR } from './env'
 import { HerdrError } from './herdr'
 import type { PastedSpan, QueuedMessage } from '../../shared/types'
 
-export interface DeliveredRecord { id: string, terminal: string, hash: string, textHash?: string, at: number, state?: 'sending', endedAt?: number }
+export interface DeliveredRecord { id: string, terminal: string, hash: string, textHash?: string, at: number, state?: 'sending', endedAt?: number, pastedAt?: number }
 // `required`: a failed write throws (the note before a paste), else it is only lost after a restart.
 export interface DeliveredStore { load: () => unknown, save: (list: DeliveredRecord[], required?: boolean) => void }
 
 export const DELIVERED_TTL_MS = 3 * 24 * 3600_000
 export const DELIVERED_MAX = 500
-// From the paste, a send ends within SEND_BUDGET_MS plus its last step (coreInput.ts).
-export const PASTE_END_MS = 120_000
+// Claude writes the line on the send's last Enter, just before the send ends.
+export const PASTED_GRACE_MS = 2000
 export const CLIENT_ID = /^w-[a-z0-9]{1,32}$/
 // Short repeats ("yes", "continue") are legitimate: only a message with
 // uploads or a long text is checked.
@@ -62,7 +62,9 @@ export function createDelivered(store?: DeliveredStore, now = Date.now) {
     return list
   }
   const put = (terminal: string, id: string, text: string, sending: boolean) => {
-    const r: DeliveredRecord = { id, terminal, hash: hashOf(text.trim()), textHash: exactHashOf(text), at: now(), ...(sending ? { state: 'sending' as const } : {}) }
+    // A receipt keeps when its paste started (the `sending` record's time).
+    const was = list.findLast(x => x.id === id && x.state === 'sending')
+    const r: DeliveredRecord = { id, terminal, hash: hashOf(text.trim()), textHash: exactHashOf(text), at: now(), ...(sending ? { state: 'sending' as const } : was ? { pastedAt: was.at } : {}) }
     const next = [...fresh().filter(x => x.id !== id), r].slice(-DELIVERED_MAX)
     // Not on disk, a restart would forget it was pasted: nothing is typed.
     if (sending) {
@@ -96,11 +98,18 @@ export function createDelivered(store?: DeliveredStore, now = Date.now) {
     // Pasted, its send ended with no receipt: the app may count its photos as
     // Claude's images in the transcript (pendingQueue.ts landedIn). `running`:
     // the ids still being sent, not ended yet.
-    // With the time its paste started and its send ended (`to`; a restart
-    // mid-send: PASTE_END_MS after the paste, the longest a send lasts).
-    pasted: (terminal: string, running: (id: string) => boolean = () => false): PastedSpan[] =>
-      fresh().filter(r => r.state === 'sending' && r.terminal === terminal && !running(r.id))
-        .map(r => ({ id: r.id, from: r.at, to: r.endedAt ?? r.at + PASTE_END_MS })),
+    // With the time its paste started (`from`) and its send ended (`to`,
+    // PASTED_GRACE_MS later), cut at the next paste into that terminal: only
+    // this send typed there meanwhile. One whose end is unknown (a restart
+    // mid-send) is not listed: its paste may have stayed in the field for
+    // anything after it, so it stays "Not confirmed".
+    pasted: (terminal: string, running: (id: string) => boolean = () => false): PastedSpan[] => {
+      const mine = fresh().filter(r => r.terminal === terminal)
+      return mine.filter(r => r.state === 'sending' && r.endedAt !== undefined && !running(r.id)).map((r) => {
+        const next = Math.min(...mine.filter(x => x !== r).map(x => x.pastedAt ?? x.at).filter(t => t > r.at))
+        return { id: r.id, from: r.at, to: Math.min(r.endedAt! + PASTED_GRACE_MS, next) }
+      })
+    },
     // Its send is over: one still `sending` (no receipt) keeps when it ended.
     end(id: string) {
       const r = list.findLast(x => x.id === id)

@@ -2,7 +2,7 @@
 // "sending" to the server's record to the transcript, never two, never lost.
 import { describe, expect, it } from 'vitest'
 import { GONE_MAX_MS, LOCAL_MAX_MS, type OutboxItem, REPEAT_MS, RECEIPT_ASK_MS, RECEIPT_EVERY_MS, RECEIPT_WAIT_MS, SETTLED_MS, SendTimeout, addSending, adoptHeld, askReceipt, chainSend, dropLanded, failLocal, fromSaved, isRepeat, mergeSaved, newOutboxId, prune, recentSends, removedElsewhere, resend, returnHeld, settle, toSave, withOutbox } from '../app/utils/outbox'
-import { PASTED_GRACE_MS, landedIn, pendingQueue } from '../app/utils/pendingQueue'
+import { landedIn, pendingQueue } from '../app/utils/pendingQueue'
 import type { ChatItem, QueuedMessage } from '../shared/types'
 
 const T0 = Date.parse('2026-01-01T10:00:00Z')
@@ -291,12 +291,12 @@ describe('outbox: a delivered message loses its "Not sent" record', () => {
     // The cause: no receipt, so the image never stood for the photo line.
     expect(landedIn(box[0]!, [asImage(T0 + 200_000)])).toBe(false)
     expect(dropLanded(box, q => landedIn(q, [asImage(T0 + 200_000)], span))).toEqual([])
-    expect(landedIn(box[0]!, [asImage(span.to + PASTED_GRACE_MS)], span)).toBe(true)
+    expect(landedIn(box[0]!, [asImage(span.to)], span)).toBe(true)
     // Written before its paste (an earlier screenshot with that caption, even
     // after the tap) or after its send ended (a paste left in the field, another send): kept.
     expect(landedIn(box[0]!, [asImage(T0 - 5000)], span)).toBe(false)
     expect(landedIn(box[0]!, [asImage(T0 + 100_000)], span)).toBe(false)
-    expect(landedIn(box[0]!, [asImage(span.to + PASTED_GRACE_MS + 1)], span)).toBe(false)
+    expect(landedIn(box[0]!, [asImage(span.to + 1)], span)).toBe(false)
     // Not this message: other text, or no image.
     expect(landedIn(box[0]!, [{ ...user('what is wrong there?', T0 + 200_000), images: 1 }], span)).toBe(false)
     expect(landedIn(box[0]!, [user('what is wrong here?', T0 + 200_000)], span)).toBe(false)
