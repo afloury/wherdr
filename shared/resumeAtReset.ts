@@ -35,13 +35,13 @@ export interface Identity { born?: number, pid?: number }
 
 export const RESUME_DELAY_MS = 60_000
 // A reset moved by more than this cancels the arm: the person confirms again.
-export const MOVED_MS = 5 * 60_000
+const MOVED_MS = 5 * 60_000
 // wherdr down at the reset: fired on return within this window, else expired.
 export const LATE_MS = 6 * 3_600_000
 export const RESUME_TEXT = 'Continue where you left off.'
 const MAX_TEXT = 16 * 1024
 
-export type ArmRefusal = 'no-limit' | 'no-reset' | 'passed' | 'automatic' | 'busy' | 'empty' | 'unknown'
+type ArmRefusal = 'no-limit' | 'no-reset' | 'passed' | 'automatic' | 'busy' | 'empty' | 'unknown'
 // Why an arm can not be set on this pane now (null: it can). Claude continuing
 // by itself ("Continuing automatically at …") takes no second resume: snooze only.
 // A resume needs the conversation's identity: without it, the text could be typed into another.
@@ -70,7 +70,7 @@ export function accountOf(q: Quotas | null | undefined, program: ResumeArm['prog
 // (wherdr was down past LATE_MS), 'unseen' (a send a restart cut: may have
 // been typed, never again), 'failed' (the send failed: never retried).
 export type CancelReason = 'user' | 'wrote' | 'working' | 'gone' | 'moved' | 'account' | 'late' | 'unseen' | 'failed'
-export const SILENT: readonly CancelReason[] = ['user', 'wrote', 'working', 'gone']
+const SILENT: readonly CancelReason[] = ['user', 'wrote', 'working', 'gone']
 
 export interface Now {
   pane?: Pick<Pane, 'agent' | 'status' | 'usageLimit'> // the pane at that terminal, if any
@@ -79,7 +79,7 @@ export interface Now {
   readings: { limited?: { resetsAt: number | null }, at: number }[] // the account readings of that machine
   now: number
 }
-export type Decision = { do: 'wait' } | { do: 'fire' } | { do: 'cancel', reason: CancelReason }
+type Decision = { do: 'wait' } | { do: 'fire' } | { do: 'cancel', reason: CancelReason }
 
 // The tick's decision for one arm, the rows in order.
 export function decide(a: ResumeArm, n: Now): Decision {

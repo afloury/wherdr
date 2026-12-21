@@ -3,7 +3,7 @@
 // itself survives a power cut. A write cut halfway (a crash, a full disk, a
 // power loss) leaves the old file as it was, never half of the new one nor an
 // empty file. The folder is created when missing. Every data store goes
-// through these (WHR-797); notes (notesStore.ts) use the same pieces.
+// through these (WHR-797), notes (notesStore.ts) too.
 //
 // Node's fsync is libuv's, which on macOS asks for F_FULLFSYNC (the drive's
 // own cache flushed too) and falls back to a plain fsync where it is refused.
@@ -37,18 +37,27 @@ export async function writeSynced(file: string, data: string | Buffer, mode = 0o
   } finally { await handle.close() }
 }
 
-export async function writeFileAtomic(file: string, data: string | Buffer, { mode = 0o600, dirMode }: AtomicOptions = {}) {
+// exclusive: only when the file does not exist yet (linked in place of the
+// rename, which fails on an existing file): false when it does.
+export async function writeFileAtomic(file: string, data: string | Buffer, { mode = 0o600, dirMode, exclusive = false }: AtomicOptions & { exclusive?: boolean } = {}) {
   const dir = path.dirname(file)
   await fs.promises.mkdir(dir, { recursive: true, ...(dirMode ? { mode: dirMode } : {}) })
   const temp = `${file}.${randomUUID()}.tmp`
   try {
     await writeSynced(temp, data, mode)
-    await fs.promises.rename(temp, file)
+    if (!exclusive) await fs.promises.rename(temp, file)
+    else {
+      try { await fs.promises.link(temp, file) }
+      catch (e) { if ((e as NodeJS.ErrnoException).code === 'EEXIST') return false; throw e }
+    }
   } catch (error) {
     await fs.promises.rm(temp, { force: true }).catch(() => {})
     throw error
+  } finally {
+    if (exclusive) await fs.promises.rm(temp, { force: true }).catch(() => {})
   }
   await syncDirAsync(dir)
+  return true
 }
 
 export function writeFileAtomicSync(file: string, data: string | Buffer, { mode = 0o600, dirMode }: AtomicOptions = {}) {
