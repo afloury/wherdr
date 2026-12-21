@@ -32,7 +32,7 @@ describe('task ids in a conversation', () => {
   })
 
   it('keeps code, links and addresses of the user\'s plain text as text', () => {
-    const text = 'Fix ACME-1, not `ACME-2`, [ACME-3](https://example.com) or https://example.com/ACME-5\n```wherdr\ntask ACME-4\n```\nthen ACME-6'
+    const text = 'Fix ACME-1, not `ACME-2`, ``a `ACME-3` b``, [ACME-4](https://example.com "title"), [ACME-5][ref], https://example.com/ACME-7\n```wherdr\ntask ACME-9\n```\n~~~\nACME-10\n~~~\n\n    ACME-11\n\nthen **ACME-6**\n\n[ref]: https://example.com/ACME-12'
     expect(plainTaskIdParts(text, known).filter(p => typeof p !== 'string')).toEqual([{ id: 'ACME-1', key: 'ACME' }, { id: 'ACME-6', key: 'ACME' }])
     expect(plainTaskIdParts(text, known).map(p => (typeof p === 'string' ? p : p.id)).join('')).toBe(text)
   })

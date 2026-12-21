@@ -5,6 +5,8 @@
 // text parts (QuotedText.vue). The text itself never changes: copy, quote and
 // read-aloud keep the plain id.
 
+import { marked } from 'marked'
+
 // KEY-<number>: KEY 2 to 8 capitals or digits, a capital first, standing alone
 // (not WHR-12a, x-WHR-12, WHR-12-3 or a file name like WHR-12.md).
 const TASK_ID = /(?<![\w-])([A-Z][A-Z0-9]{1,7})-\d+(?![\w-]|\.\w)/g
@@ -26,23 +28,35 @@ export function taskIdParts(text: string, known: (key: string) => boolean): Task
 }
 
 // Plain text as the user typed it (Markdown not rendered): the same parts,
-// code (fenced blocks, `wherdr` ones included, and inline code), Markdown links
-// and web addresses kept whole as text.
-const LITERAL = /```[\s\S]*?(?:```|$)|`[^`\n]*`|\[[^\]\n]*\]\([^)\s]*\)|\b[a-z][\w+.-]*:\/\/\S+/gi
+// what Markdown would make code or a link kept whole as text. marked's own
+// lexer finds them (every fence, code span, link and autolink form, raw HTML);
+// a reference definition (`[ref]: https://…`) it does not hand back.
+const LITERAL_TOKENS = new Set(['code', 'codespan', 'link', 'html'])
+const DEFINITION = /^ {0,3}\[[^\]\n]+\]:[^\n]*/gm
 export function plainTaskIdParts(text: string, known: (key: string) => boolean): TaskIdPart[] {
+  if (!/[A-Z0-9]-\d/.test(text)) return text ? [text] : []
+  const ranges: [number, number][] = [...text.matchAll(DEFINITION)].map(m => [m.index, m.index + m[0].length])
+  let cursor = 0
+  marked.walkTokens(marked.lexer(text, { gfm: true }), (t) => {
+    if (!LITERAL_TOKENS.has(t.type) || !t.raw) return
+    const i = text.indexOf(t.raw, cursor)
+    if (i < 0) return
+    ranges.push([i, i + t.raw.length])
+    cursor = i + t.raw.length
+  })
+  ranges.sort((a, b) => a[0] - b[0])
   const parts: TaskIdPart[] = []
-  let at = 0
-  for (const m of [...text.matchAll(LITERAL), { index: text.length, 0: '' }]) {
-    parts.push(...taskIdParts(text.slice(at, m.index), known), m[0])
-    at = m.index! + m[0].length
+  const add = (p: TaskIdPart) => {
+    if (typeof p === 'string' && typeof parts.at(-1) === 'string') parts[parts.length - 1] += p
+    else if (p) parts.push(p)
   }
-  // Neighbouring text pieces joined back.
-  return parts.reduce<TaskIdPart[]>((out, p) => {
-    if (p === '') return out
-    if (typeof p === 'string' && typeof out.at(-1) === 'string') out[out.length - 1] += p
-    else out.push(p)
-    return out
-  }, [])
+  let at = 0
+  for (const [from, to] of [...ranges, [text.length, text.length] as [number, number]]) {
+    if (from > at) taskIdParts(text.slice(at, from), known).forEach(add)
+    if (to > at) add(text.slice(Math.max(at, from), to))
+    at = Math.max(at, to)
+  }
+  return parts
 }
 
 // Never inside code, a link or a control, nor a `wherdr` block's cards.
