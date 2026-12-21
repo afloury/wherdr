@@ -147,6 +147,8 @@ const CLAUDE_FREE_BOX = 'Type something'
 // ("Ask · Fruit", or the tabs "Ask  Colour   Drinks   Submit").
 const CLAUDE_FREE_ELSE = 'Type something else'
 const CLAUDE_ASK_HEAD = /^\s*Ask(?: · \S| {2,}\S.*\sSubmit\s*$)/
+// Its footer (the older box's reads "Enter to select · ↑/↓ to navigate").
+const CLAUDE_ASK_FOOT = /^\s*↑\/↓ to navigate · /
 // Its plan approval: "Tell Claude what to change", a free answer typed in place.
 const PLAN_CHANGE = 'Tell Claude what to change'
 const PLAN_CHANGE_HINT = 'shift+tab to approve with this feedback'
@@ -281,8 +283,13 @@ export function parseChoices(text: string | null | undefined, { strict = false, 
   question = question || asks || nearest
   // Claude Code 2.1.339+'s question box, and its last step (the answers, then Submit answers).
   const head = lastMatch(lines.slice(0, top), CLAUDE_ASK_HEAD)
-  const ask = head >= 0 && top - head <= 12
-  const answers = ask && options[0]!.label === 'Submit answers'
+  // A short pane may scroll the header out: its free row's placeholder, or its footer
+  // with no "Chat about this" row, still tells the 2.1.339+ box.
+  const below = lines.slice(Math.max(...options.map(o => o.end)) + 1)
+  const ask = (head >= 0 && top - head <= 12)
+    || options.some(o => o.label.replace(CHECKBOX, '') === CLAUDE_FREE_ELSE)
+    || ((!agent || agent === 'claude') && !options.some(o => o.label === CLAUDE_CHAT) && below.some(l => CLAUDE_ASK_FOOT.test(l)))
+  const answers = ask && head >= 0 && options[0]!.label === 'Submit answers'
     ? lines.slice(head + 1, top).map(l => l.match(/^\s*([^\s:][^:]*):\s+(\S.*?)\s*$/)).filter(Boolean).map(m => `${m![1]}: ${m![2]}`)
     : []
   if (answers.length) question = null
