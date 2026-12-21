@@ -32,17 +32,28 @@ export function taskIdParts(text: string, known: (key: string) => boolean): Task
 // lexer finds them (every fence, code span, link and autolink form, raw HTML);
 // a reference definition (`[ref]: https://…`) it does not hand back.
 const LITERAL_TOKENS = new Set(['code', 'codespan', 'link', 'html'])
-const DEFINITION = /^ {0,3}\[[^\]\n]+\]:[^\n]*/gm
+const DEFINITION = /^[ \t>]*\[[^\]\n]+\]:[^\n]*/gm
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+// Where a token's raw text stands in `text`, from `from`: inside a list item or
+// a quote marked hands it back without the indent or `>` of its lines.
+function findRaw(text: string, raw: string, from: number): [number, number] | null {
+  const i = text.indexOf(raw, from)
+  if (i >= 0) return [i, i + raw.length]
+  const re = new RegExp(raw.split('\n').map(escapeRe).join('\\n[ \\t>]*'), 'g')
+  re.lastIndex = from
+  const m = re.exec(text)
+  return m ? [m.index, m.index + m[0].length] : null
+}
 export function plainTaskIdParts(text: string, known: (key: string) => boolean): TaskIdPart[] {
   if (!/[A-Z0-9]-\d/.test(text)) return text ? [text] : []
   const ranges: [number, number][] = [...text.matchAll(DEFINITION)].map(m => [m.index, m.index + m[0].length])
   let cursor = 0
   marked.walkTokens(marked.lexer(text, { gfm: true }), (t) => {
     if (!LITERAL_TOKENS.has(t.type) || !t.raw) return
-    const i = text.indexOf(t.raw, cursor)
-    if (i < 0) return
-    ranges.push([i, i + t.raw.length])
-    cursor = i + t.raw.length
+    const found = findRaw(text, t.raw, cursor)
+    if (!found) return
+    ranges.push(found)
+    cursor = found[1]
   })
   ranges.sort((a, b) => a[0] - b[0])
   const parts: TaskIdPart[] = []
