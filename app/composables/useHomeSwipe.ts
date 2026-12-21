@@ -22,7 +22,8 @@ export function useHomeSwipe(root: Ref<HTMLElement | null>, rows: SwipeRow[]) {
     const regionOf = (row: SwipeRow | null) => row ? Array.from(el.querySelectorAll<HTMLElement>(row.region)).find(n => !n.closest('[inert]')) ?? null : null
     // The region of the gesture under way (the first row's while none is).
     let viewport: HTMLElement = regionOf(rows[0]!)!
-    const width = () => viewport.clientWidth
+    // A new machine panel detaches a project region: measure a shown one.
+    const width = () => (viewport.isConnected ? viewport : regionOf(rows[0]!) ?? viewport).clientWidth
     // A row's shown element: its tabs or its picker, not the copy in a leaving panel.
     const rowEl = (testid: string) => Array.from(el.querySelectorAll<HTMLElement>(`[data-testid="${testid}"]:not(.measure), [data-testid="${testid}-picker"]`))
       .find(n => !n.closest('[inert]') && n.getClientRects().length) ?? null
@@ -40,7 +41,7 @@ export function useHomeSwipe(root: Ref<HTMLElement | null>, rows: SwipeRow[]) {
       const index = row.ids().indexOf(row.current() ?? ''), from = buttons[index]
       const to = buttons[gestureTarget(index, buttons.length, offset)]
       if (!from || !to) return
-      const progress = Math.min(1, Math.abs(offset) / width())
+      const progress = offset ? Math.min(1, Math.abs(offset) / (width() || 1)) : 0
       // A new indicator takes its place at once rather than sliding in from the left.
       const fresh = !indicator.style.transform
       if (fresh) indicator.style.transition = 'none'
