@@ -19,7 +19,7 @@ session: Claude Code started by such a core does not save its transcripts, see
 
 ```sh
 curl -fsSL https://releases.herdr.dev/core/install.sh | sh   # hc, into ~/.local/bin
-hc server start
+~/.local/bin/hc server start   # full path: the installer does not change this shell's PATH
 git clone -b v3 https://github.com/afloury/wherdr.git
 cd wherdr
 npm ci

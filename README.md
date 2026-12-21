@@ -18,7 +18,7 @@ browser or your phone. Self-hosted: nothing runs in the cloud.
 <p align="center">
   <a href="https://wherdr.dev/demo/"><img src="assets/wherdr-hero.png" width="720" alt="wherdr on a computer: the home screen with Alfred, Tasks to review, two project coordinators and an agent waiting for an answer. Real app, fictional demo data."></a>
 </p>
-<p align="center"><sub>Click for the live demo, or watch the <a href="assets/wherdr-readme.webp">36-second tour</a> (4 MB).</sub></p>
+<p align="center"><sub>Click for the demo, or watch the <a href="assets/wherdr-readme.webp">36-second tour</a> (4 MB).</sub></p>
 
 ## What it does
 
@@ -40,8 +40,8 @@ keeps your agents' terminals alive. On Linux or macOS, with Git and **Node.js 22
 shell (not inside a Claude Code session):
 
 ```sh
-curl -fsSL https://releases.herdr.dev/core/install.sh | sh   # installs hc into ~/.local/bin
-hc server start
+curl -fsSL https://releases.herdr.dev/core/install.sh | sh   # hc, into ~/.local/bin
+~/.local/bin/hc server start
 git clone -b v3 https://github.com/afloury/wherdr.git
 cd wherdr
 npm ci

@@ -12,7 +12,8 @@ to wherdr v2: see the
 - **An hc session** (herdr-core) running on the server, with protocol generation 1 and the
   methods listed in [herdr-core › Setup](core.md#setup). Know its socket path: wherdr needs it in
   `HC_SOCKET`. To install hc: `curl -fsSL https://releases.herdr.dev/core/install.sh | sh` (into `~/.local/bin`),
-  then `hc server start`.
+  then `~/.local/bin/hc server start` (the installer does not add that folder to the current
+  shell's `PATH`).
 - **Linux or macOS** (Windows is experimental, see [On Windows](#on-windows-experimental)) with **Node.js 22** or newer and Git. wherdr runs as the user who runs hc.
   The build needs about 1.5 GB of memory: on a small machine (a Raspberry Pi), build with
   `NODE_OPTIONS=--max-old-space-size=1536`.
@@ -48,7 +49,7 @@ prints the plan only; the other options are `install-v3-beside-v2.sh`'s (`--help
 
 ```sh
 curl -fsSL https://releases.herdr.dev/core/install.sh | sh   # hc, when it is missing
-hc server start
+~/.local/bin/hc server start   # or hc server start, with hc already in your PATH
 git clone -b v3 https://github.com/afloury/wherdr.git
 cd wherdr
 npm ci
