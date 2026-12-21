@@ -1,10 +1,12 @@
 import { gestureAxis, gestureCommits, gestureOffset, gestureTarget, swipeBlocked, swipeRowAt, wheelGesture } from '~/utils/tabGesture'
 
-// A tabs row a swipe can switch: its HomeTabRow testid, its tab ids, its pick.
-export interface SwipeRow { testid: string, ids: () => string[], current: () => string | null, commit: (id: string) => void }
+// A tabs row a swipe can switch: its HomeTabRow testid, its tab ids, its pick,
+// and its region: the selector of the clipped box whose panel (.home-pane) slides.
+export interface SwipeRow { testid: string, region: string, ids: () => string[], current: () => string | null, commit: (id: string) => void }
 
 // Touch previews the current panel; Vue completes the release transition.
-// A swipe switches the row right above where it starts (swipeRowAt).
+// A swipe switches the row right above where it starts (swipeRowAt) and slides
+// only that row's region: what sits above it stays still.
 export function useHomeSwipe(root: Ref<HTMLElement | null>, rows: SwipeRow[]) {
   const direction = ref(-1)
   watch(() => rows.map(r => r.current()), (next, previous) => {
@@ -15,8 +17,11 @@ export function useHomeSwipe(root: Ref<HTMLElement | null>, rows: SwipeRow[]) {
   onMounted(() => {
     const el = root.value!
     const wheel = wheelGesture()
-    const viewport = el.querySelector<HTMLElement>('.home-content')!
     const reduced = matchMedia('(prefers-reduced-motion: reduce)')
+    // A row's region in the shown panel, not in one leaving (inert).
+    const regionOf = (row: SwipeRow | null) => row ? Array.from(el.querySelectorAll<HTMLElement>(row.region)).find(n => !n.closest('[inert]')) ?? null : null
+    // The region of the gesture under way (the first row's while none is).
+    let viewport: HTMLElement = regionOf(rows[0]!)!
     const width = () => viewport.clientWidth
     // A row's shown element: its tabs or its picker, not the copy in a leaving panel.
     const rowEl = (testid: string) => Array.from(el.querySelectorAll<HTMLElement>(`[data-testid="${testid}"]:not(.measure), [data-testid="${testid}-picker"]`))
@@ -67,6 +72,7 @@ export function useHomeSwipe(root: Ref<HTMLElement | null>, rows: SwipeRow[]) {
     let axis: string | null = null
     function select(row: SwipeRow | null, offset: number) {
       if (!row) return false
+      viewport = regionOf(row) ?? viewport
       const ids = row.ids(), index = ids.indexOf(row.current() ?? '')
       const target = gestureTarget(index, ids.length, offset)
       if (index >= 0 && target !== index) {
@@ -83,7 +89,10 @@ export function useHomeSwipe(root: Ref<HTMLElement | null>, rows: SwipeRow[]) {
       const t = e.touches[0]!
       if (t.clientX < 24 || t.clientX > innerWidth - 24 || excluded(e.target as HTMLElement)) return
       active = rowAt(t.clientY)
-      if (!active) return
+      const region = regionOf(active)
+      if (!active || !region) return
+      viewport.classList.remove('home-returning')
+      viewport = region
       const at = performance.now()
       start = { x: t.clientX, y: t.clientY, at, lastX: t.clientX, lastAt: at, velocity: 0 }
       viewport.classList.remove('home-returning')
@@ -119,7 +128,8 @@ export function useHomeSwipe(root: Ref<HTMLElement | null>, rows: SwipeRow[]) {
     function cancel() { start = null; reset() }
     function click(e: Event) {
       if (performance.now() - swallowed < 500) { e.preventDefault(); e.stopImmediatePropagation(); return }
-      viewport.style.setProperty('--home-release', '0px')
+      // A tab click slides its region from rest, whichever row it is in.
+      for (const row of rows) regionOf(row)?.style.setProperty('--home-release', '0px')
       wheel.cancel()
     }
     function onWheel(e: WheelEvent) {
