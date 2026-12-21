@@ -76,5 +76,7 @@ export function useTaskActions(card: () => Card | undefined, changed: (id: strin
     askCoordinator: () => run(() => api('/api/pm/ask-coordinator', { id: id() })),
     // Ask the agent to fix it: its worker (started again if it ended) gets the block's reason.
     askFix: () => run(() => api('/api/pm/agent-fix', { id: id() })),
+    // Continue with the same model: a task stopped on its agent's model refusal goes on where it stands.
+    continueModel: () => run(() => api('/api/pm/model-continue', { id: id() })),
   }
 }
