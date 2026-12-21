@@ -2,7 +2,7 @@
 // press on touch). A project tab: its board and settings, Add to group…, Hide
 // this tab; a machine tab: its machine's own actions first (HomeView passes
 // them); a group tab: Edit group…, Delete group. Every tab ends with Tab
-// settings… (Settings › Appearance › Home screen, scrolled to that row's
+// settings… (Settings › Appearance › Home screen, pointing at that row's
 // block, MachineBarSettings.vue); All has only that.
 import type { TabBarModel } from './useMachineBar'
 import { BAR_ALL, setBarItemShown } from '~/utils/machineBar'
@@ -24,7 +24,7 @@ export function deleteBarGroup(bar: TabBarModel, id: string) {
 }
 
 const settings = (query: Record<string, string>) => navigateTo({ path: '/settings', query: { section: 'appearance', ...query } })
-const tabSettings = (bar: TabBar): MenuItem => ({ label: tl('Tab settings…'), icon: 'i-lucide-settings-2', run: () => settings({ tabs: bar }) })
+const tabSettings = (bar: TabBar): MenuItem => ({ label: tl('Tab settings…'), icon: 'i-lucide-settings-2', run: () => settings({ target: `appearance.${bar.slice(0, -1)}-tabs` }) })
 
 export function homeTabMenu(bar: TabBar, id: string, own: MenuItem[] = []): MenuItem[] {
   if (id === BAR_ALL) return [tabSettings(bar)]

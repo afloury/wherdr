@@ -17,7 +17,7 @@ mockNuxtImport('navigateTo', () => navigate)
 
 const labels = (items: MenuItem[]) => items.map(i => i.kind === 'separator' ? '—' : i.label)
 const run = (items: MenuItem[], label: string) => items.find(i => i.label === label)!.run!()
-const tabSettings = (tabs: string) => ({ path: '/settings', query: { section: 'appearance', tabs } })
+const tabSettings = (row: string) => ({ path: '/settings', query: { section: 'appearance', target: `appearance.${row}-tabs` } })
 
 afterEach(() => {
   navigate.mockClear()
@@ -41,7 +41,7 @@ describe('a Home tab\'s menu', () => {
     run(items, 'Hide this tab')
     expect(projectBarHidden.value).toEqual(['WEB'])
     run(items, 'Tab settings…')
-    expect(navigate).toHaveBeenCalledWith(tabSettings('projects'))
+    expect(navigate).toHaveBeenCalledWith(tabSettings('project'))
   })
 
   it('a machine tab: its own actions first, then the tab\'s', () => {
@@ -78,7 +78,7 @@ describe('a Home tab\'s menu', () => {
   it('All: Tab settings… only', () => {
     expect(labels(homeTabMenu('machines', '*'))).toEqual(['Tab settings…'])
     run(homeTabMenu('machines', '*'), 'Tab settings…')
-    expect(navigate).toHaveBeenCalledWith(tabSettings('machines'))
+    expect(navigate).toHaveBeenCalledWith(tabSettings('machine'))
   })
 })
 

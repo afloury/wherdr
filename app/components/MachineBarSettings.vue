@@ -31,8 +31,8 @@ function editGroup(group?: TabBarModel['groups']['value'][number]) {
   draftOrder.value = [...new Set([...editing.value.members, ...bar.members.value])]
 }
 // Home › a group tab's menu › Edit group…: `?group=<id>` opens its editor,
-// scrolled into view; a tab's Tab settings…: `?tabs=machines|projects` scrolls
-// to this block. The query goes once read, so Back or a reload keeps the list.
+// scrolled into view. The query goes once read, so Back or a reload keeps the list.
+// (A tab's Tab settings… points at this block: `appearance.machine-tabs|project-tabs`.)
 const route = useRoute()
 const root = ref<HTMLElement | null>(null)
 // Groups kept on the server may arrive after the page opens.
@@ -41,12 +41,6 @@ watch(() => [route.query.group, groups.value.length] as const, ([id]) => {
   if (!group) return
   editGroup(group)
   const { group: _, ...query } = route.query
-  navigateTo({ path: route.path, query }, { replace: true })
-  nextTick(() => root.value?.scrollIntoView?.({ block: 'start' }))
-}, { immediate: true })
-watch(() => route.query.tabs, (tabs) => {
-  if (tabs !== bar.field) return
-  const { tabs: _, ...query } = route.query
   navigateTo({ path: route.path, query }, { replace: true })
   nextTick(() => root.value?.scrollIntoView?.({ block: 'start' }))
 }, { immediate: true })
