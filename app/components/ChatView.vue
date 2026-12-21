@@ -1378,7 +1378,7 @@ onUnmounted(() => {
 })
 // A reference of a sent message tapped (components/QuotedText.vue): the agent
 // message it names, among those before the message it sits in. A quote taken
-// from another conversation ("in <name>@<code>") opens that one, on a computer
+// from another conversation ("in <name>@<code>") opens that one in Conversation, on a computer
 // in its tab beside this one, and shows the message there (utils/refJump.ts).
 provide('gotoRef', (ref: Reference, el: HTMLElement) => {
   const target = refTarget(ref, props.pane, herdrState.value.panes, paneStale)
@@ -1386,6 +1386,8 @@ provide('gotoRef', (ref: Reference, el: HTMLElement) => {
   if (target.kind === 'closed') return toast(`${name} ${t('is closed')}`, true)
   if (target.kind === 'offline') return toast(`${name}: ${t('its machine is offline')}`, true)
   if (target.kind === 'pane') {
+    // Its conversation, even if it was left on its terminal: the message is there.
+    setPaneViewMode(target.pane.id, 'chat')
     refJump.value = { pane: target.pane.id, ref }
     const tab = desk.value ? tabOf(target.pane.tab) : null
     return void navigateTo(tab && tab.panes.length > 1 ? { path: tabPath(tab.tab.id), query: { pane: target.pane.id } } : panePath(target.pane.id))
