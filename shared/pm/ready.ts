@@ -2,7 +2,8 @@
 // (machine.exec, after PATH_SETUP) and prints one line per check,
 // `<id> ok|fail|warn <detail>`; readyOf turns them into a result and
 // readyRefusal into the reason a start is refused. Checks that do not apply
-// (no package.json, no PR step, not a visual task) print nothing.
+// (no package.json, no PR step, not a visual task, no Playwright in the
+// project) print nothing.
 //
 // Arguments: clone, base branch ('' none), wherdr's base URL ('' skips the
 // check), gh (1: the workflow uses GitHub), visual (1: screenshots), relay (1:
@@ -42,8 +43,16 @@ pm=$HOME/\${WHERDR_PM_DIR:-.wherdr/pm}
 check pm sh -c 'mkdir -p "$1/worktrees" "$1/tasks" && : > "$1/tasks/.ready-check" && rm -f "$1/tasks/.ready-check"' sh "$pm"
 say disk ok "$(df -Pk "$pm" 2>/dev/null | awk 'NR==2 { print $4 }')"
 [ -n "$wherdr" ] && check reach curl -fsS -m 5 -o /dev/null "$wherdr/api/health"
-if [ "$visual" = 1 ]; then
-  if ! v=$(cd "$clone" && npx --no-install playwright --version 2>&1); then say browsers fail "$v"; else
+# Browsers: only for a project that uses Playwright (a dependency or a config file).
+pw=; grep -Eq '"(@playwright/test|playwright)"[[:space:]]*:' "$clone/package.json" 2>/dev/null && pw=1
+for f in "$clone"/playwright.config.*; do [ -f "$f" ] && pw=1; done
+if [ "$visual" = 1 ] && [ -n "$pw" ]; then
+  bin=; for b in "$clone/node_modules/.bin/playwright" "$(command -v playwright 2>/dev/null)" "\${npm_config_cache:-$HOME/.npm}"/_npx/*/node_modules/.bin/playwright; do
+    [ -n "$b" ] && [ -x "$b" ] && { bin=$b; break; }
+  done
+  if [ -z "$bin" ]; then say browsers fail "Playwright is not installed in the clone: run npm ci (or npx playwright install chromium)"
+  elif ! v=$(cd "$clone" && "$bin" --version 2>&1); then say browsers fail "Playwright does not run in the clone: run npm ci"
+  else
     found=; for d in "$HOME/.cache/ms-playwright"/chromium* "$HOME/Library/Caches/ms-playwright"/chromium*; do [ -d "$d" ] && found=1; done
     if [ -n "$found" ]; then say browsers ok "$v"; else say browsers fail "no Chromium in the Playwright cache: run npx playwright install chromium"; fi
   fi
