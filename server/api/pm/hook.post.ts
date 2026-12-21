@@ -4,10 +4,11 @@
 // passkey lock, network.ts cliTokenCall).
 import { HOOK_LIMITS } from '../../../shared/pm/hooks'
 import { HerdrError } from '../../utils/herdr'
-import { readBodyLimited } from '../../utils/http'
+import { clientKey, readBodyLimited } from '../../utils/http'
 import { log } from '../../utils/env'
 import { projectNotificationAllowed } from '../../utils/notificationRules'
 import { hookCall } from '../../utils/pmHookCall'
+import { hookCaps } from '../../utils/pmHookCaps'
 import { hookStore } from '../../utils/pmHooks'
 import { pmStore } from '../../utils/pmStore'
 import { pushSend } from '../../utils/push'
@@ -20,7 +21,7 @@ export default defineEventHandler(async (event) => {
   try {
     const body = await readBodyLimited(event.node.req, HOOK_LIMITS.body)
     if (!body) setResponseHeader(event, 'connection', 'close')
-    const r = await hookCall({ store: pmStore(), byToken: hookStore().byToken, notify }, getRequestHeader(event, 'authorization'), body)
+    const r = await hookCall({ store: pmStore(), byToken: hookStore().byToken, caps: hookCaps(), address: clientKey(event), notify }, getRequestHeader(event, 'authorization'), body)
     setResponseStatus(event, r.status)
     return r.body
   } catch (e) {

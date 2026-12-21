@@ -7,14 +7,14 @@
 //   running gh, saying "retry after N", which pmActions.ts run waits out;
 // - at most GH_SLOTS scripts at once, one kept for what the user does;
 // - a read already running with the same arguments is joined, not run twice.
-import { GH_READS, RATE_LIMITED, SCRIPT, SECONDARY_LIMIT, allText, type ShellResult } from '../../shared/pm/actions'
+import { GH_READS, MAX_WAIT_MS, RATE_LIMITED, SCRIPT, SECONDARY_LIMIT, allText, type ShellResult } from '../../shared/pm/actions'
 
 type Shell = (script: string, args: string[], input?: string) => Promise<ShellResult>
 export type Bucket = 'core' | 'graphql' | 'search'
 export type Priority = 'user' | 'background'
 
 export const GH_SLOTS = 4
-const MIN_WAIT_MS = 30_000, MAX_WAIT_MS = 60 * 60_000, SECONDARY_MS = 60_000
+const MIN_WAIT_MS = 30_000, SECONDARY_MS = 60_000
 
 // The buckets a script's gh calls spend: gh api and gh run on REST (core), gh
 // api graphql and the porcelain (pr, repo, issue) on GraphQL, gh search on

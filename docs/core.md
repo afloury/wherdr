@@ -37,7 +37,8 @@ The home has one machine-bar item per machine (this core and each `machine.list`
 entry, online or offline) with its counters. Terminals are placed like herdr-app
 places them: by their `herdr.space` / `herdr.tab` labels, else by the tab of the
 machine's `herdr-app` document whose layout holds them; the document (read only,
-never written) gives the space and tab names and the tab order. Terminals with no
+never written, read with a 5 s cache, which a core `doc` event clears, so a new herdr-app
+layout shows at once) gives the space and tab names and the tab order. Terminals with no
 such placement are grouped by machine and cwd, one tab and pane per terminal.
 "+" in a space's tab row (or header) starts at once a terminal like the space's current one (same kind, same folder; "New tab…" in the tab menu opens the sheet to choose). The header map button lists the space's terminals to switch between. The new terminal carries that
 space's `herdr.space`, a new `herdr.tab` and `herdr.seen=0`, so it also appears in
@@ -98,7 +99,7 @@ after each reply and have a three-second deadline and a 16 MiB reply limit.
 
 ## Conversations
 
-Claude Code, Codex, Devin, Command Code, Antigravity, Hermes Agent, OpenCode and Pi terminals open in conversation mode, as in v2, with the same
+Claude Code, Codex, omp, Devin, Command Code, Antigravity, Hermes Agent, OpenCode, Gemini CLI and Pi terminals open in conversation mode, as in v2, with the same
 conversation view, search, queued messages and quotas. The conversation file is found
 the way v2 does for Herdr panes, from what core gives: `terminal.get` supplies the
 foreground process and pid (Claude Code's `~/.claude/sessions/<pid>.json` names its
@@ -292,10 +293,10 @@ gets sidecars: it opens read-only in place only while Hermes' gateway holds
 (Node 22.13 or later); on another machine the same read runs there through
 Hermes' own Python, without copying the database.
 
-OpenCode (`opencode`, 1.19.6 and later) opens in Conversation view on the local
+OpenCode (`opencode`, tested with 1.19.6 to 2.6.6) opens in Conversation view on the local
 machine and on another core machine. A machine where no OpenCode binary is
-found says *Conversation unavailable for this agent* with *View terminal*, and
-is asked again at most every 8 seconds. Its sessions live in one SQLite file for every
+found (for 2.x, or no `python3`) says *Conversation unavailable for this
+agent* with *View terminal*, and is asked again at most every 8 seconds. Its sessions live in one SQLite file for every
 project (`$XDG_DATA_HOME/opencode/opencode.db`, or `OPENCODE_DB`), and no file
 names the session of a process, so the terminal's session is picked, read-only,
 by `server/utils/opencodeSessions.ts`, never by a guess: the session `-s`
@@ -307,7 +308,10 @@ is followed only through a title that names exactly one root session of the
 folder. Two untitled sessions in one folder give none. The database opens as
 Hermes' does: in place while OpenCode holds its sidecars, otherwise with
 `immutable=1`, never copied. `server/utils/opencodeTranscripts.ts` reads the
-session's `message` rows and their `part` rows in one statement: text,
+session's `message` rows and their `part` rows in one statement (OpenCode 2.x:
+`session_message` and `session_part`, or the parts inline before 2.4.6, for a
+session in `session_v2`; a database upgraded from 1.x keeps its older
+sessions in the 1.x tables, read from there): text,
 reasoning (folded), tool calls with their output or error (a `question` tool
 with its answers), compaction and an assistant error as a
 notice; one page step per message. The session's own row count and last
@@ -319,7 +323,9 @@ same session is read by OpenCode's own binary through `machine.exec`
 (`opencode db "<SELECT>" --format json`; no `sqlite3` or Python needed): the
 pane process's executable (`/proc/<pid>/exe`), else `opencode` on `PATH` or in
 `~/.opencode/bin`. That opens the database as every OpenCode start does (its
-migrations and a passive WAL checkpoint), so it is not a pure read. Messages
+migrations and a passive WAL checkpoint), so it is not a pure read. OpenCode
+2.x has no `opencode db`: there the machine's `python3` runs the same queries
+on the database read-only, opened as the local read opens it. Messages
 and parts are read in pages after a `rowid` cursor, each up to 1.5 MiB of data
 so every reply stays under the 4 MiB exec limit; a part over 64 KiB keeps only
 what the view shows, cut where the local read cuts it. A database and WAL

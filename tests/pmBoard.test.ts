@@ -147,6 +147,8 @@ it('the card says where its PR and merge stand: waiting for checks, merging, fai
   expect(cardStatus({ ...at(2), prNow: waiting })).toEqual({ text: 'PR open · waiting for checks (smoke)', tone: 'wait' })
   expect(cardStatus({ ...at(3, { acting: true }), prNow: waiting })).toEqual({ text: 'PR open · waiting for checks (smoke)', tone: 'wait' })
   expect(cardStatus({ ...at(3, { acting: true }), prNow: 'ready to merge' })).toEqual({ text: 'merging', tone: 'wait' })
+  // Waiting out a long GitHub rate limit: when it goes on, in plain words.
+  expect(cardStatus({ ...at(3, { acting: true, limited: new Date(2026, 0, 1, 14, 5).getTime() }), prNow: waiting })).toEqual({ text: 'GitHub is limiting requests: the merge goes on by itself at 14:05', tone: 'wait' })
   // Mergeable on GitHub, the review not approved yet: never 'ready to merge'.
   expect(cardStatus({ ...at(2), prNow: 'ready to merge' })).toEqual({ text: 'PR open · review pending', tone: 'wait' })
   expect(cardStatus({ ...at(3), prNow: 'ready to merge' })).toEqual({ text: 'PR open · ready to merge', tone: 'wait' })

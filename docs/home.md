@@ -45,8 +45,8 @@
   task and role, even when it was resumed or its terminal re-attached.
 - **Order**: the header (logo, version, Search, Board, Settings; when the list is too
   narrow, Search, then Board move into a ⋯ menu, Settings always stays a button), the counters, the quotas (a
-  machine's own quotas under them), Alfred, the [Tasks to review](#tasks-to-review) card, the
-  [coordinators](#coordinators), then the agents of
+  machine's own quotas under them), Alfred, the [project tabs](#projects-as-tabs), *Needs you
+  now*, the [Tasks to review](#tasks-to-review) card, the [coordinators](#coordinators), then the agents of
   the machines shown, by state (Your turn, Working, Ready). When the list mixes several machines,
   each card carries its machine's name. There is no section per machine. The list never scrolls
   sideways: long titles and badges are cut with an ellipsis, and its scrollbar stays thin, shown
@@ -146,8 +146,8 @@ tap starts it again. One whose first message never reached its session
 phone, where it opens as a sheet) offers, in order: *Open the board* (filtered on its project),
 *Project settings* (its General tab), *Autopilot* (its tab, with a check while autopilot is on),
 *Rename…* (an inline field; empty gives it its project's name back), *Mute notifications* /
-*Unmute notifications* (the conversation header's levels, kept across its restarts), *Restart
-with…*, which picks another agent that becomes its default (its folder and memory stay, the
+*Unmute notifications* (the conversation header's levels, kept across its restarts), *Add to
+group…* (files its project in a project group, or a new one), *Restart with…*, which picks another agent that becomes its default (its folder and memory stay, the
 current session stops; picking the agent it already runs resumes its conversation instead of starting a new one), and *Stop the coordinator*, after a short confirm: its agent ends and it
 starts again on the next message or wake. Mute and Stop show while it runs. Alfred's row keeps
 its own menu. A coordinator shows only in its own row, never again among the agents. Its
@@ -172,7 +172,7 @@ or in a new one you name there, without opening Settings.
 Their order is yours and follows you to every device: drag a row by the ⠿ handle that shows on
 hover (or with the up and down arrows on it), or long press it on a phone, then drag.
 
-The [project tabs](#projects-as-tabs) above the section focus it on one project: its row alone,
+The [project tabs](#projects-as-tabs) under Alfred focus it on one project: its row alone,
 under *COORDINATOR*; a group's tab on its projects.
 
 Coordinators and **Tasks to review** follow the [machine tab](#machines-as-tabs): a tab shows the
@@ -186,7 +186,7 @@ global.
 
 ### Tasks to review
 
-Right under Alfred, above the coordinators, while something waits for you on the tab's projects, one **Tasks to
+Under Alfred (and the project tabs) and *Needs you now*, above the coordinators, while something waits for you on the tab's projects, one **Tasks to
 review** card with its count: tasks to approve, an agent's question, a failure to try again, a
 decision. Under its title, the ids of the first ones as their project's key badge, in its color, on
 one line (… when they do not all fit). A tap opens them one at a time (a sheet on the phone), with what to open ([To review](project-management.md#to-review): its links and screenshots, one tap each), Approve, Reject and each
@@ -197,7 +197,7 @@ Under a [project tab](#projects-as-tabs) (or a project group's tab), the card an
 opens list the same tasks: those of the tab's projects, under the window's default filter *Follow
 tab* (which follows the machine tab too). When other projects also have tasks to review, *All
 done* after the last one says *N more in other projects · Show*; *Show* adds them after the tab's
-own, grouped by project (each marked *Other project*), without changing the tab, until the window
+own, grouped by project (each marked *Other project: Name*), without changing the tab, until the window
 closes. On **All** everything shows, with no such line. Opened any other way (a `#/review` link, a
 notification, the board, the command menu), *Follow tab* follows the machine tab only.
 It opens at once, with placeholders until the board is read.
@@ -261,8 +261,10 @@ agents) with **Reconnect**. A task's agent on it keeps its card in its group (Wo
 and *Offline · mac-mini* in place of its last message, until the machine is back. Claude quota setup lives in Settings › Agents only.
 With the *Tabs* style, when the tabs do not fit, the row scrolls sideways: with a finger, a two-finger trackpad swipe, or
 the mouse wheel; with a mouse, hovering it shows an arrow on each side that has tabs hidden, and
-a click scrolls it. A swipe on the row only scrolls it; a swipe on the list under the tabs moves
-to the next or previous tab.
+a click scrolls it. A swipe on the row only scrolls it; a swipe (finger or two-finger trackpad)
+on the list under the tabs moves to the next or previous tab: a swipe switches the tabs row right
+above where it starts, so the machine tabs above the [project tabs](#projects-as-tabs) row, and
+everywhere under them when that row is not shown.
 Settings › Appearance › Home screen › **Machine tabs** orders the tabs, hides some of them, or
 hides them all. Its style, kept across devices: **Auto** (the default) shows the tabs while they all
 fit in the row's width and the picker as soon as they would not, again on resize, rename or a
@@ -280,7 +282,8 @@ not filtered by tab; the board is, when its picker follows the machine tab.
 
 ### Projects as tabs
 
-A row of **project tabs** sits above the *COORDINATORS* line: **All**, then one tab per project,
+A row of **project tabs** sits right under Alfred, above *Needs you now*, *Tasks to review* and
+the *COORDINATORS* line: **All**, then one tab per project,
 built like the [machine tabs](#machines-as-tabs) (the same cells, overflow arrows, sideways scroll
 and Auto · Tabs · Picker style). A tab shows the project's color square, its name and its count:
 its agents and its running coordinator on the current machine tab. A workspace's tab (a small
@@ -290,6 +293,10 @@ tabs), and a group's tab only while one of its projects shows, counting only tho
 with nothing under way is dimmed. A picked project the machine tab no longer shows (another tab, or
 its machine unchecked) falls back to **All**. The row hides when it would show a single project, and it scrolls with the list, as the machine tabs
 do not stick either.
+A swipe that starts under this row (finger or two-finger trackpad) moves to the next or previous
+project tab, with the same sliding panel as the machine tabs; above it, a swipe still changes
+machine tabs, and with the machine tabs hidden it changes project tabs everywhere. A swipe on the
+row itself only scrolls it.
 
 A tap on a project **focuses the whole list on it**: its coordinator row (a workspace: its row
 and members), and only its tasks' agents in Your turn, Working and Ready, and in Needs you and
