@@ -151,6 +151,12 @@ describe('runAction', () => {
     const h = fakeDeps([info('COMPLETED'), { code: 0, out: 'same' }])
     expect(await runAction(h.deps, job({ step: 'merge', action: { kind: 'github.merge' }, halted: async () => true }))).toEqual({ ok: false, error: 'merge: the task was stopped' })
     expect(h.calls.length).toBe(2)
+    // Stopped or archived while a rate-limited merge waits to try again: no second merge call.
+    let off = false
+    const rl = fakeDeps([info('COMPLETED'), { code: 0, out: 'same' }, { code: 1, out: 'You have exceeded a secondary rate limit. Retry-After: 60' }])
+    rl.deps.sleep = async () => { off = true }
+    expect(await runAction(rl.deps, job({ step: 'merge', action: { kind: 'github.merge' }, halted: async () => off }))).toEqual({ ok: false, error: 'merge: the task was stopped' })
+    expect(rl.calls.length).toBe(3)
     // Pushed, but the remote branch did not move: refused at once, no wait.
     const stale = { code: 0, out: `abc\n${JSON.stringify([{ url: 'https://pr/1', baseRefName: 'dev', headRefOid: 'old' }])}` }, behind = { code: 0, out: 'behind' }
     const n = fakeDeps([stale, behind, { code: 0, out: 'abc' }, stale, behind, { code: 0, out: 'old' }])
