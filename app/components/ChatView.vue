@@ -42,6 +42,7 @@ import { TONE_ICON, firstSentence, quietStreaks, runSum, wakeSum, type RunSum, t
 import { openTaskSheet } from '~/composables/useTaskSheet'
 import { QUESTIONS_HOST, type QuestionsHost } from '~/utils/questionsCard'
 import { answerTo, givenAnswer, tappedChoice } from '~/utils/choiceTap'
+import { refJump, refTarget, takeRefJump } from '~/utils/refJump'
 
 const props = defineProps<{ pane: Pane, localQueued: OutboxItem[] }>()
 // A version of a reply replaced while the agent writes takes its question marks with it.
@@ -1376,13 +1377,34 @@ onUnmounted(() => {
   window.removeEventListener('resize', onSelScroll)
 })
 // A reference of a sent message tapped (components/QuotedText.vue): the agent
-// message it names, among those before the message it sits in.
+// message it names, among those before the message it sits in. A quote taken
+// from another conversation ("in <name>@<code>") opens that one in Conversation, on a computer
+// in its tab beside this one, and shows the message there (utils/refJump.ts).
 provide('gotoRef', (ref: Reference, el: HTMLElement) => {
+  const target = refTarget(ref, props.pane, herdrState.value.panes, paneStale)
+  const name = ref.src?.name || ''
+  if (target.kind === 'closed') return toast(`${name} ${t('is closed')}`, true)
+  if (target.kind === 'offline') return toast(`${name}: ${t('its machine is offline')}`, true)
+  if (target.kind === 'pane') {
+    // Its conversation, even if it was left on its terminal: the message is there.
+    setPaneViewMode(target.pane.id, 'chat')
+    refJump.value = { pane: target.pane.id, ref }
+    const tab = desk.value ? tabOf(target.pane.tab) : null
+    return void navigateTo(tab && tab.panes.length > 1 ? { path: tabPath(tab.tab.id), query: { pane: target.pane.id } } : panePath(target.pane.id))
+  }
   const key = el.closest<HTMLElement>('[data-hit-key]')?.dataset.hitKey
   const at = key ? blocks.value.findIndex(b => b.key === key) : -1
-  const replies = (at < 0 ? blocks.value : blocks.value.slice(0, at)).flatMap(b => (b.k === 'assistant' ? [{ key: b.key, time: b.time, text: b.text, rid: b.rid }] : []))
-  gotoOrigin(findReplyOrigin(replies, { time: ref.time || '', excerpt: ref.excerpt, id: ref.id && messageOf(ref.id) })?.key || null)
+  gotoOrigin(originOf(ref, at < 0 ? blocks.value : blocks.value.slice(0, at)))
 })
+const originOf = (ref: Reference, among: typeof blocks.value) => findReplyOrigin(
+  among.flatMap(b => (b.k === 'assistant' ? [{ key: b.key, time: b.time, text: b.text, rid: b.rid }] : [])),
+  { time: ref.time || '', excerpt: ref.excerpt, id: ref.id && messageOf(ref.id) },
+)?.key || null
+// Opened from such a link: the message, once the conversation is shown.
+watch([refJump, rendered, () => props.pane.id], ([, shown]) => {
+  const ref = shown ? takeRefJump(props.pane.id) : null
+  if (ref) nextTick(() => gotoOrigin(originOf(ref, blocks.value)))
+}, { immediate: true })
 // Quote tapped: scrolls to the original message and highlights it.
 async function gotoOrigin(key: string | null) {
   if (key && !msgEl(key) && hiddenBlocks.value) await revealAll()
