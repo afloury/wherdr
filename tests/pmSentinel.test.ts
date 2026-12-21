@@ -137,7 +137,7 @@ describe('engine liveness', () => {
       expect(task.held).toBeUndefined()
       expect(task.step!.limited! - t0).toBeGreaterThanOrEqual(2_400_000)
       expect(task.step!.limited! - t0).toBeLessThan(2_460_000)
-      expect(cardStatus(cardOf(task, taskPlan(flow, task), []))?.text).toMatch(/^GitHub is limiting requests: the merge goes on by itself at \d\d:\d\d$/)
+      expect(cardStatus(cardOf(task, taskPlan(flow, task), []))?.text).toMatch(/^Waiting for GitHub's limit, retries at \d\d:\d\d$/)
       // The limit over: it goes on by itself and ends merged, the card's line gone.
       limited = false
       await vi.advanceTimersByTimeAsync(10 * 60_000)

@@ -387,10 +387,11 @@ const ofPr = (pr: string): CardStatus => (pr === 'merged'
 // A done task merged by a step: 'merged', at the time it was done.
 export function cardStatus(c: Pick<Card, 'plan' | 'state' | 'stopped' | 'prNow' | 'held' | 'queue' | 'queueOut' | 'sameFiles'> & { log?: Card['log'] }): CardStatus | undefined {
   const s = c.state
-  // A long GitHub rate limit: waited out, the merge goes on by itself (before any hold, which it outlasts).
-  if (s?.acting && s.limited && !s.done && !c.stopped && MERGES.includes(c.plan[s.at]?.action?.kind ?? '')) {
+  // A GitHub rate limit waited out: a long one on a merge, or the engine's PR
+  // read (WHR-854); it goes on by itself (before any hold, which it outlasts).
+  if (s?.limited && !s.done && !c.stopped && (!s.acting || MERGES.includes(c.plan[s.at]?.action?.kind ?? ''))) {
     const d = new Date(s.limited), hh = (n: number) => String(n).padStart(2, '0')
-    return { text: `GitHub is limiting requests: the merge goes on by itself at ${hh(d.getHours())}:${hh(d.getMinutes())}`, tone: 'wait' }
+    return { text: `Waiting for GitHub's limit, retries at ${hh(d.getHours())}:${hh(d.getMinutes())}`, tone: 'wait' }
   }
   if (c.held) return { text: c.held, tone: 'wait' }
   if (c.sameFiles) return { text: sameFilesText(c.sameFiles), tone: 'wait' }

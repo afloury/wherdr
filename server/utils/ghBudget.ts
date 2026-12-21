@@ -6,8 +6,11 @@
 //   minute for a secondary limit; while blocked, a call fails at once without
 //   running gh, saying "retry after N", which pmActions.ts run waits out;
 // - at most GH_SLOTS scripts at once, one kept for what the user does;
-// - a read already running with the same arguments is joined, not run twice.
-import { GH_READS, MAX_WAIT_MS, RATE_LIMITED, SCRIPT, SECONDARY_LIMIT, allText, type ShellResult } from '../../shared/pm/actions'
+// - a read already running with the same arguments is joined, not run twice;
+// - what it spends is counted (WHR-854): every 10 minutes a server log line
+//   gives the engine's gh calls per bucket, purpose and task, beside the
+//   account's GraphQL points used meanwhile (GraphQL's own count, one probe).
+import { GH_READS, MAX_WAIT_MS, RATE_LIMITED, RATE_PROBE, SCRIPT, SECONDARY_LIMIT, allText, type ShellResult } from '../../shared/pm/actions'
 
 type Shell = (script: string, args: string[], input?: string) => Promise<ShellResult>
 export type Bucket = 'core' | 'graphql' | 'search'
@@ -21,7 +24,7 @@ const MIN_WAIT_MS = 30_000, SECONDARY_MS = 60_000
 // search. `gh api rate_limit` spends none. No gh call: none, the script runs as is.
 export function buckets(script: string): Bucket[] {
   const b = new Set<Bucket>()
-  for (const [, cmd, arg] of script.matchAll(/\bgh\s+(api|run|search|pr|repo|issue|release)\b\s*(\S*)/g)) {
+  for (const [, cmd, arg] of script.replaceAll(RATE_PROBE, '').matchAll(/\bgh\s+(api|run|search|pr|repo|issue|release)\b\s*(\S*)/g)) {
     if (cmd === 'api') { if (arg !== 'rate_limit') b.add(arg === 'graphql' ? 'graphql' : 'core') }
     else b.add(cmd === 'search' ? 'search' : cmd === 'run' || cmd === 'release' ? 'core' : 'graphql')
   }
@@ -42,8 +45,44 @@ const slots = { used: 0, queue: [] as { prio: Priority, go: () => void }[] }
 const reads = new Map<string, Promise<ShellResult>>()
 const probes = new Map<string, Promise<number | undefined>>()
 
+// The engine's spend since the last summary: gh scripts run per bucket, per
+// purpose (its SCRIPT name) and per task (its worktree's folder), and those
+// the block answered without running gh.
+const NAMES = new Map(Object.entries(SCRIPT).map(([k, v]) => [v, k]))
+export const SPEND_MS = 10 * 60_000
+const counts = () => ({ since: Date.now(), calls: {} as Record<string, number>, by: {} as Record<string, number>, tasks: {} as Record<string, number>, blocked: 0 })
+let spend = counts(), account: { used: number, reset: number } | undefined, summing = false
+export const ghSpend = () => spend
+const add = (m: Record<string, number>, k: string) => { m[k] = (m[k] ?? 0) + 1 }
+function count(script: string, args: string[], used: Bucket[]) {
+  for (const b of used) add(spend.calls, b)
+  add(spend.by, NAMES.get(script) ?? 'other')
+  if (args[0]?.includes('/')) add(spend.tasks, args[0].split('/').filter(Boolean).pop()!)
+}
+const top = (m: Record<string, number>, n = 6) => Object.entries(m).sort((a, b) => b[1] - a[1]).slice(0, n).map(([k, v]) => `${k} ${v}`).join(', ') || 'none'
+// The summary line; reading: the account's GraphQL count now (SCRIPT.rateUsed), last: at the previous line.
+export function spendLine(s: typeof spend, now: number, reading?: { used: number, reset: number }, last?: { used: number, reset: number }) {
+  const min = Math.max(1, Math.round((now - s.since) / 60_000))
+  const acct = !reading ? 'account: unread' : !last ? `account GraphQL: ${reading.used} points used this hour`
+    : last.reset === reading.reset ? `account GraphQL: ${reading.used - last.used} points meanwhile (${reading.used} this hour)` : `account GraphQL: ${reading.used} points since its hourly reset`
+  return `[gh] engine, last ${min} min: ${top(s.calls) === 'none' ? 'no gh call' : top(s.calls)}; by purpose ${top(s.by)}; by task ${top(s.tasks)}; ${s.blocked} held by a limit; ${acct}`
+}
+async function summary(sh: Shell, now: number) {
+  if (summing || now - spend.since < SPEND_MS) return
+  summing = true
+  const done = spend
+  spend = counts()
+  try {
+    const r = await sh(SCRIPT.rateUsed, []).catch(() => undefined)
+    const [used, reset] = (r?.code === 0 ? r.out.trim().split('\n').pop() ?? '' : '').split(' ').map(Number)
+    const reading = Number.isFinite(used) && reset ? { used: used!, reset: reset! } : undefined
+    console.info(spendLine(done, now, reading, account))
+    account = reading ?? account
+  } finally { summing = false }
+}
+
 // Tests: a fresh budget.
-export function resetGhBudget() { blocked.clear(); reads.clear(); probes.clear(); slots.used = 0; slots.queue = [] }
+export function resetGhBudget() { blocked.clear(); reads.clear(); probes.clear(); slots.used = 0; slots.queue = []; spend = counts(); account = undefined }
 
 // How long the machine's buckets stay blocked from now, 0 when free.
 export function blockedFor(on: string | undefined, used: Bucket[], now = Date.now()) {
@@ -90,7 +129,9 @@ export function budgeted(sh: Shell, on: string | undefined, prio: Priority = 'ba
     if (joined) return joined
     const p = (async (): Promise<ShellResult> => {
       const wait = blockedFor(on, used)
-      if (wait) return { code: 1, out: `GitHub rate limit: gh not run, retry after ${Math.ceil(wait / 1000)} s` }
+      if (wait) { spend.blocked++; return { code: 1, out: `GitHub rate limit: gh not run, retry after ${Math.ceil(wait / 1000)} s` } }
+      count(script, args, used)
+      void summary(sh, Date.now())
       const release = await take(prio)
       let r: ShellResult
       try { r = await sh(script, args, input) } finally { release() }

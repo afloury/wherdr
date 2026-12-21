@@ -2,9 +2,9 @@
 // bucket, a cap on scripts at once with a slot kept for the user, joined
 // reads, and the pace of a task's PR reads.
 import { beforeEach, describe, expect, it } from 'vitest'
-import { GH_SLOTS, buckets, budgeted, limited, resetGhBudget } from '../server/utils/ghBudget'
-import { SCRIPT, type ShellResult } from '../shared/pm/actions'
-import { MERGED_MS, QUIET_MS, prPace } from '../shared/pm/mechanic'
+import { GH_SLOTS, SPEND_MS, buckets, budgeted, ghSpend, limited, resetGhBudget, spendLine } from '../server/utils/ghBudget'
+import { LIMIT_LOG, SCRIPT, limitNote, limitUntil, prBatchQuery, readPrBatch, type ShellResult } from '../shared/pm/actions'
+import { IDLE_MAX_MS, MERGED_MS, QUIET_MS, prPace } from '../shared/pm/mechanic'
 
 const LIMIT = { code: 1, out: 'GraphQL: API rate limit already exceeded for user ID 1.' }
 // A shell that records each script it runs and answers from `answer`, or waits for `hold`.
@@ -91,5 +91,66 @@ describe('GitHub budget', () => {
     expect(prPace(pr, 'h', 0.5)).toBe(QUIET_MS)
     expect(prPace({ ...pr, merged: true }, 'h', 0.5)).toBe(MERGED_MS)
     expect(prPace(pr, 'h', 0)).toBe(QUIET_MS * 0.75) // ±25%
+  })
+
+  // WHR-854: only the queue's first in line (and a PR whose checks run) is read
+  // each tick; one that waits its turn, or did not change, backs off to 10 min.
+  it('reads the merge queue\'s first each tick and backs off on the others while they do not change', () => {
+    const pr = { url: 'u', baseRefName: 'main', headRefOid: 'h', mergeStateStatus: 'CLEAN' }
+    expect(prPace(pr, 'h', 0.5, { queue: 1 })).toBe(0)
+    expect(prPace(pr, 'h', 0.5, { queue: 1, queueOut: 'blocked by the branch rules', same: 1 })).toBe(QUIET_MS * 2)
+    expect(prPace({ ...pr, statusCheckRollup: [{ name: 'ci', status: 'IN_PROGRESS' }] }, 'h', 0.5, { queue: 4, same: 9 })).toBe(0)
+    expect([0, 1, 2, 3, 9].map(same => prPace(pr, 'h', 0.5, { queue: 3, same }) / 60_000)).toEqual([2, 4, 8, 10, 10])
+    expect(IDLE_MAX_MS).toBe(10 * 60_000)
+  })
+
+  it('reads every queued branch\'s open PR in one GraphQL answer', () => {
+    const q = prBatchQuery(2)
+    expect(q).toContain('$b0:String!,$b1:String!')
+    expect(q).toContain('p1:pullRequests(headRefName:$b1,states:OPEN,first:1')
+    const pr = (n: number, rollup: unknown) => ({ url: `u${n}`, baseRefName: 'v3', headRefOid: `h${n}`, mergeStateStatus: 'BEHIND', additions: 3, deletions: 1,
+      baseRef: { target: { oid: 'tip' } }, files: { nodes: [{ path: 'a.ts' }] }, commits: { nodes: [{ commit: { oid: 'c1' } }, { commit: { oid: 'c2' } }] },
+      tip: { nodes: [{ commit: { statusCheckRollup: rollup } }] } })
+    const out = JSON.stringify({ data: { repository: {
+      p0: { nodes: [pr(0, { contexts: { nodes: [{ name: 'ci', status: 'COMPLETED', conclusion: 'SUCCESS' }, { context: 'deploy', state: 'PENDING' }] } })] },
+      p1: { nodes: [] },
+      p2: { nodes: [pr(2, null)] },
+    } } })
+    expect(readPrBatch(out, 3)).toEqual([
+      { url: 'u0', baseRefName: 'v3', headRefOid: 'h0', mergeStateStatus: 'BEHIND', additions: 3, deletions: 1, baseTip: 'tip', files: [{ path: 'a.ts' }], commits: [{ oid: 'c1' }, { oid: 'c2' }],
+        statusCheckRollup: [{ name: 'ci', status: 'COMPLETED', conclusion: 'SUCCESS' }, { context: 'deploy', state: 'PENDING' }] },
+      null, // no open PR: prInfo looks for a merged one
+      expect.objectContaining({ url: 'u2', statusCheckRollup: [] }),
+    ])
+    expect(readPrBatch(out, 4)).toBeUndefined() // a branch missing from the answer
+    expect(readPrBatch(JSON.stringify({ data: null, errors: [{ type: 'RATE_LIMITED' }] }), 1)).toBeUndefined()
+    expect(readPrBatch('GraphQL: API rate limit already exceeded', 1)).toBeUndefined()
+  })
+
+  it('says a GitHub limit on the PR read once when it starts and once when it ends', () => {
+    const now = 1_000_000
+    const until = limitUntil({ code: 1, out: 'GitHub rate limit: gh not run, retry after 600 s' }, now)!
+    expect(until).toBe(now + 600_000)
+    expect(limitUntil({ code: 1, out: 'GraphQL: API rate limit already exceeded' }, now)).toBe(now + 60_000) // no stated wait: a minute
+    expect(limitUntil({ code: 1, out: 'not found' }, now)).toBeUndefined()
+    expect(limitNote(undefined, until)).toEqual({ limited: until, log: LIMIT_LOG.on })
+    expect(limitNote(until, until)).toBeUndefined() // each minute after: no line
+    expect(limitNote(until, until + 5_000)).toEqual({ limited: until + 5_000 })
+    expect(limitNote(until, undefined)).toEqual({ log: LIMIT_LOG.off })
+    expect(limitNote(undefined, undefined)).toBeUndefined()
+  })
+
+  it('counts the engine\'s gh calls by bucket, purpose and task, beside the account\'s GraphQL points', async () => {
+    const s = shell()
+    const sh = budgeted(s.sh, undefined)
+    await sh(SCRIPT.prBatch, ['/home/user/project/worktrees/WH-1', 'q', 'b'])
+    await sh(SCRIPT.ghRuns, ['/home/user/project/worktrees/WH-2', 'b', ''])
+    await sh(SCRIPT.push, ['/home/user/project/worktrees/WH-2', 'b']) // no gh: not counted
+    const spent = ghSpend()
+    expect(spent).toMatchObject({ calls: { graphql: 1, core: 1 }, by: { prBatch: 1, ghRuns: 1 }, tasks: { 'WH-1': 1, 'WH-2': 1 }, blocked: 0 })
+    const line = spendLine(spent, spent.since + SPEND_MS, { used: 900, reset: 50 }, { used: 400, reset: 50 })
+    expect(line).toBe('[gh] engine, last 10 min: graphql 1, core 1; by purpose prBatch 1, ghRuns 1; by task WH-1 1, WH-2 1; 0 held by a limit; account GraphQL: 500 points meanwhile (900 this hour)')
+    expect(spendLine(spent, spent.since, { used: 30, reset: 99 }, { used: 400, reset: 50 })).toContain('account GraphQL: 30 points since its hourly reset')
+    expect(buckets(SCRIPT.rateUsed)).toEqual([])
   })
 })
