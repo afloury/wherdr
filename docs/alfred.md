@@ -155,15 +155,15 @@ decided or done. They live in wherdr's data folder (`notes/`), so every device
 sees the same ones: one Markdown file per note (a title, a few lines, a scope,
 its created and updated dates), plus the longer files they link to, such as
 `notes/plans/x.md`. Alfred and every coordinator may list, edit, move and remove any note;
-a coordinator adds to its project's home tab unless it names another scope. Every change is
+a coordinator adds to its own project unless it names another scope. Every change is
 written to `notes/.log.jsonl` with who made it.
 
 | Command | Does |
 | --- | --- |
-| `wherdr alfred notes list [--scope all\|<tab>]` | the notes (id, title, scope, dates) and the linked files |
+| `wherdr alfred notes list [--scope <scope>]` | the notes (id, title, scope, dates) and the linked files |
 | `wherdr alfred notes show <id\|path>` | one note, or one linked file |
-| `wherdr alfred notes add "<title>" [--scope all\|<tab>] < lines.md` | adds a note: at most 12 content lines and 1500 characters (blank lines, `---` separators and `#` to `####` headings do not count toward the 12), checkboxes (`- [ ]`) and links allowed; scope `all` (every tab, the default) or one home tab (a tab group or a machine shown as its own tab), by name |
-| `wherdr alfred notes edit <id> [--title "<title>"] [--scope all\|<tab>] [--if-updated <iso>] < lines.md` | changes a note; new lines on stdin replace its own, empty stdin keeps them; `--if-updated` refuses the change if the note was updated since that date |
+| `wherdr alfred notes add "<title>" [--scope <scope>] < lines.md` | adds a note: at most 12 content lines and 1500 characters (blank lines, `---` separators and `#` to `####` headings do not count toward the 12), checkboxes (`- [ ]`) and links allowed; scope `all` (every tab, the default), a project (its key) or a project group, or a machine tab (a tab group or a machine shown as its own tab), by name. A name that is both a machine tab and a project is refused: `tab:<name>` or `project:<name>` says which |
+| `wherdr alfred notes edit <id> [--title "<title>"] [--scope <scope>] [--if-updated <iso>] < lines.md` | changes a note; new lines on stdin replace its own, empty stdin keeps them; `--if-updated` refuses the change if the note was updated since that date |
 | `wherdr alfred notes remove <id>` | removes a note |
 | `wherdr alfred notes file put <folder/name.md> < file.md` | writes a linked file under a folder of the notes, for anything too long for a note |
 | `wherdr alfred notes file remove <folder/name.md>` | removes a linked file |
@@ -181,8 +181,7 @@ A note links to another note (`[Plan](other-note.md)`), a linked file
 A link that would leave the notes folder (`..`, an absolute path) is refused, and
 the answer lists the links that lead nowhere yet. Coordinators have the same
 commands as `wherdr pm notes …`, on every note whatever its scope; left out, `--scope`
-of `notes add` is the home tab their project shows in (`all` when it shows in every
-tab or there is none).
+of `notes add` is their own project.
 
 ## Suggestions
 
