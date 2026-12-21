@@ -1675,8 +1675,8 @@ takes the board's order.
 Anything else that waits (a failure, a decision, another
 step of yours such as *Create these tasks*) shows the answers of its To do tab
 (its choices), and *Open the task*. A block (a failed action, a model refusal)
-shows a **Blocked** label, then one plain sentence saying what happened and
-what to do (*GitHub did not answer properly: try again in a minute.*), the raw
+shows, in an orange tinted band shaped like the TL;DR, a **Blocked** label,
+then one plain sentence saying what happened and what to do (*GitHub did not answer properly: try again in a minute.*), the raw
 text under a small *Details*, and only the buttons that can end it, the
 recommended one first: a GitHub or engine hiccup has **Try again** and *Open the
 PR*; a block its worker could fix (red checks, a conflict) has **Ask the agent
@@ -1773,8 +1773,8 @@ it follows you across devices like the Board's picker.
   recording a verdict): one sentence says so, and **Restart the review** ends
   the reviewer if it is still there and starts a new one on the PR's latest
   commit, from the start. The step's time limit starts again.
-- **A refused merge or a blocked task**: a *Blocked* label, the reason in one
-  plain sentence (the raw text under *Details*), and only the buttons that can
+- **A refused merge or a blocked task**: an orange tinted band with a *Blocked*
+  label, the reason in one plain sentence (the raw text under *Details*), and only the buttons that can
   end it, the recommended one first (start it, open its agent). A failed action
   step (a merge GitHub refused) has *Try again*, which runs it again and
   writes its result in the task's History each time, even when it fails the
