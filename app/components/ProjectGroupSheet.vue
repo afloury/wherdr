@@ -3,6 +3,8 @@
 // project groups (their tabs above the coordinators, useProjectBar.ts), or in a
 // new one named here, without opening Settings. Saved at once; a group it is
 // already in shows checked.
+import { newGroupId } from '~/utils/machineBar'
+
 const props = defineProps<{ project: string, name: string }>()
 const open = defineModel<boolean>('open', { default: false })
 
@@ -17,7 +19,7 @@ function add(id: string) {
 function create() {
   const name = newName.value.trim()
   if (!name) return
-  projectGroups.value = [...projectGroups.value, { id: `*group:${crypto.randomUUID()}`, name, projects: [props.project] }]
+  projectGroups.value = [...projectGroups.value, { id: newGroupId(), name, projects: [props.project] }]
   open.value = false
 }
 function startNew() {

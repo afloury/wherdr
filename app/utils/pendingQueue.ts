@@ -7,7 +7,7 @@
 // shared/queuedMatch.ts). Claude's queue only keeps "[Image #1]": an entry of
 // it gets the photos of wherdr's record of the same message, from the server
 // (`sent`) or remembered here.
-import type { ChatItem, ClaudeQueueEntry, ClaudeScreen } from '../../shared/types'
+import type { ChatItem, ClaudeQueueEntry, ClaudeScreen, PastedSpan } from '../../shared/types'
 import type { OutboxItem } from './outbox'
 import { type QueuedPhase, queuedPhases } from '../../shared/queuedPhase'
 import { fieldHolds, photosLanded, photosOnly, uploadNames, withoutImageTags, withoutUploads } from '../../shared/queuedMatch'
@@ -80,25 +80,36 @@ export function rememberSent(paneId: string, list: OutboxItem[]): OutboxItem[] {
 // line it reads into an image: the transcript then has the text alone and
 // `images` (WHR-660). An image count does not tell photos apart (the same
 // caption with other photos would match): a photo counted as an image only
-// counts when the server confirmed it typed this very send (`receipt`:
-// Pane.delivered; a paste it is unsure of is not enough), never for photos alone.
+// counts when the server confirmed it typed this very send (`receipt` true:
+// Pane.delivered), never for photos alone. A send the server pasted but could
+// not confirm (`receipt` a PastedSpan: Pane.unconfirmed, an error after the
+// paste while the app lost the answer, WHR-858) counts too, only for a line
+// Claude wrote while that very send ran, from its paste to its end (the server
+// cuts it at the next paste into that terminal, and lists no send whose end it
+// does not know): an earlier screenshot with that caption, or a later one, is
+// another message. A paste left in Claude's field after it is not counted: it
+// stays "Not confirmed".
 // Stricter than pendingQueue's display match, since the record is then
 // deleted (useOutbox.ts outboxLanded): a false match would lose a message that
 // truly failed.
 export const LANDED_SKEW_MS = 10000
+export type Receipt = boolean | Pick<PastedSpan, 'from' | 'to'>
 const bareText = (text: string) => normText(withoutImageTags(withoutUploads(text)))
-function samePhotos(names: string[], i: ChatItem, sent: string, receipt: boolean): boolean {
+function samePhotos(names: string[], i: ChatItem, sent: string, receipt: Receipt): boolean {
   const found = uploadNames(i.text)
   if (found.some(n => !names.includes(n))) return false
-  return found.length === names.length || (receipt && Boolean(sent) && found.length + (i.images || 0) === names.length)
+  if (found.length === names.length) return true
+  const ts = Date.parse(i.ts!)
+  const counted = receipt === true || (typeof receipt === 'object' && ts >= receipt.from && ts <= receipt.to)
+  return counted && Boolean(sent) && found.length + (i.images || 0) === names.length
 }
 // A send the server refused outright ("Not sent", "Already sent at…": not
 // `lost`, not `unsure`, no receipt) was never typed: only a line written from
 // its own time counts, so the same short answer sent just before ("yes" then
 // "yes") never takes it for landed (WHR-801).
-const refused = (q: Pick<OutboxItem, 'state' | 'local' | 'lost' | 'unsure'>, receipt: boolean) =>
+const refused = (q: Pick<OutboxItem, 'state' | 'local' | 'lost' | 'unsure'>, receipt: Receipt) =>
   q.state === 'failed' && Boolean(q.local) && !q.lost && !q.unsure && !receipt
-export function landedIn(q: Pick<OutboxItem, 'text' | 'at' | 'state' | 'local' | 'lost' | 'unsure'>, items: ChatItem[], receipt = false): boolean {
+export function landedIn(q: Pick<OutboxItem, 'text' | 'at' | 'state' | 'local' | 'lost' | 'unsure'>, items: ChatItem[], receipt: Receipt = false): boolean {
   const names = uploadNames(q.text)
   const sent = bareText(q.text)
   if (!q.at || (!names.length && !sent)) return false
