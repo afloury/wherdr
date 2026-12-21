@@ -1693,7 +1693,10 @@ something (Approve, Send back, an answer's choice or *Send*, *Ask the
 coordinator*, *Try again*…) shows a loader from the tap until the server
 answered, on that button and that task only, the others disabled meanwhile, so
 a second tap sends nothing; the task sheet's To do tab does the same, a check on
-the button once it went through. Approve and Send back
+the button once it went through. A step's action that runs long (*Try again* on a
+merge, which waits for the PR's checks) went through as soon as the task leaves that
+wait: *Started* on the button, then the next task; the merge goes on as the task's
+step (*Merging*), and a later failure brings it back to the list. Approve and Send back
 say so on their button (*Approved*, *Sent back*) for a moment, then the next
 task slides in (the arrows slide too, without it; a fade if your system reduces
 motion); a failed action keeps the task with its error. After the last one:
