@@ -214,6 +214,26 @@ export function isRepeat(list: RecentSend[], text: string, now: number): boolean
   return recentSends(list, now).some(s => s.text === text)
 }
 
+// The send's answer was lost (network, deadline, a proxy's error) while the
+// server may have typed it: before "Not confirmed", the server's record of that
+// id (GET /api/delivery, server/utils/coreInput.ts deliveryOutcome) is asked
+// for. Typed ('sent') or held for Codex ('queued'): sent. Still being typed
+// ('pending'), or the question itself unanswered: asked again, RECEIPT_EVERY_MS
+// apart, until RECEIPT_WAIT_MS. Unknown to the server: 'lost'.
+export const RECEIPT_EVERY_MS = 3000
+export const RECEIPT_WAIT_MS = 130_000
+export type DeliveryAnswer = { delivery?: string }
+export async function askReceipt(ask: () => Promise<DeliveryAnswer>, wait: (ms: number) => Promise<unknown>, now: () => number = Date.now): Promise<'sent' | 'lost'> {
+  const end = now() + RECEIPT_WAIT_MS
+  for (;;) {
+    const d = (await ask().catch(() => null))?.delivery
+    if (d === 'sent' || d === 'queued') return 'sent'
+    if (d !== 'pending' && d !== undefined) return 'lost'
+    if (now() + RECEIPT_EVERY_MS > end) return 'lost'
+    await wait(RECEIPT_EVERY_MS)
+  }
+}
+
 // Sends of a conversation go one after the other. Each waits for the earlier
 // one whatever its outcome, so a message behind a failed one still goes. A
 // send with no answer after SEND_DEADLINE_MS fails ("Not sent", Retry /

@@ -3,10 +3,10 @@
 // the order they were typed, whatever each one takes on the server.
 import { reactive, watch } from 'vue'
 import type { ChatItem, Pane, QueuedMessage } from '#shared/types'
-import { type OutboxItem, type RecentSend, SendTimeout, TAB_BEAT_MS, addSending, adoptHeld, beat, chainSend, dropLanded, failLocal, fromSaved, isRepeat, mergeSaved, newOutboxId, prune, recentSends, removedElsewhere, resend, returnHeld, settle, tabOwns, toSave } from '~/utils/outbox'
+import { type OutboxItem, type RecentSend, SendTimeout, TAB_BEAT_MS, addSending, adoptHeld, askReceipt, beat, chainSend, dropLanded, failLocal, fromSaved, isRepeat, mergeSaved, newOutboxId, prune, recentSends, removedElsewhere, resend, returnHeld, settle, tabOwns, toSave } from '~/utils/outbox'
 import { tl } from '~/utils/i18n'
 import { sendMessage } from './useActions'
-import { ApiError, herdrState, toast } from './useHerdr'
+import { ApiError, api, herdrState, toast } from './useHerdr'
 import { useDraft } from './useDraft'
 import { restoreDraft } from '~/utils/queuedCancel'
 import { landedIn } from '~/utils/pendingQueue'
@@ -135,11 +135,13 @@ export function outboxFor(paneId: string): OutboxItem[] { return boxes.get(paneI
 // still sending when the page reloaded comes back into the field only if it
 // is not there.
 // A photo Claude turned into an image counts only for a send the server
-// confirmed it typed (Pane.delivered, pendingQueue.ts landedIn).
+// confirmed it typed (Pane.delivered), or pasted with its outcome unknown
+// (Pane.unconfirmed), see pendingQueue.ts landedIn.
 export function outboxLanded(paneId: string, items: ChatItem[]) {
   const p = herdrState.value.panes.find(x => x.id === paneId)
   const receipts = new Set(p?.delivered || [])
-  const landed = (q: OutboxItem) => landedIn(q, items, receipts.has(q.id))
+  const pasted = new Set(p?.unconfirmed || [])
+  const landed = (q: OutboxItem) => landedIn(q, items, receipts.has(q.id) || (pasted.has(q.id) && 'pasted'))
   const lost = unsure.get(paneId)
   if (lost) {
     unsure.delete(paneId)
@@ -171,14 +173,26 @@ function deliver(p: Pane | undefined, paneId: string, id: string, text: string, 
       if (err instanceof ApiError && (err.unconfirmed || err.code === 'timeout')) update(paneId, l => settle(l, id, null, Date.now()))
       else if (err instanceof ApiError && err.code === 'already_sent' && err.at) update(paneId, l => failLocal(l, id, { repeatAt: err.at }))
       // No answer from wherdr itself (network, deadline, a proxy's 502, a body
-      // that is not JSON): maybe sent, "Not confirmed"; its Retry never types it twice.
-      else update(paneId, l => failLocal(l, id, { lost: !(err instanceof ApiError) || err.unanswered }))
-      throw err instanceof SendTimeout
-        ? new Error(tl('No answer from the server: check the conversation before sending it again.', 'Pas de réponse du serveur : vérifie la conversation avant de le renvoyer.'))
-        : err
+      // that is not JSON): maybe sent. The server's record of the id first
+      // (askReceipt): typed, it is a sent message; otherwise "Not confirmed",
+      // its Retry never types it twice.
+      else if (!(err instanceof ApiError) || err.unanswered) {
+        const ask = () => api<{ delivery?: string }>(`/api/delivery?pane_id=${encodeURIComponent(paneId)}&client_id=${encodeURIComponent(id)}`)
+        return askReceipt(ask, ms => new Promise(res => setTimeout(res, ms))).then((seen) => {
+          if (seen === 'sent') { update(paneId, l => settle(l, id, null, Date.now())); return null }
+          update(paneId, l => failLocal(l, id, { lost: true }))
+          throw shown(err)
+        })
+      }
+      else update(paneId, l => failLocal(l, id))
+      throw shown(err)
     },
   )
 }
+
+const shown = (err: unknown) => err instanceof SendTimeout
+  ? new Error(tl('No answer from the server: check the conversation before sending it again.', 'Pas de réponse du serveur : vérifie la conversation avant de le renvoyer.'))
+  : err
 
 // A message: its bubble at once ("Sending…"), then the send.
 export function outboxSend(p: Pane | undefined, paneId: string, text: string): Promise<QueuedMessage | null> {

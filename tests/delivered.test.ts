@@ -33,6 +33,16 @@ describe('delivered: the server memory of what it typed', () => {
     expect(again.sentAt('m/t1', LONG)).toBeUndefined()
   })
 
+  it('lists the sends pasted with no receipt, once they are over', () => {
+    const mem = createDelivered(memoryStore(), () => T0)
+    mem.begin('m/t1', 'w-a', 'look')
+    mem.begin('m/t1', 'w-b', 'look again')
+    mem.record('m/t1', 'w-c', 'done')
+    expect(mem.pasted('m/t1', id => id === 'w-b')).toEqual(['w-a'])
+    expect(mem.pasted('m/t2')).toEqual([])
+    expect(mem.ids('m/t1')).toEqual(['w-c'])
+  })
+
   it('stays bounded, the oldest go first', () => {
     const mem = createDelivered(memoryStore(), () => T0)
     for (let i = 0; i <= DELIVERED_MAX; i++) mem.record('m/t1', `w-${i}`, `text ${i}`)

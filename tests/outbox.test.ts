@@ -1,8 +1,8 @@
 // A message shows in the conversation from the tap on Send: one bubble, from
 // "sending" to the server's record to the transcript, never two, never lost.
 import { describe, expect, it } from 'vitest'
-import { GONE_MAX_MS, LOCAL_MAX_MS, type OutboxItem, REPEAT_MS, SETTLED_MS, SendTimeout, addSending, adoptHeld, chainSend, dropLanded, failLocal, fromSaved, isRepeat, mergeSaved, newOutboxId, prune, recentSends, removedElsewhere, resend, returnHeld, settle, toSave, withOutbox } from '../app/utils/outbox'
-import { landedIn, pendingQueue } from '../app/utils/pendingQueue'
+import { GONE_MAX_MS, LOCAL_MAX_MS, type OutboxItem, REPEAT_MS, RECEIPT_EVERY_MS, RECEIPT_WAIT_MS, SETTLED_MS, SendTimeout, addSending, adoptHeld, askReceipt, chainSend, dropLanded, failLocal, fromSaved, isRepeat, mergeSaved, newOutboxId, prune, recentSends, removedElsewhere, resend, returnHeld, settle, toSave, withOutbox } from '../app/utils/outbox'
+import { PASTED_MS, landedIn, pendingQueue } from '../app/utils/pendingQueue'
 import type { ChatItem, QueuedMessage } from '../shared/types'
 
 const T0 = Date.parse('2026-01-01T10:00:00Z')
@@ -278,6 +278,47 @@ describe('outbox: a delivered message loses its "Not sent" record', () => {
     expect(landedIn(q, [{ ...user(`look at these\n${photo('z.jpg')}`, T0 + 1000), images: 2 }], true)).toBe(false)
     // Photos alone: their paths only, receipt or not.
     expect(landedIn(failed(photo('c.jpg'))[0]!, [{ ...user('', T0 + 1000), images: 1 }], true)).toBe(false)
+  })
+
+  // WHR-858: answer lost, the server pasted it but its send ended unconfirmed
+  // (no receipt, Pane.unconfirmed): Claude took the screenshot as an image.
+  it('a "Not confirmed" photo message the server pasted lands once Claude shows it as an image', () => {
+    const shot = `what is wrong here?\n${photo('shot.png')}`
+    const box = failLocal(addSending([], 'w-a', shot, T0), 'w-a', { lost: true })
+    const asImage = (at: number): ChatItem => ({ ...user('[Image #1] what is wrong here?', at), images: 1 })
+    // The cause: no receipt, so the image never stood for the photo line.
+    expect(landedIn(box[0]!, [asImage(T0 + 20_000)])).toBe(false)
+    expect(dropLanded(box, q => landedIn(q, [asImage(T0 + 20_000)], 'pasted'))).toEqual([])
+    // Written past the send's window: maybe another screenshot with that caption.
+    expect(landedIn(box[0]!, [asImage(T0 + PASTED_MS + 1000)], 'pasted')).toBe(false)
+    // Not this message: other text, or no image.
+    expect(landedIn(box[0]!, [{ ...user('what is wrong there?', T0 + 20_000), images: 1 }], 'pasted')).toBe(false)
+    expect(landedIn(box[0]!, [user('what is wrong here?', T0 + 20_000)], 'pasted')).toBe(false)
+    // A file the agent reads ("@path" for Claude) stays as text: matched as it is, no receipt needed.
+    const file = '@/x/herdr-core/s/files/t/2026-01-01T10-00-00-000Z-abc123-notes.md'
+    const both = failLocal(addSending([], 'w-b', `read this\n${file}\n${photo('shot.png')}`, T0), 'w-b', { lost: true })
+    expect(landedIn(both[0]!, [user(`read this\n${file}`, T0 + 20_000)])).toBe(false)
+    expect(landedIn(both[0]!, [{ ...user(`read this\n${file}`, T0 + 20_000), images: 1 }], 'pasted')).toBe(true)
+    expect(landedIn({ ...both[0]!, text: `read this\n${file}` }, [user(`read this\n${file}`, T0 + 20_000)])).toBe(true)
+  })
+
+  it('asks the server for the id\'s receipt before "Not confirmed"', async () => {
+    let now = T0
+    const wait = async (ms: number) => { now += ms }
+    const answers = (...list: (string | Error)[]) => () => {
+      const a = list.length > 1 ? list.shift()! : list[0]!
+      return a instanceof Error ? Promise.reject(a) : Promise.resolve({ delivery: a })
+    }
+    expect(await askReceipt(answers('sent'), wait, () => now)).toBe('sent')
+    expect(await askReceipt(answers('queued'), wait, () => now)).toBe('sent')
+    // Still typing, or the network still down: asked again.
+    expect(await askReceipt(answers('pending', new Error('offline'), 'sent'), wait, () => now)).toBe('sent')
+    expect(now).toBe(T0 + 2 * RECEIPT_EVERY_MS)
+    expect(await askReceipt(answers('unknown'), wait, () => now)).toBe('lost')
+    // Never settled in time: "Not confirmed".
+    now = T0
+    expect(await askReceipt(answers('pending'), wait, () => now)).toBe('lost')
+    expect(now).toBeLessThanOrEqual(T0 + RECEIPT_WAIT_MS)
   })
 
   it('a "Not sent" record that cannot be checked goes a day after its send', () => {

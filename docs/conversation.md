@@ -248,7 +248,8 @@ Claude Code, Codex, omp, Devin, Command Code, Antigravity, Hermes Agent, OpenCod
   them, else held by wherdr and sent when the turn ends; a matching Retry from any device uses the
   existing send while it runs or its receipt while retained. A refused send reads **Not sent** with
   **Retry** / **Cancel**, even when an earlier message holds its text; Cancel puts it back in the
-  field, and Send then sends it again at once. A send whose answer was lost reads **Not confirmed**,
+  field, and Send then sends it again at once. A send whose answer was lost reads **Not confirmed**
+  unless the server's receipt says it was typed, and goes once the conversation shows it (photos and files included),
   and a message with photos or a long text already sent there asks first, **Already sent at
   HH:MM** with **Send anyway** / **Cancel**, see [Conversations on hc](core.md#conversations); a message sent while
   wherdr types a wake or another of its own messages into the agent waits for it, then goes;

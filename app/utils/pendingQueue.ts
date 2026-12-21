@@ -80,31 +80,41 @@ export function rememberSent(paneId: string, list: OutboxItem[]): OutboxItem[] {
 // line it reads into an image: the transcript then has the text alone and
 // `images` (WHR-660). An image count does not tell photos apart (the same
 // caption with other photos would match): a photo counted as an image only
-// counts when the server confirmed it typed this very send (`receipt`:
-// Pane.delivered; a paste it is unsure of is not enough), never for photos alone.
+// counts when the server confirmed it typed this very send (`receipt` true:
+// Pane.delivered), never for photos alone. A send the server pasted but could
+// not confirm (`receipt` 'pasted': Pane.unconfirmed, an error after the paste
+// while the app lost the answer, WHR-858) counts too, only for a line written
+// while that send could still be going (PASTED_MS): a later one with the same
+// caption may be other photos.
 // Stricter than pendingQueue's display match, since the record is then
 // deleted (useOutbox.ts outboxLanded): a false match would lose a message that
 // truly failed.
 export const LANDED_SKEW_MS = 10000
+// The server's send ends within SEND_DEADLINE_MS of the tap (outbox.ts); its
+// Enters may land a moment after.
+export const PASTED_MS = 150_000
+export type Receipt = boolean | 'pasted'
 const bareText = (text: string) => normText(withoutImageTags(withoutUploads(text)))
-function samePhotos(names: string[], i: ChatItem, sent: string, receipt: boolean): boolean {
+function samePhotos(names: string[], i: ChatItem, sent: string, receipt: Receipt, at: number): boolean {
   const found = uploadNames(i.text)
   if (found.some(n => !names.includes(n))) return false
-  return found.length === names.length || (receipt && Boolean(sent) && found.length + (i.images || 0) === names.length)
+  if (found.length === names.length) return true
+  const counted = receipt === true || (receipt === 'pasted' && Date.parse(i.ts!) <= at + PASTED_MS)
+  return counted && Boolean(sent) && found.length + (i.images || 0) === names.length
 }
 // A send the server refused outright ("Not sent", "Already sent at…": not
 // `lost`, not `unsure`, no receipt) was never typed: only a line written from
 // its own time counts, so the same short answer sent just before ("yes" then
 // "yes") never takes it for landed (WHR-801).
-const refused = (q: Pick<OutboxItem, 'state' | 'local' | 'lost' | 'unsure'>, receipt: boolean) =>
+const refused = (q: Pick<OutboxItem, 'state' | 'local' | 'lost' | 'unsure'>, receipt: Receipt) =>
   q.state === 'failed' && Boolean(q.local) && !q.lost && !q.unsure && !receipt
-export function landedIn(q: Pick<OutboxItem, 'text' | 'at' | 'state' | 'local' | 'lost' | 'unsure'>, items: ChatItem[], receipt = false): boolean {
+export function landedIn(q: Pick<OutboxItem, 'text' | 'at' | 'state' | 'local' | 'lost' | 'unsure'>, items: ChatItem[], receipt: Receipt = false): boolean {
   const names = uploadNames(q.text)
   const sent = bareText(q.text)
   if (!q.at || (!names.length && !sent)) return false
   const from = q.at - (refused(q, receipt) ? 0 : LANDED_SKEW_MS)
   return items.some(i => i.role === 'user' && Boolean(i.ts) && Date.parse(i.ts!) >= from
-    && bareText(i.text) === sent && samePhotos(names, i, sent, receipt))
+    && bareText(i.text) === sent && samePhotos(names, i, sent, receipt, q.at!))
 }
 
 type Entry = OutboxItem & { missing?: number }

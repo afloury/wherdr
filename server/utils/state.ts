@@ -31,7 +31,7 @@ import { projectCoordinatorName } from '../../shared/pm/project'
 import { createHeld, heldFile } from './coreHeld'
 import { writeFileAtomic } from './atomicWrite'
 import { resumeAtReset } from './resumeAtReset'
-import { coreInputDeps, coreSend } from './coreInput'
+import { coreInputDeps, coreSend, isSending } from './coreInput'
 import { onSubmittingChange } from './submitting'
 import { createPaneModels } from './paneModels'
 
@@ -196,6 +196,8 @@ export async function poll() {
   for (const p of state.panes) {
     const ids = p.coreAddress ? deliveredMemory().ids(p.coreAddress) : []
     if (ids.length) p.delivered = ids
+    const pasted = p.coreAddress ? deliveredMemory().pasted(p.coreAddress, isSending) : []
+    if (pasted.length) p.unconfirmed = pasted
   }
   const coreStatus = new Map(state.panes.map(p => [p.id, p.status]))
   await coreScreens().enrich(state.panes).catch(() => {})

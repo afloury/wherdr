@@ -491,7 +491,10 @@ records it as sent once it succeeds. One that fails after the paste, or that a w
 interrupts, may be in the terminal: its retry is refused with "check the terminal before sending
 again", never typed a second time. When
 only the answer was lost (the network, no answer in 120 s, a proxy's 502/503/504 or an answer
-that is not JSON while wherdr restarts), the bubble reads **Not confirmed** with Retry instead of **Not sent**. A new message with uploads or 200 characters or more whose
+that is not JSON while wherdr restarts), the app first asks the server for that message's receipt:
+typed, it shows as sent; otherwise the bubble reads **Not confirmed** with Retry instead of **Not sent**.
+A **Not confirmed** message goes once the conversation shows it, a photo Claude turned into an
+image included (also when the server pasted it but could not confirm the send). A new message with uploads or 200 characters or more whose
 text matches one typed there in the last three days is refused: its bubble reads **Already sent
 at HH:MM** with **Send anyway** and **Cancel** (Cancel puts it back in the field). Short repeats
 (*yes*, *continue*) always go. A message a Stop took back into the field, or one still in

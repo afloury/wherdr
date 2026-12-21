@@ -171,6 +171,9 @@ export interface Pane {
   queued?: QueuedMessage[]
   // Ids of the app's messages the server typed there lately (server/utils/delivered.ts).
   delivered?: string[]
+  // Ids it pasted there whose send ended unconfirmed (an error after the paste,
+  // a restart mid-send): maybe typed, never retyped (delivered.ts `pasted`).
+  unconfirmed?: string[]
   prompt?: Choices
   // Live usage limit on this pane's screen (server/utils/coreScreen.ts), cross-checked
   // with the account reading; independent of the account-wide quota gauges.

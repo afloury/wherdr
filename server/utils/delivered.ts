@@ -91,6 +91,11 @@ export function createDelivered(store?: DeliveredStore, now = Date.now) {
     },
     // All of them: a device back after many sends still drops its records.
     ids: (terminal: string) => sent().filter(r => r.terminal === terminal).map(r => r.id),
+    // Pasted, its send ended with no receipt: the app may count its photos as
+    // Claude's images in the transcript (pendingQueue.ts landedIn). `running`:
+    // the ids still being sent, not ended yet.
+    pasted: (terminal: string, running: (id: string) => boolean = () => false) =>
+      fresh().filter(r => r.state === 'sending' && r.terminal === terminal && !running(r.id)).map(r => r.id),
     // When the same text last went to this terminal, if it did.
     sentAt: (terminal: string, text: string) => {
       const h = hashOf(text.trim())
