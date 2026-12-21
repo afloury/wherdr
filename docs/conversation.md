@@ -211,7 +211,8 @@ Claude Code, Codex, omp, Devin, Command Code, Antigravity, Hermes Agent, OpenCod
   its plan approval (*Would you like to proceed?*, *Tell Claude what to change* typed in place)
   and its permission requests are read on both layouts (a multiSelect question in a form of
   several ends with *Next* instead of *Submit*); tested with Claude Code 2.1.330, 2.1.339
-  and 2.1.353. Unrecognized blocking screens offer the real terminal.
+  and 2.1.353. A Codex MCP tool approval shows the tool and its arguments above *Allow* and
+  *Cancel*. Unrecognized blocking screens offer the real terminal.
 - **Recap**: when you come back to a Claude Code conversation, Claude Code writes a short summary
   of the work in progress (its terminal's *※ recap: …*). It shows where it sits in the
   conversation as a quiet italic line with a small *Recap* label, not a message: it is never an
