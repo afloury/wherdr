@@ -44,3 +44,11 @@ export const HOME_LOAD_DEADLINE = 10_000
 // Each first read gives up after this: a read lost while the phone slept fails
 // instead of holding its section until the deadline, and is read again.
 export const homeReadSignal = () => AbortSignal.timeout(8000)
+// A section's first read: marks how `read` ends (never rejects).
+export function homeTrack(section: HomeSection, read: Promise<unknown>) {
+  const mark = homeLoadMark(section)
+  return read.then(() => mark(true), () => mark(false))
+}
+// GET `url` with the first-read deadline, hand its answer to `use`, mark the section.
+export const homeRead = <T>(section: HomeSection, url: string, use: (v: T) => void) =>
+  homeTrack(section, api<T>(url, undefined, homeReadSignal()).then(use))

@@ -5,6 +5,7 @@
 // already in shows checked. Also a Home tab's Add to group… (useHomeTabMenus.ts):
 // with `machines`, `project` is a machine's base key filed in a machine group.
 import type { TabBarModel } from '~/composables/useMachineBar'
+import { newGroupId } from '~/utils/machineBar'
 
 const props = defineProps<{ project: string, name: string, machines?: boolean }>()
 const bar = computed(() => (props.machines ? machineBarModel : projectBarModel))
@@ -26,7 +27,7 @@ function create() {
   const name = newName.value.trim()
   if (!name) return
   const { groups: list, field } = bar.value
-  list.value = [...list.value, { id: `*group:${crypto.randomUUID()}`, name, [field]: [props.project] }]
+  list.value = [...list.value, { id: newGroupId(), name, [field]: [props.project] }]
   open.value = false
 }
 function startNew() {
