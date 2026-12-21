@@ -2185,7 +2185,7 @@ body.kb .composer { padding-bottom: 8px; }
 .menu.rows .menu-icon { width: 18px; height: 18px; flex: none; }
 .menu-list > button .menu-text { flex: 1; }
 .menu-list > button .desc { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.menu-chev { flex: none; width: 18px; height: 18px; margin-right: -4px; color: var(--muted); }
+.menu-chev { flex: none; width: 18px; height: 18px; color: var(--muted); }
 .menu.rows .menu-cancel {
   min-height: 52px; justify-content: center; border: 1px solid var(--line);
   font: 600 12px/1 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--muted);
