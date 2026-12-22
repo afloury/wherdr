@@ -866,6 +866,7 @@ const TOOL_GROUP_UI = { root: 'tool group', trigger: 'tool-trigger', label: 'too
 // live state re-reads it at once (the agent started, replied or stopped).
 const CHAT_POLL_ACTIVE_MS = 1500
 const CHAT_POLL_IDLE_MS = 6000
+const TURN_END_READ_MS = 1000
 const pollDelay = computed(() => (working.value || blocked.value || pendingPrompt.value ? CHAT_POLL_ACTIVE_MS : CHAT_POLL_IDLE_MS))
 let pollTimer: ReturnType<typeof setTimeout> | undefined
 let pollStopped = false
@@ -881,6 +882,14 @@ watch(pollDelay, schedulePoll)
 // Two sources, compared one by one: a getter returning a new array would fire
 // on every push (a new pane object), not only when one of them changes.
 watch([() => props.pane.status, () => props.pane.preview], () => { pollNow(); schedulePoll() })
+// The turn's reply often reaches the transcript just after the read its end
+// starts: one more read a second later, not the idle period's (WHR-867).
+let turnEnd: ReturnType<typeof setTimeout> | undefined
+watch(() => props.pane.status, (now, before) => {
+  clearTimeout(turnEnd)
+  if (before === 'working' && now !== 'working') turnEnd = setTimeout(pollNow, TURN_END_READ_MS)
+})
+onUnmounted(() => clearTimeout(turnEnd))
 
 // The list the blocks show (createFlipGuard): never empty while it alternates.
 let steadyItems = createFlipGuard()
