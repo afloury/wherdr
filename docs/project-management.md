@@ -1537,7 +1537,7 @@ green), a failure (filled red), your own action (accent), a routine line (a
 small grey square). **Comments** uses the same timeline.
 
 <a id="tldr"></a>**TL;DR.** On a task waiting for you, **To do** starts with at
-most five lines in plain words, with no code names: **What changes for you**
+most five lines in plain words, shown in full (never cut mid-sentence), with no code names: **What changes for you**
 (what you will see or what now behaves differently), **What to look at** on
 the screenshots when there are some, and **Anything wrong** only when there is
 a reason to hesitate (a finding left open, a check that failed, something the
@@ -1556,7 +1556,7 @@ machine's Claude account holds automatic work it waits, and **To do** shows
 the worker's and the reviewer's notes with *TL;DR waits for the pace*. A task
 whose last report is more than a day old keeps its TL;DR as it is, unless it
 was written with an older prompt and the task is still open: it is written
-again once in the new style.
+again once in the new style (a done task never is).
 
 An agent's question gets its own summary in [Tasks to review](#tasks-to-review):
 two or three plain lines on what the agent asks, why it cannot go on and what
