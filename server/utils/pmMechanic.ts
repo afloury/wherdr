@@ -13,7 +13,7 @@ import { inMergeQueue, mergeAfterWake, mergeOrder, ordinal, queueOut } from '../
 import { awaitsHolder } from '../../shared/pm/blocked'
 import { MODEL_REFUSED, modelRefusal } from '../../shared/pm/refusal'
 import { caughtUpSettled, onEvent, reviewedCommit, waitsToMerge, type PlannedStep, type StepEvent } from '../../shared/pm/steps'
-import { LABEL, hookGuards, isLoginPrompt, refusedModelOf, linkedPr, prLink, taskPlan, trustKeys, waitOf, type LabelledTerminal, type Run, type Task } from '../../shared/pm/run'
+import { LABEL, followsPr, hookGuards, isLoginPrompt, refusedModelOf, linkedMerge, linkedPr, prLink, taskPlan, trustKeys, waitOf, type LabelledTerminal, type Run, type Task } from '../../shared/pm/run'
 import { PATH_SETUP } from './coreCreate'
 import { HerdrError } from './herdr'
 import { CoreError } from './core'
@@ -523,7 +523,7 @@ async function followTask(deps: PmLaunchDeps, task: Task, projects: Project[], r
   if (task.state === 'waiting' && task.waitKind === 'auth') {
     facts.loggedIn = (await exec(deps, on, `${PATH_SETUP}\n${LOGIN_SCRIPT}`, [run.program]).catch(() => null))?.code === 0
   } else if (readsPr(task, plan)) {
-    const r = await readPr(task, run, sh, now)
+    const r = await readPr(task, run, sh, now, linkedMerge(plan, task.step!))
     const info = r.code === 0 ? readPrInfo(r.out) : undefined
     // Its action ran or started while the PR was read: this copy is old, the next tick follows it.
     if (await changed(deps, task)) return
@@ -563,8 +563,8 @@ async function followTask(deps: PmLaunchDeps, task: Task, projects: Project[], r
     if (ci?.red && !facts.agentBusy && !task.mech?.[`rerun:${ci.head}`] && !task.mech?.[`red:${ci.head}`])
       facts.infra = infraLog((await sh(SCRIPT.failedLog, [run.worktree, ci.head]).catch(() => null))?.out ?? '')
   } else if (prLink(task)) {
-    // A PR its worker opened (no PR step): read for its base only, the branch
-    // line's; the one linked, not another PR of the branch. Not found: left as it was.
+    // A PR its worker opened, before its merge step (or with none): read for its base only,
+    // the branch line's; the one linked, not another PR of the branch. Not found: left as it was.
     const link = prLink(task), r = await readPr(task, run, sh, now).catch(() => null)
     // Unreadable: read again next tick.
     const pr = linkedPr(r?.code === 0 ? readPrInfo(r.out)?.prs ?? [] : [], link)
@@ -578,8 +578,7 @@ async function followTask(deps: PmLaunchDeps, task: Task, projects: Project[], r
 }
 
 const workerOf = (runs: Run[], id: string) => runs.filter(r => r.task === id && r.role === 'worker').sort((a, b) => b.startedAt - a.startedAt)[0]
-// A task whose PR the engine follows: an earlier step of its workflow opens one.
-const readsPr = (task: Task, plan: PlannedStep[]) => !!task.step && plan.slice(0, task.step.at).some(s => s.action?.kind === 'github.pr')
+const readsPr = (task: Task, plan: PlannedStep[]) => !!task.step && followsPr(plan, task.step)
 
 // The step's limited for a GitHub rate limit on the PR read (limitNote): saved
 // on the task as it is now, logged only when the wait starts or ends.
@@ -610,10 +609,11 @@ function keepRead(task: Task, run: Run, r: ShellResult, now: number, group?: str
   const pace = prPace(pr, info.head, Math.random(), { queue: task.queue, queueOut: task.queueOut, same })
   prReads.set(task.id, { at: now, until: now + pace, mark: markOf(task, run), r, print, same, group: group ?? last?.group, base: pr?.baseRefName })
 }
-async function readPr(task: Task, run: Run, sh: Seen['sh'], now: number) {
+// link: the PR its worker linked, which its merge step merges (linkedMerge).
+async function readPr(task: Task, run: Run, sh: Seen['sh'], now: number, link?: string) {
   const last = prReads.get(task.id)
   if (fresh(last, task, run, now)) return last!.r
-  const r = await sh(SCRIPT.prInfo, [run.worktree, run.branch])
+  const r = await sh(SCRIPT.prInfo, [run.worktree, run.branch, ...(link ? [link] : [])])
   keepRead(task, run, r, now)
   return r
 }
@@ -624,17 +624,18 @@ async function readPr(task: Task, run: Run, sh: Seen['sh'], now: number) {
 // is read by readPr as before (prInfo: a merged PR, the commit it holds). A
 // base whose tip moved (a merge of the queue) has its other PRs read too, in a
 // second batch of the same tick: they never fall back to one read each.
-type Due = { task: Task, run: Run }
+type Due = { task: Task, run: Run, link?: string }
 async function prefetchPrs(deps: PmLaunchDeps, tasks: Task[], projects: Project[], runs: Run[], now: number) {
   const groups = new Map<string, { sh: Seen['sh'], all: Due[] }>()
   for (const task of tasks) {
     if (task.state === 'todo' || !task.step?.started || task.step.done || task.parked || task.waitKind === 'auth' || actionRunning(task.id)) continue
     const p = projects.find(x => x.key === task.project), t = p ? await deps.store.workflow(p.key) : null, run = workerOf(runs, task.id)
-    if (!p || !t || !run || !readsPr(task, taskPlan(t, task, p))) continue
+    const plan = p && t && taskPlan(t, task, p)
+    if (!plan || !run || !readsPr(task, plan)) continue
     let on: string | undefined
     try { on = runOn(deps, run) } catch { continue }
     const key = `${on ?? ''}|${task.project}`, g = groups.get(key) ?? { sh: actionShell(deps, on), all: [] }
-    g.all.push({ task, run })
+    g.all.push({ task, run, link: linkedMerge(plan, task.step) })
     groups.set(key, g)
   }
   for (const [key, g] of groups) {
@@ -650,9 +651,10 @@ async function prefetchPrs(deps: PmLaunchDeps, tasks: Task[], projects: Project[
 async function batchPrs(sh: Seen['sh'], key: string, part: Due[], now: number) {
   const r = await sh(SCRIPT.prBatch, [part[0]!.run.worktree, prBatchQuery(part.length), ...part.map(x => x.run.branch)]).catch(() => null)
   const prs = r?.code === 0 ? readPrBatch(r.out, part.length) : undefined
-  for (const [j, { task, run }] of part.entries()) {
+  for (const [j, { task, run, link }] of part.entries()) {
     const found = prs?.[j]
-    if (!found) continue
+    // Not the PR its worker linked: readPr looks for that one.
+    if (!found || (link && !linkedPr([found], link))) continue
     const h = await sh(SCRIPT.head, [run.worktree]).catch(() => null)
     if (h?.code !== 0) continue
     const { baseTip, ...pr } = found, tip = `${key}|${pr.baseRefName}`

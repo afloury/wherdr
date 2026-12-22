@@ -34,6 +34,7 @@ export interface ActionJob {
   guards: ResolvedGuards
   worktree: string
   branch: string
+  pr?: string // github.merge: the PR its worker linked, when no github.pr step opened it (run.ts linkedMerge)
   allowed?: string[] // protected branches the task already reached through you
   reviewed?: string // a PR merge: the commit the last review passed
   approved?: string // github.merge: the commit the user approved; the interface changed since → asked again
@@ -255,7 +256,7 @@ async function perform(deps: ActionDeps, job: ActionJob, resumed = false): Promi
       // Cut before (resumed) and the PR not read yet: where GitHub left it is unknown, said plainly.
       const unknown = (why: string) => ({ ok: false, error: `merge: interrupted, and GitHub's answer about its PR could not be read (${why || 'no answer'}): look at the PR on GitHub, then try again` })
       for (;;) {
-        const r = await run(deps, SCRIPT.prInfo, [wt, branch])
+        const r = await run(deps, SCRIPT.prInfo, [wt, branch, ...(job.pr ? [job.pr] : [])])
         if (r.code !== 0) return resumed && !known ? unknown(whyFailed(errorText(r))) : fail(r)
         const info = readPrInfo(r.out)
         if (!info) {
