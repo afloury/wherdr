@@ -13,7 +13,7 @@ import { sentSplit } from '~/utils/attachTiles'
 import { folderGuesses } from '~/utils/pathFallback'
 import { uploadNames, uploadSrc } from '#shared/queuedMatch'
 import { userMessageParts } from '~/utils/userMessage'
-import { type PendingMessage, type WaitingOn, inputShown, pendingLabel, pendingQueue, rememberSent } from '~/utils/pendingQueue'
+import { type CarriedBubble, type PendingMessage, type WaitingOn, carryBubbles, inputShown, pendingLabel, pendingQueue, rememberSent } from '~/utils/pendingQueue'
 import { clampRange, createSelectionSettler, lastLineRect, selectionReplyPos } from '~/utils/selectionReply'
 import { addAnswer, addQuote, answerEnd, answerOf, forgetReply, isQuoted, replyTargets, rowOf, rowRef, rowSettled, tableRank, tableRef, tappedAnswer, toggleOkAll, unansweredCount, withQuestions, type Answer } from '~/utils/questionReply'
 import { applyToolUpdates, chatReadTimeoutMs, createFlipGuard, createTailLoader, itemKeys, mergeToolUpdates, nextTail, restartsTail, retainToolUpdates, swapTail, tailQuery } from '~/utils/chatTail'
@@ -759,7 +759,8 @@ type Block = ({ k: 'day', key: string, label: string }
   // `own`: it opens a turn the agent took by itself (a background task finished…).
   | { k: 'who', key: string, own?: boolean }
   // `shared`: a wake Claude took in one turn with the user's own message (its answer is the user's too).
-  | { k: 'user', key: string, text: string, pasted?: string[], srcs: string[], files: { path: string, name: string }[], time: string | null, at: string | null, ts: string | null, reply: ReplyTarget | null, origin: string | null, wake: WakeKind | null, ms?: number, shared?: true }
+  // `vkey`: its element's key, a waiting bubble's it continues (listBlocks); `pending`: a bubble still waiting.
+  | { k: 'user', key: string, text: string, pasted?: string[], srcs: string[], files: { path: string, name: string }[], time: string | null, at: string | null, ts: string | null, reply: ReplyTarget | null, origin: string | null, wake: WakeKind | null, ms?: number, shared?: true, vkey?: string, pending?: Bubble }
   // `rid`: its code in the references to it (shared/reference.ts messageId).
   | { k: 'assistant', key: string, id: string, rid: string, text: string, html: string, time: string | null, ts: string | null, endsTurn: boolean, ms?: number }
   | { k: 'thinking', key: string, id: string, text: string, html: string, ms: number | undefined }
@@ -1715,15 +1716,42 @@ function queuedNow() {
     }
   })
 }
-const queuedBubbles = computed(() => queuedList.value.filter(q => !q.note))
+// Sent ones first (visible as sent on screen), then the ones still queued.
+const queuedBubbles = computed(() => queuedList.value.filter(q => !q.note && q.phase === 'sent').concat(queuedList.value.filter(q => !q.note && q.phase !== 'sent')))
+type Bubble = ReturnType<typeof queuedNow>[number]
+// The conversation's blocks, then the waiting bubbles, in one keyed list
+// (WHR-867): a bubble keeps its element from the tap to the transcript's copy
+// of its message (carryBubbles), through every state in between.
+const carried = new Map<string, CarriedBubble>()
+let lastBubbles: Bubble[] = []
+let lastUsers = new Set<string>()
+watch(paneId, () => { carried.clear(); lastBubbles = []; lastUsers = new Set() })
+const listBlocks = computed<Block[]>(() => {
+  const shown = skeleton.value || shownUnavailable.value ? [] : shownBlocks.value
+  const users = shown.filter(b => b.k === 'user')
+  const now = queuedBubbles.value
+  const gone = lastBubbles.filter(q => !now.some(x => x.id === q.id)).map(q => ({ id: q.id, text: q.body, srcs: q.srcs }))
+  carryBubbles(gone, users.filter(b => !lastUsers.has(b.key)), carried)
+  lastBubbles = now
+  lastUsers = new Set(users.map(b => b.key))
+  const out = shown.map((b) => {
+    const c = b.k === 'user' ? carried.get(b.key) : undefined
+    return c && b.k === 'user' ? { ...b, vkey: `q:${c.id}`, srcs: c.srcs.length === b.srcs.length ? c.srcs : b.srcs } : b
+  })
+  return out.concat(now.map(q => ({ k: 'user' as const, key: `q:${q.id}`, vkey: `q:${q.id}`, text: q.body, pasted: q.pasted, srcs: q.srcs, files: q.files, time: null, at: null, ts: null, reply: q.reply, origin: q.origin, wake: null, pending: q })))
+})
+// A "!" command still running sits above the messages sent while it runs.
+const firstBubble = computed(() => (queuedBubbles.value[0] ? `q:${queuedBubbles.value[0].id}` : null))
+// Claude's input box: nothing of its own while the server still submits a
+// message the conversation shows (its bubble says so already, WHR-867).
+const unsentHere = computed(() => !readOnly.value && hasDraft.value && !(props.pane.draft && props.pane.sending && inputShown(queuedList.value, props.pane.draft.text)))
+const restartCard = computed(() => !readOnly.value && Boolean(props.pane.stopped) && Boolean(queuedList.value.length || liveRun.value || hasDraft.value))
+const runAt = (key: string) => Boolean(liveRun.value) && (key === liveRunAt.value || (liveRunAt.value === null && key === firstBubble.value))
 // An answer of a `choices` card on its way, or cancelled: the card follows (syncChoices).
 watch(() => queuedBubbles.value.map(q => q.raw).join('\0'), () => nextTick(syncChoices), { flush: 'post' })
 // wherdr's own notes in Claude's queue (a card's outcome, a wake), tagged like
 // their row in the conversation: Claude's Send now has the message it sends (WHR-550).
 const queuedNotes = computed(() => queuedList.value.filter(q => q.note))
-// Same bubble as a message in the conversation (attachments above it), so
-// nothing moves when it lands.
-const pendingParts = (q: { body: string }) => [{ type: 'text' as const, text: q.body || ' ' }]
 // A message the server never got: "Cancel" puts the app's copy back into the
 // field, "Retry" sends it again.
 // Its text back in the field, free to go again at once (never "Already sent").
@@ -1789,8 +1817,21 @@ function waitingNow() {
 }
 
 const status = computed<ReturnType<typeof statusNow>>(old => keepIfSame(old, statusNow()))
+// The working line ends with the turn, often before the transcript read that
+// brings the answer: it stays until that read (at most HOLD_MS), so the line and the
+// answer swap in one frame instead of the list bouncing down then up (WHR-867).
+const HOLD_MS = 600
+const lastLine = shallowRef<ReturnType<typeof statusNow>>(null)
+let holdTimer: ReturnType<typeof setTimeout> | undefined
+const release = () => { clearTimeout(holdTimer); lastLine.value = null }
+watch(status, (now, before) => {
+  release()
+  if (!now && before?.typing && items.value.at(-1)?.role !== 'assistant') { lastLine.value = before; holdTimer = setTimeout(release, HOLD_MS) }
+})
+watch(() => `${items.value.length}:${items.value.at(-1)?.role}:${items.value.at(-1)?.ts}`, release)
+onUnmounted(release)
 // Read by ChatStatusLine itself (its own render), not by the conversation's slot.
-const readStatus = () => status.value
+const readStatus = () => status.value || lastLine.value
 function statusNow() {
   if (readOnly.value) return null
   const p = props.pane
@@ -2115,10 +2156,15 @@ defineExpose({ scrollToEnd, reload: () => setTimeout(loadChat, 400), focusSearch
               </UButton>
             </div>
             <div v-else-if="chat.older.length" class="chat-note">{{ t('Start of conversation') }}</div>
-
-            <template v-for="b in (skeleton ? [] : shownBlocks)" :key="b.key">
+            <div v-if="rendered && !steadyList.length && !loadError" class="chat-empty">
+              <UIcon name="i-lucide-message-square-dashed" class="chat-empty-icon" />
+              <p>{{ t('No messages yet.') }}</p>
+            </div>
+          </template>
+          <!-- The conversation, then the messages still on their way: one keyed list, so a bubble keeps its element until the transcript has it. -->
+          <template v-for="b in listBlocks" :key="(b.k === 'user' && b.vkey) || b.key">
               <!-- "!" command running, with messages written after it started: above them. -->
-              <ChatShellRun v-if="liveRun && b.key === liveRunAt" :tool="liveRun" :agent="agent" live />
+              <ChatShellRun v-if="runAt(b.key)" :tool="liveRun!" :agent="agent" live />
               <Transition name="new-sep"><div v-if="b.key === freshKey" class="day-sep new-sep" data-testid="new-sep"><span>{{ t('New') }}</span></div></Transition>
               <div v-if="b.k === 'day'" class="day-sep"><span>{{ b.label }}</span></div>
 
@@ -2174,21 +2220,36 @@ defineExpose({ scrollToEnd, reload: () => setTimeout(loadChat, 400), focusSearch
                 <p v-else-if="b.answer && b.loud" class="wake-answer">{{ b.answer }}</p>
               </div>
 
-              <div v-else-if="b.k === 'user'" class="msg-user-wrap" :data-hit-key="b.key">
+              <!-- A message on its way (b.pending) and the transcript's copy of it: the same element, its state changes eased (main.css). -->
+              <div v-else-if="b.k === 'user'" class="msg-user-wrap" :data-hit-key="b.pending ? undefined : b.key">
                 <button v-if="b.reply" type="button" class="msg-quote" :aria-label="t('Show original message')" @click="gotoOrigin(b.origin)">
                   <UIcon name="i-lucide-corner-left-up" class="msg-quote-time" /><span class="msg-quote-time">{{ b.reply.time }}</span><span class="msg-quote-text">{{ b.reply.excerpt }}</span>
                 </button>
-                <MsgAttachments :srcs="b.srcs" :files="b.files" :text="b.text" :pasted="b.pasted" :offline="readOnly" @file="openPathMenu" />
+                <MsgAttachments :srcs="b.srcs" :files="b.files" :text="b.text" :pasted="b.pasted" :missing="b.pending?.missing" :offline="readOnly && !b.pending" @file="openPathMenu" />
                 <UChatMessage
                   :id="b.key" role="user" side="right" variant="soft"
                   :parts="userParts(b)"
-                  :ui="userUi(userRoot(b))"
+                  :ui="b.pending ? pendingUi(`${userRoot(b)} msg-pending ${b.pending.phase === 'sent' ? 'sent' : 'queued'}`) : userUi(userRoot(b))"
                 >
                   <template #content>
                     <UserText :text="b.text" :pasted="b.pasted" />
                   </template>
                 </UChatMessage>
-                <MsgStamp v-if="b.ts" :ts="b.ts" />
+                <Transition name="msg-tag">
+                  <div v-if="b.pending && b.pending.state === 'failed' && !b.pending.inInput" key="failed" class="queued-tag failed" role="alert">
+                    <UIcon name="i-lucide-circle-alert" /><span>{{ failedLabel(b.pending) }}</span>
+                    <button type="button" class="queued-cancel" :disabled="Boolean(retrying)" @click="retryQueued(b.pending)">
+                      <UIcon :name="retrying === b.pending.id ? 'i-lucide-loader-circle' : b.pending.repeatAt ? 'i-lucide-send' : 'i-lucide-rotate-cw'" :class="{ spin: retrying === b.pending.id }" />{{ b.pending.repeatAt ? tl('Send anyway') : t('Retry') }}
+                    </button>
+                    <button type="button" class="queued-cancel" @click="cancelQueued(b.pending)">
+                      <UIcon name="i-lucide-undo-2" />{{ t('Cancel') }}
+                    </button>
+                  </div>
+                  <div v-else-if="b.pending" key="tag" class="queued-tag" :class="{ sent: b.pending.phase === 'sent' }" :role="queuedSending(b.pending) ? 'status' : undefined">
+                    <UIcon :name="queuedSending(b.pending) ? 'i-lucide-loader-circle' : 'i-lucide-clock'" :class="{ spin: queuedSending(b.pending) }" /><span>{{ queuedLabel(b.pending) }}</span>
+                  </div>
+                  <MsgStamp v-else-if="b.ts" key="stamp" :ts="b.ts" />
+                </Transition>
               </div>
 
               <template v-else-if="b.k === 'assistant'">
@@ -2319,11 +2380,8 @@ defineExpose({ scrollToEnd, reload: () => setTimeout(loadChat, 400), focusSearch
                 </UChatTool>
                 <MsgThumbs v-for="(srcs, j) in hiddenToolImages(b)" :key="`h${j}`" class="tool-thumbs" :srcs="srcs" :max="TOOL_THUMB_MAX" :offline="readOnly" :dupes="dupeSrcs" />
               </div>
-            </template>
-            <div v-if="rendered && !steadyList.length && !loadError" class="chat-empty">
-              <UIcon name="i-lucide-message-square-dashed" class="chat-empty-icon" />
-              <p>{{ t('No messages yet.') }}</p>
-            </div>
+          </template>
+          <template v-if="!shownUnavailable">
             <template v-if="coord"><template v-for="p in proposalCards.get('')" :key="p.key"><AutomationProposalCard v-if="p.auto" :p="p.auto" /><ProposalCard v-else :c="coord" :answer="p.answer" :can-goto="!p.answer && !!proposalSaidKey" @goto="gotoOrigin(proposalSaidKey)" /></template></template>
             <div v-if="loadError" class="chat-empty"><p>{{ loadError }}</p></div>
           </template>
@@ -2339,55 +2397,9 @@ defineExpose({ scrollToEnd, reload: () => setTimeout(loadChat, 400), focusSearch
             </button>
           </div>
         </Teleport>
-        <div v-if="queuedList.length || liveRun || (!readOnly && hasDraft)" class="queued-list">
+        <div v-if="queuedNotes.length || (liveRun && liveRunAt === null && !firstBubble) || unsentHere || restartCard" class="queued-list">
           <!-- "!" command running: live output read from the screen. Messages sent meanwhile go under it. -->
-          <ChatShellRun v-if="liveRun && liveRunAt === null" :tool="liveRun" :agent="agent" live />
-          <!-- Already sent (visible as sent on screen), not yet in the transcript. -->
-          <div v-for="q in queuedBubbles.filter(x => x.phase === 'sent')" :key="q.id" class="msg-user-wrap">
-            <button v-if="q.reply" type="button" class="msg-quote" :aria-label="t('Show original message')" @click="gotoOrigin(q.origin)">
-              <UIcon name="i-lucide-corner-left-up" class="msg-quote-time" /><span class="msg-quote-time">{{ q.reply.time }}</span><span class="msg-quote-text">{{ q.reply.excerpt }}</span>
-            </button>
-            <MsgAttachments :srcs="q.srcs" :files="q.files" :text="q.body" :pasted="q.pasted" :missing="q.missing" @file="openPathMenu" />
-            <UChatMessage
-              :id="`q:${q.id}`" role="user" side="right" variant="soft"
-              :parts="pendingParts(q)"
-              :ui="pendingUi(`msg msg-user msg-pending sent${sentSplit(q.body, q.pasted).text ? '' : ' msg-no-text'}`)"
-            >
-              <template #content>
-                <UserText :text="q.body" :pasted="q.pasted" />
-              </template>
-            </UChatMessage>
-            <div class="queued-tag sent" :role="queuedSending(q) ? 'status' : undefined">
-              <UIcon :name="queuedSending(q) ? 'i-lucide-loader-circle' : 'i-lucide-clock'" :class="{ spin: queuedSending(q) }" /><span>{{ queuedLabel(q) }}</span>
-            </div>
-          </div>
-          <div v-for="q in queuedBubbles.filter(x => x.phase === 'queued')" :key="q.id" class="msg-user-wrap">
-            <button v-if="q.reply" type="button" class="msg-quote" :aria-label="t('Show original message')" @click="gotoOrigin(q.origin)">
-              <UIcon name="i-lucide-corner-left-up" class="msg-quote-time" /><span class="msg-quote-time">{{ q.reply.time }}</span><span class="msg-quote-text">{{ q.reply.excerpt }}</span>
-            </button>
-            <MsgAttachments :srcs="q.srcs" :files="q.files" :text="q.body" :pasted="q.pasted" :missing="q.missing" @file="openPathMenu" />
-            <UChatMessage
-              :id="`q:${q.id}`" role="user" side="right" variant="soft"
-              :parts="pendingParts(q)"
-              :ui="pendingUi(`msg msg-user msg-pending queued${sentSplit(q.body, q.pasted).text ? '' : ' msg-no-text'}`)"
-            >
-              <template #content>
-                <UserText :text="q.body" :pasted="q.pasted" />
-              </template>
-            </UChatMessage>
-            <div v-if="q.state === 'failed' && !q.inInput" class="queued-tag failed" role="alert">
-              <UIcon name="i-lucide-circle-alert" /><span>{{ failedLabel(q) }}</span>
-              <button type="button" class="queued-cancel" :disabled="Boolean(retrying)" @click="retryQueued(q)">
-                <UIcon :name="retrying === q.id ? 'i-lucide-loader-circle' : q.repeatAt ? 'i-lucide-send' : 'i-lucide-rotate-cw'" :class="{ spin: retrying === q.id }" />{{ q.repeatAt ? tl('Send anyway') : t('Retry') }}
-              </button>
-              <button type="button" class="queued-cancel" @click="cancelQueued(q)">
-                <UIcon name="i-lucide-undo-2" />{{ t('Cancel') }}
-              </button>
-            </div>
-            <div v-else class="queued-tag" :role="queuedSending(q) ? 'status' : undefined">
-              <UIcon :name="queuedSending(q) ? 'i-lucide-loader-circle' : 'i-lucide-clock'" :class="{ spin: queuedSending(q) }" /><span>{{ queuedLabel(q) }}</span>
-            </div>
-          </div>
+          <ChatShellRun v-if="liveRun && liveRunAt === null && !firstBubble" :tool="liveRun" :agent="agent" live />
           <div v-for="q in queuedNotes" :key="q.id" class="wake card-note queued-note" data-testid="queued-note">
             <div class="wake-row">
               <span class="msg-wake" :data-kind="q.note!.kind">{{ q.note!.kind === 'card' ? t('From the card') : t(WAKE_LABEL[q.note!.kind]) }}</span>
@@ -2396,8 +2408,8 @@ defineExpose({ scrollToEnd, reload: () => setTimeout(loadChat, 400), focusSearch
             </div>
           </div>
           <!-- herdr-core: text left unsent in Claude's own input box, Claude's queue. -->
-          <UnsentInput v-if="!readOnly && hasDraft" :pane="unsentPane" :shown="inputShown(queuedList, pane.draft?.text)" />
-          <CodexRestartCard v-if="!readOnly && pane.stopped" :pane-id="pane.id" />
+          <UnsentInput v-if="unsentHere" :pane="unsentPane" :shown="inputShown(queuedList, pane.draft?.text)" />
+          <CodexRestartCard v-if="restartCard" :pane-id="pane.id" />
         </div>
 
         <ChatStatusLine :get="readStatus" :pane-id="paneId" @jobs="jobsOpen = true" />
