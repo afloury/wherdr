@@ -241,6 +241,24 @@ export function pendingQueue(o: {
   })
 }
 
+// One bubble from the tap on (WHR-867): a waiting bubble that leaves the
+// list as its message lands in the transcript hands its id to that new user
+// block, which keeps it as its element key (no remount, no blink) and keeps
+// the bubble's photos while they count the same (no reload under another URL).
+// `gone`: the bubbles shown last time and no longer waiting; `fresh`: the
+// user blocks not shown last time, oldest first (an older message with the
+// same text is never taken). `carried`: block key → bubble, updated in place.
+export interface CarriedBubble { id: string, srcs: string[] }
+export function carryBubbles(gone: { id: string, text: string, srcs: string[] }[], fresh: { key: string, text: string, srcs: string[] }[], carried: Map<string, CarriedBubble>) {
+  const bare = (s: string) => normText(withoutImageTags(s))
+  for (const q of gone) {
+    const b = fresh.findLast(u => !carried.has(u.key) && (bare(q.text)
+      ? holds(withoutImageTags(u.text), withoutImageTags(q.text))
+      : !bare(u.text) && u.srcs.length === q.srcs.length))
+    if (b) carried.set(b.key, { id: q.id, srcs: q.srcs })
+  }
+}
+
 // Claude's field holds exactly messages already shown as waiting there: its
 // own "Not sent" bubble would show the same message twice (Send now / Clear stay).
 // Matched without its photos: the field's "[Image #N]" tags may not count them.

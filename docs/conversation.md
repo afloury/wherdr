@@ -227,7 +227,14 @@ Claude Code, Codex, omp, Devin, Command Code, Antigravity, Hermes Agent, OpenCod
 - **While the agent works**: the line under the conversation shows what it is doing, read from
   its screen: Claude Code's own verb with its spinning star (*✻ Orbiting…*, orange), omp's running
   step and the turn's time; other agents, or a Claude conversation that is not open, show
-  *… is working…*. The line goes once the turn ends.
+  *… is working…*. The line goes once the turn ends, together with the reply that ends it when
+  the conversation brings that reply within 0.6 s (the list does not bounce); the conversation is
+  read again a second after the turn ends, for a reply written just after.
+- **Sending a message**: the message shows in the conversation at once, photos included (from
+  the device's own copy), and stays one bubble until the agent's transcript has it: its states
+  (*Sending…*, queued, sent) ease into each other, its tag gives way to its time without moving
+  anything, its photos never reload, and the input box adds no second *Sending…* line under it.
+  Under `prefers-reduced-motion` the changes are instant.
 - **Background jobs**: when Claude Code's turn is over but jobs it started still run (its footer
   counts them, *· 1 shell*), the line says so with a still dot, *1 shell running in the
   background*, instead of *Claude is working…*; the composer is at rest, messages go at once.

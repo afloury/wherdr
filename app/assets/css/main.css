@@ -1497,6 +1497,18 @@ button.omp-tool-head:hover .omp-tool-chev { color: var(--text-strong); }
 .queued-list { display: flex; flex-direction: column; gap: 12px; padding: 4px 16px 10px; }
 .msg-bubble.queued { background: transparent; border: 1px dashed color-mix(in srgb, var(--accent) 55%, transparent); color: var(--text-2); }
 .msg-user-wrap:has(.msg-pending.queued) .msg-atts { opacity: .75; }
+/* One bubble from the tap to the transcript (WHR-867): its states ease into
+   each other, its tag and its time crossfade at the same height (no jump). */
+.msg-user-wrap { position: relative; }
+.msg-user .msg-bubble { transition: background-color .25s ease, border-color .25s ease, color .25s ease; }
+.msg-user-wrap .msg-atts { transition: opacity .25s ease; }
+.msg-user-wrap > .queued-tag:not(.failed), .msg-user-wrap > .msg-stamp { min-height: 15px; }
+.msg-tag-enter-active, .msg-tag-leave-active { transition: opacity .25s ease; }
+.msg-tag-leave-active { position: absolute; right: 0; bottom: 0; }
+.msg-tag-enter-from, .msg-tag-leave-to { opacity: 0; }
+@media (prefers-reduced-motion: reduce) {
+  .msg-user .msg-bubble, .msg-user-wrap .msg-atts, .msg-tag-enter-active, .msg-tag-leave-active { transition: none; }
+}
 /* Photo counted by Claude's queue whose file wherdr does not know. */
 .thumb-missing { display: grid; place-items: center; width: 92px; height: 92px; border: 1px dashed color-mix(in srgb, var(--accent) 55%, transparent); color: var(--muted); background: var(--surface-2); }
 .thumb-missing .iconify { width: 22px; height: 22px; }
