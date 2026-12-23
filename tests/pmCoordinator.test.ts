@@ -6,7 +6,7 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Quotas } from '../shared/types'
 import { createPmStore } from '../server/utils/pmStore'
-import { alfredView, answerProposal, coordinatorsView, issueToken, runCommand, setCoordinatorAgent, startCoordinator, takeUpdateNotice, userAnswered, userMessageTo } from '../server/utils/pmCoordinator'
+import { alfredView, answerProposal, coordinatorsView, issueToken, runCommand, setCoordinatorAgent, startCoordinator, takeUpdateNotice, userMessageTo } from '../server/utils/pmCoordinator'
 import { noteTurn } from '../server/utils/coordinatorTurn'
 import { CoreError } from '../server/utils/core'
 import { REMOTE_SCRIPT } from '../server/utils/pmVisibility'
@@ -1266,18 +1266,6 @@ describe('wakes', () => {
     const later = deliver('idle', Date.now() + WAKE.QUIET_MS)
     expect(await later.run()).toEqual(['CO'])
     expect(later.sent[0]!.text).toContain('CO-1 (Fix)')
-  })
-
-  it('an answer typed to its on-screen question is its last message, and leaves its turn as it was', async () => {
-    await atDeploy(1000)
-    await store.saveCoordinator({ ...(await store.coordinator('CO'))!, turn: { kind: 'wake', at: 1 } })
-    const messageAt = async () => (await coordinatorsView(store)).find(c => c.project === 'CO')!.messageAt
-    await userAnswered(store, 'host/other')
-    expect(await messageAt()).toBe(1)
-    const before = Date.now()
-    await userAnswered(store, 'host/t9')
-    expect(await messageAt()).toBeGreaterThanOrEqual(before)
-    expect((await store.coordinator('CO'))!.turn).toEqual({ kind: 'wake', at: 1 })
   })
 
   it('an unacked wake comes back once, then the user gets a push', async () => {

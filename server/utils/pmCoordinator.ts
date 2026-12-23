@@ -151,13 +151,6 @@ export async function userMessageTo(store: PmStore, terminal: string | undefined
   if (c && (c.project === MAIN || await store.enabled())) await noteTurn(store, c.project, 'user', text, false, open)
 }
 
-// The user's answer to a question on a coordinator's screen (typed, or an option of its card): only
-// the time of their last message. The turn under way keeps its kind: an answer gives a wake's turn no user-only right.
-export async function userAnswered(store: PmStore, terminal: string | undefined) {
-  const c = terminal && (await store.coordinators()).find(x => x.terminal === terminal)
-  if (c) await store.updateCoordinator(c.project, x => ({ ...x, userAt: Date.now() }))
-}
-
 // The branch tasks start from, open their PR to and merge into when a step names none.
 const workingBranch = (p?: Project) => p?.base || 'not set: tasks start from the repository\'s current branch, and a step without a branch has none'
 const planOf = (t: Template, task: Task, p?: Project) => taskPlan(t, task, p)
@@ -798,7 +791,7 @@ function startsSince(projects: Project[], tasks: Task[], since: number) {
 }
 
 // A project's tasks at work or waiting for the user, sent only when there are some.
-const workOf = (w: WorkCounts) => (w.working || w.waiting.length || w.changedAt ? { work: w } : {})
+const workOf = (w: WorkCounts) => (w.working || w.waiting.length ? { work: w } : {})
 
 // Each project's coordinator: who answers, the agent of its kept conversation, its pending change.
 export async function coordinatorsView(store: PmStore): Promise<CoordinatorView[]> {
@@ -819,7 +812,6 @@ export async function coordinatorsView(store: PmStore): Promise<CoordinatorView[
     const current = c?.proposal ? await store.workflow(p.key) : null
     const changes = c?.proposal ? c.proposal.changes ?? workflowChanges(current, c.proposal.template) : undefined
     const held = handledBy(p.key, projects), autopilot = c?.autopilot ?? DEFAULT_AUTOPILOT, mine = tasks.filter(t => held.some(x => x.key === t.project))
-    const messageAt = Math.max(c?.turn?.at ?? 0, c?.userAt ?? 0, c?.woke?.at ?? 0)
     const next = nextWakeAt(c?.autopilot, c?.ranAt, { ...(c?.atRan ? { at: c.atRan } : {}), ...c?.routineRan }, now)
     const paused = 'paused' in p ? p.paused ?? [] : []
     const busy = paused.filter(m => runs.some(r => r.state !== 'ended' && r.machine === m && mine.some(t => t.id === r.task)))
@@ -836,7 +828,7 @@ export async function coordinatorsView(store: PmStore): Promise<CoordinatorView[
             ...await projectPace(store, p.key, undefined, now).then(s => (s ? { pace: paceGauge(s, now) } : {}), () => ({})),
           }),
       project: p.key, name: p.name, ...('coordinatorName' in p && p.coordinatorName ? { coordinatorName: p.coordinatorName } : {}), ...('machine' in p ? { machines: allowedMachines(p) } : {}), ...(paused.length ? { paused } : {}), ...(busy.length ? { busy } : {}), ...('git' in p && p.git === false ? { git: false as const } : {}), ...(c?.agent ? { agent: agentOf(c.agent) ?? FALLBACK } : {}), ...('from' in p && p.from ? { template: p.from.template } : {}),
-      ...(c?.ran ? { ran: agentOf(c.ran) ?? FALLBACK } : {}), ...(c?.terminal ? { terminal: c.terminal } : {}), ...(messageAt ? { messageAt } : {}),
+      ...(c?.ran ? { ran: agentOf(c.ran) ?? FALLBACK } : {}), ...(c?.terminal ? { terminal: c.terminal } : {}),
       ...(c?.undelivered && !c.undelivered.queued ? { undelivered: { why: c.undelivered.why, at: c.undelivered.at } } : {}),
       ...(c?.proposal ? { proposal: { diff: c.proposal.diff, at: c.proposal.at, changes, template: c.proposal.template, by: c.proposal.by ?? (p.key === MAIN ? 'main' : p.key), ...(c.proposal.said ? { said: c.proposal.said } : {}), ...(c.proposal.saidAt ? { saidAt: c.proposal.saidAt } : {}) } } : {}),
       ...('label' in p && p.label ? { label: p.label } : {}), ...('color' in p && p.color ? { color: p.color } : {}),

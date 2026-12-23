@@ -4,6 +4,7 @@
 import { MAIN, sameAgent, type CoordinatorAgent, type CoordinatorView } from '#shared/pm/coordinator'
 import type { AlfredProgram } from '#shared/pm/alfred'
 import { projectCoordinatorName } from '#shared/pm/project'
+import type { CoordinatorShow } from '#shared/pm/coordinatorActivity'
 import type { Pane } from '#shared/types'
 import { readKeys } from '#shared/pm/coordinatorOrder'
 import { safeStorage } from '~/utils/safeStorage'
@@ -14,9 +15,13 @@ export const coordinators = ref<CoordinatorView[]>([])
 export const projectCoordinators = computed(() => coordinators.value.filter(c => !c.main))
 // The Coordinators section's order, on every device.
 export const coordinatorOrder = syncedRef<string[]>('coordinatorOrder', readKeys, v => (v.length ? JSON.stringify(v) : null), { deep: true })
-// The section's Show active switch, on this device.
-export const coordinatorsActiveOnly = ref(import.meta.client && safeStorage.get('coordinatorsActiveOnly') === '1')
-watch(coordinatorsActiveOnly, (on) => { if (on) safeStorage.set('coordinatorsActiveOnly', '1'); else safeStorage.remove('coordinatorsActiveOnly') })
+// The section's Show choice, on this device.
+export function readCoordinatorsShow(): CoordinatorShow {
+  const v = safeStorage.get('coordinatorsShow')
+  return v === 'on' || v === 'working' ? v : 'all'
+}
+export const coordinatorsShow = ref<CoordinatorShow>(import.meta.client ? readCoordinatorsShow() : 'all')
+watch(coordinatorsShow, (v) => { if (v === 'all') safeStorage.remove('coordinatorsShow'); else safeStorage.set('coordinatorsShow', v) })
 // The removed ACT · IDL · HID toggles kept their state here: forgotten.
 if (import.meta.client) { try { localStorage.removeItem('coordinatorGroups') } catch { /* storage unavailable */ } }
 let loading: Promise<void> | null = null

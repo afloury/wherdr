@@ -3,8 +3,6 @@
 // that question has left the screen (see coreNav).
 // Keys from the key bar: the agent's screen is read again at the next polls, so a
 // "Not sent" draft follows the key at once (and its Clear matches Claude's field).
-import { userAnswered } from '../utils/pmCoordinator'
-import { pmStore } from '../utils/pmStore'
 import { userWrote } from '../utils/pmTalk'
 import { resumeAtReset } from '../utils/resumeAtReset'
 
@@ -12,7 +10,6 @@ export default defineApi(async (_event, b) => {
   if (typeof b.identity === 'string' && !(typeof b.text === 'string' && b.text)) return coreNav(coreChooseDeps(), b)
   const base = coreInputDeps(heldMessages)
   const id = typeof b.pane_id === 'string' ? b.pane_id : ''
-  let answered: string | undefined
   if (typeof b.text === 'string' && b.text.trim()) {
     // Only text with a single Enter is a message (coreInput): a malformed ID is refused before this
     // note, as coreSend would. Other keys stay 'unsupported', and key-only input ignores the ID.
@@ -20,9 +17,6 @@ export default defineApi(async (_event, b) => {
     const address = findPane(id)?.coreAddress
     userWrote(address)
     if (address) resumeAtReset().cancel(address, 'wrote')
-    answered = address
   }
-  const sent = await coreInput({ ...base, refresh: () => { if (id) coreScreens().keyed(id); base.refresh() } }, b)
-  await userAnswered(pmStore(), answered).catch(() => {})
-  return sent
+  return coreInput({ ...base, refresh: () => { if (id) coreScreens().keyed(id); base.refresh() } }, b)
 })
