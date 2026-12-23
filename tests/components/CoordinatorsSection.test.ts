@@ -362,7 +362,7 @@ it('every coordinator shows, no filters; Add to group… files its project in a 
   projectGroups.value = [{ id: '*group:work', name: 'Work', projects: ['AA'] }]
   try {
     await mountThree()
-    expect(w!.find('[data-testid="coordinators"] .group-title').text()).toBe('Coordinators3ShowAllOnWorking')
+    expect(w!.find('[data-testid="coordinators"] .group-title').text()).toBe('Coordinators3All')
     const pick = (row: number, label: string) => (w!.findAllComponents({ name: 'UContextMenu' })[row]!.props('items').flat() as { label: string, onSelect: () => void }[]).find(i => i.label === label)!.onSelect()
     const q = (id: string) => document.querySelectorAll<HTMLButtonElement>(`[data-testid="${id}"]`)
     // AA is in Work already: checked, not offered.
@@ -501,19 +501,23 @@ it('Show: All, On (running ones) or Working, coordinators and members, counted, 
     w = await mountSuspended(CoordinatorsSection)
     await vi.waitFor(() => expect(names()).toEqual(['co app', 'st app', 'new app', 'ws app']))
     expect(count()).toBe('4')
-    const options = () => w!.findAll('[data-testid="coordinators-show"] button')
-    expect(options().map(o => [o.text(), o.attributes('data-state')])).toEqual([['All', 'on'], ['On', 'off'], ['Working', 'off']])
+    const show = () => w!.find('[data-testid="coordinators-show"]')
+    const options = () => (w!.findComponent({ name: 'UDropdownMenu' }).props('items') as { label: string, checked?: boolean, onUpdateChecked?: () => void }[][]).flat().filter(i => i.onUpdateChecked)
+    const pick = async (i: number) => { options()[i]!.onUpdateChecked!(); await nextTick() }
+    expect(options().map(o => [o.label, o.checked])).toEqual([['All', true], ['On', false], ['Working', false]])
+    expect([show().text(), show().attributes('aria-label')]).toEqual(['All', 'Show: All'])
     await w.find('[data-testid="workspace-members"]').trigger('click')
     expect(w.findAll('[data-testid="workspace-member"]')).toHaveLength(2)
 
-    await options()[1]!.trigger('click')
+    await pick(1)
     expect(names()).toEqual(['co app', 'ws app'])
     expect(count()).toBe('2 of 4')
     expect(readCoordinatorsShow()).toBe('on')
 
-    await options()[2]!.trigger('click')
+    await pick(2)
     expect(names()).toEqual(['ws app'])
     expect(count()).toBe('1 of 4')
+    expect(show().text()).toBe('Working')
     expect(w.findAll('[data-testid="workspace-members"] [data-testid="project-badge"]').map(b => b.text())).toEqual(['WA'])
     expect(w.findAll('[data-testid="workspace-member"]').map(m => m.find('a').text())).toEqual(['WAweb-app'])
     expect(readCoordinatorsShow()).toBe('working')
@@ -528,10 +532,10 @@ it('Show: All, On (running ones) or Working, coordinators and members, counted, 
     coordinators.value = [views[0] as typeof coordinators.value[number]]
     await nextTick()
     expect(w.find('[data-testid="coordinators-none"]').text()).toBe('No coordinators working')
-    await options()[1]!.trigger('click')
+    await pick(1)
     expect(w.find('[data-testid="coordinators-none"]').text()).toBe('No coordinators on')
     expect(count()).toBe('0 of 1')
-    await options()[0]!.trigger('click')
+    await pick(0)
     expect(names()).toEqual(['co app'])
     expect(readCoordinatorsShow()).toBe('all')
   } finally { coordinatorsShow.value = 'all' }
