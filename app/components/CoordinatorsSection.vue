@@ -56,12 +56,12 @@ const chipSource = computed(() => ({
 const chipsOf = (c: CoordinatorView) => (c.main ? [] : coordinatorChips(rowState(c), livePanes.value, new Set([c.project, ...(c.workspace?.members.map(m => m.key) ?? [])]), chipSource.value))
 // Show active: the projects whose task agents work or wait now, then the rows and members it keeps.
 const atWork = computed(() => new Set(livePanes.value.filter(p => p.task && ['working', 'blocked'].includes(paneGroup(p))).map(p => taskProject(p.task)!)))
-const isRecent = (c: CoordinatorView) => coordinatorRecent(c, { status: rowState(c).status, startFailed: !!coordinatorStartErrors.value[c.project], atWork: atWork.value }, Date.now())
+const isRecent = (c: CoordinatorView) => coordinatorRecent(c, { running: !!coordinatorPane(c), status: rowState(c).status, atWork: atWork.value }, Date.now())
 const visible = computed(() => (coordinatorsActiveOnly.value ? sorted.value.filter(isRecent) : sorted.value))
 const setActiveOnly = (on: boolean) => { coordinatorsActiveOnly.value = on }
 const membersShown = (c: CoordinatorView) => {
   const all = c.workspace?.members ?? []
-  return coordinatorsActiveOnly.value ? all.filter(m => memberActive(m, { atWork: atWork.value }, Date.now())) : all
+  return coordinatorsActiveOnly.value ? all.filter(m => memberActive(m, { running: !!coordinatorPane(c), atWork: atWork.value }, Date.now())) : all
 }
 const shownChips = computed(() => visible.value.map(c => ({ c, chips: chipsOf(c) })))
 const list = ref<HTMLElement | null>(null)
@@ -335,8 +335,9 @@ onUnmounted(() => clearInterval(timer))
 <style scoped>
 /* Never wider than the sidebar: a long member line ellipsizes its name (WHR-755). */
 .coord-list { display: grid; grid-template-columns: minmax(0, 1fr); }
-/* One line down to a 300 px list: the switch's side is set tighter than the title. */
-.coord-title { white-space: nowrap; }
+/* One line down to a 320 px screen: the count and switch set tighter than the title, its rule gives way first. */
+.coord-title { gap: 8px; white-space: nowrap; }
+.coord-title::before { flex: 0 1 18px; }
 .coord-title .count, .coord-active { letter-spacing: .04em; }
 .coord-active { display: flex; flex-direction: row-reverse; align-items: center; gap: 6px; margin-left: auto; color: var(--muted); cursor: pointer; }
 .coord-active:hover { color: var(--text); }
