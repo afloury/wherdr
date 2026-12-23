@@ -17,6 +17,7 @@ import { MERGE_REFUSED, ordinal } from './mergeQueue'
 import { agentCatchingUp, refusalSaid, turnText, type Told } from './refusal'
 import { AGENT_ENDED, retriesAction, waitsShort, wasReleased } from './release'
 import { loginStopped, recovering } from './incident'
+import { noChangeText } from './noChange'
 import { needsHumanOpen, needsHumanTurn, type NeedsHuman } from './needsHuman'
 import { showIds } from './projectKey'
 import { repliedOpen } from './elsewhere'
@@ -391,7 +392,8 @@ const ofPr = (pr: string): CardStatus => (pr === 'merged'
 
 // Where a task's PR and merge stand, in one short line: from its step state
 // and what the engine last read of its PR. None before a PR, or once stopped.
-// A done task merged by a step: 'merged', at the time it was done.
+// A done task merged by a step: 'merged', at the time it was done. One whose
+// worker found nothing to change: that, with the reason.
 export function cardStatus(c: Pick<Card, 'plan' | 'state' | 'stopped' | 'prNow' | 'held' | 'queue' | 'queueOut' | 'sameFiles'> & { log?: Card['log'] }): CardStatus | undefined {
   const s = c.state
   // A GitHub rate limit waited out: a long one on a merge, or the engine's PR
@@ -403,6 +405,7 @@ export function cardStatus(c: Pick<Card, 'plan' | 'state' | 'stopped' | 'prNow' 
   if (c.held) return { text: c.held, tone: 'wait' }
   if (c.sameFiles) return { text: sameFilesText(c.sameFiles), tone: 'wait' }
   if (!s?.started || c.stopped) return
+  if (s.noChange) return { text: noChangeText(s.noChange), tone: s.done ? 'ok' : 'wait' }
   if (s.done) {
     return mergedByStep(c.plan, s) ? { text: 'merged', tone: 'ok', ...(s.since ? { at: s.since } : {}) } : undefined
   }
@@ -437,9 +440,10 @@ export function cardStatus(c: Pick<Card, 'plan' | 'state' | 'stopped' | 'prNow' 
 // card: its PR's base as the engine last read it, else the branch the next
 // step names (the PR's base, the branch it lands on), else the last one the
 // plan names, else the project's working branch. pending: its PR is still to open.
+// None once its worker found nothing to change: the branch goes nowhere.
 export interface BranchLine { head: string, base: string, commits?: number, pending?: true }
 export function branchLine(c: Pick<Card, 'branch' | 'pr' | 'plan' | 'state'>, projectBase?: string): BranchLine | undefined {
-  if (!c.branch) return
+  if (!c.branch || c.state?.noChange) return
   if (c.pr) return { head: c.branch, base: c.pr.base, ...(c.pr.commits ? { commits: c.pr.commits } : {}) }
   const target = (s: PlannedStep) => { const f = s.action && actionField(s.action.kind); return f ? s.action![f] : undefined }
   const at = c.state?.started && !c.state.done ? c.state.at : c.plan.length

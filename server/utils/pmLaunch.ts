@@ -560,8 +560,9 @@ async function startOnce(deps: PmLaunchDeps, id: unknown, { handover, revive, on
   const planFile = task.refs?.length && task.feature ? (await store.task(task.feature))?.plan?.file : undefined
   const ctx = await contextFolders(deps, task, p, t, machine, (await store.runs()).find(r => r.id === task.run)?.context)
   task = ctx.task
+  const planned = taskPlan(t, task, p), noChange = !!planned[task.step?.started ? task.step.at : planned.findIndex(s => s.ends)]?.allowNoChange
   const text = showIds([p], instructionsText(p, t, task, paths, shotToken ? { base: wherdrBase(machine, deps.origin), token: shotToken } : undefined, leakCheck, [...ws.lines, ...ctx.lines], planFile)
-    + ['', ...filesSection(runFiles(paths.instructions).files, task.files), ...(depsLine ? [depsLine, ''] : []), ...(contLine ? [contLine, ''] : []), ...(handover ? [handover] : []), ...doneSection(runFiles(paths.instructions).note)].join('\n'))
+    + ['', ...filesSection(runFiles(paths.instructions).files, task.files), ...(depsLine ? [depsLine, ''] : []), ...(contLine ? [contLine, ''] : []), ...(handover ? [handover] : []), ...doneSection(runFiles(paths.instructions).note, noChange)].join('\n'))
   if ((await exec(deps, on, WRITE_SCRIPT, [paths.instructions], text)).code !== 0) return wait(store, task, 'Could not write the instructions file')
   // A webhook's task: its worker's git hooks refuse a push to a protected branch (shared/pm/mergeGate.ts).
   const gate = task.origin === 'webhook' ? `${paths.instructions.slice(0, paths.instructions.lastIndexOf('/'))}/git-hooks` : undefined

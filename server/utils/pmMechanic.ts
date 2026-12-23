@@ -522,6 +522,10 @@ async function followTask(deps: PmLaunchDeps, task: Task, projects: Project[], r
   const facts: MechFacts = { task, plan, guards: taskGuards(t, task.type, hookGuards(task)), branch: run.branch, agentBusy: false, now }
   if (task.state === 'waiting' && task.waitKind === 'auth') {
     facts.loggedIn = (await exec(deps, on, `${PATH_SETUP}\n${LOGIN_SCRIPT}`, [run.program]).catch(() => null))?.code === 0
+  } else if (task.step?.noChange) {
+    // Its worker found nothing to change: no PR is its own, none is read.
+    prSeen.delete(task.id)
+    facts.task = task = await noteLimit(store, task, undefined)
   } else if (readsPr(task, plan)) {
     const r = await readPr(task, run, sh, now, linkedMerge(plan, task.step!))
     const info = r.code === 0 ? readPrInfo(r.out) : undefined
@@ -578,7 +582,8 @@ async function followTask(deps: PmLaunchDeps, task: Task, projects: Project[], r
 }
 
 const workerOf = (runs: Run[], id: string) => runs.filter(r => r.task === id && r.role === 'worker').sort((a, b) => b.startedAt - a.startedAt)[0]
-const readsPr = (task: Task, plan: PlannedStep[]) => !!task.step && followsPr(plan, task.step)
+// No PR is read once its worker found nothing to change.
+const readsPr = (task: Task, plan: PlannedStep[]) => !!task.step && !task.step.noChange && followsPr(plan, task.step)
 
 // The step's limited for a GitHub rate limit on the PR read (limitNote): saved
 // on the task as it is now, logged only when the wait starts or ends.
