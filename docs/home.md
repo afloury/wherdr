@@ -32,7 +32,7 @@
   line, and terminal spaces are filed under Ready. Every agent terminal is its own row, with its
   pane or tab label.
 - **Task agents**: an agent the [project engine](project-management.md) started for a task keeps
-  its own status, but its row is named after its task: the state square, the task id badge, the
+  its own status, but its row is named after its task: the task id badge, the
   task title (cut when long; a pane you renamed keeps your name, in the conversation header and
   search too) and how long it has been in its state (`8 min`, `2 h`). A second line gives its
   role, then its machine (when the list mixes several) and its last message: **DEV** (working on
@@ -49,7 +49,11 @@
   narrow, Search, then Board move into a ⋯ menu, Settings always stays a button), the counters, the quotas (a
   machine's own quotas under them), Alfred, the [project tabs](#projects-as-tabs), *Needs you
   now*, the [Tasks to review](#tasks-to-review) card, the [coordinators](#coordinators), then the agents of
-  the machines shown, by state (Your turn, Working, Ready). When the list mixes several machines,
+  the machines shown, in one *AGENTS* section. *Group by*, on its title line, sorts them under
+  *Status* (the default: Your turn, Working, Ready) or *Project & status*: the projects in the
+  coordinators' order, each with its statuses inside, agents of no project last under *No project*.
+  Every heading has its count, and a status its color and square (pulsing for Your turn and
+  Working). The choice is kept on each device. When the list mixes several machines,
   each card carries its machine's name. There is no section per machine. The list never scrolls
   sideways: long titles and badges are cut with an ellipsis, and its scrollbar stays thin, shown
   while the pointer is over the list.
@@ -269,8 +273,8 @@ press on a tab, a group's tab or the picker opens the menu only: no text selecti
 With the tabs hidden,
 the list shows no machine chips while every machine is online: the New sheet picks the machine.
 An offline or reconnecting machine gets one compact line at the bottom (state, name, known
-agents) with **Reconnect**. A task's agent on it keeps its card in its group (Working, say), its square grey
-and *Offline · mac-mini* in place of its last message, until the machine is back. Claude quota setup lives in Settings › Agents only.
+agents) with **Reconnect**. A task's agent on it keeps its card in its group (Working, say), with
+*Offline · mac-mini* in place of its last message, until the machine is back. Claude quota setup lives in Settings › Agents only.
 With the *Tabs* style, when the tabs do not fit, the row scrolls sideways: with a finger, a two-finger trackpad swipe, or
 the mouse wheel; with a mouse, hovering it shows an arrow on each side that has tabs hidden, and
 a click scrolls it. A swipe on the row only scrolls it; a swipe (finger or two-finger trackpad)
