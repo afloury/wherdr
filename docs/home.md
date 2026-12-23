@@ -179,12 +179,12 @@ like any coordinator.
 **Show**, on the *COORDINATORS* line (kept on each device), chooses which coordinators are listed:
 
 - **All** (the default): every one.
-- **On**: the running ones (not *Stopped*, not *Not started*), and any that *Working* keeps.
+- **Active**: the running ones, even if idle (not *Stopped*, not *Not started*), and any that *Working* keeps.
 - **Working**: those working now, and those with a task of their project working or waiting for you
   now, stopped or not. An idle conversation, however recent, is not enough.
 
-With *On* or *Working* the count reads *5 of 12*. A workspace counts its members' tasks as its own, and
-lists the members the same rule keeps (*On*: all of them while its coordinator runs).
+The tooltip of each option says the same in a few words. With *Active* or *Working* the count reads *5 of 12*. A workspace counts its members' tasks as its own, and
+lists the members the same rule keeps (*Active*: all of them while its coordinator runs).
 
 To focus on some projects, make a [group of projects](#projects-as-tabs)
 and pick its tab. *Add to group…* in a row's menu files its project in one of your project groups,

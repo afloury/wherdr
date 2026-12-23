@@ -18,7 +18,7 @@ export const coordinatorOrder = syncedRef<string[]>('coordinatorOrder', readKeys
 // The section's Show choice, on this device.
 export function readCoordinatorsShow(): CoordinatorShow {
   const v = safeStorage.get('coordinatorsShow')
-  return v === 'on' || v === 'working' ? v : 'all'
+  return v === 'active' || v === 'working' ? v : 'all'
 }
 export const coordinatorsShow = ref<CoordinatorShow>(import.meta.client ? readCoordinatorsShow() : 'all')
 watch(coordinatorsShow, (v) => { if (v === 'all') safeStorage.remove('coordinatorsShow'); else safeStorage.set('coordinatorsShow', v) })

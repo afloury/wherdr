@@ -20,7 +20,7 @@
 // phone). Every coordinator shows (WHR-739): to see fewer, a project tab or a
 // group of projects (useProjectBar.ts, Add to group… in a row's menu) focuses
 // the list, under COORDINATOR for a single project.
-// Show, on the header (this device): all of them, those on, or those working
+// Show, on the header (this device): all of them, the active ones, or those working
 // (coordinatorActivity.ts), and in a workspace such members.
 // An active row lists its tasks at work or waiting for the user as chips under
 // it (CoordinatorChips.vue), on the machine tab's machines.
@@ -56,13 +56,14 @@ const chipSource = computed(() => ({
 }))
 const chipsOf = (c: CoordinatorView) => (c.main ? [] : coordinatorChips(rowState(c), livePanes.value, new Set([c.project, ...(c.workspace?.members.map(m => m.key) ?? [])]), chipSource.value))
 // Show: the projects whose task agents work or wait now, then the rows and members it keeps.
-const SHOW: Record<CoordinatorShow, string> = { all: tl('All'), on: tl('On'), working: tl('Working') }
-const showItems = computed(() => [[
-  { type: 'label' as const, label: tl('Show') },
-  ...(Object.keys(SHOW) as CoordinatorShow[]).map(s => ({
-    label: SHOW[s], type: 'checkbox' as const, checked: coordinatorsShow.value === s, onUpdateChecked: () => { coordinatorsShow.value = s },
-  })),
-]])
+const SHOW: Record<CoordinatorShow, { label: string, tip: string, none?: string }> = {
+  all: { label: tl('All'), tip: tl('Every coordinator, stopped ones too') },
+  active: { label: tl('Active'), tip: tl('Coordinators that are running, even if idle'), none: tl('No active coordinators') },
+  working: { label: tl('Working'), tip: tl('A coordinator at work now, or with a task working or waiting for you'), none: tl('No coordinators working') },
+}
+const showItems = computed(() => (Object.keys(SHOW) as CoordinatorShow[]).map(s => ({
+  label: SHOW[s].label, tip: SHOW[s].tip, type: 'checkbox' as const, checked: coordinatorsShow.value === s, onUpdateChecked: () => { coordinatorsShow.value = s },
+})))
 const atWork = computed(() => new Set(livePanes.value.filter(p => p.task && ['working', 'blocked'].includes(paneGroup(p))).map(p => taskProject(p.task)!)))
 const visible = computed(() => sorted.value.filter(c =>
   coordinatorShown(coordinatorsShow.value, c, { running: !!coordinatorPane(c), status: rowState(c).status, atWork: atWork.value })))
@@ -260,11 +261,12 @@ onUnmounted(() => clearInterval(timer))
     <h2 class="group-title coord-title">
       <span>{{ projectFocus && rows.length === 1 ? tl('Coordinator') : tl('Coordinators', 'Coordinateurs') }}</span>
       <span class="count" data-testid="coordinators-count">{{ coordinatorsShow === 'all' ? rows.length : tl(`${visible.length} of ${rows.length}`) }}</span>
-      <UDropdownMenu :items="showItems" :content="{ align: 'end' }" :ui="{ content: 'hw-dropdown' }">
-        <UButton :label="SHOW[coordinatorsShow]" trailing-icon="i-lucide-chevron-down" color="neutral" variant="ghost" size="xs" class="coord-show" :aria-label="`${tl('Show')}: ${SHOW[coordinatorsShow]}`" data-testid="coordinators-show" />
+      <UDropdownMenu :items="showItems" :content="{ align: 'end' }" :ui="{ content: 'hw-dropdown fit' }">
+        <UButton :label="`${tl('Show')}: ${SHOW[coordinatorsShow].label}`" trailing-icon="i-lucide-chevron-down" color="neutral" variant="ghost" size="xs" class="coord-show" data-testid="coordinators-show" />
+        <template #item-label="{ item }"><UTooltip :text="item.tip" :content="{ side: 'right' }"><span class="pick-option">{{ item.label }}</span></UTooltip></template>
       </UDropdownMenu>
     </h2>
-    <p v-if="!visible.length" class="muted coord-none" data-testid="coordinators-none">{{ coordinatorsShow === 'on' ? tl('No coordinators on') : tl('No coordinators working') }}</p>
+    <p v-if="!visible.length" class="muted coord-none" data-testid="coordinators-none">{{ SHOW[coordinatorsShow].none }}</p>
     <div v-else ref="list" class="card-list coord-box" :class="{ dragging: !!dnd.drag.value }">
       <div
         v-for="{ c, chips } in shownChips" :key="c.project" class="coord-item press-row" :class="{ sel: selected(c), moving: dnd.drag.value?.id === c.project }" :data-order-id="c.project"
