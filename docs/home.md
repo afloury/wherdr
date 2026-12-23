@@ -163,7 +163,8 @@ before the conversation's own; Alfred's and other agents' menus have none of the
 
 A row whose project has tasks waiting for you says how many at its end (*2 need you*), whatever its
 coordinator's state, stopped or not started too. *n need you* is a link: one task opens its sheet;
-several open *Tasks to review* filtered to the project.
+several open *Tasks to review* filtered to the project. A parked task (it waits for another task, no
+agent works on it) never counts as *working* on a coordinator's, a workspace's or a member's row.
 
 A [workspace](workspaces.md)'s coordinator is its **workspace row**, in the same list (its
 members have none of their own): its key badge and name, its coordinator's state, then its
@@ -178,7 +179,8 @@ like any coordinator.
 **Show active**, a switch on the *COORDINATORS* line (off by default, kept on each device), keeps only
 the coordinators with recent activity, and the count reads *5 of 12*: one with a task of its project
 working or waiting for you, and a running coordinator that is working, waiting for you (a proposal
-to answer too), or had a message or a task change in the last 24 h. A stopped or not started one with
+to answer too), or had a message (an answer you typed to its on-screen question too) or a task change
+in the last 24 h. A stopped or not started one with
 no such task is not active: stopping a coordinator takes it off the list at once. An open but idle
 conversation is not enough either. A workspace stays while one of its members is
 active, and lists only those. *No active coordinators* shows when none is.
