@@ -12,7 +12,13 @@ import { cloneOn } from '../../shared/pm/project'
 import { cleanupOf, cleanupRefusal, factsRefusal, mergedCommit, parseFacts } from '../../shared/pm/cleanup'
 import { KILL_UNDER } from '../../shared/pm/procs'
 import { countKilled } from './pmProcs'
-import { pmDir } from './pmHome'
+import { pmDir, shortTmp } from './pmHome'
+
+// git records a worktree by its real path: $dir, in a folder reached through a
+// link (a linked home, a linked TMPDIR), is compared as that one. Only its parent
+// is resolved: a task's folder that is itself a link leads to a checkout that is
+// not the task's, and both scripts refuse it before anything else.
+const REAL_DIR = `up=$(cd "$(dirname "$dir")" && pwd -P) && dir=$up/$(basename "$dir") || exit 1`
 
 // $admin: the worktree's folder in the repository's git dir, found from the
 // repository (its own .git file may be gone when a removal stopped halfway).
@@ -28,9 +34,11 @@ const CHANGES = `grep -v '^ D ' | grep -c .`
 // Prints `exists listed dirty unique` (see Facts). $4: the commit its merge step
 // proved merged, whose history counts as merged (ignored when unknown here).
 export const WORKTREE_PROBE_SCRIPT = `repo=$1 dir=$2 branch=$3 merged=
+[ -L "$dir" ] && { echo '1 0 0 0'; exit 0; }
 [ -n "$4" ] && git -C "$repo" cat-file -e "$4^{commit}" 2>/dev/null && merged=$4
 e=0 l=0 d=0 refs=
 if [ -d "$dir" ]; then e=1
+  ${REAL_DIR}
   git -C "$repo" worktree list --porcelain | grep -qxF "worktree $dir" && l=1
   if [ $l = 1 ]; then
     ${ADMIN_OF}
@@ -55,7 +63,8 @@ const DU_TIMEOUT = 30
 // whose .git file is already gone: git removes the lock last, with the rest.
 export const REMOVING = 'wherdr: removing it'
 
-// $4 = 1: the local branch goes too. The processes working in it go first
+// $4 = 1: the local branch goes too. $5: the temp folder's short link, which goes
+// with the worktree (and its own folder in /tmp). The processes working in it go first
 // (\`killed <n>\`), so none runs on in a removed folder; \`freed <KB>\` is its size.
 // Then checked here, as git would: anything changed or new keeps it (exit 3);
 // tracked files only deleted are what an earlier removal stopped halfway left,
@@ -63,8 +72,10 @@ export const REMOVING = 'wherdr: removing it'
 // (ignored files go either way); one locked by someone else stays. Kept, it
 // stays locked: still usable, never pruned.
 export const WORKTREE_REMOVE_SCRIPT = `repo=$1 dir=$2 branch=$3
+[ -L "$dir" ] && { echo "its folder is a link"; exit 3; }
 ${KILL_UNDER}
 if [ -d "$dir" ]; then
+  ${REAL_DIR}
   ${ADMIN_OF}
   force=
   if [ -n "$admin" ]; then
@@ -82,6 +93,7 @@ if [ -d "$dir" ]; then
   git -C "$repo" worktree remove $force "$dir" 2>&1 || exit 1
 fi
 git -C "$repo" worktree prune 2>&1
+if [ -L "$5" ]; then rm -f "$5"; case $5 in /tmp/*) rmdir "$(dirname "$5")" 2>/dev/null;; esac; fi
 [ "$4" = 1 ] || exit 0
 git -C "$repo" rev-parse -q --verify "refs/heads/$branch" >/dev/null || exit 0
 git -C "$repo" branch -D "$branch" 2>&1`
@@ -169,7 +181,7 @@ async function clean(deps: Deps, id: string) {
   if (why) return keep(why)
   // Its local branch follows Delete the task's branch after its merge.
   const branch = kind === 'worktree+branch' && p.deleteBranch !== false
-  const r = await exec(deps, on, WORKTREE_REMOVE_SCRIPT, [repo, run.worktree, run.branch, branch ? '1' : '0'], undefined, WORKTREE_REMOVE_TIMEOUT)
+  const r = await exec(deps, on, WORKTREE_REMOVE_SCRIPT, [repo, run.worktree, run.branch, branch ? '1' : '0', shortTmp(run.worktree)], undefined, WORKTREE_REMOVE_TIMEOUT)
   const n = Number(/^killed (\d+)$/m.exec(r.out)?.[1] ?? 0)
   if (n) countKilled(run.machine, n)
   if (r.code === 3) return keep(r.out.split('\n').pop()!)

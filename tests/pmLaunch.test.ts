@@ -4,6 +4,7 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createPmStore, type PmStore } from '../server/utils/pmStore'
 import { FETCH_BRANCH_SCRIPT, START_BRANCH_SCRIPT, WORKTREE_SCRIPT, reconcileRuns, startTask, wherdrBase, type PmLaunchDeps } from '../server/utils/pmLaunch'
+import { shortTmp } from '../server/utils/pmHome'
 import { uploadShot } from '../server/utils/pmBoard'
 import { agentEnv, agentLine, duplicateAgents, opencodeAllow, publicTask, reconcile, workerPlan, type Run, type Task } from '../shared/pm/run'
 import type { Template } from '../shared/pm/workflow'
@@ -54,10 +55,10 @@ describe('worker plan and command line', () => {
     expect(agentLine('opencode', 'opencode/big-pickle', '/h/t/W-1/instructions.md', undefined, undefined, ['/h/ctx'], ['--port', '20001']))
       .toBe(`exec opencode '--port' '20001' '--model' 'opencode/big-pickle' '--prompt' 'Read /h/t/W-1/instructions.md and follow it.'`)
     expect(agentLine('opencode', 'opencode/big-pickle', '/h/i.md', { id: 'ses_1', resume: true })).toBe(`exec opencode '--model' 'opencode/big-pickle' '--session' 'ses_1'`)
-    const env = agentEnv('/w', { password: 'pw', allow: opencodeAllow('/h/t/W-1/instructions.md', ['/h/ctx']) })
+    const env = agentEnv('/w', '/t/1', { password: 'pw', allow: opencodeAllow('/h/t/W-1/instructions.md', ['/h/ctx']) })
     expect(env).toMatchObject({ DISABLE_AUTOUPDATER: '1', OPENCODE_DISABLE_AUTOUPDATE: '1', OPENCODE_SERVER_USERNAME: 'opencode', OPENCODE_SERVER_PASSWORD: 'pw' })
     expect(JSON.parse(env.OPENCODE_PERMISSION!)).toEqual({ external_directory: { '/h/t/W-1': 'allow', '/h/t/W-1/*': 'allow', '/h/ctx': 'allow', '/h/ctx/*': 'allow' } })
-    expect(agentEnv('/w')).not.toHaveProperty('OPENCODE_SERVER_PASSWORD')
+    expect(agentEnv('/w', '/t/1')).not.toHaveProperty('OPENCODE_SERVER_PASSWORD')
   })
 
   it('quotes everything after the program', () => {
@@ -189,7 +190,7 @@ describe('startTask', () => {
     expect(runs).toHaveLength(1)
     const install = await store.install()
     expect(runs[0]).toMatchObject({
-      cwd: '/home/u/.wherdr/pm/worktrees/WEB-1', env: { DISABLE_AUTOUPDATER: '1', TMPDIR: '/home/u/.wherdr/pm/worktrees/WEB-1/.wherdr-tmp' }, no_parent: true,
+      cwd: '/home/u/.wherdr/pm/worktrees/WEB-1', env: { DISABLE_AUTOUPDATER: '1', TMPDIR: shortTmp('/home/u/.wherdr/pm/worktrees/WEB-1'), CLAUDE_CODE_TMPDIR: '/home/u/.wherdr/pm/worktrees/WEB-1/.wherdr-tmp' }, no_parent: true,
       labels: { 'wherdr.install': install, 'wherdr.task': 'WEB-1', 'wherdr.run': t.run, 'wherdr.role': 'worker' },
     })
     expect(runs[0]!.line).toContain(`'--model' 'opus' '--session-id' '${(await store.runs())[0]!.session}' 'Read /home/u/.wherdr/pm/tasks/WEB-1/instructions.md and follow it.'`)
@@ -398,7 +399,7 @@ describe('startTask', () => {
     expect(runs[0]!.line).toContain('OSC7577_TOKEN')
     expect(runs[0]!.line).toMatch(new RegExp(`'--session-id' '${worker.session}' '[^']+'$`))
     expect(env.WHERDR_RESUME).toContain(`'--model' 'opus' '--resume' "$1" 'You were interrupted (herdr-core or wherdr restarted`)
-    expect([runs[0]!.line, env.WHERDR_RESUME].map(l => (l as string).includes("exec claude '--settings' '{\"hooks\""))).toEqual([true, true])
+    expect([runs[0]!.line, env.WHERDR_RESUME].map(l => (l as string).includes(`exec claude '--add-dir' '${shortTmp('/home/u/.wherdr/pm/worktrees/WEB-1')}' '--settings' '{"hooks"`))).toEqual([true, true])
     expect(runs[0]!.line).toContain(`printf %s '${worker.session}' > "$WHERDR_SESSION_FILE"`)
     expect(env.DISABLE_AUTOUPDATER).toBe('1')
     // A reboot: the engine saw the agent gone, then its core brought the kept terminal back.

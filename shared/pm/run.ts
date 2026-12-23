@@ -228,12 +228,14 @@ export const taskPaths = (home: string, id: string, branch = `task/${id}`, pm = 
 // machine's /tmp (often small, in memory, and shared by every agent): ignored
 // by git, removed with the worktree, kept when the agents are released.
 export const TMP_DIR = '.wherdr-tmp'
+// link: the folder's short name (shortTmp), for sockets made under TMPDIR.
+// CLAUDE_CODE_TMPDIR keeps the real one: it marks the task's processes (procs.ts).
 // opencode: an OpenCode run's local API password (server-side only, never in
 // the line, a log or the board) and the folders outside its worktree it may
 // write without a permission prompt (opencodeAllow).
-export const agentEnv = (worktree: string, opencode?: { password: string, allow: string[] }) => {
+export const agentEnv = (worktree: string, link: string, opencode?: { password: string, allow: string[] }) => {
   const tmp = `${worktree}/${TMP_DIR}`
-  return { DISABLE_AUTOUPDATER: '1', TMPDIR: tmp, CLAUDE_CODE_TMPDIR: tmp, NODE_COMPILE_CACHE: tmp, ...(opencode ? opencodeEnv(opencode.password, opencode.allow) : {}) }
+  return { DISABLE_AUTOUPDATER: '1', TMPDIR: link, CLAUDE_CODE_TMPDIR: tmp, NODE_COMPILE_CACHE: tmp, ...(opencode ? opencodeEnv(opencode.password, opencode.allow) : {}) }
 }
 // OpenCode asks before it touches a folder outside its project (external_directory):
 // these are allowed up front, each with what is in it.
@@ -247,6 +249,9 @@ const opencodeEnv = (password: string, allow: string[]) => ({
 // (instructions, files.txt, report.md, the review files) and its context folders.
 export const opencodeAllow = (instructions: string, dirs: string[] = []) =>
   [instructions.slice(0, instructions.lastIndexOf('/')), ...dirs].filter(Boolean)
+// The programs that ask before writing outside their worktree judge the link by
+// its own path: it is one more folder they may use (dirArgs, opencodeAllow).
+export const tmpDirs = (program: string, link: string) => (program === 'claude' || program === 'opencode' ? [link] : [])
 // Below this, the machine's /tmp would make the agent's shell commands fail.
 export const MIN_TMP_FREE_KB = 500 * 1024
 // The temp folder script's output: the KB free in /tmp. Unknown: no refusal.
