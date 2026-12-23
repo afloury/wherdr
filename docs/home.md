@@ -161,16 +161,16 @@ conversation header's ⋯ menu (on a phone and a computer) starts with the same 
 *Open the board*, *Project settings* (*Workspace settings* for a workspace) and *Autopilot*,
 before the conversation's own; Alfred's and other agents' menus have none of them.
 
-Under a row whose project has tasks at work or waiting for you, a line counts them (*2 working · 1
-waiting for you*), whatever the coordinator's state, stopped or not started too. *n waiting for you*
-is a link: one task opens its sheet; several open *Tasks to review* filtered to the project.
+A row whose project has tasks waiting for you says how many at its end (*2 need you*), whatever its
+coordinator's state, stopped or not started too. *n need you* is a link: one task opens its sheet;
+several open *Tasks to review* filtered to the project.
 
 A [workspace](workspaces.md)'s coordinator is its **workspace row**, in the same list (its
 members have none of their own): its key badge and name, its coordinator's state, then its
-members' key badges with how many tasks are *working* and *waiting for you* (*2 working · 1
-waiting for you*: its members' and its own features'). A member with a task waiting has a small
+members' key badges with how many tasks are *working*; *n need you* stands on the row itself (both count
+its members' and its own features'). A member with a task waiting has a small
 orange square on its badge. A tap on the badges lists the members, each opening its board and
-showing its own counts. On a touch screen the badges and each member's line are 44 px tall. *n waiting for you* counts what *Tasks to review* lists (not what you snoozed or dismissed; a task whose agent works counts as *working*). It is a link: one task opens its sheet; several open
+showing its own counts. On a touch screen the badges and each member's line are 44 px tall. *n need you* counts what *Tasks to review* lists (not what you snoozed or dismissed; a task whose agent works counts as *working*). It is a link: one task opens its sheet; several open
 the workspace's board, or, on a member's line, *Tasks to review* filtered to that member. Its menu is a coordinator's, with *Workspace settings* for *Project settings*;
 *Open the board* shows the workspace's features and every member's tasks. It reorders
 like any coordinator.

@@ -11,8 +11,8 @@
 // its tab group: its members' tasks working and waiting for the user, and their
 // key badges (a small square on one with a task waiting), which a tap expands into
 // the list (one tap opens a member's board), each member with its own counts.
-// Any other row has the same counts under it, stopped or not started too.
-// "n waiting for you" leads to the waiting task (openWaiting).
+// Every row, stopped or not started too, says at its end how many of its tasks need the user ("2 need you").
+// That link leads to the waiting task (openWaiting).
 // Each row is one line (#1174): its state square, key badge and name, then a
 // play icon while stopped or not started (no chevron: the whole card opens it,
 // WHR-755); its agent and state are in its tooltip.
@@ -140,7 +140,7 @@ const tone = (c: CoordinatorView) => {
 }
 // What the user must act on stays under its row: a failed start, an undelivered first message.
 const notice = (c: CoordinatorView) => { const p = coordinatorPane(c); return (!p && startError(c)) || (c.undelivered && !(p && paneOfflineLabel(p))) ? sub(c) : '' }
-// "n waiting for you" tapped: one task opens its sheet; several, a project's (a member's too) open
+// "n need you" tapped: one task opens its sheet; several, a project's (a member's too) open
 // Tasks to review on that project, a workspace's its board (Tasks to review has no workspace filter).
 function openWaiting(ids: string[], project: string, member: boolean) {
   if (dnd.swallowClick()) return
@@ -149,10 +149,11 @@ function openWaiting(ids: string[], project: string, member: boolean) {
   reviewFilter.value = `p:${project}`
   reviewOpen.value = true
 }
-// Under a row, whatever its coordinator's state: its project's counts; a workspace's: its members'
-// badges, and its counts (its own features' too, members or not).
+// Its project's counts, whatever its coordinator's state (a workspace's: its members' and its own features').
 const countsOf = (c: CoordinatorView) => c.workspace ?? c.work
-const hasStrip = (c: CoordinatorView) => !!membersShown(c).length || !!countsOf(c)?.working || !!countsOf(c)?.waiting.length
+const live = (c: CoordinatorView) => { const w = countsOf(c); return w ? liveCounts(w, taskAgentWorking) : { working: 0, waiting: [] } }
+// Under a workspace's row: its members' badges and how many tasks work.
+const hasStrip = (c: CoordinatorView) => !!c.workspace && (!!membersShown(c).length || !!live(c).working)
 // The workspace whose members are listed (one at a time).
 const membersOpen = ref('')
 function toggleMembers(c: CoordinatorView) {
@@ -262,6 +263,7 @@ onUnmounted(() => clearInterval(timer))
         data-testid="coordinator-card"
         :style="{ transform: dnd.shift(c.project) }" @pointerdown="dnd.hold(c.project, $event)"
       >
+        <div class="coord-line">
         <UContextMenu :disabled="sheetMenus" :items="rowMenu.dropdown(menu(c))" :press-open-delay="700" :ui="{ content: 'hw-dropdown' }" @update:open="rowMenu.opened">
         <form v-if="renaming === c.project" class="coord-row coord-rename" data-testid="coordinator-rename" @submit.prevent="rename(c)">
           <span class="card-state" :class="tone(c)"><i /></span>
@@ -279,7 +281,9 @@ onUnmounted(() => clearInterval(timer))
           <small v-if="notice(c)" class="coord-notice" data-testid="coordinator-notice">{{ notice(c) }}</small>
         </button>
         </UContextMenu>
-        <template v-if="hasStrip(c)">
+        <WorkspaceCounts v-if="countsOf(c) && renaming !== c.project" :counts="countsOf(c)!" only="waiting" class="coord-needs" @open="ids => openWaiting(ids, c.project, !c.workspace)" />
+        </div>
+        <template v-if="c.workspace && hasStrip(c)">
           <div class="ws-strip">
           <button
             v-if="membersShown(c).length" type="button" class="ws-members" :aria-expanded="membersOpen === c.project"
@@ -288,7 +292,7 @@ onUnmounted(() => clearInterval(timer))
             <span v-for="m in membersShown(c)" :key="m.key" class="ws-badge" :class="{ waits: liveCounts(m, taskAgentWorking).waiting.length }"><ProjectBadge :text="m.label ?? m.key" :color="m.color" /></span>
             <UIcon name="i-lucide-chevron-down" class="ws-chevron" :class="{ open: membersOpen === c.project }" />
           </button>
-          <WorkspaceCounts v-if="countsOf(c)" :counts="countsOf(c)!" class="ws-counts" @open="ids => openWaiting(ids, c.project, !c.workspace)" />
+          <WorkspaceCounts :counts="c.workspace" only="working" class="ws-counts" />
           </div>
           <ul v-if="membersOpen === c.project" class="ws-member-list" data-testid="workspace-member-list">
             <li v-for="m in membersShown(c)" :key="m.key" class="ws-member-row" data-testid="workspace-member">
@@ -373,6 +377,10 @@ onUnmounted(() => clearInterval(timer))
 .coord-row { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; width: 100%; min-height: 30px; padding: 4px 10px 4px 12px; border: 0; background: none; color: var(--text); text-align: left; cursor: pointer; }
 @media (pointer: coarse) { .coord-row { min-height: 44px; } }
 .coord-row:focus-visible { outline: none; }
+/* Beside the row's button, which cannot hold the link. */
+.coord-line { display: flex; align-items: center; }
+.coord-line > .coord-row { flex: 1; min-width: 0; }
+.coord-needs { flex: none; padding-right: 10px; }
 .dragging .coord-item { transition: transform .15s; }
 .coord-item.moving { z-index: 3; transition: none; box-shadow: 0 4px 12px rgb(0 0 0 / .25); }
 .coord-grip { position: absolute; z-index: 1; left: 0; top: 0; bottom: 0; width: 22px; border: 0; background: var(--surface-2); color: var(--dim); cursor: grab; opacity: 0; touch-action: none; }
