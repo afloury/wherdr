@@ -49,7 +49,7 @@ export class DemoPm {
   coordinators(): CoordinatorView[] {
     const agent = { program: 'claude' as const }
     const cards = this.board().cards
-    const work = (key: string) => { const w = workCounts(this.tasks.filter(t => t.project === key), cards); return w.working || w.waiting.length ? { work: w } : {} }
+    const work = (key: string) => { const w = workCounts(this.tasks.filter(t => t.project === key), cards); return w.working || w.waiting.length || w.changedAt ? { work: w } : {} }
     return [
       { project: MAIN, main: true, name: 'Alfred', agent, ran: agent, terminal: P.ALFRED_AT },
       ...this.projects.map(p => ({ project: p.key, name: p.name, ...(p.coordinatorName ? { coordinatorName: p.coordinatorName } : {}), machines: allowedMachines(p), ...(p.color ? { color: p.color } : {}), template: 'standard', agent, ran: agent, terminal: COORD_AT[p.key]!, ...work(p.key) })),

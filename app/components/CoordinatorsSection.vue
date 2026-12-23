@@ -19,12 +19,17 @@
 // phone). Every coordinator shows (WHR-739): to see fewer, a project tab or a
 // group of projects (useProjectBar.ts, Add to group… in a row's menu) focuses
 // the list, under COORDINATOR for a single project.
+// Show active, on the header (this device): only the coordinators with recent
+// activity (coordinatorActivity.ts), and in a workspace only such members.
 // An active row lists its tasks at work or waiting for the user as chips under
 // it (CoordinatorChips.vue), on the machine tab's machines.
 import { canResume, liveCounts, type CoordinatorView } from '#shared/pm/coordinator'
 import type { Pane } from '#shared/types'
+import { coordinatorRecent, memberActive } from '#shared/pm/coordinatorActivity'
 import { orderKeys, placeShown } from '#shared/pm/coordinatorOrder'
+import { paneGroup } from '#shared/spaces'
 import { coordinatorChips } from '~/utils/coordinatorChips'
+import { taskProject } from '~/utils/projectTabs'
 
 const busy = ref('')
 const error = ref('')
@@ -49,7 +54,16 @@ const chipSource = computed(() => ({
   selection: machineBarSelection.value,
 }))
 const chipsOf = (c: CoordinatorView) => (c.main ? [] : coordinatorChips(rowState(c), livePanes.value, new Set([c.project, ...(c.workspace?.members.map(m => m.key) ?? [])]), chipSource.value))
-const shownChips = computed(() => sorted.value.map(c => ({ c, chips: chipsOf(c) })))
+// Show active: the projects whose task agents work or wait now, then the rows and members it keeps.
+const atWork = computed(() => new Set(livePanes.value.filter(p => p.task && ['working', 'blocked'].includes(paneGroup(p))).map(p => taskProject(p.task)!)))
+const isRecent = (c: CoordinatorView) => coordinatorRecent(c, { status: rowState(c).status, startFailed: !!coordinatorStartErrors.value[c.project], atWork: atWork.value }, Date.now())
+const visible = computed(() => (coordinatorsActiveOnly.value ? sorted.value.filter(isRecent) : sorted.value))
+const setActiveOnly = (on: boolean) => { coordinatorsActiveOnly.value = on }
+const membersShown = (c: CoordinatorView) => {
+  const all = c.workspace?.members ?? []
+  return coordinatorsActiveOnly.value ? all.filter(m => memberActive(m, { atWork: atWork.value }, Date.now())) : all
+}
+const shownChips = computed(() => visible.value.map(c => ({ c, chips: chipsOf(c) })))
 const list = ref<HTMLElement | null>(null)
 // A drop: the rows shown (a tab may show only some) swap places among themselves.
 const dnd = useDragOrder(list, (slots) => {
@@ -135,7 +149,7 @@ function openWaiting(ids: string[], project: string, member: boolean) {
   reviewOpen.value = true
 }
 // Under a workspace's row: its members' badges, and its counts (its own features' too, members or not).
-const hasStrip = (c: CoordinatorView) => !!c.workspace && (!!c.workspace.members.length || !!c.workspace.working || !!c.workspace.waiting.length)
+const hasStrip = (c: CoordinatorView) => !!c.workspace && (!!membersShown(c).length || !!c.workspace.working || !!c.workspace.waiting.length)
 // The workspace whose members are listed (one at a time).
 const membersOpen = ref('')
 function toggleMembers(c: CoordinatorView) {
@@ -234,9 +248,12 @@ onUnmounted(() => clearInterval(timer))
 <template>
   <section v-if="rows.length" class="agent-group coord-list" data-testid="coordinators">
     <h2 class="group-title coord-title">
-      <span>{{ projectFocus && rows.length === 1 ? tl('Coordinator') : tl('Coordinators', 'Coordinateurs') }}</span><span class="count">{{ rows.length }}</span>
+      <span>{{ projectFocus && rows.length === 1 ? tl('Coordinator') : tl('Coordinators', 'Coordinateurs') }}</span>
+      <span class="count" data-testid="coordinators-count">{{ coordinatorsActiveOnly ? tl(`${visible.length} of ${rows.length}`) : rows.length }}</span>
+      <label class="coord-active"><USwitch :model-value="coordinatorsActiveOnly" size="sm" data-testid="coordinators-active" @update:model-value="setActiveOnly" />{{ tl('Show active') }}</label>
     </h2>
-    <div ref="list" class="card-list coord-box" :class="{ dragging: !!dnd.drag.value }">
+    <p v-if="!visible.length" class="muted coord-none" data-testid="coordinators-none">{{ tl('No active coordinators') }}</p>
+    <div v-else ref="list" class="card-list coord-box" :class="{ dragging: !!dnd.drag.value }">
       <div
         v-for="{ c, chips } in shownChips" :key="c.project" class="coord-item press-row" :class="{ sel: selected(c), moving: dnd.drag.value?.id === c.project }" :data-order-id="c.project"
         data-testid="coordinator-card"
@@ -262,16 +279,16 @@ onUnmounted(() => clearInterval(timer))
         <template v-if="c.workspace && hasStrip(c)">
           <div class="ws-strip">
           <button
-            v-if="c.workspace.members.length" type="button" class="ws-members" :aria-expanded="membersOpen === c.project"
+            v-if="membersShown(c).length" type="button" class="ws-members" :aria-expanded="membersOpen === c.project"
             :aria-label="tl(`Members of ${coordinatorName(c)}`)" data-testid="workspace-members" @click="toggleMembers(c)"
           >
-            <span v-for="m in c.workspace.members" :key="m.key" class="ws-badge" :class="{ waits: liveCounts(m, taskAgentWorking).waiting.length }"><ProjectBadge :text="m.label ?? m.key" :color="m.color" /></span>
+            <span v-for="m in membersShown(c)" :key="m.key" class="ws-badge" :class="{ waits: liveCounts(m, taskAgentWorking).waiting.length }"><ProjectBadge :text="m.label ?? m.key" :color="m.color" /></span>
             <UIcon name="i-lucide-chevron-down" class="ws-chevron" :class="{ open: membersOpen === c.project }" />
           </button>
           <WorkspaceCounts :counts="c.workspace" class="ws-counts" @open="ids => openWaiting(ids, c.project, false)" />
           </div>
           <ul v-if="membersOpen === c.project" class="ws-member-list" data-testid="workspace-member-list">
-            <li v-for="m in c.workspace.members" :key="m.key" class="ws-member-row" data-testid="workspace-member">
+            <li v-for="m in membersShown(c)" :key="m.key" class="ws-member-row" data-testid="workspace-member">
               <NuxtLink :to="coordinatorBoardPath(m.key)" class="ws-member"><ProjectBadge :text="m.label ?? m.key" :color="m.color" /><span>{{ m.name }}</span></NuxtLink>
               <WorkspaceCounts :counts="m" class="ws-member-counts" @open="ids => openWaiting(ids, m.key, true)" />
             </li>
@@ -318,6 +335,17 @@ onUnmounted(() => clearInterval(timer))
 <style scoped>
 /* Never wider than the sidebar: a long member line ellipsizes its name (WHR-755). */
 .coord-list { display: grid; grid-template-columns: minmax(0, 1fr); }
+/* One line down to a 300 px list: the switch's side is set tighter than the title. */
+.coord-title { white-space: nowrap; }
+.coord-title .count, .coord-active { letter-spacing: .04em; }
+.coord-active { display: flex; flex-direction: row-reverse; align-items: center; gap: 6px; margin-left: auto; color: var(--muted); cursor: pointer; }
+.coord-active:hover { color: var(--text); }
+.coord-none { margin: 0; font-size: 13px; }
+/* By touch the switch and its label are 44 px tall, in a header as tall: over no row. */
+@media (pointer: coarse) {
+  .coord-title { margin-bottom: 0; }
+  .coord-active { min-height: 44px; }
+}
 /* The card (#1174, WHR-755): one box, whatever lines it holds (name, notice,
    members, member list, chips, chip tip), owns every state: the selected tone
    and accent bar over its full height, hover, focus and press. Its lines stay
