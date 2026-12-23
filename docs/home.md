@@ -161,6 +161,10 @@ conversation header's ⋯ menu (on a phone and a computer) starts with the same 
 *Open the board*, *Project settings* (*Workspace settings* for a workspace) and *Autopilot*,
 before the conversation's own; Alfred's and other agents' menus have none of them.
 
+Under a row whose project has tasks at work or waiting for you, a line counts them (*2 working · 1
+waiting for you*), whatever the coordinator's state, stopped or not started too. *n waiting for you*
+is a link: one task opens its sheet; several open *Tasks to review* filtered to the project.
+
 A [workspace](workspaces.md)'s coordinator is its **workspace row**, in the same list (its
 members have none of their own): its key badge and name, its coordinator's state, then its
 members' key badges with how many tasks are *working* and *waiting for you* (*2 working · 1

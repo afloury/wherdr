@@ -11,6 +11,7 @@
 // its tab group: its members' tasks working and waiting for the user, and their
 // key badges (a small square on one with a task waiting), which a tap expands into
 // the list (one tap opens a member's board), each member with its own counts.
+// Any other row has the same counts under it, stopped or not started too.
 // "n waiting for you" leads to the waiting task (openWaiting).
 // Each row is one line (#1174): its state square, key badge and name, then a
 // play icon while stopped or not started (no chevron: the whole card opens it,
@@ -42,7 +43,7 @@ const sorted = computed(() => {
 })
 // Its state for coordinatorActive: its agent's, and its project's task counts (a workspace's: its members' too).
 const rowState = (c: CoordinatorView) => {
-  const p = coordinatorPane(c), w = c.workspace ?? c.work, n = w ? liveCounts(w, taskAgentWorking) : undefined
+  const p = coordinatorPane(c), w = countsOf(c), n = w ? liveCounts(w, taskAgentWorking) : undefined
   return { status: p && !paneOfflineLabel(p) ? statusKey(p) : undefined, working: n?.working, waiting: n?.waiting.length }
 }
 // Its chips: active rows only, a live task agent making it active at once (a workspace's: its members' tasks too).
@@ -139,7 +140,7 @@ const tone = (c: CoordinatorView) => {
 }
 // What the user must act on stays under its row: a failed start, an undelivered first message.
 const notice = (c: CoordinatorView) => { const p = coordinatorPane(c); return (!p && startError(c)) || (c.undelivered && !(p && paneOfflineLabel(p))) ? sub(c) : '' }
-// "n waiting for you" tapped: one task opens its sheet; several, a member's open
+// "n waiting for you" tapped: one task opens its sheet; several, a project's (a member's too) open
 // Tasks to review on that project, a workspace's its board (Tasks to review has no workspace filter).
 function openWaiting(ids: string[], project: string, member: boolean) {
   if (dnd.swallowClick()) return
@@ -148,8 +149,10 @@ function openWaiting(ids: string[], project: string, member: boolean) {
   reviewFilter.value = `p:${project}`
   reviewOpen.value = true
 }
-// Under a workspace's row: its members' badges, and its counts (its own features' too, members or not).
-const hasStrip = (c: CoordinatorView) => !!c.workspace && (!!membersShown(c).length || !!c.workspace.working || !!c.workspace.waiting.length)
+// Under a row, whatever its coordinator's state: its project's counts; a workspace's: its members'
+// badges, and its counts (its own features' too, members or not).
+const countsOf = (c: CoordinatorView) => c.workspace ?? c.work
+const hasStrip = (c: CoordinatorView) => !!membersShown(c).length || !!countsOf(c)?.working || !!countsOf(c)?.waiting.length
 // The workspace whose members are listed (one at a time).
 const membersOpen = ref('')
 function toggleMembers(c: CoordinatorView) {
@@ -276,7 +279,7 @@ onUnmounted(() => clearInterval(timer))
           <small v-if="notice(c)" class="coord-notice" data-testid="coordinator-notice">{{ notice(c) }}</small>
         </button>
         </UContextMenu>
-        <template v-if="c.workspace && hasStrip(c)">
+        <template v-if="hasStrip(c)">
           <div class="ws-strip">
           <button
             v-if="membersShown(c).length" type="button" class="ws-members" :aria-expanded="membersOpen === c.project"
@@ -285,7 +288,7 @@ onUnmounted(() => clearInterval(timer))
             <span v-for="m in membersShown(c)" :key="m.key" class="ws-badge" :class="{ waits: liveCounts(m, taskAgentWorking).waiting.length }"><ProjectBadge :text="m.label ?? m.key" :color="m.color" /></span>
             <UIcon name="i-lucide-chevron-down" class="ws-chevron" :class="{ open: membersOpen === c.project }" />
           </button>
-          <WorkspaceCounts :counts="c.workspace" class="ws-counts" @open="ids => openWaiting(ids, c.project, false)" />
+          <WorkspaceCounts v-if="countsOf(c)" :counts="countsOf(c)!" class="ws-counts" @open="ids => openWaiting(ids, c.project, !c.workspace)" />
           </div>
           <ul v-if="membersOpen === c.project" class="ws-member-list" data-testid="workspace-member-list">
             <li v-for="m in membersShown(c)" :key="m.key" class="ws-member-row" data-testid="workspace-member">
@@ -409,7 +412,7 @@ onUnmounted(() => clearInterval(timer))
 @media (pointer: coarse) {
   .ws-strip { align-items: center; }
   .ws-members { min-height: 44px; padding-bottom: 0; }
-  .ws-counts { padding-bottom: 0; }
+  .ws-members + .ws-counts { padding-bottom: 0; }
   .ws-member { min-height: 44px; }
 }
 .coord-error { margin: 6px 0 0; }
