@@ -3,6 +3,7 @@ import { mountSuspended, registerEndpoint } from '@nuxt/test-utils/runtime'
 import { getQuery, readBody, setResponseStatus } from 'h3'
 import { nextTick } from 'vue'
 import ProjectsSettings from '~/components/ProjectsSettings.vue'
+import { stopWokenCoordinators } from '~/composables/useCoordinators'
 import type { PmOverview, Project } from '#shared/pm/project'
 import { pick, selectValue, selectLabels } from '../helpers/select'
 
@@ -436,4 +437,19 @@ it('the General tab\'s release row: 10 minutes unset, saves a pick alone, keeps 
   mounted = await mountSuspended(ProjectsSettings, { props: { active: true }, route: '/settings?section=projects&project=WEB&tab=general' })
   await vi.waitFor(() => expect((inSheet('pm-name')!.querySelector('input') ?? inSheet('pm-name') as HTMLInputElement as HTMLInputElement).value).toBe('Web'), { timeout: 5000 })
   expect(selectValue(mounted as never, 'pm-release-idle')).toBe('never')
+})
+
+it('turns waking stopped coordinators on for every project, off by default, once projects are on', async () => {
+  const off = await mountSuspended(ProjectsSettings, { props: { active: true } })
+  mounted = off
+  await vi.waitFor(() => expect(off.find('[data-testid="pm-switch"]').exists()).toBe(true))
+  expect(off.find('[data-testid="pm-stop-woken"]').exists()).toBe(false)
+  off.unmount()
+  state = { ...state, enabled: true }
+  const w = await mountSuspended(ProjectsSettings, { props: { active: true } })
+  mounted = w
+  await vi.waitFor(() => expect(w.get('[data-testid="pm-stop-woken"]').attributes('aria-checked')).toBe('false'))
+  await w.get('[data-testid="pm-stop-woken"]').trigger('click')
+  expect(stopWokenCoordinators.value).toBe(true)
+  stopWokenCoordinators.value = false
 })

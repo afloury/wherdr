@@ -1138,6 +1138,29 @@ gives the machine a started task runs on. Its instructions say the engine
 places tasks, `task start --on` picks a machine and `task add --weight` sets a
 weight that differs from the task type's.
 
+### Wake a stopped coordinator
+
+A wake never starts a coordinator you stopped: it waits, and is dropped after
+an hour. *Wake stopped coordinators* (Settings › Projects, off by default)
+changes that for every project: any wake (scheduled, a routine, a step check,
+an event, a webhook, an incident, *Wake now*) starts the stopped coordinator with
+its last conversation, whether its autopilot is on or not, then stops it again
+once there is nothing to coordinate. Each start uses tokens to read the
+conversation again. *When it is stopped, wake it*, in the project's Autopilot
+settings, is that project's own choice: *Default*, *On* or *Off*. A workspace's
+choice covers its members, which have no coordinator, so no choice, of their own.
+
+It stops, as with *Stop the coordinator*, after about 2 minutes at rest: its
+wakes acked, no turn, background job or wait of its own, no question or
+proposal waiting for you. The project's log says *started the stopped
+coordinator for wake* and *stopped again after wake … : nothing to coordinate*.
+It stays up once you open its conversation or write to it (through Alfred
+too), and one you started is never stopped. A coordinator your report or
+*Ask the coordinator* started stops again the same way. A start that fails is
+logged and not tried again for that wake. Not covered: Alfred, a coordinator
+never started, and one whose program cannot resume a conversation. A pull request a coordinator only watches
+from inside its own program is not seen as a wait.
+
 ### Who sends a wake
 
 A wake is a message wherdr sends the coordinator; its first line names who

@@ -10,6 +10,7 @@
 // maps/<WS>.json (a workspace's map: shared/pm/workspaceMap.ts).
 // Atomic writes (temp file + rename), one at a time. Switched off, every
 // write is refused except turning it back on.
+import type { WokenBy } from './pmCoordinatorRest'
 import { namedAgents } from './settings'
 import fs from 'node:fs/promises'
 import path from 'node:path'
@@ -77,6 +78,7 @@ export interface CoordinatorRecord {
   undelivered?: { texts: string[], why: string, at: number, queued?: true } // first messages its session never got; queued: still being typed (coordinatorFirst.ts)
   openTab?: string // Alfred's: the home tab the user had open at their last message (a note scope: all, *group:…, machine:…)
   briefs?: Record<string, number> // Alfred's: when it last ran `brief` for each scope
+  wokenBy?: WokenBy // started by a wake (or a report) while stopped: stops again once at rest (pmCoordinatorRest.ts)
 }
 
 export interface AutomationsFile { automations: Automation[], seen?: Record<string, Mark>, proposals?: AutomationProposal[] }

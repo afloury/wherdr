@@ -1013,6 +1013,7 @@ export async function startCoordinator(deps: Deps, key: unknown, agent: StartAge
 // One coordinator operation at a time per project (a start, a restart, Make Home):
 // each waits for the one before, ended or failed. A holder calls the *Held functions.
 const locks = new Map<string, Promise<unknown>>()
+export const isStarting = (key: string) => locks.has(key)
 export function coordinatorLock<T>(key: string, run: () => Promise<T>): Promise<T> {
   const mine = (locks.get(key) ?? Promise.resolve()).then(run)
   const done = mine.catch(() => {})
@@ -1072,7 +1073,7 @@ export async function startCoordinatorHeld(deps: Deps, key: string, agent: Start
   // Alfred keeps the agent the user picked as its own (a project coordinator keeps its default).
   // version: what this session knows (takeUpdateNotice tells it of an update).
   // Typed messages stay queued on its record until each is sent (a restart delivers the rest).
-  const { told: _told, cardNotes: _said, undelivered: _lost, ...rec } = (await deps.store.coordinator(key))!
+  const { told: _told, cardNotes: _said, undelivered: _lost, wokenBy: _woken, ...rec } = (await deps.store.coordinator(key))!
   await deps.store.saveCoordinator({ ...rec, terminal: address, ran: a, version: wherdrVersion(), ...(key === MAIN ? { agent: a } : {}), ...(!asArg && prompt.length ? { undelivered: queuedFirst(prompt) } : {}) })
   // Its turn follows the user's clicks (issueToken cleared it): it may propose the next card.
   // Its first reply's workflow proposal follows the user's start (firstTurnKind).
