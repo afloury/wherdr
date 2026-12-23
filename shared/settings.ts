@@ -28,7 +28,7 @@ export const SYNCED_SETTINGS = [
   // Coordinators section: their order (shared/pm/coordinatorOrder.ts)
   'coordinatorOrder',
   // Conversation
-  'typewriterSpeed', 'encryptedText', 'defaultViewMode', 'copyOnSelect',
+  'typewriterSpeed', 'encryptedText', 'defaultViewMode', 'copyOnSelect', 'conversationNotices',
   // Board
   'boardGrouping', 'boardDone', 'boardFolds', 'boardProject',
   // Notes panel: its filter (shared/notes.ts)
