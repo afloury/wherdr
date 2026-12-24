@@ -798,7 +798,7 @@ export async function coordinatorsView(store: PmStore): Promise<CoordinatorView[
   if (!(await store.enabled())) return []
   const now = Date.now(), [tasks, runs] = [await store.tasks(), await store.runs()]
   const projects = await store.projects(), holds = await slotsOf(store, projects)
-  const cards = await countedCards(store, projects, tasks)
+  const cards = await countedCards(store, tasks)
   // The timeline's start: yesterday's local midnight.
   const since = sinceYesterday(now), wakes = await store.wakes(now - since)
   // The automation proposals, for the card in the conversation of the one that made them.

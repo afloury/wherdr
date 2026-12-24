@@ -11,6 +11,7 @@ const dir = vi.hoisted(() => {
 })
 const { createPmStore } = await import('../server/utils/pmStore')
 const { archiveDone, board, countedCards, liveCards, prSeen, reviewHide } = await import('../server/utils/pmBoard')
+const { coordinatorsView } = await import('../server/utils/pmCoordinator')
 import { company } from '../shared/pm/examples'
 import { taskRow, toHandle, waitsOnYou, type Card } from '../shared/pm/board'
 import { liveCounts, workspaceView } from '../shared/pm/coordinator'
@@ -34,7 +35,7 @@ async function setup() {
   }
   return store
 }
-const rowOf = async (store: Awaited<ReturnType<typeof setup>>) => workspaceView({ key: 'WS' }, await store.projects() as Project[], await store.tasks(), await countedCards(store, await store.projects(), await store.tasks()))
+const rowOf = async (store: Awaited<ReturnType<typeof setup>>) => workspaceView({ key: 'WS' }, await store.projects() as Project[], await store.tasks(), await countedCards(store, await store.tasks()))
 
 it('the coordinator row, Home and the board count the same tasks, a dismissed or snoozed one in none', async () => {
   const store = await setup()
@@ -109,12 +110,17 @@ it('the coordinators\' counts keep what needs a person waiting while its agent w
   expect(liveCounts(row, () => true)).toEqual({ working: 2, waiting: ['CO-2'] })
 })
 
-it('builds the counted cards for live tasks only, and none without a workspace', async () => {
+it('builds the counted cards for live tasks only', async () => {
   const store = await setup()
   const done = await store.task('CO-2'), archived = await store.task('CO-3')
   await store.saveTask({ ...done!, step: { ...turn, done: true } } as never)
   await store.saveTask({ ...archived!, archived: 5 } as never)
-  const tasks = await store.tasks(), projects = await store.projects()
-  expect((await countedCards(store, projects, tasks)).map(c => c.id)).toEqual(['CO-1'])
-  expect(await countedCards(store, projects.filter(p => p.kind !== 'workspace'), tasks)).toEqual([])
+  expect((await countedCards(store, await store.tasks())).map(c => c.id)).toEqual(['CO-1'])
+})
+
+it("a project's coordinator counts what waits for the user with no workspace at all", async () => {
+  const store = await setup()
+  await fs.writeFile(store.files.projects, JSON.stringify({ v: 1, projects: [{ key: 'CO', name: 'Company', machine: '', path: '/src/co', template: 'company', addedAt: 1 }] }))
+  const co = (await coordinatorsView(store)).find(c => c.project === 'CO')!
+  expect(co.work?.waiting).toEqual(['CO-1', 'CO-2', 'CO-3'])
 })
