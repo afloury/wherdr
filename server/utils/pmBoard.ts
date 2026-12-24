@@ -76,13 +76,13 @@ async function cardsOf(store: PmStore, tasks: Task[], known: MachineInfo[]): Pro
 
 // The cards as every list shows them: with what the user snoozed or dismissed (Card.hidden).
 const listedCards = async (store: PmStore, tasks: Task[], known: MachineInfo[]) => hiddenCards(await cardsOf(store, tasks, known), readHidden((await readSettings()).reviewHidden))
-// The cards of the live tasks (not done, not archived: only they can wait for the user), as the board has
-// them, for the counts that must agree with Tasks to review: the coordinators' workspace rows, so none
-// without a workspace.
-const isLive = (t: Task) => !t.archived && !t.step?.done
+// The cards of the live tasks (not archived, not done unless merged on GitHub before the user looked:
+// only they can wait for the user), as the board has them, for the counts that must agree with Tasks to
+// review: the coordinators' workspace rows, so none without a workspace.
+const isLive = (t: Task) => !t.archived && (!t.step?.done || !!t.step.unseen)
 export const countedCards = async (store: PmStore, projects: Pick<Project, 'kind'>[], tasks: Task[]) =>
   projects.some(isWorkspace) ? listedCards(store, tasks.filter(isLive), []) : []
-// The live tasks' cards in board order, for Tasks to handle (GET /api/pm/handle): no done task is built.
+// The live tasks' cards in board order, for Tasks to handle (GET /api/pm/handle): no done task is built, but an unseen merge.
 export const liveCards = async (store: PmStore) => listedCards(store, boardOrder(await store.tasks()).filter(isLive), [])
 
 // The tasks the board lists, in its order: those not done in board order, then the done ones not archived, newest done first.

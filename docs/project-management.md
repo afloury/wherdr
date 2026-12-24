@@ -1913,7 +1913,8 @@ merge, and the task goes on to *Done*. When the step was waiting for your look
 the screenshots, then merge*) and you had not approved it yet, the task stays in
 Tasks to review until you saw it: a **Merged on GitHub before you looked**
 banner, its screenshots and report as usual, and one button, **Seen**, which
-takes it off the list and is written to the task's log. There is no *Approve*
+takes it off the list and is written to the task's log (until then it is not
+archived, whatever the archive delay). There is no *Approve*
 or *Reject*: the work is merged, so a fix is a new task. A merge step with
 nothing to look at just ends. A task's worker is told never to merge a PR whose
 merge step is yours (`gh pr merge`, or a merge on the Git host).

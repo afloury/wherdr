@@ -10,7 +10,7 @@ const dir = vi.hoisted(() => {
   return d
 })
 const { createPmStore } = await import('../server/utils/pmStore')
-const { board, countedCards, prSeen, reviewHide } = await import('../server/utils/pmBoard')
+const { archiveDone, board, countedCards, liveCards, prSeen, reviewHide } = await import('../server/utils/pmBoard')
 import { company } from '../shared/pm/examples'
 import { taskRow, toHandle, waitsOnYou, type Card } from '../shared/pm/board'
 import { liveCounts, workspaceView } from '../shared/pm/coordinator'
@@ -51,6 +51,19 @@ it('the coordinator row, Home and the board count the same tasks, a dismissed or
   // The board's own count (the client's reviewWaits) is the same rule over the same cards.
   expect((await board(store)).cards.filter(c => waitsOnYou(c)).map(c => c.id)).toEqual(['CO-1'])
   for (const id of ['CO-2', 'CO-3']) await reviewHide(store, { id, show: true }) // the setting is shared by the file's tests
+})
+
+it('a task merged on GitHub before the user looked stays on Home\'s list and is never archived before Seen', async () => {
+  const store = await setup()
+  const t = (await store.task('CO-1'))!
+  await store.saveTask({ ...t, step: { ...turn, yourTurn: undefined, done: true, unseen: { at: 1 } } })
+  expect(toHandle(await liveCards(store)).map(x => x.id)).toEqual(['CO-1', 'CO-2', 'CO-3'])
+  await archiveDone(store, Date.now() + 400 * 86_400_000)
+  expect((await store.task('CO-1'))!.archived).toBeUndefined()
+  await store.saveTask({ ...(await store.task('CO-1'))!, step: { ...turn, yourTurn: undefined, done: true } })
+  expect(toHandle(await liveCards(store)).map(x => x.id)).toEqual(['CO-2', 'CO-3'])
+  await archiveDone(store, Date.now() + 400 * 86_400_000)
+  expect((await store.task('CO-1'))!.archived).toBeDefined()
 })
 
 it('a waiting task whose agent works is working until its agent is idle; its step is untouched', async () => {
