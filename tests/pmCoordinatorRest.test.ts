@@ -511,7 +511,11 @@ describe('its other starts', () => {
 })
 
 it('leftOpen: no answer yet, or a question', () => {
-  const tool: ChatItem = { role: 'tool', text: 'wherdr pm ack w1', ts: new Date(2000).toISOString() }
+  const tool: ChatItem = { role: 'tool', text: 'wherdr pm ack w1', ts: new Date(2000).toISOString(), toolPending: false }
+  // Several calls at once: one of them still runs. Older ones, before its last words, do not count.
+  expect(leftOpen([{ ...tool, toolPending: true }, tool], 1000)).toBe(true)
+  expect(leftOpen([{ ...tool, toolPending: true }, said('Done.', 2500), { ...tool, ts: new Date(3000).toISOString() }], 1000)).toBe(false)
+  expect(leftOpen([{ ...tool, toolPending: true }], 1000)).toBe(true)
   // A decision table asks, bold and links or not; another table does not, nor one in code.
   expect(leftOpen([said('To decide:\n\n| # | Question |\n|---|---|\n| 1 | Shall I deploy now? |\n\nThe rest is done.', 2000)], 1000)).toBe(true)
   expect(leftOpen([said('No. | Topic | My advice\n:-- | --- | ---\n**1** | [Merge it](https://example.com) | Yes', 2000)], 1000)).toBe(true)

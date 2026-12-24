@@ -133,11 +133,14 @@ export async function startForWake(deps: Deps, c: Coord, now: number): Promise<b
   })
 }
 
-// Does its conversation since `since` leave something to the user (a question, a card), or is it
-// not read or without an answer yet? A turn that only ran tools (an ack) leaves nothing.
+// Does its conversation since `since` leave something to the user (a question, a card), or is it not read,
+// without an answer yet or not over (one of its last tool calls, several at once maybe, has no result)?
+// A turn that only ran tools (an ack) leaves nothing.
 export function leftOpen(items: ChatItem[], since: number): boolean {
   const recent = items.filter(i => Date.parse(i.ts ?? '') >= since)
   if (!recent.some(i => i.role === 'assistant' || i.role === 'tool')) return true
+  const words = recent.findLastIndex(i => i.role === 'assistant' || i.role === 'user')
+  if (recent.some((i, n) => n > words && i.toolPending)) return true
   return recent.some((i) => {
     if (i.role !== 'assistant') return false
     const { card, question } = asksIn(i.text)
