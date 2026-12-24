@@ -744,17 +744,23 @@ const ompRows = (b: { key: string, list: ChatItem[] }) => ompConsoleRows(b.list,
 const NOTICE: Record<string, [string, string]> = {
   'advisor': ['Advisor', 'i-lucide-lightbulb'],
   'async-result': ['Background job done', 'i-lucide-circle-check'],
+  'async-notify': ['Job output', 'i-lucide-terminal'],
   'branch_summary': ['Branch summary', 'i-lucide-git-branch'],
   'compaction': ['Conversation compacted', 'i-lucide-archive'],
   'irc:incoming': ['Agent message', 'i-lucide-message-square'],
   'launch-completion': ['Process', 'i-lucide-cpu'],
   'lsp-late-diagnostic': ['Diagnostics', 'i-lucide-triangle-alert'],
   'background-tan-dispatch': ['Background task', 'i-lucide-bot'],
+  'pr-monitor': ['PR monitor', 'i-lucide-git-pull-request'],
   // Prompt a scheduled task gave Claude Code (see server/utils/transcripts.ts).
   'scheduled': ['Scheduled task', 'i-lucide-clock'],
 }
 
 // `in`: the folds (a wake, a run of routine wakes) that must be open for it to show.
+// The only notices Notices on Compacted folds to one line: omp's own (an allowlist). Any other
+// agent's notice (Gemini's info, warning, error), the advisor's findings, the summaries and a
+// scheduled prompt (its own fold) always show whole, so an error is never missed.
+const FOLDING_NOTICES = new Set(['async-result', 'async-notify', 'irc:incoming', 'launch-completion', 'lsp-late-diagnostic', 'background-tan-dispatch', 'pr-monitor'])
 type Block = ({ k: 'day', key: string, label: string }
   // `own`: it opens a turn the agent took by itself (a background task finished…).
   | { k: 'who', key: string, own?: boolean }
@@ -769,7 +775,8 @@ type Block = ({ k: 'day', key: string, label: string }
   | { k: 'system', key: string, text: string, full?: string, cmd?: boolean, ms?: number }
   // Claude Code's recap ("※ recap: …"): a quiet line, never a reply; `latest`: the last one stands out.
   | { k: 'recap', key: string, text: string, html: string, latest?: boolean }
-  | { k: 'notice', key: string, label: string, icon: string, html: string, long: boolean, scheduled?: boolean, ms?: number }
+  // `folds`: one line when Notices is Compacted (see FOLDING_NOTICES).
+  | { k: 'notice', key: string, label: string, icon: string, text: string, html: string, long: boolean, folds: boolean, scheduled?: boolean, ms?: number }
   // The agent's turn failed (omp: usage limit, credit balance, stalled stream…).
   | { k: 'error', key: string, text: string, long: boolean }
   | { k: 'ompRun', key: string, tool: ChatItem & { omp: OmpToolView }, ms?: number }
@@ -824,6 +831,31 @@ function lazyHtml<T extends object>(b: T, render: () => string): T & { html: str
 }
 
 const openTools = reactive(new Set<string>())
+type NoticeBlock = Block & { k: 'notice' }
+// Search reads the page: a folded notice shows its text while searching, as a wake does.
+const noticeShown = (b: NoticeBlock) => isOpen(b.key) || searching.value
+// A folded notice's first line; for an agent message, its sender and what it says, not
+// omp's header. A PR monitor report comes in parts, so a narrow line shortens the repository
+// and the title, never the number (`pr`) or what the title ends with (`state`: MERGED, CLOSED…).
+const noticeLine = weakMemo((b: NoticeBlock) => {
+  const irc = b.text.match(/^Incoming IRC message from agent `([^`\n]+)`[^\n]*:\s*\n(?:#+\s+)?([^\n]+)/)
+  const first = irc ? `${irc[1]}: ${irc[2]}` : b.text.split('\n', 1)[0]!.replace(/^(?:\[PR Monitor\]|#+)\s+/, '')
+  const m = first.match(/^\[([^\]/]+\/)([^\]#]+)(#\d+)\]\((https:\/\/[^)\s]+)\) — (".*")(?: — ([^"]+))?$/)
+  return {
+    pr: m ? { owner: m[1], repo: m[2], number: m[3], url: m[4] } : null,
+    html: md(m?.[5] ?? first, { inline: true }),
+    state: m?.[6] ?? '',
+  }
+})
+// From what shows, not isOpen: closing during a search leaves it folded after.
+const toggleNotice = (b: NoticeBlock) => setOpen(b.key, !noticeShown(b))
+function onNoticeLine(e: MouseEvent, b: NoticeBlock) {
+  if ((e.target as HTMLElement).closest('a')) return
+  // Releasing the mouse after selecting the line's text also clicks it.
+  const sel = window.getSelection()
+  if (sel && !sel.isCollapsed && (e.currentTarget as Node).contains(sel.focusNode)) return
+  toggleNotice(b)
+}
 // Small flags read by `blocks` instead of the pane itself: a live state push
 // (new preview, new screen…) changes the pane object, but rebuilds the blocks
 // only when one of these flips.
@@ -1029,7 +1061,7 @@ const blocks = computed<Block[]>(() => {
     } else if (it.role === 'notice') {
       const [label, icon] = NOTICE[it.name || ''] || [it.name || 'Note', 'i-lucide-info']
       // A scheduled prompt starts folded: it is not what the user wrote.
-      out.push(lazyHtml({ k: 'notice' as const, key, label: t(label), icon, scheduled: it.name === 'scheduled', long: it.name === 'scheduled' || it.text.split('\n').length > SHELL_LINES || it.text.length > 1200, ...msOf(it) }, () => md(it.text)))
+      out.push(lazyHtml({ k: 'notice' as const, key, label: t(label), icon, text: it.text, folds: FOLDING_NOTICES.has(it.name || ''), scheduled: it.name === 'scheduled', long: it.name === 'scheduled' || it.text.split('\n').length > SHELL_LINES || it.text.length > 1200, ...msOf(it) }, () => md(it.text)))
     } else if (it.role === 'system' && it.name === 'recap') {
       out.push(lazyHtml({ k: 'recap' as const, key, text: it.text }, () => md(it.text, { inline: true })))
     } else {
@@ -2319,6 +2351,23 @@ defineExpose({ scrollToEnd, reload: () => setTimeout(loadChat, 400), focusSearch
                   <UIcon :name="isOpen(b.key) ? 'i-lucide-chevron-up' : 'i-lucide-chevron-down'" />
                   <span>{{ isOpen(b.key) ? t('Collapse') : t('Show all') }}</span>
                 </button>
+              </div>
+              <div v-else-if="b.k === 'notice' && b.folds && conversationNotices === 'compact'" class="msg-notice folds" :class="{ open: noticeShown(b) }">
+                <div class="msg-notice-line" @click="onNoticeLine($event, b)">
+                  <UIcon :name="b.icon" class="msg-notice-icon" />
+                  <span class="msg-notice-label">{{ b.label }}</span>
+                  <template v-if="!noticeShown(b)">
+                    <a v-if="noticeLine(b).pr" class="msg-notice-pr" :href="noticeLine(b).pr!.url" target="_blank" rel="noopener noreferrer"><span class="msg-notice-repo"><span class="msg-notice-owner">{{ noticeLine(b).pr!.owner }}</span>{{ noticeLine(b).pr!.repo }}</span><span>{{ noticeLine(b).pr!.number }}</span></a>
+                    <!-- eslint-disable vue/no-v-html -- HTML sanitized by DOMPurify (utils/markdown.ts) -->
+                    <span class="msg-notice-first"><span v-if="noticeLine(b).pr" class="msg-notice-dash">— </span><span v-html="noticeLine(b).html" /></span>
+                    <!-- eslint-enable vue/no-v-html -->
+                    <span v-if="noticeLine(b).state" class="msg-notice-state"><span class="msg-notice-dash">— </span>{{ noticeLine(b).state }}</span>
+                  </template>
+                  <button type="button" class="msg-notice-toggle" :aria-expanded="noticeShown(b)" :aria-label="`${b.label}: ${noticeShown(b) ? t('Show less') : t('Show all')}`" @click.stop="toggleNotice(b)">
+                    <UIcon :name="noticeShown(b) ? 'i-lucide-chevron-up' : 'i-lucide-chevron-down'" />
+                  </button>
+                </div>
+                <ChatMarkdown v-if="noticeShown(b)" class="msg-notice-body md" :html="b.html" :typing="null" />
               </div>
               <div v-else-if="b.k === 'notice'" class="msg-notice" :class="{ long: b.long, open: isOpen(b.key), scheduled: b.scheduled }">
                 <div class="msg-notice-head"><UIcon :name="b.icon" /><span>{{ b.label }}</span></div>

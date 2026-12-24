@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mountSuspended, registerEndpoint } from '@nuxt/test-utils/runtime'
 import ChatView from '~/components/ChatView.vue'
 import { lightboxSet, lightboxSrc } from '~/composables/useUi'
-import { herdrState } from '~/composables/useHerdr'
+import { conversationNotices, herdrState } from '~/composables/useHerdr'
 import type { ChatItem, Pane } from '#shared/types'
 import { parseLines } from '../../server/utils/transcripts'
 import ompErrors from '../fixtures/omp-errors.jsonl?raw'
@@ -15,7 +15,7 @@ let items: ChatItem[] = []
 registerEndpoint('/api/chat', () => ({ available: true, token: 'rendering', file: '/tmp/demo/transcript.jsonl', items }))
 
 describe('conversation rendering', () => {
-  afterEach(() => { lightboxSrc.value = null; lightboxSet.value = []; herdrState.value = { ok: false, workspaces: [], panes: [] } })
+  afterEach(() => { conversationNotices.value = 'compact'; lightboxSrc.value = null; lightboxSet.value = []; herdrState.value = { ok: false, workspaces: [], panes: [] } })
 
   it('renders the saved Devin checkpoint while the process works on its next turn', async () => {
     const working = { ...pane, agent: 'devin', status: 'working' as const }
@@ -34,6 +34,90 @@ describe('conversation rendering', () => {
       const order = [...w.find('.chat').element.querySelectorAll('.msg-user, .turn-end')]
         .map(el => el.classList.contains('turn-end') ? 'finished' : 'user')
       expect(order).toEqual(['user', 'finished', 'user'])
+    } finally { w.unmount() }
+  })
+
+  it('folds a PR monitor notice to one line in Compacted, whole in Expanded', async () => {
+    const idle: Pane = { ...pane, status: 'idle' }
+    herdrState.value = { ok: true, workspaces: [], panes: [idle] }
+    const url = 'https://github.com/acme/shop/pull/12'
+    items = [...parseLines([
+      { customType: 'pr-monitor', content: `[PR Monitor] [acme/shop#12](${url}) — "Save orders — faster" — MERGED\n- CI: passing (3/3)\n- Monitor stopped: PR merged` },
+      { customType: 'irc:incoming', content: '<irc>\nIncoming IRC message from agent `Main` (progress; its reply follows later):\n\nPlease rebase.\nThen run the tests.\n</irc>' },
+      { customType: 'advisor', content: '', details: { notes: [{ severity: 'concern', note: 'First finding.' }, { note: 'Second finding.' }] } },
+      // DOMPurify on happy-dom drops the first inline node: the link is checked mid-line.
+      { customType: 'launch-completion', content: `Preview of [acme/shop#12](${url}) exited.` },
+      { customType: 'async-notify', content: '<system-notice>\nBackground job bg_2 (npm run dev) is still running. Its output matched /ready/:\nready on port 3000\n</system-notice>' },
+    ].map((d, i) => JSON.stringify({ type: 'custom_message', display: true, timestamp: `2026-01-01T00:00:0${i}Z`, ...d })).join('\n'), 'omp'),
+    { role: 'notice', name: 'compaction', text: 'The goal so far.\n\nTests are next.', ts: '2026-01-01T00:00:09Z' }]
+    const w = await mountSuspended(ChatView, { props: { pane: idle, localQueued: [] } })
+    try {
+      await expect.poll(() => w.findAll('.msg-notice')).toHaveLength(6)
+      const notice = (i: number) => w.findAll('.msg-notice')[i]!
+      conversationNotices.value = 'expanded'
+      await nextTick()
+      expect(notice(0).get('.msg-notice-head').text()).toBe('PR monitor')
+      expect(notice(0).get('.msg-notice-body').text()).toContain('CI: passing (3/3)')
+      expect(w.find('.msg-notice-line').exists()).toBe(false)
+
+      conversationNotices.value = 'compact'
+      await nextTick()
+      expect(notice(0).get('.msg-notice-line').text()).toBe('PR monitoracme/shop#12— "Save orders — faster"— MERGED')
+      expect(notice(0).get('.msg-notice-state').text()).toBe('— MERGED')
+      // The number is outside the part a narrow line shortens.
+      expect(notice(0).get('.msg-notice-repo').text()).toBe('acme/shop')
+      expect(notice(0).get('.msg-notice-pr').attributes('href')).toBe(url)
+      expect(notice(3).get('.msg-notice-first a').attributes('href')).toBe(url)
+      expect(notice(0).find('.msg-notice-body').exists()).toBe(false)
+      // An agent message shows who wrote and what, not omp's header.
+      expect(notice(1).text()).toBe('Agent messageMain: Please rebase.')
+      expect(notice(4).text()).toBe('Job outputBackground job bg_2 (npm run dev) is still running. Its output matched /ready/:')
+      // Advisor findings and compaction summaries are never folded.
+      expect(notice(5).text()).toContain('Tests are next.')
+      expect(notice(2).text()).toContain('First finding.')
+      expect(notice(2).text()).toContain('Second finding.')
+
+      // A link opens its page, it does not unfold the notice.
+      await notice(3).get('a').trigger('click')
+      expect(notice(3).find('.msg-notice-body').exists()).toBe(false)
+      // Selecting the line's text does not open it; a plain click does.
+      document.body.append(w.element)
+      window.getSelection()!.selectAllChildren(notice(0).get('.msg-notice-first').element)
+      await notice(0).get('.msg-notice-line').trigger('click')
+      expect(notice(0).find('.msg-notice-body').exists()).toBe(false)
+      window.getSelection()!.removeAllRanges()
+      await notice(0).get('.msg-notice-line').trigger('click')
+      expect(notice(0).get('.msg-notice-toggle').attributes('aria-expanded')).toBe('true')
+      expect(notice(0).get('.msg-notice-body').text()).toContain('Monitor stopped: PR merged')
+      await notice(0).get('.msg-notice-toggle').trigger('click')
+      expect(notice(0).find('.msg-notice-body').exists()).toBe(false)
+
+      // Search reaches the text of a folded notice.
+      await w.setProps({ search: true })
+      await w.get('.search-bar input').setValue('then run the tests')
+      await expect.poll(() => w.get('.search-count').text()).toBe('1/1')
+      expect(notice(1).get('.msg-notice-toggle').attributes()).toMatchObject({ 'aria-expanded': 'true', 'aria-label': 'Agent message: Show less' })
+      expect(notice(1).get('.msg-notice-toggle').html()).toContain('chevron-up')
+      // Show less during a search leaves it folded after.
+      await notice(1).get('.msg-notice-toggle').trigger('click')
+      await w.get('.search-bar input').setValue('')
+      await expect.poll(() => notice(1).get('.msg-notice-toggle').attributes('aria-expanded')).toBe('false')
+      expect(notice(1).find('.msg-notice-body').exists()).toBe(false)
+    } finally { w.unmount() }
+  })
+
+  it('never folds another agent\'s notice: a Gemini warning or error shows whole in Compacted', async () => {
+    const idle: Pane = { ...pane, agent: 'gemini', status: 'idle' }
+    herdrState.value = { ok: true, workspaces: [], panes: [idle] }
+    items = [
+      { role: 'notice', name: 'warning', text: 'Quota almost used.\nSwitching to a smaller model.', ts: '2026-01-01T00:00:00Z' },
+      { role: 'notice', name: 'error', error: true, text: 'Request failed.\nThe API key is invalid.', ts: '2026-01-01T00:00:01Z' },
+    ]
+    const w = await mountSuspended(ChatView, { props: { pane: idle, localQueued: [] } })
+    try {
+      await expect.poll(() => w.find('.chat').text()).toContain('The API key is invalid.')
+      expect(w.find('.chat').text()).toContain('Switching to a smaller model.')
+      expect(w.find('.msg-notice-line').exists()).toBe(false)
     } finally { w.unmount() }
   })
 
