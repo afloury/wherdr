@@ -134,7 +134,8 @@ export function nextMove(f: MechFacts): { move: Move, key: string } | undefined 
   // Merged on GitHub already, whatever its head: nothing to fix on it, the merge
   // step records it, even after an attempt of its own that was refused, even
   // when the guard keeps that branch for the user, and even before they approved
-  // it: whoever merged it, nothing is left to approve.
+  // it: whoever merged it, nothing is left to approve. A step that waited for the
+  // user's look stays in Tasks to review until they saw it (StepState.unseen).
   const mergeStep = step.action?.kind === 'github.merge' && (step.ends === 'action' || waits)
   if (pr.merged) return mergeStep ? pick(`merged:${pr.url}`, { kind: 'merge', url: pr.url, base: pr.baseRefName }) : undefined
   // One catch-up at a time: run again once the agent committed its conflict resolution (a new head).

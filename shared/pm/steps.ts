@@ -67,6 +67,7 @@ export interface StepState {
   catchUp?: CatchUp // the PR conflicts with or is behind its base: being updated, one at a time
   caughtUp?: CaughtUp // updated with its base: not the user's turn until GitHub reads the PR clean (caughtUpSettled)
   lookAgain?: LookAgain // why an approval was dropped: shown until the user approves again
+  unseen?: { at: number } // its merge step, waiting for the user's look, ended merged on GitHub without it: in Tasks to review until Seen
 }
 
 // The user's Accept, kept: who, when, at which reviewed commit.
@@ -123,6 +124,7 @@ export type StepEvent =
   // pr: its PR as GitHub says now (the server reads it): open refuses; merged ends it as merged, not marked done.
   | { kind: 'close', pr?: 'open' | 'merged' | 'closed' }
   | { kind: 'skip' } // the user takes a stopped task as it is: on to the next step
+  | { kind: 'seen' } // the user saw a task merged on GitHub before they looked (unseen): off Tasks to review
   | { kind: 'back', note: string, redo?: string[] } // the user sends a step of theirs (a visual merge) back to the worker, with what to change and the worker's shots to redo
 
 export type Effect =
@@ -310,6 +312,10 @@ export function onEvent(plan: PlannedStep[], state: StepState, ev: StepEvent, no
   const effects: Effect[] = []
   const refuse = (why: string): StepResult => ({ state, effects: [], refused: why })
   const next = () => ({ state: enter(plan, state, state.at + 1, now, effects), effects })
+  if (ev.kind === 'seen') {
+    if (!state.unseen) return refuse('Nothing waits for your look')
+    return { state: { ...state, unseen: undefined }, effects: [{ kind: 'log', text: 'seen by the user: merged on GitHub before they looked' }] }
+  }
   if (state.done) return refuse('The task is done')
   const step = plan[state.at]
   if (!step) return refuse('The task has no steps')
@@ -458,7 +464,13 @@ export function onEvent(plan: PlannedStep[], state: StepState, ev: StepEvent, no
       }
       else if (ev.later) return { state, effects }
       const proofs = ev.evidence ? { ...state.proofs, [step.id]: { ...state.proofs[step.id], ...ev.evidence } } : state.proofs
-      if (ev.ok) return { state: enter(plan, { ...state, proofs }, state.at + 1, now, effects), effects }
+      if (ev.ok) {
+        // Merged on GitHub before the user looked (approved, the engine merges): done all the same; a step with
+        // something to look at (screenshots, its own label or badge) stays in Tasks to review until they say Seen.
+        const unseen = waitsToMerge(step) && !state.approved && (!!(step.userLabel || step.badge) || plan.slice(0, state.at).some(needsShots))
+        if (unseen) effects.push({ kind: 'log', text: `${step.id}: merged on GitHub before the user looked` })
+        return { state: enter(plan, { ...state, proofs, ...(unseen ? { unseen: { at: now } } : {}) }, state.at + 1, now, effects), effects }
+      }
       // The approval covered the screens the user saw: the interface changed since, so they look again.
       if (ev.unapproved && waitsToMerge(step)) {
         const why = lookAgainWhy(ev.unapproved)

@@ -1,5 +1,5 @@
 // The board's data, and the user's button on a step that waits for them.
-import { boardColumns, cardOf, shownTexts, type Board, type BoardMachine, type BoardProject, type Card } from '../../shared/pm/board'
+import { boardColumns, cardOf, shownTexts, unseenMerge, type Board, type BoardMachine, type BoardProject, type Card } from '../../shared/pm/board'
 import { SUMMARY_VERSION, summaryCard, summaryProject, type BoardSummary, type SummaryCards } from '../../shared/pm/boardSummary'
 import { initialState, onEvent, planSteps, reviewedCommit, reworkSince, waitsToMerge, type StepEvent } from '../../shared/pm/steps'
 import { endsMerged, taskGuards, type ActionResult } from '../../shared/pm/actions'
@@ -485,7 +485,7 @@ export async function uploadShot(store: PmStore, id: unknown, phase: unknown, da
 function hiddenCards(cards: Card[], hidden: ReturnType<typeof readHidden>, now = Date.now()): Card[] {
   if (!Object.keys(hidden).length) return cards
   return cards.map((c) => {
-    const h = c.yourTurn && !c.state?.done ? hideOf(hidden, c, now) : undefined
+    const h = (c.yourTurn && !c.state?.done) || unseenMerge(c) ? hideOf(hidden, c, now) : undefined
     return h ? { ...c, hidden: h } : c
   })
 }
@@ -498,7 +498,7 @@ export async function reviewHide(store: PmStore, body: { id?: unknown, until?: u
   const task = id ? await store.task(id) : undefined
   if (!task) throw new HerdrError('not_found', `No task ${id || ''}`.trim())
   const card = body.show ? undefined : (await board(store)).cards.find(c => c.id === id)
-  if (!body.show && !card?.yourTurn) throw new HerdrError('bad_input', 'Nothing waits for you on this task')
+  if (!body.show && !card?.yourTurn && !(card && unseenMerge(card))) throw new HerdrError('bad_input', 'Nothing waits for you on this task')
   const until = body.until === undefined ? undefined : snoozeEnd(body.until, now)
   if (body.until !== undefined && until === undefined) throw new HerdrError('bad_input', 'until: a time in the future, within a month')
   if (!body.show && !body.dismiss && until === undefined) throw new HerdrError('bad_input', 'until, dismiss or show')

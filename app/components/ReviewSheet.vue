@@ -35,8 +35,10 @@
 // projects and, opened from that card, the project tab's (reviewShows). On All
 // done, "N more in other projects: Show" adds the others after them, grouped
 // by project, until it closes.
+// A task merged on GitHub before the user looked (unseenMerge): done, its badge, screenshots and
+// report as for an approval, and only Seen, which takes it off the list (POST /api/pm/seen).
 // Opens at once: skeletons until the board is read.
-import { linkLabel, mayAccept, prLink, taskRow, type Board, type Card, type ToHandle } from '#shared/pm/board'
+import { linkLabel, mayAccept, prLink, taskRow, unseenMerge, UNSEEN, type Board, type Card, type ToHandle } from '#shared/pm/board'
 import { reviewLine, reviewNote, workerNote } from '#shared/pm/report'
 import { shotMode } from '#shared/pm/shots'
 import type { MenuItem } from '~/composables/useUi'
@@ -93,7 +95,7 @@ watch(data, (b) => {
 // elsewhere. Only the task on screen, after an action that went through (a refusal clears it).
 let acted = ''
 // Tasks that need the user now (a login, a payment… NeedsYouCard) come first, the rest keep the board's order.
-const waiting = computed(() => (data.value?.cards ?? []).filter(c => reviewWaits(c) && !handled.value.includes(c.id) && !stillPassed(c) && fixing.value[c.id] !== c.yourTurn).sort((a, b) => +!!b.needsHuman - +!!a.needsHuman))
+const waiting = computed(() => (data.value?.cards ?? []).filter(c => reviewWaits(c) && !handled.value.includes(c.id) && !stillPassed(c) && fixing.value[c.id] !== (c.yourTurn ?? '')).sort((a, b) => +!!b.needsHuman - +!!a.needsHuman))
 // The project tab's focus, read live: a tab changed while open applies at once.
 const focus = computed(() => (reviewFocused.value ? projectFocus.value : null))
 const showOthers = ref(false)
@@ -106,7 +108,7 @@ const split = computed(() => (follows.value
 const live = computed(() => (showOthers.value ? [...split.value.focused, ...split.value.others] : split.value.focused))
 const otherProject = computed(() => (card.value && follows.value && !reviewShows(REVIEW_FOLLOW, card.value.project) ? projects.value.find(p => p.key === card.value!.project)?.name ?? card.value.project : ''))
 // What the user hid under this filter (Card.hidden): off the list and the counts, one tap to bring back.
-const hiddenCards = computed(() => (data.value?.cards ?? []).filter(c => c.yourTurn && !c.state?.done && c.hidden && shows(c.project)))
+const hiddenCards = computed(() => (data.value?.cards ?? []).filter(c => ((c.yourTurn && !c.state?.done) || unseenMerge(c)) && c.hidden && shows(c.project)))
 // The list while the sheet is open, in a stable order (the board's again once
 // closed): a task that arrives goes at the end, one that leaves drops out, but
 // the one on screen stays, as last read, with its Handled elsewhere line until
@@ -132,7 +134,7 @@ function sync() {
 watch(live, sync)
 // Approved or sent back: kept on screen with its confirmation, whatever the board reads meanwhile.
 const held = ref<Card>()
-const done = ref<'' | 'approved' | 'sent' | 'answered' | 'fixing'>('')
+const done = ref<'' | 'approved' | 'sent' | 'answered' | 'fixing' | 'seen'>('')
 const heldAt = ref('')
 const card = computed<Card | undefined>(() => held.value ?? items.value[index.value])
 // What happened to the one on screen, once it left the list elsewhere.
@@ -157,6 +159,7 @@ const kind = computed(() => (card.value ? taskTodo(card.value) : undefined))
 // Only a merge to accept: another step of the user's (Create these tasks…) keeps its own button, in the task's sheet.
 const approves = computed(() => !!card.value && (kind.value === 'merge' || kind.value === 'step') && mayAccept(card.value))
 const acts = computed(() => approves.value && !gone.value)
+const unseen = computed(() => !!card.value && unseenMerge(card.value))
 const row = computed<ToHandle | undefined>(() => (card.value ? taskRow(card.value) : undefined))
 const shotStep = computed(() => (card.value ? shotSteps(card.value)[0] : undefined))
 const shots = computed(() => (shotStep.value ? card.value!.state!.shots![shotStep.value.id]! : []))
@@ -171,7 +174,7 @@ const { busy, error, pressing, refused, failed, forget, moved, press, start, res
 const rejecting = ref(false)
 watch(() => card.value?.id, () => { rejecting.value = false; acted = '' })
 // Done with the current one: its confirmation, then off the list, the next one shows.
-async function leave(c: Card, how: 'approved' | 'sent' | 'answered' | 'fixing', started = false) {
+async function leave(c: Card, how: 'approved' | 'sent' | 'answered' | 'fixing' | 'seen', started = false) {
   if (failed(c.id)) return
   heldAt.value = progress.value
   held.value = c
@@ -188,13 +191,25 @@ async function leave(c: Card, how: 'approved' | 'sent' | 'answered' | 'fixing', 
   else handled.value = [...handled.value, c.id]
   held.value = undefined
   done.value = ''
-  if (started) sync()
+  sync()
 }
 async function approve() {
   const c = card.value
   if (!c || !acts.value || busy.value || done.value) return
   await press()
   await leave(c, 'approved')
+}
+// Seen: written to the task's log, off the list.
+const seeing = ref(false)
+async function see() {
+  const c = card.value
+  if (!c || !unseen.value || gone.value || seeing.value || done.value) return
+  seeing.value = true
+  error.value = ''
+  try { await api('/api/pm/seen', { id: c.id }); taskChanged() }
+  catch (e) { error.value = (e as Error).message; return }
+  finally { seeing.value = false }
+  await leave(c, 'seen')
 }
 // The step's button or Try again: a step action runs to its end in its request (a merge waits
 // for its checks), so it went through once the task is seen to leave the list (Handled elsewhere):
@@ -330,8 +345,9 @@ function onKey(e: KeyboardEvent) {
         </p>
         <div class="review-scroll">
         <TaskReplied v-if="card.replied" :replied="card.replied" />
-        <template v-if="approves">
-          <LookAgainBanner v-if="card.state?.lookAgain" :look="card.state.lookAgain" />
+        <template v-if="approves || unseen">
+          <p v-if="unseen" class="review-unseen" role="status" data-testid="review-unseen"><UIcon name="i-lucide-git-merge" />{{ tl(UNSEEN) }}</p>
+          <LookAgainBanner v-else-if="card.state?.lookAgain" :look="card.state.lookAgain" />
           <TaskTldr :card="card" :worker="notes.worker" :review="notes.review" @comments="answer()">
             <template #review><TaskReview :card="card" :gallery="!!(shots.length && shotStep)" /></template>
             <ShotsSince v-if="shotStep" :task="card.id" :state="state" :step="shotStep.id" />
@@ -374,7 +390,8 @@ function onKey(e: KeyboardEvent) {
       <div v-if="card" class="review-foot">
         <p v-if="done === 'fixing'" class="muted review-fixing" role="status" data-testid="review-fixing">{{ tl('The agent is fixing it') }}</p>
         <div class="review-choices" aria-live="polite">
-          <template v-if="acts">
+          <UButton v-if="unseen" color="primary" size="xl" :icon="done === 'seen' ? 'i-lucide-check-check' : 'i-lucide-eye'" :class="{ confirmed: done === 'seen' }" :loading="seeing" :disabled="!!gone" data-testid="review-seen" @click="see">{{ tl('Seen') }}</UButton>
+          <template v-else-if="acts">
             <UButton color="primary" size="xl" :icon="done === 'approved' ? 'i-lucide-check-check' : 'i-lucide-check'" :class="{ confirmed: done === 'approved' }" :loading="busy && !rejecting" :disabled="rejecting || done === 'sent'" data-testid="review-approve" @click="approve">{{ done === 'approved' ? tl('Approved') : tl('Approve') }}</UButton>
             <UButton color="error" variant="outline" size="xl" :icon="done === 'sent' ? 'i-lucide-check' : 'i-lucide-undo-2'" :class="{ confirmed: done === 'sent' }" :disabled="busy || rejecting || done === 'approved'" data-testid="review-reject-open" @click="!done && (rejecting = true)">{{ done === 'sent' ? tl('Sent back') : tl('Reject') }}</UButton>
           </template>
@@ -415,6 +432,8 @@ function onKey(e: KeyboardEvent) {
 .review-head .icon-btn { flex: none; }
 @media (pointer: coarse) { .review-head .icon-btn { width: 44px; height: 44px; } .review-hidden button, .review-more button { min-height: 44px; min-width: 44px; } }
 .review-other { font: 12px/1.4 var(--mono); }
+.review-unseen { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 8px 12px; border: 1px solid var(--line); border-left: 3px solid var(--done); background: var(--surface); font: 12px/1.4 var(--mono); text-transform: uppercase; letter-spacing: .12em; }
+.review-unseen svg, .review-unseen .iconify { flex: none; color: var(--done); }
 .review-loading { display: grid; gap: 10px; }
 .review-skel-head { height: 24px; width: 60%; }
 .review-skel-body { height: 160px; }
