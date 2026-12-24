@@ -5,13 +5,14 @@
 // left alone and its wakes wait for it. Only one started this way is stopped (`wokenBy` on its
 // record): one the user started, wrote to or opened since stays up. Alfred is never
 // one, nor a coordinator whose program cannot take its conversation up again.
-import { MAIN, canResume } from '../../shared/pm/coordinator'
+import { GUARDED_PROGRAMS, MAIN, TOOL_GUARDED_PROGRAMS, canResume, defaultProjectProgram, type CoordinatorAgent } from '../../shared/pm/coordinator'
+import { offeredAgents, readAgentOrder, readHiddenAgents } from '../../shared/agentList'
 import { stopsWoken } from '../../shared/pm/autopilot'
 import type { Project } from '../../shared/pm/project'
 import { WAKE, startingWake, wakesSettled } from '../../shared/pm/wakes'
 import { asksIn } from '../../shared/questions'
 import type { ChatItem, Pane } from '../../shared/types'
-import type { CoreAdminDeps } from './coreCreate'
+import { kindsOf, type CoreAdminDeps } from './coreCreate'
 import type { CoordinatorRecord, PmStore } from './pmStore'
 import { coordinatorLock, coordinatorUrls, isStarting, serverPort, startCoordinatorHeld } from './pmCoordinator'
 import { HerdrError } from './herdr'
@@ -21,7 +22,7 @@ import { typingInto } from './terminalTurns'
 
 // at: when it was started for `what`. terminal: the one it runs in. userAt: the
 // record's at that moment (a later one: the user, or Alfred for them, came to
-// it). projects: the wake's.
+// it). projects: those the wake started it for.
 export interface WokenBy { what: string, at: number, terminal: string, userAt?: number, projects?: string[] }
 type Deps = CoreAdminDeps & { store: PmStore }
 type Coord = CoordinatorRecord
@@ -29,7 +30,7 @@ const BY = 'engine'
 // Its machine cannot run it now: tried again at the next tick.
 const TRANSIENT = ['unreachable', 'offline', 'busy']
 
-// about: the projects of its wake (Wake.projects); one On is enough. A member that left the workspace counts as the coordinator's own.
+// about: the projects of its wake (Wake.asked); one On is enough. A member that left the workspace counts as the coordinator's own.
 function eligible(c: Coord, projects: Project[], setting: string | undefined, about: string[] = [c.project]) {
   // Never started: the user has at least chosen its agent or turned its autopilot on.
   if (c.project === MAIN || !(c.ran || c.agent || c.autopilot?.on) || !canResume((c.ran ?? c.agent)?.program ?? 'claude')) return false
@@ -57,28 +58,65 @@ export async function visitedWoken(store: PmStore, terminal: string) {
   for (const c of await store.coordinators()) if (c.wokenBy?.terminal === terminal) await unmark(store, c.project, terminal)
 }
 
+// herdr-core no longer knows the terminal.
+export const isGone = (e: unknown) => /not.?found|unknown terminal/i.test(`${(e as { kind?: string }).kind} ${(e as Error).message}`)
+
+// Every tick, before its reasons: each coordinator whose terminal ended since the last one, and when (`rested`), saved
+// so that what waited before never starts it again, whatever herdr-core still says of that terminal later.
+export async function noteStopped(deps: Deps, now: number) {
+  const { store } = deps, live = new Set(deps.panes().map(p => p.coreAddress))
+  await Promise.all((await store.coordinators()).map(async (c) => {
+    const terminal = c.terminal
+    if (!terminal || c.rested?.terminal === terminal || live.has(terminal) || isStarting(c.project)) return
+    let at = now
+    try {
+      const t = await deps.call<{ state?: string, finished_ms?: number } | null>('terminal.get', { terminal }, 3000)
+      if (t?.state !== 'finished') return
+      at = Math.min(now, t.finished_ms ?? now)
+    } catch (e) { if (!isGone(e)) return }
+    await store.updateCoordinator(c.project, f => (f?.terminal === terminal ? { ...f, rested: { terminal, at } } : null))
+  }))
+}
+
+// A start that failed dropped its record's stopped conversation (issueToken): put back, to resume it later.
+export const keepStopped = (store: PmStore, was: Coord) => store.updateCoordinator(was.project, f => (f && !f.terminal && was.terminal ? { ...f, terminal: was.terminal, ran: was.ran } : null))
+
+// The agent its first start takes: the one its row shows (coordinatorAgent, app/composables/useAgentList.ts), the
+// chosen one while offered, else the default among those installed on the reachable machines and not unchecked.
+async function shownAgent(deps: Deps, own: CoordinatorAgent | undefined): Promise<CoordinatorAgent> {
+  const machines = deps.machines().filter(m => m.local || m.status === 'online')
+  const [s, kinds] = await Promise.all([readSettings(), Promise.all(machines.map(m => kindsOf(deps, m.local ? undefined : m.label).catch(() => [])))])
+  const installed = kinds.flat()
+  const offered = offeredAgents(installed.length ? installed : [...GUARDED_PROGRAMS, ...TOOL_GUARDED_PROGRAMS], readHiddenAgents(s.hiddenAgents ?? null), readAgentOrder(s.agentOrder ?? null))
+  if (own && offered.includes(own.program)) return own
+  const program = defaultProjectProgram(offered)
+  return program ? { program } : own ?? { program: 'claude' }
+}
+
 // Its coordinator is stopped and a wake that came since waits: started with its last
 // conversation, once per wake (the user's Stop meanwhile is kept). The wake
 // itself goes at a later tick, once it is idle. True: started.
 export async function startForWake(deps: Deps, c: Coord, now: number): Promise<boolean> {
   const { store } = deps
-  if (isStarting(c.project) || !startingWake(await store.wakes(), c.project, now)) return false
+  // When it stopped is not known yet (noteStopped): nothing starts it.
+  if (isStarting(c.project) || (c.terminal && c.rested?.terminal !== c.terminal)) return false
   const raw = await setting(), projects = await store.projects()
-  const t = c.terminal ? await deps.call<{ finished_ms?: number }>('terminal.get', { terminal: c.terminal }, 3000).catch(() => undefined) : undefined
-  const stoppedAt = c.rested && c.rested.terminal === c.terminal ? c.rested.at : t?.finished_ms ?? 0
+  const waiting = async (r: Coord) => startingWake(await store.wakes(), c.project, now, r.rested?.at ?? 0, k => eligible(r, projects, raw, [k]))
+  if (!(await waiting(c))) return false
   return coordinatorLock(c.project, async () => {
     // The user may have started it while this waited.
     const cur = await store.coordinator(c.project)
     if (!cur || cur.terminal !== c.terminal) return false
-    const w = startingWake(await store.wakes(), c.project, now, stoppedAt, x => eligible(cur, projects, raw, x.projects))
-    if (!w || !(await store.updateWake(w.id, x => (x.started || x.endedAt !== undefined ? null : { ...x, started: true })))) return false
+    const s = await waiting(cur)
+    if (!s || !(await store.updateWake(s.wake.id, x => (x.started || x.endedAt !== undefined ? null : { ...x, started: true })))) return false
+    const w = s.wake
     try {
-      await startCoordinatorHeld(deps, c.project, cur.ran ? { resume: true } : {}, coordinatorUrls(new URL(`http://127.0.0.1:${serverPort()}`)), [], { what: `wake ${w.id}`, at: now, ...(w.projects ? { projects: w.projects } : {}) })
+      const agent = cur.ran ? { resume: true } : await shownAgent(deps, cur.agent)
+      await startCoordinatorHeld(deps, c.project, agent, coordinatorUrls(new URL(`http://127.0.0.1:${serverPort()}`)), [], { what: `wake ${w.id}`, at: now, projects: s.projects })
       await store.logProject(c.project, { by: BY, text: `started the ${cur.terminal ? 'stopped ' : ''}coordinator for wake ${w.id}` }).catch(() => {})
       return true
     } catch (e) {
-      // A start under way dropped its record's stopped conversation (issueToken): kept, to resume it later.
-      if (cur.terminal) await store.updateCoordinator(c.project, f => (f && !f.terminal ? { ...f, terminal: cur.terminal, ran: cur.ran } : null))
+      await keepStopped(store, cur)
       if (e instanceof HerdrError && TRANSIENT.includes(e.code)) await store.updateWake(w.id, ({ started: _, ...x }) => x)
       else await store.logProject(c.project, { by: BY, text: `could not start the ${cur.terminal ? 'stopped ' : ''}coordinator for wake ${w.id}: ${(e as Error).message}` }).catch(() => {})
       return false
@@ -126,7 +164,7 @@ export async function restCoordinators(deps: Deps, now: number): Promise<string[
     const pane = deps.panes().find(p => p.coreAddress === terminal)
     if (!pane) continue
     const [items, jobs] = await Promise.all([
-      Promise.resolve(deps.chat?.(pane)).catch(() => null),
+      Promise.resolve(deps.chat?.(pane, by.at)).catch(() => null),
       Promise.resolve(deps.openJobs?.(pane, by.at)).catch(() => null),
     ])
     restSince.set(terminal, now)

@@ -127,7 +127,7 @@ const wakes = (during?: () => Promise<unknown>) => {
   const wake = async (key: string) => {
     const at = NOW + 100_000 * ++n
     await store.saveWakes([enqueue([], key, ['hello'], at, `w${n}`, true)])
-    expect(await wakeTick({ store, call, machines: () => [] } as unknown as Parameters<typeof wakeTick>[0], at + 1000)).toEqual([key])
+    expect(await wakeTick({ store, call, machines: () => [], panes: () => [] } as unknown as Parameters<typeof wakeTick>[0], at + 1000)).toEqual([key])
     return sent.at(-1)!
   }
   return { sent, wake }
