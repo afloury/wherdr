@@ -492,7 +492,7 @@ field, so nothing moves when it comes or goes.
 - **Display** (`#/settings?section=conversation&tab=display`, the default): default pane view,
   **Copy on select** (selecting text with the mouse, in a conversation or the terminal, copies it at
   once and shows *Copied*; never in a text field; on by default on a computer, off on a phone),
-  typewriter, reply style and quoted replies. The typewriter's sample reply sits under **Show me**
+  typewriter, reply style, quoted replies and **Notices**. The typewriter's sample reply sits under **Show me**
   (closed by default; it plays once on opening, ↻ replays it, **Hide** folds it).
 - **Dictation** (`#/settings?section=conversation&tab=dictation`): off, on this device (its
   models), online, and the rewrite pass ([Dictation design](dictation.md)). A dictation error's
@@ -502,3 +502,15 @@ field, so nothing moves when it comes or goes.
   The voice list and Test.
 
 Each setting says whether it is saved on this device or follows you on every device.
+
+**Notices** follows you across devices. It covers what omp shows outside its replies (PR monitor
+reports, agent messages, processes, diagnostics):
+
+- **Compacted** (default): one line per notice: its icon, its label and its first line, with a PR
+  monitor report's link, title and state (*MERGED*), and an agent message's sender and the first
+  line of what it says. Click or tap the line to read the rest; a link on it (the PR) opens its
+  page instead.
+- **Expanded**: shows each notice in full.
+
+Advisor findings, errors, compaction and branch summaries look the same with both, and so does
+every other agent's notice (Gemini's info, warnings and errors).

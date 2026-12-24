@@ -103,6 +103,7 @@ if (import.meta.client) {
 }
 export const typewriterSpeed = syncedRef('typewriterSpeed', raw => parseTypingSettings(raw, '0', null, null).speed, v => v)
 export const encryptedText = syncedRef('encryptedText', flag.read(true), flag.write)
+export const conversationNotices = syncedRef<'compact' | 'expanded'>('conversationNotices', raw => (raw === 'expanded' ? raw : 'compact'), v => v)
 export const reducedMotion = ref(false)
 if (import.meta.client) {
   const mq = matchMedia('(prefers-reduced-motion: reduce)')
