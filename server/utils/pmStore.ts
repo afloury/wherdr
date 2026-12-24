@@ -79,8 +79,12 @@ export interface CoordinatorRecord {
   openTab?: string // Alfred's: the home tab the user had open at their last message (a note scope: all, *group:…, machine:…)
   briefs?: Record<string, number> // Alfred's: when it last ran `brief` for each scope
   wokenBy?: WokenBy // started by a wake while stopped: stops again once at rest (pmCoordinatorRest.ts)
-  rested?: { terminal: string, at: number } // its terminal ended (the user's Stop, or stopped again after a wake), seen by noteStopped: only a wake that came since `at` starts it again
+  rested?: { terminal: string, at: number, guessed?: true } // its terminal ended (the user's Stop, or stopped again after a wake): only a wake that came since `at` starts it again. guessed: only seen ended (noteStopped), when is not known
 }
+
+// A whole-record save from an older copy does not drop the Stop saved meanwhile.
+const keepRested = (c: CoordinatorRecord, now: CoordinatorRecord | null): CoordinatorRecord =>
+  now?.rested && now.rested.terminal === c.terminal && (c.rested?.terminal !== c.terminal || c.rested!.guessed) ? { ...c, rested: now.rested } : c
 
 export interface AutomationsFile { automations: Automation[], seen?: Record<string, Mark>, proposals?: AutomationProposal[] }
 
@@ -501,7 +505,10 @@ export function createPmStore(dir = path.join(DATA_DIR, 'projects')) {
     coordinator: (key: string) => readJson<CoordinatorRecord>(path.join(files.coordinators, `${key}.json`)),
     coordinators: () => readAll<CoordinatorRecord>(files.coordinators),
     // Alfred (the main coordinator) also runs with projects off: its record is saved then too.
-    saveCoordinator: (c: CoordinatorRecord) => (c.project === MAIN ? serial : write)(() => writeJson(path.join(files.coordinators, `${c.project}.json`), c)),
+    saveCoordinator: (c: CoordinatorRecord) => (c.project === MAIN ? serial : write)(async () => {
+      const file = path.join(files.coordinators, `${c.project}.json`)
+      await writeJson(file, keepRested(c, await readJson<CoordinatorRecord>(file)))
+    }),
     // A change of a coordinator's record as it is on disk, in the store's queue: two changes at once both stay. null: none.
     updateCoordinator: (key: string, change: (c: CoordinatorRecord) => CoordinatorRecord | null) => (key === MAIN ? serial : write)(async () => {
       const file = path.join(files.coordinators, `${key}.json`), c = await readJson<CoordinatorRecord>(file)
