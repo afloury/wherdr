@@ -3,12 +3,14 @@ import { EXAMPLES, common, company, github, vibe, wherdr } from '../shared/pm/ex
 import { currentStep, initialState, nextRecheck, type News, onEvent, pauseClock, planSteps, recheckNews, waitStep, stepLabels, withBase, type Effect, type StepEvent, type StepState } from '../shared/pm/steps'
 import { validateTemplate, type Template } from '../shared/pm/workflow'
 import type { Finding } from '../shared/pm/verdict'
-import { startBase, taskBase } from '../shared/pm/run'
+import { USERS_MERGE, instructionsText, startBase, taskBase, type Task } from '../shared/pm/run'
+import type { Project } from '../shared/pm/project'
 import { guardAction } from '../shared/pm/actions'
 import { runsNow } from '../shared/pm/advance'
 import { coordinatorWake } from '../shared/pm/coordinator'
 import { combineGuards } from '../shared/pm/guards'
 import { clockStops } from '../shared/pm/blocked'
+import { waitsOnYou } from '../shared/pm/board'
 
 const MIN = 60_000
 const bug: Finding = { id: 'bug', severity: 'major', title: 'Crashes on empty input', proof: 'npm test: 1 failed' }
@@ -63,6 +65,41 @@ describe('the user sends a visual merge back', () => {
     expect(r.effects).toMatchObject([{ kind: 'instruct', step: 'work', holder: 'worker' }, { kind: 'log' }])
     expect(onEvent(plan, merge, { kind: 'back', note: ' ' }, 0).refused).toBe('Say what to change')
     expect(onEvent(plan, { ...merge, at: 3 }, { kind: 'back', note: 'x' }, 0).refused).toContain('does not wait for you')
+  })
+})
+
+describe('a visual merge merged on GitHub before the user looked', () => {
+  const plan = planSteps(wherdr, { type: 'visual' })
+  const merge: StepState = { ...initialState(), started: true, at: 4, yourTurn: { reason: 'user', badge: 'Look at the screenshots, then merge' } }
+  const merged = { kind: 'action-result', ok: true, evidence: { link: 'https://github.com/o/r/pull/1' } } as const
+  const card = (state: StepState) => ({ id: 'A-1', plan, state })
+
+  it('is done, and waits in Tasks to review until the user says Seen, written to its log', () => {
+    const r = onEvent(plan, { ...merge, acting: true }, merged, 5)
+    expect(r.state).toMatchObject({ done: true, unseen: { at: 5 } })
+    expect(r.effects).toContainEqual({ kind: 'log', text: 'merge: merged on GitHub before the user looked' })
+    expect(waitsOnYou(card(r.state))).toBe(true)
+    const seen = onEvent(plan, r.state, { kind: 'seen' }, 6)
+    expect(seen.state.unseen).toBeUndefined()
+    expect(seen.effects).toEqual([{ kind: 'log', text: 'seen by the user: merged on GitHub before they looked' }])
+    expect(waitsOnYou(card(seen.state))).toBe(false)
+    expect(onEvent(plan, seen.state, { kind: 'seen' }, 7).refused).toBe('Nothing waits for your look')
+  })
+
+  it('its worker is told never to merge it, unlike a merge the engine does', () => {
+    const p = { key: 'A', name: 'App', machine: '', path: '/w/app', addedAt: 1 } as Project
+    const task = (type: string) => ({ id: 'A-1', project: 'A', title: 'T', description: '', type, state: 'todo', createdAt: 1 }) as Task
+    const run = { worktree: '/wt', branch: 'task/A-1' }
+    expect(instructionsText(p, wherdr, task('visual'), run)).toContain(USERS_MERGE)
+    expect(instructionsText(p, wherdr, task('simple'), run)).not.toContain(USERS_MERGE)
+  })
+
+  it('approved, or with nothing to look at, it just ends', () => {
+    expect(onEvent(plan, { ...merge, acting: true, approved: { by: 'user', at: 1 } }, merged, 5).state.unseen).toBeUndefined()
+    const bare = plan.map(p => (p.id === 'merge' ? { ...p, userLabel: undefined, badge: undefined } : { ...p, evidence: undefined }))
+    const r = onEvent(bare, { ...merge, acting: true }, merged, 5)
+    expect(r.state).toMatchObject({ done: true })
+    expect(r.state.unseen).toBeUndefined()
   })
 })
 

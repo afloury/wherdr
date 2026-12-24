@@ -483,6 +483,9 @@ export function parseWsFiles(out: string, cap: number, first = false): WsFiles {
 // Each file under a heading naming it, after the workflow's own instructions.
 export const wsFilesSection = (files: WsFiles['files']) => files.flatMap(f => [`## Workspace instructions (${f.path})`, '', f.text || '(empty)', ''])
 
+// A merge step the user ends (Accept, or a merge on their Git host): never the agent's.
+const usersMerge = (s: Pick<Step, 'ends' | 'action'>) => s.ends === 'user' && ['github.merge', 'git.verify-merged'].includes(s.action?.kind ?? '')
+export const USERS_MERGE = 'The merge is the user\'s: never run `gh pr merge`, nor merge on the Git host, yourself.'
 // The instructions file: the task, then every level's instructions, broadest
 // first, then the workspace's instructions files and the context folders (ws), then how to upload screenshots when a worker step asks for them, then
 // a public repository's rule (leakCheck: its own check, see ownLeakCheck). plan: the path of its
@@ -500,6 +503,7 @@ export function instructionsText(p: Project, t: Template, task: Task, run: Pick<
     ...uiGuide('task', { key: p.key }),
     ...(isPublic(p) ? publicWorkerSection(leakCheck) : []),
     `You work in ${run.worktree} on branch ${run.branch} of project ${p.name}. If you push your work to another branch, add a line \`Branch: <its name>\` to your note: the engine then follows that branch.`, '',
+    ...(typeSteps(t, task.type).some(usersMerge) ? [USERS_MERGE, ''] : []),
   ].join('\n')
 }
 

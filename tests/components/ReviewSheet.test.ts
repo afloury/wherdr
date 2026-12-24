@@ -48,6 +48,13 @@ registerEndpoint('/api/pm/review-hide', { method: 'POST', handler: async (e) => 
   cards = cards.map(c => (c.id !== b.id ? c : b.show ? { ...c, hidden: undefined } : { ...c, hidden: b.dismiss ? { kind: 'dismissed' as const } : { kind: 'snoozed' as const, until: b.until! } }))
   return { ok: true }
 } })
+const seen: string[] = []
+registerEndpoint('/api/pm/seen', { method: 'POST', handler: async (e) => {
+  const { id } = await readBody(e) as { id: string }
+  seen.push(id)
+  cards = cards.map(c => (c.id === id ? { ...c, state: { ...c.state!, unseen: undefined } } : c))
+  return { task: { id } }
+} })
 let sentBack: unknown
 registerEndpoint('/api/pm/step-back', { method: 'POST', handler: async (e) => { sentBack = await readBody(e); return { task: {} } } })
 afterEach(() => { hid.length = 0; reviewOpen.value = false; reviewFilter.value = null; accepted.length = 0 })
@@ -218,6 +225,20 @@ it('confirms Approve, then slides to the next task; a failure stays put; reduced
     await expect.poll(() => q('review-stage')?.dataset.motion).toBe('fade')
     r.unmount()
   } finally { mm.mockRestore() }
+})
+
+it('a task merged on GitHub before the user looked: done, its badge and screenshots, only Seen, which takes it off the list', async () => {
+  cards = [card('HO-M', 'home', { yourTurn: undefined, userLabel: undefined, column: 'Done', phase: 'done', state: { at: 2, started: true, done: true, unseen: { at: 1 }, proofs: {}, rounds: { review: 1 }, shots: { work: [{ file: 'aaaaaaaaaaaa.png', phase: 'after', at: 1 }] } } })]
+  reviewOpen.value = true
+  const w = await mountSuspended(Home)
+  await expect.poll(shown).toBe('HO-M')
+  expect(q('review-unseen')?.textContent).toBe('Merged on GitHub before you looked')
+  expect(sheet()!.querySelectorAll('[data-testid="shot"]').length).toBe(1)
+  expect([q('review-approve'), q('review-reject-open'), q('review-answer')]).toEqual([null, null, null])
+  q('review-seen')!.click()
+  await expect.poll(shown).toBe('done')
+  expect(seen).toEqual(['HO-M'])
+  w.unmount()
 })
 
 it('keeps its order while open: a new task goes at the end, the one on screen stays, handled elsewhere with a muted line', async () => {

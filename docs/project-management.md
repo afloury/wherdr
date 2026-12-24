@@ -1625,6 +1625,9 @@ side by side), its PR and the review's verdict in one line, then:
   the version it redoes (*Before* / *Redone*; a screen added since is *New
   screen*); a tap opens the pair full size. The To do tab shows the same.
 
+A task merged on GitHub before you looked shows its screenshots with only
+**Seen** ([Merged outside wherdr](#merged-before-you-looked)).
+
 An agent's question shows its [summary](#tldr), the options of the agent's
 `choices` line as buttons and *Another answer* with *Send*: either goes to the
 agent as if you had typed it in its conversation, and the next task slides in.
@@ -1901,6 +1904,20 @@ answers, the banner says what wherdr saw (the files and commits).
 
 It also comes back when wherdr truly cannot go on: a conflict its worker could
 not solve, a merge refused by a guard or by GitHub.
+
+<a id="merged-before-you-looked"></a>**Merged outside wherdr.** A PR merged on
+GitHub by anyone (you on GitHub, a teammate, a merge queue, GitHub's
+auto-merge) ends its merge step as merged, approved or not: nothing is left to
+merge, and the task goes on to *Done*. When the step was waiting for your look
+(a step with screenshots, or with its own button text or badge, such as *Look at
+the screenshots, then merge*) and you had not approved it yet, the task stays in
+Tasks to review until you saw it: a **Merged on GitHub before you looked**
+banner, its screenshots and report as usual, and one button, **Seen**, which
+takes it off the list and is written to the task's log (until then it is not
+archived, whatever the archive delay). There is no *Approve*
+or *Reject*: the work is merged, so a fix is a new task. A merge step with
+nothing to look at just ends. A task's worker is told never to merge a PR whose
+merge step is yours (`gh pr merge`, or a merge on the Git host).
 
 Until the merge ends, *Merging* stays loading, on the card and in
 the task sheet, with what it waits for under it: its place in the merge queue,
