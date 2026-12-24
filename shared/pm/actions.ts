@@ -47,6 +47,8 @@ export const RATE_PROBE = `gh api graphql -f query='{rateLimit{used remaining re
 // warning is never read as a result, and an error still shows where
 // herdr-core returns no stderr.
 const IN = `cd "$1" || exit 1; shift; _e=$(mktemp) || exit 1; trap 'rm -f "$_e"' EXIT;`
+// What a PR read gives the engine (prInfo): the branch's open PR, or the linked one.
+const PR_FIELDS = 'url,baseRefName,headRefOid,mergeStateStatus,statusCheckRollup,files,additions,deletions,commits'
 // Does merged PR head $p hold HEAD ($h)? A head pushed from elsewhere is fetched first.
 const HOLDS = `{ [ "$p" = "$h" ] || { git cat-file -e "$p^{commit}" 2>/dev/null || git fetch -q origin "$p" 2>/dev/null; git merge-base --is-ancestor "$h" "$p" 2>/dev/null; }; }`
 const CLEAN = `[ -z "$(git status --porcelain)" ] || { echo "uncommitted changes: commit them, then say you are done"; exit ${CODE.SEND_BACK}; };`
@@ -179,9 +181,10 @@ printf '%s\\n' "\${cur#* }"`,
   // kept to their oids. Only gh's JSON line is read, its stderr apart; none:
   // gh's output as it was, unreadable, tried again.
   // $2: the PR its worker linked, when no step of the engine opened it: that one
-  // only, never another PR of the branch; merged, it is found from any branch.
+  // only, never another PR of the branch; merged, it is found from any branch;
+  // open while the branch lists another open PR, it is read by itself (same fields).
   prInfo: `${IN} h=$(git rev-parse HEAD) || exit 1
-o=$(gh pr list --head "$1" --state open -L 1 --json url,baseRefName,headRefOid,mergeStateStatus,statusCheckRollup,files,additions,deletions,commits -q 'map(.commits |= map({oid}))' 2>"$_e") || { cat "$_e"; exit 1; }
+o=$(gh pr list --head "$1" --state open -L 1 --json ${PR_FIELDS} -q 'map(.commits |= map({oid}))' 2>"$_e") || { cat "$_e"; exit 1; }
 j=$(printf '%s\\n' "$o" | grep '^\\[' | tail -1)
 [ -n "$j" ] || { printf '%s\\n' "$h" "$o"; exit 0; }
 if [ -n "$2" ]; then
@@ -192,7 +195,11 @@ if [ -n "$2" ]; then
 $v
 EOF
     if [ "$s" = MERGED ]; then ${HOLDS} || pj=$(printf '%s\\n' "$pj" | sed 's/}$/,"stray":true}/'); j="[$pj]"
-    else case "$j" in *"\\"url\\":\\"$u\\""*) ;; *) j="[]";; esac; fi;;
+    else case "$j" in *"\\"url\\":\\"$u\\""*) ;; *)
+      [ "$s" = OPEN ] && [ "$j" != "[]" ] || { printf '%s\\n' "$h" "[]"; exit 0; }
+      o=$(gh pr view "$2" --json ${PR_FIELDS} -q '[.] | map(.commits |= map({oid}))' 2>"$_e") || { cat "$_e"; exit 1; }
+      j=$(printf '%s\\n' "$o" | grep '^\\[' | tail -1)
+      [ -n "$j" ] || { printf '%s\\n' "$h" "$o"; exit 0; };; esac; fi;;
   esac
 elif [ "$j" = "[]" ]; then
   m=$(gh pr list --head "$1" --state merged --json url,baseRefName,headRefOid -q '.[] | .headRefOid+" "+(. + {merged: true} | tojson)' 2>"$_e") || { cat "$_e"; exit 1; }

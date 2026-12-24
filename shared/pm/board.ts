@@ -234,8 +234,13 @@ export interface ToHandle { id: string, shown: string, project: string, color?: 
 // working (`working`: the client's live read of the panes; the server cannot see them and passes none),
 // unless it needs a person (needsPerson). A task whose agent works again keeps its step and guards: it
 // only leaves the counts until the agent is idle.
+// A done task merged on GitHub before the user looked (StepState.unseen) waits for their Seen too.
 export const waitsOnYou = (c: Pick<Card, 'id' | 'yourTurn' | 'state' | 'hidden' | 'needsHuman' | 'asks' | 'plan' | 'prNow' | 'queueOut'>, working: (id: string) => boolean = () => false) =>
-  !!c.yourTurn && !c.state?.done && !c.hidden && (!working(c.id) || needsPerson(c))
+  ((!!c.yourTurn && !c.state?.done) || unseenMerge(c)) && !c.hidden && (!working(c.id) || needsPerson(c))
+// Its merge step, waiting for the user's look, ended merged on GitHub without it: done, shown with
+// UNSEEN and only a Seen button until they saw it.
+export const UNSEEN = 'Merged on GitHub before you looked'
+export const unseenMerge = (c: { state?: Partial<Pick<StepState, 'done' | 'unseen'>> }) => !!c.state?.done && !!c.state.unseen
 // What needs a person whatever its agent does, so it still counts while the agent works: a *Needs you now*
 // item, an agent's question (asks) or a red CI.
 export const needsPerson = (c: Pick<Card, 'needsHuman' | 'asks' | 'plan' | 'state' | 'prNow' | 'queueOut'>) =>
@@ -245,7 +250,7 @@ export const toHandle = (cards: Card[]): ToHandle[] => cards.filter(c => waitsOn
 // Your turn, what to do and its short action; else where it stands and its column.
 export function taskRow(c: Card): ToHandle {
   const turn = c.yourTurn?.split('\n')[0]
-  const action = turn ?? (c.stopped ? `Stopped: ${c.stopped.why}` : c.held || c.sameFiles || (c.phase === 'done' ? 'Finished' : c.phase === 'todo' ? 'Not started yet' : c.holder === 'reviewer' ? 'Being reviewed' : 'Being worked on'))
+  const action = turn ?? (unseenMerge(c) ? UNSEEN : c.stopped ? `Stopped: ${c.stopped.why}` : c.held || c.sameFiles || (c.phase === 'done' ? 'Finished' : c.phase === 'todo' ? 'Not started yet' : c.holder === 'reviewer' ? 'Being reviewed' : 'Being worked on'))
   return { id: c.id, shown: c.shown, project: c.project, ...(c.color ? { color: c.color } : {}), title: c.title, action, label: turn ? handleLabel(c) : c.column, ...(c.needsHuman ? { needsHuman: c.needsHuman } : {}), ...(needsPerson(c) ? { needsPerson: true as const } : {}), ...(asker(c) ? { terminal: asker(c) } : {}) }
 }
 // The agent a task waits on, when what it waits for is that agent's question or permission.
