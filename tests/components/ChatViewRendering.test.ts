@@ -106,6 +106,21 @@ describe('conversation rendering', () => {
     } finally { w.unmount() }
   })
 
+  it('never folds another agent\'s notice: a Gemini warning or error shows whole in Compacted', async () => {
+    const idle: Pane = { ...pane, agent: 'gemini', status: 'idle' }
+    herdrState.value = { ok: true, workspaces: [], panes: [idle] }
+    items = [
+      { role: 'notice', name: 'warning', text: 'Quota almost used.\nSwitching to a smaller model.', ts: '2026-01-01T00:00:00Z' },
+      { role: 'notice', name: 'error', error: true, text: 'Request failed.\nThe API key is invalid.', ts: '2026-01-01T00:00:01Z' },
+    ]
+    const w = await mountSuspended(ChatView, { props: { pane: idle, localQueued: [] } })
+    try {
+      await expect.poll(() => w.find('.chat').text()).toContain('The API key is invalid.')
+      expect(w.find('.chat').text()).toContain('Switching to a smaller model.')
+      expect(w.find('.msg-notice-line').exists()).toBe(false)
+    } finally { w.unmount() }
+  })
+
   // Alfred's start: its card notes are joined after the start prompt (pmCoordinator.ts), shown on their own row.
   it('shows the card notes given with the start prompt as a From the card row, outside the collapsed start', async () => {
     herdrState.value = { ok: true, workspaces: [], panes: [pane] }

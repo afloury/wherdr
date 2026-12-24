@@ -757,9 +757,10 @@ const NOTICE: Record<string, [string, string]> = {
 }
 
 // `in`: the folds (a wake, a run of routine wakes) that must be open for it to show.
-// Never one line, even with Notices on Compacted: the advisor's findings and the summaries are
-// meant to be read, a scheduled prompt has its own fold.
-const WHOLE_NOTICES = new Set(['advisor', 'compaction', 'branch_summary', 'scheduled'])
+// The only notices Notices on Compacted folds to one line: omp's own (an allowlist). Any other
+// agent's notice (Gemini's info, warning, error), the advisor's findings, the summaries and a
+// scheduled prompt (its own fold) always show whole, so an error is never missed.
+const FOLDING_NOTICES = new Set(['async-result', 'async-notify', 'irc:incoming', 'launch-completion', 'lsp-late-diagnostic', 'background-tan-dispatch', 'pr-monitor'])
 type Block = ({ k: 'day', key: string, label: string }
   // `own`: it opens a turn the agent took by itself (a background task finished…).
   | { k: 'who', key: string, own?: boolean }
@@ -774,7 +775,7 @@ type Block = ({ k: 'day', key: string, label: string }
   | { k: 'system', key: string, text: string, full?: string, cmd?: boolean, ms?: number }
   // Claude Code's recap ("※ recap: …"): a quiet line, never a reply; `latest`: the last one stands out.
   | { k: 'recap', key: string, text: string, html: string, latest?: boolean }
-  // `folds`: one line when Notices is Compacted (see WHOLE_NOTICES).
+  // `folds`: one line when Notices is Compacted (see FOLDING_NOTICES).
   | { k: 'notice', key: string, label: string, icon: string, text: string, html: string, long: boolean, folds: boolean, scheduled?: boolean, ms?: number }
   // The agent's turn failed (omp: usage limit, credit balance, stalled stream…).
   | { k: 'error', key: string, text: string, long: boolean }
@@ -1060,7 +1061,7 @@ const blocks = computed<Block[]>(() => {
     } else if (it.role === 'notice') {
       const [label, icon] = NOTICE[it.name || ''] || [it.name || 'Note', 'i-lucide-info']
       // A scheduled prompt starts folded: it is not what the user wrote.
-      out.push(lazyHtml({ k: 'notice' as const, key, label: t(label), icon, text: it.text, folds: !WHOLE_NOTICES.has(it.name || ''), scheduled: it.name === 'scheduled', long: it.name === 'scheduled' || it.text.split('\n').length > SHELL_LINES || it.text.length > 1200, ...msOf(it) }, () => md(it.text)))
+      out.push(lazyHtml({ k: 'notice' as const, key, label: t(label), icon, text: it.text, folds: FOLDING_NOTICES.has(it.name || ''), scheduled: it.name === 'scheduled', long: it.name === 'scheduled' || it.text.split('\n').length > SHELL_LINES || it.text.length > 1200, ...msOf(it) }, () => md(it.text)))
     } else if (it.role === 'system' && it.name === 'recap') {
       out.push(lazyHtml({ k: 'recap' as const, key, text: it.text }, () => md(it.text, { inline: true })))
     } else {

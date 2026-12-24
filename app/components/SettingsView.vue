@@ -201,7 +201,7 @@ const defaultPaneItems = [
 ]
 const notices = conversationNotices
 const noticeItems = [
-  { label: t('Compacted'), description: t('One line per notice. Select it to read the rest.'), value: 'compact' },
+  { label: t('Compacted'), description: t('One line per notice. Click or tap the line to read the rest.'), value: 'compact' },
   { label: t('Expanded'), description: t('Show each notice in full.'), value: 'expanded' },
 ]
 const quotaMode = quotaDisplay

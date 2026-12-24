@@ -505,7 +505,9 @@ reports, agent messages, processes, diagnostics):
 
 - **Compacted** (default): one line per notice: its icon, its label and its first line, with a PR
   monitor report's link, title and state (*MERGED*), and an agent message's sender and the first
-  line of what it says. Select the line to read the rest.
+  line of what it says. Click or tap the line to read the rest; a link on it (the PR) opens its
+  page instead.
 - **Expanded**: shows each notice in full.
 
-Advisor findings, errors, compaction and branch summaries look the same with both.
+Advisor findings, errors, compaction and branch summaries look the same with both, and so does
+every other agent's notice (Gemini's info, warnings and errors).
