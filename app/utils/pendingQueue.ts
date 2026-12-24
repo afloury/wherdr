@@ -259,6 +259,20 @@ export function carryBubbles(gone: { id: string, text: string, srcs: string[] }[
   }
 }
 
+// A message Claude refused and rolled back (WHR-880): its transcript keeps
+// it (`refused`, see claudeParser) while Claude put it back into its input
+// field to be edited. Shown once: the field's own card (UnsentInput), not the
+// sent bubble too. Hidden only while the field holds it, so a refused message
+// never vanishes (WHR-801): cleared from the field, its bubble comes back.
+export function rolledBack(items: ChatItem[], input: string | null | undefined): ChatItem | null {
+  const last = input ? items.findLast(i => i.role === 'user') : undefined
+  return last?.refused && fieldHolds(input, last.text, true, true) ? last : null
+}
+export function withoutRolledBack(items: ChatItem[], input: string | null | undefined): ChatItem[] {
+  const back = rolledBack(items, input)
+  return back ? items.filter(i => i !== back) : items
+}
+
 // Claude's field holds exactly messages already shown as waiting there: its
 // own "Not sent" bubble would show the same message twice (Send now / Clear stay).
 // Matched without its photos: the field's "[Image #N]" tags may not count them.

@@ -13,7 +13,7 @@ import { sentSplit } from '~/utils/attachTiles'
 import { folderGuesses } from '~/utils/pathFallback'
 import { uploadNames, uploadSrc } from '#shared/queuedMatch'
 import { userMessageParts } from '~/utils/userMessage'
-import { type CarriedBubble, type PendingMessage, type WaitingOn, carryBubbles, inputShown, pendingLabel, pendingQueue, rememberSent } from '~/utils/pendingQueue'
+import { type CarriedBubble, type PendingMessage, type WaitingOn, carryBubbles, inputShown, pendingLabel, pendingQueue, rememberSent, rolledBack, withoutRolledBack } from '~/utils/pendingQueue'
 import { clampRange, createSelectionSettler, lastLineRect, selectionReplyPos } from '~/utils/selectionReply'
 import { addAnswer, addQuote, answerEnd, answerOf, forgetReply, isQuoted, replyTargets, rowOf, rowRef, rowSettled, tableRank, tableRef, tappedAnswer, toggleOkAll, unansweredCount, withQuestions, type Answer } from '~/utils/questionReply'
 import { applyToolUpdates, chatReadTimeoutMs, createFlipGuard, createTailLoader, itemKeys, mergeToolUpdates, nextTail, restartsTail, retainToolUpdates, swapTail, tailQuery } from '~/utils/chatTail'
@@ -926,9 +926,11 @@ onUnmounted(() => clearTimeout(turnEnd))
 // The list the blocks show (createFlipGuard): never empty while it alternates.
 let steadyItems = createFlipGuard()
 watch(() => props.pane.id, () => { steadyItems = createFlipGuard() })
-const steadyList = computed(() => steadyItems(items.value))
+// A message Claude refused and put back into its field shows there only (WHR-880).
+const chatItems = computed(() => withoutRolledBack(items.value, props.pane.draft?.text))
+const steadyList = computed(() => steadyItems(chatItems.value))
 // The guard keeps a list the reads just emptied: no empty state over it either.
-const holding = computed(() => steadyList.value !== items.value)
+const holding = computed(() => steadyList.value !== chatItems.value)
 const shownUnavailable = computed(() => (holding.value ? null : unavailable.value))
 const blocks = computed<Block[]>(() => {
   const out: Block[] = []
@@ -1793,6 +1795,11 @@ watch(() => queuedBubbles.value.map(q => q.raw).join('\0'), () => nextTick(syncC
 // wherdr's own notes in Claude's queue (a card's outcome, a wake), tagged like
 // their row in the conversation: Claude's Send now has the message it sends (WHR-550).
 const queuedNotes = computed(() => queuedList.value.filter(q => q.note))
+// Edit on Claude's field card: its text, emptied there, goes to wherdr's field.
+function editUnsent(text: string) {
+  restoreDraft(useDraft(props.pane.id), text)
+  emit('restored')
+}
 // A message the server never got: "Cancel" puts the app's copy back into the
 // field, "Retry" sends it again.
 // Its text back in the field, free to go again at once (never "Already sent").
@@ -2466,7 +2473,7 @@ defineExpose({ scrollToEnd, reload: () => setTimeout(loadChat, 400), focusSearch
             </div>
           </div>
           <!-- herdr-core: text left unsent in Claude's own input box, Claude's queue. -->
-          <UnsentInput v-if="unsentHere" :pane="unsentPane" :shown="inputShown(queuedList, pane.draft?.text)" />
+          <UnsentInput v-if="unsentHere" :pane="unsentPane" :shown="inputShown(queuedList, pane.draft?.text)" :refused="rolledBack(items, pane.draft?.text)?.text" @edit="editUnsent" />
           <CodexRestartCard v-if="restartCard" :pane-id="pane.id" />
         </div>
 
