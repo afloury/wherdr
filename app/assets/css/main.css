@@ -496,7 +496,7 @@ body.short-bottom { --safe-bottom: 0px; }
 .group-sort { margin: -8px -6px -8px auto; color: var(--dim); } /* overflow-safe: .scroll has 12-16px side padding */
 .group-sort:hover { color: var(--text); }
 /* How a heading's list is grouped, 'Group by: Status' and a chevron, opening a menu. */
-.group-title .group-pick { flex: none; margin: -8px -6px -8px auto; padding: 4px 6px; gap: 3px; color: var(--muted); font: inherit; letter-spacing: .04em; text-transform: inherit; }
+.group-title .group-pick { flex: none; margin: -8px -6px -8px auto; padding: 4px 6px; gap: 3px; color: var(--muted); font: inherit; letter-spacing: .04em; text-transform: inherit; } /* overflow-safe: .scroll has 12-16px side padding */
 .group-title .group-pick:hover { color: var(--text); }
 .group-title .group-pick [data-slot="trailingIcon"] { width: 12px; height: 12px; }
 .group-name { min-width: 0; line-height: 1.5; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
