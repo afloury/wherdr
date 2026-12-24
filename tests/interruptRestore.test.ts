@@ -224,6 +224,13 @@ describe('a prompt Claude refused and rolled back', () => {
     expect(texts([...refused, user('y', 'a1', 'fictional resend', '2026-01-01T00:00:09.000Z')]))
       .toEqual(['user:first fictional question', 'assistant:first answer', 'user:fictional resend'])
   })
+  it('also for a conversation\'s first prompt (no parent), and its resend drops it', () => {
+    const first = [user('x', null, 'fictional first prompt', '2026-01-01T00:00:02.000Z'), refusal('e', 'x')]
+    const items = parseClaude(first)
+    expect(rolledBack(items, 'fictional first prompt')?.text).toBe('fictional first prompt')
+    expect(withoutRolledBack(items, 'fictional first prompt').some(i => i.role === 'user')).toBe(false)
+    expect(texts([...first, user('y', null, 'fictional resend', '2026-01-01T00:00:09.000Z')])).toEqual(['user:fictional resend'])
+  })
   it('an ordinary API error is no refusal: the prompt stays', () => {
     const failed = refusal('e', 'x').replace('"refusal"', '"stop_sequence"')
     const items = parseClaude([...base.slice(0, 3), failed])
