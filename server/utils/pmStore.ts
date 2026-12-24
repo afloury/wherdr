@@ -78,7 +78,8 @@ export interface CoordinatorRecord {
   undelivered?: { texts: string[], why: string, at: number, queued?: true } // first messages its session never got; queued: still being typed (coordinatorFirst.ts)
   openTab?: string // Alfred's: the home tab the user had open at their last message (a note scope: all, *group:…, machine:…)
   briefs?: Record<string, number> // Alfred's: when it last ran `brief` for each scope
-  wokenBy?: WokenBy // started by a wake (or a report) while stopped: stops again once at rest (pmCoordinatorRest.ts)
+  wokenBy?: WokenBy // started by a wake while stopped: stops again once at rest (pmCoordinatorRest.ts)
+  rested?: { terminal: string, at: number } // stopped again after a wake: what came since `at` starts it again
 }
 
 export interface AutomationsFile { automations: Automation[], seen?: Record<string, Mark>, proposals?: AutomationProposal[] }
@@ -250,6 +251,22 @@ export function createPmStore(dir = path.join(DATA_DIR, 'projects')) {
       if (t && isTemplateId(t.id) && `${t.id}.json` === n) out.push({ id: t.id, ...(t.version !== undefined ? { version: t.version } : {}) })
     }
     return out
+  }
+  // In `write` only.
+  const appendWakes = async (changed: Wake[]) => {
+    if (!changed.length) return
+    const text = await fs.readFile(files.wakes, 'utf8').catch(() => '')
+    const lines = text.split('\n').filter(Boolean)
+    if (lines.length < 500) {
+      await fs.mkdir(dir, { recursive: true, mode: 0o700 })
+      // A cut append left a line without its newline: the next wake starts
+      // on a line of its own, never glued to the cut one (both lost).
+      const cut = text && !text.endsWith('\n') ? '\n' : ''
+      return fs.appendFile(files.wakes, cut + changed.map(w => JSON.stringify(w) + '\n').join(''), { mode: 0o600 })
+    }
+    const ids = new Set(changed.map(w => w.id))
+    const keep = [...readQueue(lines, Date.now(), Date.now() - sinceYesterday(Date.now())).filter(w => !ids.has(w.id)), ...changed]
+    await writeFileAtomic(files.wakes, keep.map(w => JSON.stringify(w) + '\n').join(''))
   }
   // Every write but the switch goes through here.
   const write = <T>(fn: () => Promise<T>) => serial(async () => {
@@ -504,20 +521,13 @@ export function createPmStore(dir = path.join(DATA_DIR, 'projects')) {
     // keepMs: ended wakes as old as this (default a day; the file keeps two).
     wakes: async (keepMs?: number) => readQueue((await fs.readFile(files.wakes, 'utf8').catch(() => '')).split('\n'), Date.now(), keepMs),
     // Appends the changed wakes; the file is rewritten (atomically) once it holds many old lines.
-    saveWakes: (changed: Wake[]) => write(async () => {
-      if (!changed.length) return
-      const text = await fs.readFile(files.wakes, 'utf8').catch(() => '')
-      const lines = text.split('\n').filter(Boolean)
-      if (lines.length < 500) {
-        await fs.mkdir(dir, { recursive: true, mode: 0o700 })
-        // A cut append left a line without its newline: the next wake starts
-        // on a line of its own, never glued to the cut one (both lost).
-        const cut = text && !text.endsWith('\n') ? '\n' : ''
-        return fs.appendFile(files.wakes, cut + changed.map(w => JSON.stringify(w) + '\n').join(''), { mode: 0o600 })
-      }
-      const ids = new Set(changed.map(w => w.id))
-      const keep = [...readQueue(lines, Date.now(), Date.now() - sinceYesterday(Date.now())).filter(w => !ids.has(w.id)), ...changed]
-      await writeFileAtomic(files.wakes, keep.map(w => JSON.stringify(w) + '\n').join(''))
+    saveWakes: (changed: Wake[]) => write(() => appendWakes(changed)),
+    // A change of one wake as it is on disk, in the store's queue (reasons added meanwhile stay). null back: nothing is saved.
+    updateWake: (id: string, change: (w: Wake) => Wake | null) => write(async () => {
+      const w = readQueue((await fs.readFile(files.wakes, 'utf8').catch(() => '')).split('\n'), Date.now()).find(x => x.id === id)
+      const next = w ? change(w) : null
+      if (next) await appendWakes([next])
+      return next
     }),
     incidents: async () => (await readJson<{ incidents?: Incident[] }>(files.incidents))?.incidents ?? [],
     addIncidents: (list: Omit<Incident, 'id'>[]) => write(async () => {
@@ -736,6 +746,8 @@ export function createPmStore(dir = path.join(DATA_DIR, 'projects')) {
       if (allowed.errors.length) throw badInput(allowed.errors)
       const overrides = memberOverrides(list[i]!, update)
       list[i] = { ...kept, ...overrides, ...renamed(list[i]!, next), ...(update.name ? { name: update.name } : {}), ...ownName, ...(base ? { base } : {}), ...(branchName ? { branchName } : {}), ...ownMessage, ...(update.color ? { color: update.color } : {}), ...(allowed.machines ? { machines: allowed.machines, clones: allowed.clones } : {}), ...(allowed.paused ? { paused: allowed.paused } : {}), ...(placement && placement !== 'strongest' ? { placement } : {}), ...(update.archiveAfter !== undefined ? { archiveAfter: update.archiveAfter } : {}), ...(keepBranch ? { deleteBranch: false as const } : {}), ...(releaseIdle !== undefined && releaseIdle !== DEFAULT_RELEASE_IDLE_MIN ? { releaseIdleMinutes: releaseIdle } : {}), ...(reach.length ? { reach } : {}), ...instr, ...sharedMessage }
+      if (update.stopWoken === null) delete list[i]!.stopWoken
+      else if (update.stopWoken !== undefined) list[i]!.stopWoken = update.stopWoken
       // A workspace's root skills: only None is kept (rootSkills: false).
       if (isWorkspace(rest) && update.rootSkills !== undefined) {
         const { rootSkills: _rs, ...others } = list[i]!.shared ?? {}

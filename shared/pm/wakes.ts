@@ -30,6 +30,8 @@ export interface Wake {
   hook?: string // a webhook's id: its pending messages go as one (names may repeat across a workspace's members)
   reasons: string[]
   createdAt: number
+  askedAt?: number // its newest reason, when later than createdAt: only one that came after the stop starts a stopped coordinator
+  projects?: string[] // the projects it is about, when not the coordinator's own alone: a workspace's members (their own stopWoken)
   deliveredAt?: number
   ackedAt?: number
   tries: number // deliveries so far
@@ -48,16 +50,25 @@ const same = (a: Pick<Wake, 'kind' | 'about' | 'hook'>, b: Pick<Wake, 'kind' | '
 const pendings = (q: Wake[], c: string) => mine(q, c).filter(w => w.deliveredAt === undefined && !w.ended)
 const pendingOf = (q: Wake[], c: string, like?: Pick<Wake, 'kind' | 'about' | 'hook'>) => pendings(q, c).find(w => !like || same(w, like))
 const isOpen = (w: Wake) => w.deliveredAt !== undefined && w.endedAt === undefined
+// The projects two wakes are about, together.
+const projectsOf = (c: string, ...lists: (string[] | undefined)[]): Pick<Wake, 'projects'> => {
+  const all = [...new Set(lists.flatMap(l => l ?? [c]))]
+  return all.every(k => k === c) ? {} : { projects: all }
+}
 
 // New reasons join the coordinator's pending wake of the same kind (and step),
 // or start one: each wake keeps one source. Returns the changed wake.
-export function enqueue(q: Wake[], coordinator: string, reasons: string[], now: number, id: string, runNow = false, from: Pick<Wake, 'kind' | 'about' | 'scheduled'> = {}): Wake {
+export type WakeFrom = Pick<Wake, 'kind' | 'about' | 'scheduled' | 'projects'>
+export function enqueue(q: Wake[], coordinator: string, reasons: string[], now: number, id: string, runNow = false, from: WakeFrom = {}): Wake {
   const like = { kind: from.kind ?? 'autopilot', ...(from.about ? { about: from.about } : {}) }
   const p = pendingOf(q, coordinator, like)
   const add = (old: string[]) => [...old, ...reasons.filter(r => !old.includes(r))]
   const flags = { ...(runNow ? { now: true as const } : {}), ...(from.scheduled ? { scheduled: true as const } : {}) }
-  if (p) return { ...p, reasons: add(p.reasons), ...flags }
-  return { id, coordinator, ...like, reasons: add([]), createdAt: now, tries: 0, ...flags }
+  if (!p) return { id, coordinator, ...like, reasons: add([]), createdAt: now, tries: 0, ...projectsOf(coordinator, from.projects), ...flags }
+  const all = add(p.reasons), { started, ...rest } = p
+  // Something new to say: it may start its stopped coordinator again.
+  const asked = runNow || all.length > p.reasons.length ? { askedAt: now } : started ? { started } : {}
+  return { ...rest, reasons: all, ...asked, ...projectsOf(coordinator, p.projects, from.projects), ...flags }
 }
 
 // The first line: its kind, a step check's task and step, a scheduled wake, its id.
@@ -111,12 +122,13 @@ export function splitWakes(text: string): TurnPart[] {
 }
 
 // The coordinators (keys: the task's project, the main one) that get the
-// engine's give-up on a block (selfFix.ts): each running with its autopilot
+// engine's give-up on a block (selfFix.ts): each running (or `hears`: never
+// started, and a wake may start it) with its autopilot
 // on, in its hours. A give-up needs judgment: it wakes whatever the events.
-export const wakesFor = (keys: string[], coordinator: (key: string) => { terminal?: string, autopilot?: Autopilot } | undefined, now: number) =>
+export const wakesFor = (keys: string[], coordinator: (key: string) => { terminal?: string, hears?: boolean, autopilot?: Autopilot } | undefined, now: number) =>
   keys.filter((key) => {
     const c = coordinator(key), ap = c?.autopilot
-    return !!c?.terminal && !!ap?.on && inHours(ap.hours, new Date(now))
+    return (!!c?.terminal || !!c?.hears) && !!ap?.on && inHours(ap.hours, new Date(now))
   })
 
 // What a wake may do beyond answering a question: a project coordinator's, its autopilot on.
@@ -163,7 +175,7 @@ export function tickWakes(q: Wake[], coordinator: string, { status, lastUserAt, 
     if (w.tries >= WAKE.TRIES || status === 'gone') { notify = put({ ...w, endedAt: w.endedAt ?? now, ended: 'unanswered' }); continue }
     const other = pendingOf(cur(), coordinator, w)
     if (other) put({ ...other, ended: 'merged', endedAt: now })
-    put({ ...w, deliveredAt: undefined, idleSince: undefined, endedAt: undefined, ended: undefined, reasons: [...w.reasons, ...(other?.reasons ?? []).filter(r => !w.reasons.includes(r))], ...(other?.now ? { now: true as const } : {}), ...(other?.scheduled ? { scheduled: true as const } : {}) })
+    put({ ...w, deliveredAt: undefined, idleSince: undefined, endedAt: undefined, ended: undefined, reasons: [...w.reasons, ...(other?.reasons ?? []).filter(r => !w.reasons.includes(r))], ...(other?.now ? { now: true as const } : {}), ...(other?.scheduled ? { scheduled: true as const } : {}), ...(other ? { askedAt: other.askedAt ?? other.createdAt, ...projectsOf(coordinator, w.projects, other.projects) } : {}) })
   }
   // Never in the middle of a turn nor on a usage limit; not within a minute of
   // the user's message, nor over an open wake, unless the user asked to run now.
@@ -205,9 +217,11 @@ const PER_TICK = new Set<WakeSkip['what']>(['engine', 'question'])
 export const addSkip = (skips: WakeSkip[] | undefined, s: WakeSkip): WakeSkip[] | undefined =>
   PER_TICK.has(s.what) && skips?.some(x => x.what === s.what && x.why === s.why && s.at - x.at < SKIP_AGAIN_MS) ? undefined : [...(skips ?? []).filter(x => s.at - x.at < SKIPS_KEPT_MS), s]
 
-// The pending wake that may start its stopped coordinator now: ready, not too old to be delivered, not tried yet.
-export const startingWake = (q: Wake[], coordinator: string, now: number) =>
-  pendings(q, coordinator).find(w => !w.started && now - w.createdAt < WAKE.TIMEOUT_MS)
+// The pending wake that may start its stopped coordinator now: ready, not too old to be delivered, not tried yet, and
+// with a reason that came once it was stopped (one queued while it ran does not undo the user's Stop). on: the user chose so for it.
+export const startingWake = (q: Wake[], coordinator: string, now: number, stoppedAt = 0, on: (w: Wake) => boolean = () => true) =>
+  pendings(q, coordinator).find(w => !w.started && now - w.createdAt < WAKE.TIMEOUT_MS
+    && (w.askedAt ?? w.createdAt) >= stoppedAt && on(w))
 
 // Nothing left of its wakes: none waits, and each one sent is acked, or given up after its second try.
 export const wakesSettled = (q: Wake[], coordinator: string) =>
