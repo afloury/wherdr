@@ -37,7 +37,7 @@ export const PI_ENVIRON_SH = `case "$1" in ''|*[!0-9]*) exit 0 ;; esac
 head -c 262144 "/proc/$1/environ" 2>/dev/null | tr '\\n\\0' ' \\n' | grep -E '^PI_CODING_AGENT_(DIR|SESSION_DIR)=' || true`
 
 const baseOf = (s: string) => s.split(/[/\\]/).pop() || '', isPiBin = (s: string) => /^(?:pi(?:\.js|-rpc)?)$/.test(baseOf(s))
-const isPiArgv = (a: readonly string[] | undefined) => Boolean(a?.length && (isPiBin(a[0]!) || (/^(?:node(?:js)?|bun|tsx|npx)$/.test(baseOf(a[0]!)) && a[1] && isPiBin(a[1]))))
+export const isPiArgv = (a: readonly string[] | undefined) => Boolean(a?.length && (isPiBin(a[0]!) || (/^(?:node(?:js)?|bun|tsx|npx)$/.test(baseOf(a[0]!)) && a[1] && isPiBin(a[1]))))
 const hasFlags = (a: readonly string[] | undefined) => Boolean(a?.some(x => /^(?:--no-session|-c|--continue|-r|--resume|(?:--agent-dir|--session-dir|--session|--session-id)(?:=|$))/.test(x)))
 const isJsonl = (f: string) => Boolean(f) && !f.includes('\0') && f.endsWith('.jsonl')
 const stripBlobs = (s: string) => (s.length > 50000 ? s.replace(/"data"\s*:\s*"[A-Za-z0-9+/=]{500,}"/g, '"data":""').replace(/"data:image\/[^"]{500,}"/g, '""') : s)
@@ -138,17 +138,35 @@ async function readHeaderId(fs: MachineFs, file: string): Promise<string | undef
   const buf = Buffer.from(raw), nl = buf.indexOf(0x0a), line = (nl < 0 ? buf : buf.subarray(0, nl)).toString('utf8').replace(/\r$/, '').trim(); if (!line) return undefined
   try { const d = JSON.parse(line) as Json; return d?.type === 'session' && typeof d.id === 'string' && d.id ? d.id : undefined } catch { return undefined }
 }
-async function matchDir(fs: MachineFs, dir: string, home: string, token: string, exactOnly: boolean) {
+async function matchDir(
+  fs: MachineFs,
+  dir: string,
+  home: string,
+  token: string,
+  exactOnly: boolean,
+  accept: (file: string) => Promise<string | null>,
+) {
   const entries = await listJsonl(fs, dir, home), suffix = `_${token}.jsonl`, exact = `${token}.jsonl`
-  const fast = exactOnly ? entries.find(e => e.name.endsWith(suffix) || e.name === exact) : undefined; if (fast) return { file: fast.file, id: token, mtimeMs: fast.mtimeMs }
+  if (exactOnly) {
+    for (const e of entries) {
+      if ((e.name.endsWith(suffix) || e.name === exact) && await accept(e.file)) return { file: e.file, id: token, mtimeMs: e.mtimeMs }
+    }
+  }
   const hits: Array<{ file: string, id: string, mtimeMs: number, exact: boolean }> = []
   for (const e of entries) {
+    if (fs === localFs && !(await accept(e.file))) continue
     const id = (await readHeaderId(fs, e.file)) || ''
-    if (exactOnly) { if (id === token) return { file: e.file, id: token, mtimeMs: e.mtimeMs } }
-    else if (e.name.endsWith(suffix) || e.name === exact || id === token) hits.push({ file: e.file, id: id || token, mtimeMs: e.mtimeMs, exact: true })
-    else if (id.startsWith(token) || e.name.includes(`_${token}`)) hits.push({ file: e.file, id: id || token, mtimeMs: e.mtimeMs, exact: false })
+    if (exactOnly) {
+      if (id === token && await accept(e.file)) return { file: e.file, id: token, mtimeMs: e.mtimeMs }
+    } else if (e.name.endsWith(suffix) || e.name === exact || id === token) {
+      hits.push({ file: e.file, id: id || token, mtimeMs: e.mtimeMs, exact: true })
+    } else if (id.startsWith(token) || e.name.includes(`_${token}`)) {
+      hits.push({ file: e.file, id: id || token, mtimeMs: e.mtimeMs, exact: false })
+    }
   }
-  return hits.sort((a, b) => Number(b.exact) - Number(a.exact) || b.mtimeMs - a.mtimeMs || b.file.localeCompare(a.file))[0] ?? null
+  hits.sort((a, b) => Number(b.exact) - Number(a.exact) || b.mtimeMs - a.mtimeMs || b.file.localeCompare(a.file))
+  for (const h of hits) if (await accept(h.file)) return h
+  return null
 }
 /** Deterministically locate a pi pane's `.jsonl` transcript file or return `null`. */
 export async function locatePiSession(deps: LocatePiDeps, pane: PiPane): Promise<PiLoc | null> {
@@ -174,19 +192,19 @@ export async function locatePiSession(deps: LocatePiDeps, pane: PiPane): Promise
       return (await fs.stat(f)).isFile ? f : null
     } catch (e) { if (isMissing(e)) return null; throw e }
   }
-  if (args.sessionId !== undefined) { const h = sessionDir ? await matchDir(fs, sessionDir, home, args.sessionId, true) : null; return h ? { file: h.file, session: args.sessionId, guessed: false } : null }
+  if (args.sessionId !== undefined) { const h = sessionDir ? await matchDir(fs, sessionDir, home, args.sessionId, true, existingJsonl) : null; return h ? { file: h.file, session: args.sessionId, guessed: false } : null }
   if (args.session !== undefined) {
     const val = args.session.trim(); if (!val || val.includes('\0')) return null
     if (val.includes('/') || val.includes('\\') || val.endsWith('.jsonl')) { const f = (await existingJsonl(val)) || (sessionDir && !val.includes('/') && !val.includes('\\') && !val.includes('..') ? await existingJsonl(p.join(sessionDir, val)) : null); return f ? { file: f, session: (await readHeaderId(fs, f)) || p.basename(f, '.jsonl'), guessed: false } : null }
     if (!isValidPiSessionId(val)) return null
-    let hit = sessionDir ? await matchDir(fs, sessionDir, home, val, false) : null
-    if (!hit) for (const d of (await fs.readdir(p.join(agentDir, 'sessions')).catch(e => { if (isMissing(e)) return []; throw e })).filter(n => !n.startsWith('.')).sort().reverse()) { const full = p.join(agentDir, 'sessions', d), h = full === sessionDir ? null : await matchDir(fs, full, home, val, false); if (h && (!hit || ((h.id === val) !== (hit.id === val) ? h.id === val : h.mtimeMs !== hit.mtimeMs ? h.mtimeMs > hit.mtimeMs : h.file > hit.file))) hit = h }
+    let hit = sessionDir ? await matchDir(fs, sessionDir, home, val, false, existingJsonl) : null
+    if (!hit) for (const d of (await fs.readdir(p.join(agentDir, 'sessions')).catch(e => { if (isMissing(e)) return []; throw e })).filter(n => !n.startsWith('.')).sort().reverse()) { const full = p.join(agentDir, 'sessions', d), h = full === sessionDir ? null : await matchDir(fs, full, home, val, false, existingJsonl); if (h && (!hit || ((h.id === val) !== (hit.id === val) ? h.id === val : h.mtimeMs !== hit.mtimeMs ? h.mtimeMs > hit.mtimeMs : h.file > hit.file))) hit = h }
     return hit ? { file: hit.file, session: hit.id, guessed: false } : null
   }
   if (pane.agentSession) {
     const s = String(pane.agentSession).trim()
     if (isJsonl(s)) { const f = await existingJsonl(s); return f ? { file: f, session: f, guessed: false } : null }
-    if (sessionDir && isValidPiSessionId(s)) { const h = await matchDir(fs, sessionDir, home, s, true); if (h) return { file: h.file, session: s, guessed: false } }
+    if (isValidPiSessionId(s)) { const h = sessionDir ? await matchDir(fs, sessionDir, home, s, true, existingJsonl) : null; return h ? { file: h.file, session: s, guessed: false } : null }
   }
   if (!sessionDir) return null
   const cands = (await listJsonl(fs, sessionDir, home)).filter(e => (args.continues || !pane.bornAt || e.mtimeMs >= pane.bornAt - PI_STALE_SLACK) && !usedFiles?.has(e.file)).sort((a, b) => b.mtimeMs - a.mtimeMs || b.name.localeCompare(a.name))
