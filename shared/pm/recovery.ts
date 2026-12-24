@@ -5,7 +5,7 @@
 // soon after a resume goes to the coordinator instead. Pure:
 // server/utils/pmRecovery.ts reads the machines and starts the agents.
 import { afterIds } from './advance'
-import { CAUSE_TEXT, incidentLine, recovering, type Incident, type Recovery } from './incident'
+import { CAUSE_TEXT, incidentLine, loginStopped, recovering, type Incident, type Recovery } from './incident'
 import type { Task } from './run'
 
 // A new failure this soon after the engine's resume, for the same cause, is "in a row".
@@ -32,6 +32,19 @@ export function interrupted(task: Task, i: Pick<Incident, 'id' | 'cause' | 'mach
 // offline keeps its tasks waiting, whatever the cause; a login, until renewed after the task stopped on it.
 export const causeGone = (r: Pick<Recovery, 'cause' | 'at'>, now: { online: boolean, limited: boolean, renewed?: number }) =>
   now.online && !(r.cause === 'limit' && now.limited) && !(r.cause === 'login' && !((now.renewed ?? 0) > r.at))
+
+// "I logged in" on a login incident: the open login incidents of the same
+// account and machine are renewed, and their tasks stopped on that login, the
+// escalated ones too, wait for the engine's restart again. Never a task stopped for another cause.
+export function loginRenewed(i: Pick<Incident, 'machine' | 'program'>, incidents: Incident[], tasks: Task[]) {
+  const same = incidents.filter(x => x.cause === 'login' && x.machine === i.machine && (x.program ?? 'claude') === (i.program ?? 'claude'))
+  const ids = new Set(same.map(x => x.id))
+  const restart = tasks.filter(t => loginStopped(t) && ids.has(t.recovery!.incident)).map((t) => {
+    const x = same.find(y => y.id === t.recovery!.incident)!
+    return { ...t, waiting: `${incidentLine(x)}: wherdr resumes it ${resumesWhen(x)}`, recovery: { ...t.recovery!, waits: true as const } }
+  })
+  return { renew: same.filter(x => !x.renewed).map(x => x.id), restart }
+}
 
 // The recovering tasks the engine may resume, oldest first: none whose
 // earlier tasks (after) are still recovering. Those wait for them.
