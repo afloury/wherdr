@@ -1,7 +1,8 @@
 // What a task that waits for the user asks of them, for the "To do" tab its
 // sheet opens on (TaskSheet). undefined: it does not wait for the user.
 // merge: a step of the user's after screenshots (look, then merge or send back).
-// decide: the choice after N send-backs. stopped: how to go on. step: a step
+// decide: the choice after N send-backs. stopped: how to go on. login: stopped
+// on a login failure again right after wherdr restarted it (Start again). step: a step
 // that ends with the user's button. ask: the agent's question or permission.
 // refused: a failed engine action (a merge refused). review: a review over its
 // time limit or whose reviewer stopped, with no verdict (Restart the review).
@@ -16,7 +17,7 @@ import { actionFix } from '#shared/pm/refusal'
 // How long a button that went through says so (Approved, Sent back) before what comes next.
 export const DONE_MS = 400
 
-export type TodoKind = 'merge' | 'decide' | 'stopped' | 'step' | 'ask' | 'refused' | 'review' | 'coordinator' | 'blocked'
+export type TodoKind = 'merge' | 'decide' | 'stopped' | 'login' | 'step' | 'ask' | 'refused' | 'review' | 'coordinator' | 'blocked'
 
 // The steps before the current one with screenshots, newest first.
 export const shotSteps = (c: Pick<Card, 'plan' | 'state'>) =>
@@ -38,6 +39,7 @@ export const fixFirst = (c: Card, kind: TodoKind | undefined) => fixable(c, kind
 
 export function taskTodo(c: Card): TodoKind | undefined {
   if (c.stopped) return 'stopped'
+  if (c.loginStop && !c.state?.done) return 'login'
   if (coordinatorWait(c)) return 'coordinator'
   // An approved merge on its way keeps its tab, its Merge loading until it ends.
   if (c.userLabel && mergeWaits(c) !== undefined) return shotSteps(c).length ? 'merge' : 'step'

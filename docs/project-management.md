@@ -2278,7 +2278,13 @@ Once the cause is gone, the engine resumes it by itself, every minute:
   minute, never a second worker on the task;
 - **once in a row**: stopped again for the same cause within an hour of the
   engine's resume, it is not resumed again: the incident's wake says so, and
-  the task waits in Your turn until it is started again.
+  the task waits in Your turn until it is started again. A task stopped again
+  on its **login** says so in Tasks to review (*Stopped: its login expired on
+  host-b again, right after wherdr restarted it*) with **Start again** (the
+  task's Continue: its stuck agent ends, a new one goes on where it stopped);
+  *I logged in* on Home's login notice restarts it too, with every task of
+  that account and machine stopped on its login, never one stopped for another
+  cause. The notice goes once they all run again.
 
 Its Log says *resumed after incident …*, and a stall or a step past its time
 limit from the outage leaves Tasks to review once the task works again.

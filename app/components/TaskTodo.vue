@@ -142,6 +142,11 @@ const ASK_LABEL: Record<WaitKind, [string, string]> = { question: ['Its agent as
 
     <p v-else-if="kind === 'stopped'" class="todo-say" data-testid="task-badge">{{ stoppedText(card.stopped!) }} · {{ fmtDateTime(card.stopped!.at) }}</p>
 
+    <template v-else-if="kind === 'login'">
+      <p class="todo-say" data-testid="task-badge">{{ tl(`Stopped: its login expired on ${card.loginStop} again, right after wherdr restarted it`) }}</p>
+      <p class="muted">{{ tl('Log in there again, then start it again: its agent goes on where it stopped. I logged in on the login notice restarts it too.') }}</p>
+    </template>
+
     <template v-else-if="kind === 'ask'">
       <p class="mono-label">{{ tl(...ASK_LABEL[card.asks!.kind]) }}</p>
       <p class="todo-say task-desc" data-testid="task-badge">{{ card.asks!.text }}</p>
@@ -190,6 +195,7 @@ const ASK_LABEL: Record<WaitKind, [string, string]> = { question: ['Its agent as
           <small class="muted">{{ tl(CHOICE_MEANING[o]) }}</small>
         </div>
       </template>
+      <UButton v-else-if="kind === 'login'" color="primary" size="xl" :icon="confirmed === 'resume:continue' ? 'i-lucide-check' : 'i-lucide-play'" :class="{ confirmed: confirmed === 'resume:continue' }" :loading="sending('resume:continue')" :disabled="busy" data-testid="todo-login-start" @click="act('resume:continue', () => emit('resume', 'continue'))">{{ tl('Start again') }}</UButton>
       <template v-else-if="kind === 'stopped'">
         <div v-for="how in RESUMES" :key="how" class="todo-choice">
           <UButton size="xl" :color="how === 'continue' ? 'primary' : 'neutral'" :variant="how === 'continue' ? 'solid' : 'outline'" :class="{ confirmed: confirmed === `resume:${how}` }" :icon="confirmed === `resume:${how}` ? 'i-lucide-check' : undefined" :loading="sending(`resume:${how}`)" :disabled="busy" :data-resume="how" @click="act(`resume:${how}`, () => emit('resume', how))">{{ tl(...RESUME_LABEL[how]) }}</UButton>

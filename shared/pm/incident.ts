@@ -50,6 +50,8 @@ export const recovering = (t: Pick<Task, 'state' | 'run' | 'recovery' | 'stopped
 // Stopped again right after the engine resumed it: the engine wakes the coordinator itself, once.
 export const escalated = (t: Pick<Task, 'state' | 'run' | 'recovery'>) =>
   t.state === 'waiting' && !!t.recovery && !t.recovery.waits && t.recovery.n > 1 && t.recovery.run === t.run
+// Escalated on a login failure: waits for the user (Start again in its review card, or I logged in).
+export const loginStopped = (t: Pick<Task, 'state' | 'run' | 'recovery'>) => escalated(t) && t.recovery!.cause === 'login'
 
 export const CAUSE_TEXT: Record<Cause, string> = {
   'offline': 'the machine is offline or unreachable (its herdr-core does not answer)',

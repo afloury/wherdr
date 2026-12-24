@@ -16,7 +16,7 @@ import { sameFilesText } from './files'
 import { MERGE_REFUSED, ordinal } from './mergeQueue'
 import { agentCatchingUp, refusalSaid, turnText, type Told } from './refusal'
 import { AGENT_ENDED, retriesAction, waitsShort, wasReleased } from './release'
-import { recovering } from './incident'
+import { loginStopped, recovering } from './incident'
 import { needsHumanOpen, needsHumanTurn, type NeedsHuman } from './needsHuman'
 import { showIds } from './projectKey'
 import { repliedOpen } from './elsewhere'
@@ -55,6 +55,7 @@ export interface Card {
   plan: PlannedStep[]
   state?: StepState
   stopped?: Stopped // who stopped it and why: Continue, Take it as it is or Archive
+  loginStop?: string // stopped on a login failure again right after wherdr restarted it, on this machine: Start again (loginStopped)
   removable?: true // never started (no agent, worktree or branch) and no open task waits for it: the user may remove it
   after?: string[] // tasks of the same project it starts after
   parked?: { on: string, need: string, room?: string } // its worker waits for this task or repository, or (room) for room on this machine (park.ts)
@@ -178,6 +179,7 @@ export function cardOf(task: Task, plan: PlannedStep[], runs: Run[], now = Date.
     ...(task.workReports?.length ? { workReports: task.workReports } : {}),
     ...(replied ? { replied } : {}),
     ...(task.stopped ? { stopped: task.stopped } : {}),
+    ...(!task.stopped && loginStopped(task) ? { loginStop: task.recovery!.label } : {}),
     ...(task.state === 'waiting' && task.waitKind ? { asks: { kind: task.waitKind, text: task.waiting?.split('\n')[0] ?? '', ...askedOf(task) } } : {}),
     // Waiting for the engine to resume it after an incident, or for its agent to start again (watchdog.ts): shown as a wait, not the user's turn.
     ...(task.held && (task.state === 'todo' || task.state === 'working') ? { held: task.held } : recovering(task) ? { held: task.held || task.waiting || 'Waiting' } : s?.mergeWait && s.acting && !s.done ? { held: s.mergeWait } : {}),

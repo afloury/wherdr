@@ -10,6 +10,8 @@ import { taskPlan, type Run, type Task } from '../../shared/pm/run'
 import { killTerminal } from './pmProcs'
 import { roomParked, roomPauseRefusal, roomResumeText } from '../../shared/pm/park'
 import { currentStep } from '../../shared/pm/steps'
+import { interruptedWhy } from '../../shared/pm/recovery'
+import { loginStopped } from '../../shared/pm/incident'
 
 export async function load(deps: PmLaunchDeps, id: unknown) {
   const task = await deps.store.task(id)
@@ -83,7 +85,10 @@ export async function removeTask(deps: Pick<PmLaunchDeps, 'store'>, id: unknown,
 
 export async function resumeTask(deps: PmLaunchDeps, id: unknown, how: Resume, by: Stopper, logBy: string): Promise<Task> {
   const { store } = deps
-  const { task, plan } = await load(deps, id)
+  const { task: loaded, plan } = await load(deps, id)
+  // Stopped on a login failure (no longer resumed by itself): Start again takes it up as a stopped task.
+  const login = loginStopped(loaded) && !loaded.stopped ? loaded.recovery! : undefined
+  const task = login ? { ...loaded, stopped: { by: 'the engine', why: interruptedWhy(login), at: login.at } } : loaded
   const s = task.step!
   const refused = resumeRefusal(task, how, by, plan[s?.at ?? -1])
   if (refused) throw new HerdrError('refused', refused)
@@ -98,7 +103,14 @@ export async function resumeTask(deps: PmLaunchDeps, id: unknown, how: Resume, b
     return store.logTask({ ...going, state: 'working', step: r.state }, logBy, `${plan[s.at]!.id}: taken as it is, ${next}`)
   }
   // Continue: a new agent for the step, in the same worktree; a worker reads a handover note first.
-  const worker = (await store.runs()).filter(r => r.task === task.id && r.role === 'worker').sort((a, b) => b.startedAt - a.startedAt)[0]
+  const runs = await store.runs()
+  // The agent still on its login prompt ends first, as the engine's restart does (pmRecovery.ts).
+  const stuck = login && runs.find(r => r.id === login.run && r.state !== 'ended')
+  if (stuck) {
+    if (stuck.terminal) await killTerminal(deps, stuck.terminal).catch(() => {})
+    await store.saveRun({ ...stuck, state: 'ended', endedBy: 'exit' })
+  }
+  const worker = runs.filter(r => r.task === task.id && r.role === 'worker').sort((a, b) => b.startedAt - a.startedAt)[0]
   const paused = room && !task.stopped ? { ...task, stopped: { by: 'the coordinator', why: `it paused the task to free room on ${room.room}: ${room.need}`, at: room.at } } : undefined
   const handover = plan[s.at]?.holder === 'worker' && worker ? handoverText(paused ?? task, plan, worker.branch, worker) : undefined
   // Paused, not stopped: still working, its worker started again (the same conversation when it can).
