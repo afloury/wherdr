@@ -180,8 +180,8 @@ like any coordinator.
 
 - **All** (the default): every one.
 - **Active**: the running ones, even if idle (not *Stopped*, not *Not started*), and any that *Working* keeps.
-- **Working**: those working now, and those with a task of their project working or waiting for you
-  now, stopped or not. An idle conversation, however recent, is not enough.
+- **Working**: those working or waiting for you now, and those with a task of their project working or
+  waiting for you now, stopped or not: the same rule that shows a row's task chips. An idle conversation, however recent, is not enough.
 
 The tooltip of each option says the same in a few words. With *Active* or *Working* the count reads *5 of 12*. A workspace counts its members' tasks as its own, and
 lists the members the same rule keeps (*Active*: all of them while its coordinator runs).

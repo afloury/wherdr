@@ -17,11 +17,10 @@
 // play icon while stopped or not started (no chevron: the whole card opens it,
 // WHR-755); its agent and state are in its tooltip.
 // Their order is the user's (drag a row by its handle, or long press it on a
-// phone). Every coordinator shows (WHR-739): to see fewer, a project tab or a
-// group of projects (useProjectBar.ts, Add to group… in a row's menu) focuses
-// the list, under COORDINATOR for a single project.
-// Show, on the header (this device): all of them, the active ones, or those working
-// (coordinatorActivity.ts), and in a workspace such members.
+// phone). Show, on the header (this device), keeps all of them, the running ones, or
+// those working or waiting for the user (coordinatorActivity.ts), and in a workspace such
+// members. A project tab or a group of projects (useProjectBar.ts, Add to group… in a
+// row's menu) also focuses the list (WHR-739), under COORDINATOR for a single project.
 // An active row lists its tasks at work or waiting for the user as chips under
 // it (CoordinatorChips.vue), on the machine tab's machines.
 import { canResume, liveCounts, type CoordinatorView } from '#shared/pm/coordinator'
@@ -59,17 +58,20 @@ const chipsOf = (c: CoordinatorView) => (c.main ? [] : coordinatorChips(rowState
 const SHOW: Record<CoordinatorShow, { label: string, tip: string, none?: string }> = {
   all: { label: tl('All'), tip: tl('Every coordinator, stopped ones too') },
   active: { label: tl('Active'), tip: tl('Coordinators that are running, even if idle'), none: tl('No active coordinators') },
-  working: { label: tl('Working'), tip: tl('A coordinator at work now, or with a task working or waiting for you'), none: tl('No coordinators working') },
+  working: { label: tl('Working'), tip: tl('A coordinator at work or waiting for you, or with a task working or waiting for you'), none: tl('No coordinators working') },
 }
 const showItems = computed(() => (Object.keys(SHOW) as CoordinatorShow[]).map(s => ({
   label: SHOW[s].label, tip: SHOW[s].tip, type: 'checkbox' as const, checked: coordinatorsShow.value === s, onUpdateChecked: () => { coordinatorsShow.value = s },
 })))
 const atWork = computed(() => new Set(livePanes.value.filter(p => p.task && ['working', 'blocked'].includes(paneGroup(p))).map(p => taskProject(p.task)!)))
-const visible = computed(() => sorted.value.filter(c =>
-  coordinatorShown(coordinatorsShow.value, c, { running: !!coordinatorPane(c), status: rowState(c).status, atWork: atWork.value })))
+// The rows Show keeps, by the rule the chips follow (coordinatorActive): its chips count as its live tasks.
+const shownChips = computed(() => sorted.value.flatMap((c) => {
+  const chips = chipsOf(c)
+  return coordinatorShown(coordinatorsShow.value, { ...rowState(c), chips: chips.length, running: !!coordinatorPane(c) }) ? [{ c, chips }] : []
+}))
+const visible = computed(() => shownChips.value.map(r => r.c))
 const membersShown = (c: CoordinatorView) =>
   (c.workspace?.members ?? []).filter(m => memberShown(coordinatorsShow.value, m, { running: !!coordinatorPane(c), atWork: atWork.value }))
-const shownChips = computed(() => visible.value.map(c => ({ c, chips: chipsOf(c) })))
 const list = ref<HTMLElement | null>(null)
 // A drop: the rows shown (a tab may show only some) swap places among themselves.
 const dnd = useDragOrder(list, (slots) => {
@@ -356,7 +358,7 @@ onUnmounted(() => clearInterval(timer))
 .coord-title { gap: 8px; white-space: nowrap; }
 .coord-title::before { flex: 0 1 18px; }
 .coord-title .count, .coord-show { letter-spacing: .04em; }
-.coord-show { margin: -8px -6px -8px auto; padding: 4px 6px; gap: 3px; color: var(--muted); font: inherit; letter-spacing: .04em; text-transform: inherit; }
+.coord-show { margin: -8px 0 -8px auto; padding: 4px 0 4px 6px; gap: 3px; color: var(--muted); font: inherit; letter-spacing: .04em; text-transform: inherit; }
 .coord-show:hover { color: var(--text); }
 .coord-show :deep([data-slot="trailingIcon"]) { width: 12px; height: 12px; }
 .coord-none { margin: 0; font-size: 13px; }
@@ -391,7 +393,9 @@ onUnmounted(() => clearInterval(timer))
 /* Beside the row's button, which cannot hold the link. */
 .coord-line { display: flex; align-items: center; }
 .coord-line > .coord-row { flex: 1; min-width: 0; }
-.coord-needs { flex: none; padding-right: 10px; }
+/* As tall as the row, and clipping: "n need you"'s hit area stays in its own box, never over the
+   row's button beside it nor above the card. */
+.coord-needs { flex: none; align-self: stretch; display: flex; align-items: center; overflow: hidden; padding: 0 10px 0 6px; }
 .dragging .coord-item { transition: transform .15s; }
 .coord-item.moving { z-index: 3; transition: none; box-shadow: 0 4px 12px rgb(0 0 0 / .25); }
 .coord-grip { position: absolute; z-index: 1; left: 0; top: 0; bottom: 0; width: 22px; border: 0; background: var(--surface-2); color: var(--dim); cursor: grab; opacity: 0; touch-action: none; }

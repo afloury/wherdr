@@ -357,7 +357,7 @@ it('a drag by the handle saves the new order (WHR-331)', async () => {
   } finally { rect.mockRestore() }
 })
 
-it('every coordinator shows, no filters; Add to group… files its project in a group, or a new one (WHR-739)', async () => {
+it('Show: All, the default, lists every coordinator; Add to group… files its project in a group, or a new one (WHR-739)', async () => {
   desk.value = true
   projectGroups.value = [{ id: '*group:work', name: 'Work', projects: ['AA'] }]
   try {
@@ -522,8 +522,8 @@ it('Show: All, Active (running ones) or Working, coordinators and members, count
     expect(w.findAll('[data-testid="workspace-member"]').map(m => m.find('a').text())).toEqual(['WAweb-app'])
     expect(readCoordinatorsShow()).toBe('working')
 
-    // A task agent of a stopped project starts: its row is back at once.
-    herdrState.value = { ...herdrState.value, panes: [...herdrState.value.panes, { ...pane('w:p4', 'host/t4'), task: 'ST-5', status: 'working' }] }
+    // A task agent of a stopped project waits for the user: its row is back at once.
+    herdrState.value = { ...herdrState.value, panes: [...herdrState.value.panes, { ...pane('w:p4', 'host/t4'), task: 'ST-5', status: 'blocked' }] }
     await nextTick()
     expect(names()).toEqual(['st app', 'ws app'])
 
