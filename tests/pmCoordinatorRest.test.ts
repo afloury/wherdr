@@ -247,6 +247,25 @@ describe('a wake of a stopped coordinator', () => {
     await expect(stopTerminal(store, 'host/t1', async () => { throw new Error('unreachable') })).rejects.toThrow('unreachable')
   })
 
+  it('a second Stop that ends first leaves the one still running guarded', async () => {
+    const now = Date.now()
+    await wake('w1', now)
+    const failed = () => expect(stopTerminal(store, 'host/t1', async () => { throw new Error('unreachable') })).rejects.toThrow('unreachable')
+    await stopTerminal(store, 'host/t1', async () => {
+      await failed()
+      terminals = {}
+      await wakeTick(deps(), now)
+      expect(await rec()).not.toHaveProperty('rested')
+    })
+    await wakeTick(deps(), now)
+    expect(runs).toEqual([])
+    // Once none runs, a tick sees the end by itself again.
+    await store.updateCoordinator('CO', f => f && { ...f, rested: undefined })
+    await failed()
+    await wakeTick(deps(), now + SEC)
+    expect((await rec()).rested).toEqual({ terminal: 'host/t1', at: now + SEC, guessed: true })
+  })
+
   it('Stop during a tick\'s reads is kept when the tick, or an older copy, is saved', async () => {
     terminals['host/t1'] = { state: 'live' }
     pane = { status: 'idle' }

@@ -69,13 +69,17 @@ export async function coordinatorStopped(store: PmStore, terminal: string, at = 
   for (const c of await store.coordinators()) if (c.terminal === terminal) await noteEnd(store, c.project, { terminal, at })
 }
 // While that Stop runs, no tick guesses when the terminal ended (a wake from before it would start it again).
-const stopping = new Set<string>()
+// Terminal → how many run: two at once may close the same one.
+const stopping = new Map<string, number>()
 export async function stopTerminal(store: PmStore, terminal: string, kill: () => Promise<unknown>) {
-  stopping.add(terminal)
+  stopping.set(terminal, (stopping.get(terminal) ?? 0) + 1)
   try {
     await kill()
     await coordinatorStopped(store, terminal).catch(() => {})
-  } finally { stopping.delete(terminal) }
+  } finally {
+    const left = stopping.get(terminal)! - 1
+    left ? stopping.set(terminal, left) : stopping.delete(terminal)
+  }
 }
 
 // Every tick, before its reasons: each coordinator whose terminal ended since the last one, and when (`rested`), saved

@@ -30,8 +30,17 @@ const REPORT_STOPPED = /^(?:- |\[PR Monitor\][^\n]*\) — )Monitor stopped:/m
 // A job's part in the message that delivers several.
 const JOB_HEAD = /^── Job (\S+)/gm
 const REF = String.raw`(?:https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)|(${PR}))`
-// `pr_monitor` where a command begins: after a separator, and any keywords, wrappers or assignments.
-const RUN = String.raw`(?:^|[;&|\n({]|\b(?:do|then|else)\b)[ \t]*(?:(?:[A-Za-z_]\w*=(?:'[^']*'|"[^"]*"|[^\s;&|'"]*)|if|while|until|time|nohup|command|exec|env|!|timeout[ \t]+[\w.]+)[ \t]+)*pr_monitor`
+const WORD = String.raw`[^\s;&|()<>]+`
+// A program that runs the command after its options; `valued`: the letters of those whose value is the next word.
+const wrapper = (name: string, valued: string) => String.raw`(?:[\w.~/-]*\/)?${name}(?:[ \t]+-(?:[${valued}][ \t]+${WORD}|(?![${valued}][ \t])${WORD}))*`
+// Where a command begins: after a separator, and any keywords, wrappers or assignments.
+const COMMAND = String.raw`(?:^|[;&|\n(])[ \t]*(?:(?:${[
+  String.raw`[A-Za-z_]\w*=(?:'[^']*'|"[^"]*"|[^\s;&|'"]*)`,
+  String.raw`(?:\)[ \t]*)?\{|function[ \t]+[\w-]+|if|elif|while|until|do|then|else|!|(?:time|command)(?:[ \t]+-p)?|exec|builtin|nohup`,
+  wrapper('env', 'uC'), wrapper('nice', 'n'), wrapper('setsid', 'X'), wrapper('stdbuf', 'ioe'), wrapper('sudo', 'ugCDhpRT'), wrapper('xargs', 'adEILnPs'),
+  String.raw`${wrapper('timeout', 'ks')}[ \t]+[\w.]+`,
+].join('|')})[ \t]+)*`
+const RUN = String.raw`${COMMAND}pr_monitor`
 const CLI_RUN = new RegExp(String.raw`${RUN}(?![\w.-])`)
 // `pr_monitor start`, up to the end of that command.
 const CLI_START = new RegExp(String.raw`${RUN}[ \t]+start\b([^\n;&|]*)`, 'dg')
@@ -90,9 +99,11 @@ function shellWord(s: string, i: number): { text: string, end: number } {
   return { text, end: i }
 }
 // What comes just before a script given to a shell: as an argument (`bash -c`, `eval`), or on its input.
-const SHELL = String.raw`(?:^|[\s;&|({/])(?:ba|da|z|k|a)?sh`
-const SCRIPT_ARG = new RegExp(String.raw`(?:${SHELL}(?:[ \t]+[^\s;&|]+)*[ \t]+-\w*c\w*|(?:^|[\s;&|({])eval)(?:[ \t]+--)?[ \t]+$`)
-const SCRIPT_INPUT = new RegExp(String.raw`${SHELL}(?:[ \t]+-\w*)*(?:[ \t]+-s[ \t][^\n;&|]*)?[ \t]*$`)
+// Only options come before it: after any other word, `-c` is an argument of that script.
+const SHELL = String.raw`${COMMAND}(?:[\w.~/-]*\/)?(?:ba|da|z|k|a)?sh`
+const SHELL_OPTIONS = String.raw`(?:[ \t]+(?:[-+]\w*[oO][ \t]+\w+|--(?:rcfile|init-file)[ \t]+${WORD}|[-+][^\s;&|()<>]*))*`
+const SCRIPT_ARG = new RegExp(String.raw`(?:${SHELL}${SHELL_OPTIONS}[ \t]+-(?:(?=\w*c)\w*[oO][ \t]+\w+|\w*c\w*)${SHELL_OPTIONS}|${COMMAND}eval(?:[ \t]+--)?)[ \t]+$`)
+const SCRIPT_INPUT = new RegExp(String.raw`${SHELL}${SHELL_OPTIONS}(?:[ \t]+-s[ \t][^\n;&|]*)?[ \t]*$`)
 const ARITHMETIC = /\(\((?:(?!\)\))[^\n])*$/
 
 // A shell command, the same length, with what is only text in it blanked: quoted words, escapes, comments and
@@ -101,7 +112,7 @@ function shellCode(s: string, scripts: string[]): string {
   let out = ''
   // Where the reading is: in double quotes, or in code (its open parentheses, once inside a quoted `$(`).
   const inside: ('"' | { depth: number })[] = [{ depth: 0 }]
-  const docs: { end: string, tabs: boolean, script: boolean }[] = []
+  const docs: { end: string, tabs: boolean, script: boolean, literal: boolean }[] = []
   const at = (re: RegExp) => { re.lastIndex = out.length; return re.exec(s) }
   const after = (re: RegExp, end = out.length) => re.test(out.slice(out.lastIndexOf('\n', end - 1) + 1, end))
   while (out.length < s.length) {
@@ -127,16 +138,18 @@ function shellCode(s: string, scripts: string[]): string {
       else {
         // Any word ends a heredoc: a number, one partly quoted.
         const { text, end } = shellWord(s, i + op.length)
-        if (end > i + op.length) docs.push({ end: text, tabs: op[2] === '-', script })
+        if (end > i + op.length) docs.push({ end: text, tabs: op[2] === '-', script, literal: /[\\'"]/.test(s.slice(i, end)) })
         out += blank(s.slice(i, end))
       }
     } else if (c === '\n' && docs.length) {
       out += c
-      for (const { end, tabs, script } of docs.splice(0)) {
+      for (const { end, tabs, script, literal } of docs.splice(0)) {
         const from = out.length
         for (let line = ''; out.length < s.length;) {
-          line = at(/[^\n]*\n?/y)![0]
+          // Unless a part of its word is quoted, a backslash at a line's end joins the next one.
+          line = at(literal ? /[^\n]*\n?/y : /(?:\\[^]|[^\\\n])*\\?\n?/y)![0]
           out += blank(line)
+          if (!literal) line = line.replace(/\\([^])/g, (pair, c: string) => c === '\n' ? '' : pair)
           if ((tabs ? line.replace(/^\t+/, '') : line).replace(/\n$/, '') === end) break
         }
         if (script) scripts.push(s.slice(from, out.length))
