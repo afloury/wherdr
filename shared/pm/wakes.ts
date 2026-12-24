@@ -33,6 +33,7 @@ export interface Wake {
   // Each project it is about (a workspace's members, else the coordinator's own) and when that one last gave it something
   // new: a stopped coordinator starts only for one that did since the stop and whose own choice allows it. Absent (older): askedOf.
   asked?: Record<string, number>
+  projects?: string[] // older wakes: those it is about, when not the coordinator's own alone
   deliveredAt?: number
   ackedAt?: number
   tries: number // deliveries so far
@@ -51,7 +52,7 @@ const same = (a: Pick<Wake, 'kind' | 'about' | 'hook'>, b: Pick<Wake, 'kind' | '
 const pendings = (q: Wake[], c: string) => mine(q, c).filter(w => w.deliveredAt === undefined && !w.ended)
 const pendingOf = (q: Wake[], c: string, like?: Pick<Wake, 'kind' | 'about' | 'hook'>) => pendings(q, c).find(w => !like || same(w, like))
 const isOpen = (w: Wake) => w.deliveredAt !== undefined && w.endedAt === undefined
-const askedOf = (w: Wake) => w.asked ?? { [w.coordinator]: w.createdAt }
+const askedOf = (w: Wake) => w.asked ?? Object.fromEntries((w.projects ?? [w.coordinator]).map(k => [k, w.createdAt]))
 
 // New reasons join the coordinator's pending wake of the same kind (and step),
 // or start one: each wake keeps one source. Returns the changed wake.
