@@ -2751,6 +2751,10 @@ ol[data-slot="viewport"] { top: calc(var(--safe-top) + 12px) !important; bottom:
 /* Command result: settings panel tabs and usage gauges. */
 .meters { display: grid; gap: 16px; margin: 0 0 16px; padding: 14px; border: 1px solid var(--line); background: var(--bg); }
 .hw-dropdown { min-width: 250px; border: 1px solid var(--line); background: var(--bg-2); box-shadow: 0 16px 40px var(--shadow); }
+/* A few short options: as wide as the longest; an option's tooltip answers anywhere on its row. */
+.hw-dropdown.fit { min-width: 0; }
+.pick-option::after { content: ''; position: absolute; inset: 0; }
+@media (pointer: coarse) { .hw-dropdown.fit [data-slot="item"] { min-height: 44px; align-items: center; } }
 
 /* ---------- Home on a computer ---------- */
 .placeholder { display: grid; place-items: center; text-align: center; color: var(--muted); background-attachment: fixed; }

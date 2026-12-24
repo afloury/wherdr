@@ -7,7 +7,7 @@ import { readBody } from 'h3'
 import CoordinatorsSection from '~/components/CoordinatorsSection.vue'
 import { nextTick } from 'vue'
 import { appConfig, coarse, curPane, desk, herdrState } from '~/composables/useHerdr'
-import { alfred, coordinatorOrder, coordinators, loadCoordinators, paneCoordinatorName } from '~/composables/useCoordinators'
+import { alfred, coordinatorOrder, coordinators, coordinatorsShow, loadCoordinators, paneCoordinatorName, readCoordinatorsShow } from '~/composables/useCoordinators'
 import { answerConfirm, confirmState, menuState } from '~/composables/useUi'
 import { reviewFilter, reviewOpen } from '~/composables/useReview'
 import { paneNotificationsMuted } from '~/composables/useNotificationRules'
@@ -357,12 +357,12 @@ it('a drag by the handle saves the new order (WHR-331)', async () => {
   } finally { rect.mockRestore() }
 })
 
-it('every coordinator shows, no filters; Add to group… files its project in a group, or a new one (WHR-739)', async () => {
+it('Show: All, the default, lists every coordinator; Add to group… files its project in a group, or a new one (WHR-739)', async () => {
   desk.value = true
   projectGroups.value = [{ id: '*group:work', name: 'Work', projects: ['AA'] }]
   try {
     await mountThree()
-    expect(w!.find('[data-testid="coordinators"] .group-title').text()).toBe('Coordinators3')
+    expect(w!.find('[data-testid="coordinators"] .group-title').text()).toBe('Coordinators3Show: All')
     const pick = (row: number, label: string) => (w!.findAllComponents({ name: 'UContextMenu' })[row]!.props('items').flat() as { label: string, onSelect: () => void }[]).find(i => i.label === label)!.onSelect()
     const q = (id: string) => document.querySelectorAll<HTMLButtonElement>(`[data-testid="${id}"]`)
     // AA is in Work already: checked, not offered.
@@ -401,7 +401,8 @@ it("a workspace's row: under its tab group, its members' counts, their badges ex
     await vi.waitFor(() => expect(names()).toEqual(['home app']))
     machineBarSaved.value = '*group:work'
     await vi.waitFor(() => expect(names()).toEqual(['ws app']))
-    expect(w.find('[data-testid="workspace-counts"]').text()).toBe('2 working · 1 waiting for you')
+    // The row says who needs the user, its strip how many tasks work.
+    expect(w.findAll('[data-testid="workspace-counts"]').map(x => x.text())).toEqual(['1 needs you', '2 working'])
     // Its members' badges, a square on the one waiting; a tap lists them, each opening its board, with its own counts.
     const strip = w.find('[data-testid="workspace-members"]')
     expect(strip.findAll('[data-testid="project-badge"]').map(b => b.text())).toEqual(['PA', 'WA'])
@@ -410,13 +411,13 @@ it("a workspace's row: under its tab group, its members' counts, their badges ex
     await strip.trigger('click')
     const list = w.find('[data-testid="workspace-member-list"]')
     expect(list.findAll('a').map(a => [a.text(), a.attributes('href')])).toEqual([['PApayroll-api', '#/board?project=PA'], ['WAweb-app', '#/board?project=WA']])
-    expect(list.findAll('[data-testid="workspace-member"]').map(m => m.find('[data-testid="workspace-counts"]').exists() ? m.find('[data-testid="workspace-counts"]').text() : '')).toEqual(['2 working', '1 waiting for you'])
+    expect(list.findAll('[data-testid="workspace-member"]').map(m => m.find('[data-testid="workspace-counts"]').exists() ? m.find('[data-testid="workspace-counts"]').text() : '')).toEqual(['2 working', '1 needs you'])
     const items = () => w!.findComponent({ name: 'UContextMenu' }).props('items').flat() as { label: string }[]
     expect(items().map(i => i.label)).toEqual(['Open the board', 'Workspace settings', 'Autopilot', 'Rename…', 'Mute notifications', 'Add to group…', 'Restart with…', 'Stop the coordinator'])
   } finally { machineGroups.value = []; machineBarSaved.value = null }
 })
 
-it("'n waiting for you' opens the one waiting task, or several: a member's Tasks to review, the workspace's board (WHR-480)", async () => {
+it("'n need you' opens the one waiting task, or several: a member's Tasks to review, the workspace's board (WHR-480)", async () => {
   herdrState.value = { ok: true, workspaces: [], panes: [pane('w:p1', 'host/t1')] }
   // WA waits twice; PA once; the workspace's own feature once (on its row only).
   const members = [{ key: 'PA', name: 'payroll-api', working: 0, waiting: ['PA-1'] }, { key: 'WA', name: 'web-app', working: 0, waiting: ['WA-3', 'WA-4'] }]
@@ -424,7 +425,7 @@ it("'n waiting for you' opens the one waiting task, or several: a member's Tasks
   const router = useRouter()
   try {
     w = await mountSuspended(CoordinatorsSection)
-    await vi.waitFor(() => expect(w!.find('[data-testid="workspace-counts"]').text()).toBe('4 waiting for you'))
+    await vi.waitFor(() => expect(w!.find('[data-testid="workspace-counts"]').text()).toBe('4 need you'))
     await w.find('[data-testid="workspace-waiting"]').trigger('click')
     expect(navigate).toHaveBeenCalledWith('/board?project=WS')
     await w.find('[data-testid="workspace-members"]').trigger('click')
@@ -436,15 +437,106 @@ it("'n waiting for you' opens the one waiting task, or several: a member's Tasks
   } finally { reviewOpen.value = false; reviewFilter.value = null; await router.replace('/') }
 })
 
+it("a project's row counts its tasks whatever its coordinator's state, 'n need you' leading to them (#1174)", async () => {
+  herdrState.value = { ok: true, workspaces: [], panes: [pane('w:p1', 'host/t1')] }
+  views = [
+    view('RUN', { terminal: 'host/t1', work: { working: 1, waiting: [] } }),
+    view('STOP', { terminal: 'host/t2', ran: { program: 'claude' }, work: { working: 2, waiting: ['STOP-1', 'STOP-2'] } }),
+    view('NEW', { work: { working: 0, waiting: ['NEW-1'] } }),
+    view('IDLE', { terminal: 'host/t3', work: { working: 0, waiting: [] } }),
+  ]
+  const router = useRouter()
+  try {
+    w = await mountSuspended(CoordinatorsSection)
+    const row = (key: string) => w!.find(`[data-order-id="${key}"]`)
+    const counts = (key: string) => row(key).findAll('[data-testid="workspace-counts"]').map(x => x.text())
+    await vi.waitFor(() => expect(counts('STOP')).toEqual(['2 need you']))
+    expect(counts('NEW')).toEqual(['1 needs you'])
+    expect([counts('RUN'), counts('IDLE')]).toEqual([[], []])
+    expect(w.find('.ws-strip').exists()).toBe(false)
+    await row('STOP').find('[data-testid="workspace-waiting"]').trigger('click')
+    expect([reviewFilter.value, reviewOpen.value]).toEqual(['p:STOP', true])
+    await row('NEW').find('[data-testid="workspace-waiting"]').trigger('click')
+    await vi.waitFor(() => expect(router.currentRoute.value.query.task).toBe('NEW-1'))
+  } finally { reviewOpen.value = false; reviewFilter.value = null; await router.replace('/') }
+})
+
+it('opening a running coordinator changes no row while its page loads', async () => {
+  herdrState.value = { ok: true, workspaces: [], panes: [pane('w:p1', 'host/t1')] }
+  views = [view('RUN', { terminal: 'host/t1', work: { working: 0, waiting: ['RUN-1'] } }), view('NEW')]
+  let loaded = () => {}
+  navigate.mockImplementationOnce(() => new Promise<void>((r) => { loaded = r }))
+  w = await mountSuspended(CoordinatorsSection)
+  const section = () => w!.find('[data-testid="coordinators"]').html()
+  await vi.waitFor(() => expect(w!.findAll('[data-testid="coordinator-row"]')).toHaveLength(2))
+  const before = section()
+  await w.find('[data-order-id="RUN"] [data-testid="coordinator-row"]').trigger('click')
+  await vi.waitFor(() => expect(navigate).toHaveBeenCalled())
+  await nextTick()
+  expect(section()).toBe(before)
+  loaded()
+})
+
 it("a workspace with no members still shows its own waiting feature, one tap from its sheet (WHR-480)", async () => {
   herdrState.value = { ok: true, workspaces: [], panes: [pane('w:p1', 'host/t1')] }
   views = [view('WS', { terminal: 'host/t1', workspace: { members: [], working: 0, waiting: ['WS-1'] } })]
   const router = useRouter()
   try {
     w = await mountSuspended(CoordinatorsSection)
-    await vi.waitFor(() => expect(w!.find('[data-testid="workspace-counts"]').text()).toBe('1 waiting for you'))
+    await vi.waitFor(() => expect(w!.find('[data-testid="workspace-counts"]').text()).toBe('1 needs you'))
     expect(w.find('[data-testid="workspace-members"]').exists()).toBe(false)
     await w.find('[data-testid="workspace-waiting"]').trigger('click')
     await vi.waitFor(() => expect(router.currentRoute.value.query.task).toBe('WS-1'))
   } finally { await router.replace('/') }
+})
+
+it('Show: All, Active (running ones) or Working, coordinators and members, counted, kept on this device (#1174)', async () => {
+  herdrState.value = { ok: true, workspaces: [], panes: [pane('w:p1', 'host/t1')] }
+  const members = [{ key: 'PA', name: 'payroll-api', working: 0, waiting: [] }, { key: 'WA', name: 'web-app', working: 1, waiting: [] }]
+  // CO runs, idle; ST is stopped, NEW not started; the workspace is stopped with a member's task at work.
+  views = [view('CO', { terminal: 'host/t1' }), view('ST', { terminal: 'host/t2', ran: { program: 'claude' } }), view('NEW'), view('WS', { terminal: 'host/t3', ran: { program: 'claude' }, workspace: { members, working: 1, waiting: [] } })]
+  const names = () => w!.findAll('[data-testid="coordinator-name"]').map(x => x.text())
+  const count = () => w!.find('[data-testid="coordinators-count"]').text()
+  try {
+    w = await mountSuspended(CoordinatorsSection)
+    await vi.waitFor(() => expect(names()).toEqual(['co app', 'st app', 'new app', 'ws app']))
+    expect(count()).toBe('4')
+    const show = () => w!.find('[data-testid="coordinators-show"]')
+    const options = () => (w!.findComponent({ name: 'UDropdownMenu' }).props('items') as { label: string, checked?: boolean, onUpdateChecked?: () => void }[])
+    const pick = async (i: number) => { options()[i]!.onUpdateChecked!(); await nextTick() }
+    expect(options().map(o => [o.label, o.checked])).toEqual([['All', true], ['Active', false], ['Working', false]])
+    expect(show().text()).toBe('Show: All')
+    await w.find('[data-testid="workspace-members"]').trigger('click')
+    expect(w.findAll('[data-testid="workspace-member"]')).toHaveLength(2)
+
+    await pick(1)
+    expect(names()).toEqual(['co app', 'ws app'])
+    expect(count()).toBe('2 of 4')
+    expect(readCoordinatorsShow()).toBe('active')
+
+    await pick(2)
+    expect(names()).toEqual(['ws app'])
+    expect(count()).toBe('1 of 4')
+    expect(show().text()).toBe('Show: Working')
+    expect(w.findAll('[data-testid="workspace-members"] [data-testid="project-badge"]').map(b => b.text())).toEqual(['WA'])
+    expect(w.findAll('[data-testid="workspace-member"]').map(m => m.find('a').text())).toEqual(['WAweb-app'])
+    expect(readCoordinatorsShow()).toBe('working')
+
+    // A task agent of a stopped project waits for the user: its row is back at once.
+    herdrState.value = { ...herdrState.value, panes: [...herdrState.value.panes, { ...pane('w:p4', 'host/t4'), task: 'ST-5', status: 'blocked' }] }
+    await nextTick()
+    expect(names()).toEqual(['st app', 'ws app'])
+
+    // The last one running stops, no task at work: one line, the choice still there.
+    herdrState.value = { ...herdrState.value, panes: [] }
+    coordinators.value = [views[0] as typeof coordinators.value[number]]
+    await nextTick()
+    expect(w.find('[data-testid="coordinators-none"]').text()).toBe('No coordinators working')
+    await pick(1)
+    expect(w.find('[data-testid="coordinators-none"]').text()).toBe('No active coordinators')
+    expect(count()).toBe('0 of 1')
+    await pick(0)
+    expect(names()).toEqual(['co app'])
+    expect(readCoordinatorsShow()).toBe('all')
+  } finally { coordinatorsShow.value = 'all' }
 })

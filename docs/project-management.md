@@ -1651,11 +1651,11 @@ snoozed item comes back when its time ends, if it still waits for you, or sooner
 something new happens on the task. A dismissed one stays away until something new
 happens on the task: a new step, a new block or question, a new timeout. A pause that
 only moves the step's deadline is nothing new. They are kept on the server, so every device and every count
-(Home's card, the board's *To review*, the coordinators' *n waiting for you*) follows. *N hidden* under the filter
+(Home's card, the board's *To review*, the coordinators' *n need you*) follows. *N hidden* under the filter
 has **Show**, which brings them all back.
 
 One rule counts what waits for you, everywhere: *Tasks to review*, Home's card, the board's *To review*
-and the coordinators' *n waiting for you* list the same tasks. A task whose step waits
+and the coordinators' *n need you* list the same tasks. A task whose step waits
 for you while its agent is seen working (you replied to it, or it redoes something) shows as *working*
 with its agent, not *waiting for you*, and leaves those counts and *Tasks to review* until the agent is
 idle again; then it comes back as waiting, read again with the agent's new words. Only the reading

@@ -78,10 +78,9 @@ async function cardsOf(store: PmStore, tasks: Task[], known: MachineInfo[]): Pro
 const listedCards = async (store: PmStore, tasks: Task[], known: MachineInfo[]) => hiddenCards(await cardsOf(store, tasks, known), readHidden((await readSettings()).reviewHidden))
 // The cards of the live tasks (not archived, not done unless merged on GitHub before the user looked:
 // only they can wait for the user), as the board has them, for the counts that must agree with Tasks to
-// review: the coordinators' workspace rows, so none without a workspace.
+// review: every coordinator row's "n need you" (a workspace's too), so with or without a workspace.
 const isLive = (t: Task) => !t.archived && (!t.step?.done || !!t.step.unseen)
-export const countedCards = async (store: PmStore, projects: Pick<Project, 'kind'>[], tasks: Task[]) =>
-  projects.some(isWorkspace) ? listedCards(store, tasks.filter(isLive), []) : []
+export const countedCards = async (store: PmStore, tasks: Task[]) => listedCards(store, tasks.filter(isLive), [])
 // The live tasks' cards in board order, for Tasks to handle (GET /api/pm/handle): no done task is built, but an unseen merge.
 export const liveCards = async (store: PmStore) => listedCards(store, boardOrder(await store.tasks()).filter(isLive), [])
 

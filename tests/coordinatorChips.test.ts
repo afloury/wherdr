@@ -1,6 +1,7 @@
 // #1174: the inline chips under an active coordinator row: which show, and what their tooltip says (WHR-739).
 import { expect, it } from 'vitest'
-import { coordinatorActive, coordinatorChips, workChips } from '../app/utils/coordinatorChips'
+import { coordinatorChips, workChips } from '../app/utils/coordinatorChips'
+import { coordinatorActive } from '../shared/pm/coordinatorActivity'
 import type { TaskAgent } from '../shared/pm/taskAgents'
 import type { Pane } from '../shared/types'
 

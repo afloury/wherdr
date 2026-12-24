@@ -161,17 +161,32 @@ conversation header's ⋯ menu (on a phone and a computer) starts with the same 
 *Open the board*, *Project settings* (*Workspace settings* for a workspace) and *Autopilot*,
 before the conversation's own; Alfred's and other agents' menus have none of them.
 
+A row whose project has tasks waiting for you says how many at its end (*2 need you*), whatever its
+coordinator's state, stopped or not started too. *n need you* is a link: one task opens its sheet;
+several open *Tasks to review* filtered to the project. A parked task (it waits for another task, no
+agent works on it) never counts as *working* on a coordinator's, a workspace's or a member's row.
+
 A [workspace](workspaces.md)'s coordinator is its **workspace row**, in the same list (its
 members have none of their own): its key badge and name, its coordinator's state, then its
-members' key badges with how many tasks are *working* and *waiting for you* (*2 working · 1
-waiting for you*: its members' and its own features'). A member with a task waiting has a small
+members' key badges with how many tasks are *working*; *n need you* stands on the row itself (both count
+its members' and its own features'). A member with a task waiting has a small
 orange square on its badge. A tap on the badges lists the members, each opening its board and
-showing its own counts. On a touch screen the badges and each member's line are 44 px tall. *n waiting for you* counts what *Tasks to review* lists (not what you snoozed or dismissed; a task whose agent works counts as *working*). It is a link: one task opens its sheet; several open
+showing its own counts. On a touch screen the badges and each member's line are 44 px tall. *n need you* counts what *Tasks to review* lists (not what you snoozed or dismissed; a task whose agent works counts as *working*). It is a link: one task opens its sheet; several open
 the workspace's board, or, on a member's line, *Tasks to review* filtered to that member. Its menu is a coordinator's, with *Workspace settings* for *Project settings*;
 *Open the board* shows the workspace's features and every member's tasks. It reorders
 like any coordinator.
 
-Every coordinator shows under **All**; to see fewer, make a [group of projects](#projects-as-tabs)
+**Show**, on the *COORDINATORS* line (kept on each device), chooses which coordinators are listed:
+
+- **All** (the default): every one.
+- **Active**: the running ones, even if idle (not *Stopped*, not *Not started*), and any that *Working* keeps.
+- **Working**: those working or waiting for you now, and those with a task of their project working or
+  waiting for you now, stopped or not: the same rule that shows a row's task chips. An idle conversation, however recent, is not enough.
+
+The tooltip of each option says the same in a few words. With *Active* or *Working* the count reads *5 of 12*. A workspace counts its members' tasks as its own, and
+lists the members the same rule keeps (*Active*: all of them while its coordinator runs).
+
+To focus on some projects, make a [group of projects](#projects-as-tabs)
 and pick its tab. *Add to group…* in a row's menu files its project in one of your project groups,
 or in a new one you name there, without opening Settings.
 
