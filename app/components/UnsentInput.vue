@@ -9,8 +9,11 @@ import { fieldHolds, imageTagCount, uploadNames, uploadSrc, withoutImageTags, wi
 // server is still submitting it (its Enters, a photo becoming an image,
 // WHR-454): it reads as on its way, with no actions that would race the
 // server's own Enter. "Not sent" only once the server is done (WHR-471).
-const props = defineProps<{ pane: Pane, shown?: boolean }>()
-const busy = ref<'send' | 'clear' | 'send-queued' | null>(null)
+// `refused`: the field holds a message Claude refused and put back there
+// (WHR-880), its text as sent: Edit takes it into wherdr's field to change it.
+const props = defineProps<{ pane: Pane, shown?: boolean, refused?: string | null }>()
+const emit = defineEmits<{ edit: [text: string] }>()
+const busy = ref<'send' | 'clear' | 'send-queued' | 'edit' | null>(null)
 // Why the last send failed, shown under the row until the next try.
 const error = ref<string | null>(null)
 // The row an action is about: Send now stays loading until it leaves.
@@ -18,20 +21,23 @@ const rowOf = (a: string) => (a === 'send-queued' ? props.pane.queueSendNow : pr
 let left: (() => void) | null = null
 watch(() => [props.pane.queueSendNow, props.pane.draft?.text], () => left?.())
 
-async function act(action: 'send' | 'clear' | 'send-queued') {
+// Edit: Claude's field emptied (Clear), then its message in wherdr's field.
+async function act(action: 'send' | 'clear' | 'send-queued' | 'edit') {
   if (busy.value) return
   busy.value = action
   error.value = null
+  const editing = action === 'edit' ? props.refused : null
   try {
     const text = action === 'send-queued' ? {} : { text: props.pane.draft?.text || '' }
     const before = rowOf(action)
-    const r = await api<{ started?: boolean }>('/api/draft', { pane_id: props.pane.id, action, ...text })
+    const r = await api<{ started?: boolean }>('/api/draft', { pane_id: props.pane.id, action: action === 'edit' ? 'clear' : action, ...text })
     if (action === 'send' && r.started === false) toast(t('Sent, but Claude has not started yet — check the terminal.'), true)
+    if (editing) emit('edit', editing)
     // Sent: wait for the next screen to drop the row (at most 5 s).
-    if (action !== 'clear' && rowOf(action) === before) await new Promise<void>((done) => { left = done; setTimeout(done, 5000) })
+    if (action !== 'clear' && action !== 'edit' && rowOf(action) === before) await new Promise<void>((done) => { left = done; setTimeout(done, 5000) })
   } catch (err) {
     const why = (err as Error).message.replace(/[\s.—-]*check the (current screen|terminal)\.?$/i, '').replace(/\.$/, '')
-    if (action === 'clear') toast((err as Error).message, true)
+    if (action === 'clear' || action === 'edit') toast((err as Error).message, true)
     else error.value = tl(`Not sent: ${why}. Try again`)
   } finally {
     left = null
@@ -83,10 +89,16 @@ const icon = (a: typeof busy.value, idle: string) => (busy.value === a ? 'i-luci
     <div v-else-if="pane.sending" class="queued-tag" role="status" data-testid="unsent-sending">
       <UIcon name="i-lucide-loader-circle" class="spin" /><span>{{ hasPhoto ? t('Sending… adding the photo') : t('Sending…') }}</span>
     </div>
+    <div v-else-if="refused" class="queued-tag failed" role="status" data-testid="unsent-refused">
+      <UIcon name="i-lucide-circle-alert" /><span>{{ t('Refused by Claude — put back in its input to edit') }}</span>
+    </div>
     <div v-else-if="!shown" class="queued-tag failed" role="status">
       <UIcon name="i-lucide-circle-alert" /><span>{{ t('Not sent — still in Claude’s input') }}</span>
     </div>
     <div v-if="!pane.sending" class="queued-tag unsent-actions">
+      <button v-if="refused" type="button" class="queued-cancel" data-testid="unsent-edit" :disabled="Boolean(busy)" @click="act('edit')">
+        <UIcon :name="icon('edit', 'i-lucide-pencil')" :class="{ spin: busy === 'edit' }" />{{ t('Edit') }}
+      </button>
       <button type="button" class="queued-cancel" :disabled="Boolean(busy)" @click="act('send')">
         <UIcon :name="icon('send', 'i-lucide-send')" :class="{ spin: busy === 'send' }" />{{ t('Send now') }}
       </button>

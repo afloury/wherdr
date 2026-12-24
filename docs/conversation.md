@@ -303,7 +303,10 @@ Claude Code, Codex, omp, Devin, Command Code, Antigravity, Hermes Agent, OpenCod
   in the empty field) interrupts the agent (right after a send the button stays Send for 1.5 s,
   so a double tap does not stop it) and says what core observed. Stopped before Claude replied,
   the message comes back into the field: its *Sending…* bubble goes, and sending it again is
-  not refused as *Already sent*. When Claude Code
+  not refused as *Already sent*. A message Claude refuses (usage policy) and puts back into its
+  input shows once, as that input's card: *Refused by Claude — put back in its input to edit*,
+  with **Edit** (into wherdr's field, Claude's input emptied), **Send now** and **Clear**; its sent
+  bubble goes, and comes back if Claude's input no longer holds it. When Claude Code
   suggests a reply (grayed-out in the empty field), `Tab` takes it on a computer and **Use**,
   inside the field on its right, on a phone. A long pasted text (log, output) becomes a
   tile in the field (*N lines*), sent to the agent as it is and shown as the same tile in the

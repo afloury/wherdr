@@ -379,6 +379,13 @@ export function claudeParser(home = '') {
   // message is then written as its sibling (same parent), and the cancelled
   // one drops out of the conversation, as in Claude (see interruptRestore.ts).
   let lastSaid = null as { item: ChatItem, parent: string, uuid: string } | null
+  // A usage-policy refusal (WHR-880): Claude Code writes its API error row
+  // (`isApiErrorMessage`, stop_reason "refusal", the same test as its own) under
+  // the prompt and puts that prompt back into its field. The prompt is marked
+  // `refused` (shown once, in the field, see withoutRolledBack), and the next
+  // prompt written as its sibling drops both, as for Stop.
+  const refusals = new Set<ChatItem>()
+  const onlyRefusalsAfter = (i: number) => !items.slice(i + 1).some(x => (x.role === 'assistant' || x.role === 'tool') && !refusals.has(x))
   const noteSaid = (d: Json) => {
     const item = items[items.length - 1]
     // A prompt Claude ran from its queue (promptSource "queued") is never put back into its field.
@@ -406,7 +413,7 @@ export function claudeParser(home = '') {
       if (lastSaid && d.type === 'user' && !d.isSidechain && d.parentUuid === lastSaid.parent && d.uuid !== lastSaid.uuid
         && !(Array.isArray(d.message?.content) && d.message.content.some((c: Json) => c?.type === 'tool_result'))) {
         const i = items.indexOf(lastSaid.item)
-        if (i >= 0 && !items.slice(i + 1).some(x => x.role === 'assistant' || x.role === 'tool')) items.splice(i, 1)
+        if (i >= 0 && onlyRefusalsAfter(i)) items.splice(i, items.length - i, ...items.slice(i + 1).filter(x => !refusals.has(x)))
         lastSaid = null
       }
       if (d.type === 'queue-operation') {
@@ -564,10 +571,17 @@ export function claudeParser(home = '') {
           noteSaid(d)
         }
       } else if (Array.isArray(content)) {
+        const refusal = d.isApiErrorMessage === true && d.message.stop_reason === 'refusal'
+        const asked = lastSaid && refusal ? items.indexOf(lastSaid.item) : -1
+        if (asked >= 0 && onlyRefusalsAfter(asked)) {
+          touch(lastSaid!.item)
+          lastSaid!.item.refused = true
+        }
         for (const [block, part] of content.entries()) {
           const reply = assistantText(part)
           if (reply) {
             items.push(replyItem({ role: 'assistant', text: clip(reply), ts }, ref, block))
+            if (refusal) refusals.add(items[items.length - 1]!)
           } else if (part.type === 'tool_use') {
             const t: ChatItem = { role: 'tool', name: part.name, text: clip(toolSummary(part.name, part.input, home), 300), ts }
             tools.set(part.id, t)

@@ -334,6 +334,9 @@ export interface ChatItem {
   // First item of a turn the agent took by itself, not after a message
   // (Claude: a background task's notification).
   own?: boolean
+  // User message Claude refused (usage policy) and put back into its input
+  // field (see claudeParser, withoutRolledBack).
+  refused?: boolean
 }
 // An omp tool call: omp's own title ("Bash", "Grep"…), its target (command,
 // path with its line range, pattern, query), counts, wall time, and the end
