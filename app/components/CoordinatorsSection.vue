@@ -11,7 +11,8 @@
 // its tab group: its members' tasks working and waiting for the user, and their
 // key badges (a small square on one with a task waiting), which a tap expands into
 // the list (one tap opens a member's board), each member with its own counts.
-// "n waiting for you" leads to the waiting task (openWaiting).
+// Every row, stopped or not started too, says at its end how many of its tasks need the user ("2 need you").
+// That link leads to the waiting task (openWaiting).
 // Each row is one line (#1174): its state square, key badge and name, then a
 // play icon while stopped or not started (no chevron: the whole card opens it,
 // WHR-755); its agent and state are in its tooltip.
@@ -19,12 +20,17 @@
 // phone). Every coordinator shows (WHR-739): to see fewer, a project tab or a
 // group of projects (useProjectBar.ts, Add to group… in a row's menu) focuses
 // the list, under COORDINATOR for a single project.
+// Show, on the header (this device): all of them, the active ones, or those working
+// (coordinatorActivity.ts), and in a workspace such members.
 // An active row lists its tasks at work or waiting for the user as chips under
 // it (CoordinatorChips.vue), on the machine tab's machines.
 import { canResume, liveCounts, type CoordinatorView } from '#shared/pm/coordinator'
 import type { Pane } from '#shared/types'
+import { coordinatorShown, memberShown, type CoordinatorShow } from '#shared/pm/coordinatorActivity'
 import { orderKeys, placeShown } from '#shared/pm/coordinatorOrder'
+import { paneGroup } from '#shared/spaces'
 import { coordinatorChips } from '~/utils/coordinatorChips'
+import { taskProject } from '~/utils/projectTabs'
 
 const busy = ref('')
 const error = ref('')
@@ -37,7 +43,7 @@ const sorted = computed(() => {
 })
 // Its state for coordinatorActive: its agent's, and its project's task counts (a workspace's: its members' too).
 const rowState = (c: CoordinatorView) => {
-  const p = coordinatorPane(c), w = c.workspace ?? c.work, n = w ? liveCounts(w, taskAgentWorking) : undefined
+  const p = coordinatorPane(c), w = countsOf(c), n = w ? liveCounts(w, taskAgentWorking) : undefined
   return { status: p && !paneOfflineLabel(p) ? statusKey(p) : undefined, working: n?.working, waiting: n?.waiting.length }
 }
 // Its chips: active rows only, a live task agent making it active at once (a workspace's: its members' tasks too).
@@ -49,7 +55,21 @@ const chipSource = computed(() => ({
   selection: machineBarSelection.value,
 }))
 const chipsOf = (c: CoordinatorView) => (c.main ? [] : coordinatorChips(rowState(c), livePanes.value, new Set([c.project, ...(c.workspace?.members.map(m => m.key) ?? [])]), chipSource.value))
-const shownChips = computed(() => sorted.value.map(c => ({ c, chips: chipsOf(c) })))
+// Show: the projects whose task agents work or wait now, then the rows and members it keeps.
+const SHOW: Record<CoordinatorShow, { label: string, tip: string, none?: string }> = {
+  all: { label: tl('All'), tip: tl('Every coordinator, stopped ones too') },
+  active: { label: tl('Active'), tip: tl('Coordinators that are running, even if idle'), none: tl('No active coordinators') },
+  working: { label: tl('Working'), tip: tl('A coordinator at work now, or with a task working or waiting for you'), none: tl('No coordinators working') },
+}
+const showItems = computed(() => (Object.keys(SHOW) as CoordinatorShow[]).map(s => ({
+  label: SHOW[s].label, tip: SHOW[s].tip, type: 'checkbox' as const, checked: coordinatorsShow.value === s, onUpdateChecked: () => { coordinatorsShow.value = s },
+})))
+const atWork = computed(() => new Set(livePanes.value.filter(p => p.task && ['working', 'blocked'].includes(paneGroup(p))).map(p => taskProject(p.task)!)))
+const visible = computed(() => sorted.value.filter(c =>
+  coordinatorShown(coordinatorsShow.value, c, { running: !!coordinatorPane(c), status: rowState(c).status, atWork: atWork.value })))
+const membersShown = (c: CoordinatorView) =>
+  (c.workspace?.members ?? []).filter(m => memberShown(coordinatorsShow.value, m, { running: !!coordinatorPane(c), atWork: atWork.value }))
+const shownChips = computed(() => visible.value.map(c => ({ c, chips: chipsOf(c) })))
 const list = ref<HTMLElement | null>(null)
 // A drop: the rows shown (a tab may show only some) swap places among themselves.
 const dnd = useDragOrder(list, (slots) => {
@@ -72,6 +92,8 @@ const showError = (c: CoordinatorView, e: unknown) => {
 function open(c: CoordinatorView) {
   if (busy.value || rowMenu.swallowClick() || dnd.swallowClick()) return
   if (coordinatorStopped(c)) { stopped.value = c; return }
+  // Running, it only opens: nothing starts, so no row changes under the click.
+  if (coordinatorPane(c)) { error.value = ''; void openCoordinator(c).catch(e => showError(c, e)); return }
   void run(c, () => openCoordinator(c))
 }
 
@@ -125,7 +147,7 @@ const tone = (c: CoordinatorView) => {
 }
 // What the user must act on stays under its row: a failed start, an undelivered first message.
 const notice = (c: CoordinatorView) => { const p = coordinatorPane(c); return (!p && startError(c)) || (c.undelivered && !(p && paneOfflineLabel(p))) ? sub(c) : '' }
-// "n waiting for you" tapped: one task opens its sheet; several, a member's open
+// "n need you" tapped: one task opens its sheet; several, a project's (a member's too) open
 // Tasks to review on that project, a workspace's its board (Tasks to review has no workspace filter).
 function openWaiting(ids: string[], project: string, member: boolean) {
   if (dnd.swallowClick()) return
@@ -134,8 +156,11 @@ function openWaiting(ids: string[], project: string, member: boolean) {
   reviewFilter.value = `p:${project}`
   reviewOpen.value = true
 }
-// Under a workspace's row: its members' badges, and its counts (its own features' too, members or not).
-const hasStrip = (c: CoordinatorView) => !!c.workspace && (!!c.workspace.members.length || !!c.workspace.working || !!c.workspace.waiting.length)
+// Its project's counts, whatever its coordinator's state (a workspace's: its members' and its own features').
+const countsOf = (c: CoordinatorView) => c.workspace ?? c.work
+const live = (c: CoordinatorView) => { const w = countsOf(c); return w ? liveCounts(w, taskAgentWorking) : { working: 0, waiting: [] } }
+// Under a workspace's row: its members' badges and how many tasks work.
+const hasStrip = (c: CoordinatorView) => !!c.workspace && (!!membersShown(c).length || !!live(c).working)
 // The workspace whose members are listed (one at a time).
 const membersOpen = ref('')
 function toggleMembers(c: CoordinatorView) {
@@ -234,14 +259,21 @@ onUnmounted(() => clearInterval(timer))
 <template>
   <section v-if="rows.length" class="agent-group coord-list" data-testid="coordinators">
     <h2 class="group-title coord-title">
-      <span>{{ projectFocus && rows.length === 1 ? tl('Coordinator') : tl('Coordinators', 'Coordinateurs') }}</span><span class="count">{{ rows.length }}</span>
+      <span>{{ projectFocus && rows.length === 1 ? tl('Coordinator') : tl('Coordinators', 'Coordinateurs') }}</span>
+      <span class="count" data-testid="coordinators-count">{{ coordinatorsShow === 'all' ? rows.length : tl(`${visible.length} of ${rows.length}`) }}</span>
+      <UDropdownMenu :items="showItems" :content="{ align: 'end' }" :ui="{ content: 'hw-dropdown fit' }">
+        <UButton :label="`${tl('Show')}: ${SHOW[coordinatorsShow].label}`" trailing-icon="i-lucide-chevron-down" color="neutral" variant="ghost" size="xs" class="coord-show" data-testid="coordinators-show" />
+        <template #item-label="{ item }"><UTooltip :text="item.tip" :content="{ side: 'right' }"><span class="pick-option">{{ item.label }}</span></UTooltip></template>
+      </UDropdownMenu>
     </h2>
-    <div ref="list" class="card-list coord-box" :class="{ dragging: !!dnd.drag.value }">
+    <p v-if="!visible.length" class="muted coord-none" data-testid="coordinators-none">{{ SHOW[coordinatorsShow].none }}</p>
+    <div v-else ref="list" class="card-list coord-box" :class="{ dragging: !!dnd.drag.value }">
       <div
         v-for="{ c, chips } in shownChips" :key="c.project" class="coord-item press-row" :class="{ sel: selected(c), moving: dnd.drag.value?.id === c.project }" :data-order-id="c.project"
         data-testid="coordinator-card"
         :style="{ transform: dnd.shift(c.project) }" @pointerdown="dnd.hold(c.project, $event)"
       >
+        <div class="coord-line">
         <UContextMenu :disabled="sheetMenus" :items="rowMenu.dropdown(menu(c))" :press-open-delay="700" :ui="{ content: 'hw-dropdown' }" @update:open="rowMenu.opened">
         <form v-if="renaming === c.project" class="coord-row coord-rename" data-testid="coordinator-rename" @submit.prevent="rename(c)">
           <span class="card-state" :class="tone(c)"><i /></span>
@@ -259,19 +291,21 @@ onUnmounted(() => clearInterval(timer))
           <small v-if="notice(c)" class="coord-notice" data-testid="coordinator-notice">{{ notice(c) }}</small>
         </button>
         </UContextMenu>
+        <WorkspaceCounts v-if="countsOf(c) && renaming !== c.project" :counts="countsOf(c)!" only="waiting" class="coord-needs" @open="ids => openWaiting(ids, c.project, !c.workspace)" />
+        </div>
         <template v-if="c.workspace && hasStrip(c)">
           <div class="ws-strip">
           <button
-            v-if="c.workspace.members.length" type="button" class="ws-members" :aria-expanded="membersOpen === c.project"
+            v-if="membersShown(c).length" type="button" class="ws-members" :aria-expanded="membersOpen === c.project"
             :aria-label="tl(`Members of ${coordinatorName(c)}`)" data-testid="workspace-members" @click="toggleMembers(c)"
           >
-            <span v-for="m in c.workspace.members" :key="m.key" class="ws-badge" :class="{ waits: liveCounts(m, taskAgentWorking).waiting.length }"><ProjectBadge :text="m.label ?? m.key" :color="m.color" /></span>
+            <span v-for="m in membersShown(c)" :key="m.key" class="ws-badge" :class="{ waits: liveCounts(m, taskAgentWorking).waiting.length }"><ProjectBadge :text="m.label ?? m.key" :color="m.color" /></span>
             <UIcon name="i-lucide-chevron-down" class="ws-chevron" :class="{ open: membersOpen === c.project }" />
           </button>
-          <WorkspaceCounts :counts="c.workspace" class="ws-counts" @open="ids => openWaiting(ids, c.project, false)" />
+          <WorkspaceCounts :counts="c.workspace" only="working" class="ws-counts" />
           </div>
           <ul v-if="membersOpen === c.project" class="ws-member-list" data-testid="workspace-member-list">
-            <li v-for="m in c.workspace.members" :key="m.key" class="ws-member-row" data-testid="workspace-member">
+            <li v-for="m in membersShown(c)" :key="m.key" class="ws-member-row" data-testid="workspace-member">
               <NuxtLink :to="coordinatorBoardPath(m.key)" class="ws-member"><ProjectBadge :text="m.label ?? m.key" :color="m.color" /><span>{{ m.name }}</span></NuxtLink>
               <WorkspaceCounts :counts="m" class="ws-member-counts" @open="ids => openWaiting(ids, m.key, true)" />
             </li>
@@ -318,6 +352,19 @@ onUnmounted(() => clearInterval(timer))
 <style scoped>
 /* Never wider than the sidebar: a long member line ellipsizes its name (WHR-755). */
 .coord-list { display: grid; grid-template-columns: minmax(0, 1fr); }
+/* One line down to a 320 px screen: the count and Show set tighter than the title, its rule gives way first. */
+.coord-title { gap: 8px; white-space: nowrap; }
+.coord-title::before { flex: 0 1 18px; }
+.coord-title .count, .coord-show { letter-spacing: .04em; }
+.coord-show { margin: -8px -6px -8px auto; padding: 4px 6px; gap: 3px; color: var(--muted); font: inherit; letter-spacing: .04em; text-transform: inherit; }
+.coord-show:hover { color: var(--text); }
+.coord-show :deep([data-slot="trailingIcon"]) { width: 12px; height: 12px; }
+.coord-none { margin: 0; font-size: 13px; }
+/* By touch Show is 44 px tall, in a header as tall: over no row. */
+@media (pointer: coarse) {
+  .coord-title { margin-bottom: 0; }
+  .coord-show { min-width: 44px; min-height: 44px; margin-block: 0; justify-content: flex-end; }
+}
 /* The card (#1174, WHR-755): one box, whatever lines it holds (name, notice,
    members, member list, chips, chip tip), owns every state: the selected tone
    and accent bar over its full height, hover, focus and press. Its lines stay
@@ -341,6 +388,10 @@ onUnmounted(() => clearInterval(timer))
 .coord-row { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; width: 100%; min-height: 30px; padding: 4px 10px 4px 12px; border: 0; background: none; color: var(--text); text-align: left; cursor: pointer; }
 @media (pointer: coarse) { .coord-row { min-height: 44px; } }
 .coord-row:focus-visible { outline: none; }
+/* Beside the row's button, which cannot hold the link. */
+.coord-line { display: flex; align-items: center; }
+.coord-line > .coord-row { flex: 1; min-width: 0; }
+.coord-needs { flex: none; padding-right: 10px; }
 .dragging .coord-item { transition: transform .15s; }
 .coord-item.moving { z-index: 3; transition: none; box-shadow: 0 4px 12px rgb(0 0 0 / .25); }
 .coord-grip { position: absolute; z-index: 1; left: 0; top: 0; bottom: 0; width: 22px; border: 0; background: var(--surface-2); color: var(--dim); cursor: grab; opacity: 0; touch-action: none; }
@@ -380,7 +431,7 @@ onUnmounted(() => clearInterval(timer))
 @media (pointer: coarse) {
   .ws-strip { align-items: center; }
   .ws-members { min-height: 44px; padding-bottom: 0; }
-  .ws-counts { padding-bottom: 0; }
+  .ws-members + .ws-counts { padding-bottom: 0; }
   .ws-member { min-height: 44px; }
 }
 .coord-error { margin: 6px 0 0; }
