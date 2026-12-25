@@ -70,7 +70,7 @@ it('a command cutoff at the overall deadline records both limits and ends pollin
   const poll = await commandWatch()
   const { saved, status, runsAt } = await poll(180_000, cutoff)
   expect(saved.log?.at(-1)?.text).toBe(`check: pipeline: still running after 3m. ${cutoffText}`)
-  expect(status).toEqual({ text: `still running after 3m. ${cutoffText}`, tone: 'bad' })
+  expect(status).toEqual({ text: `The pipeline did not finish within 3m. ${cutoffText}`, tone: 'bad' })
   expect(runsAt(240_000)).toBe(false)
 })
 

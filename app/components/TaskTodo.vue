@@ -12,7 +12,7 @@
 // waits on the user says what waits, and Ask the coordinator sends it the user's message.
 // The button pressed alone shows it sends (loading) until the server answered, the others
 // disabled meanwhile; once through, a check on it for a moment (DONE_MS), Send back's says Sent back,
-// Try again's Started. A step action (Try again's merge) is through once the task left that wait
+// Try again's and Watch again's Started; Mark done opens the sheet's confirmation. A step action (Try again's merge) is through once the task left that wait
 // (useTaskActions), not when its request ends after the PR's checks.
 // Under the step's line, below the TL;DR (its `review` slot), every step that is not a stop or a decision
 // shows TaskReview: the task's links and screenshots to look at, one tap each (no screenshots chip above a gallery).
@@ -29,7 +29,7 @@ import type { WaitKind } from '#shared/pm/run'
 import type { TodoKind } from '~/utils/taskTodo'
 
 const props = defineProps<{ card: Card, kind: TodoKind, pane?: Pane, busy: boolean, pressing: boolean, refused: string, failed?: boolean, waitsFor?: string[], stepAbove?: boolean }>()
-const emit = defineEmits<{ press: [], start: [], resume: [how: Resume], decide: [choice: Choice], back: [note: string], review: [], worker: [], ask: [], fix: [], continue: [], comments: [] }>()
+const emit = defineEmits<{ press: [], start: [], resume: [how: Resume], decide: [choice: Choice], back: [note: string], review: [], worker: [], ask: [], fix: [], continue: [], comments: [], done: [] }>()
 
 // Where the engine's catch-up of a conflict stands: the agent on it, or done.
 const told = computed(() => agentCatchingUp(props.card))
@@ -90,7 +90,11 @@ const ACT: Record<BlockAct, { label: string, icon: string, fire?: () => void }> 
   retry: { label: 'Try again', icon: 'i-lucide-rotate-ccw', fire: () => emit('press') },
   fix: { label: 'Ask the agent to fix it', icon: 'i-lucide-wrench', fire: () => emit('fix') },
   pr: { label: 'Open the PR', icon: 'i-lucide-square-arrow-out-up-right' },
+  done: { label: 'Mark done', icon: 'i-lucide-check', fire: () => emit('done') },
+  watch: { label: 'Watch again', icon: 'i-lucide-rotate-ccw', fire: () => emit('press') },
 }
+// Watch again names how long it waits (the step's timeout).
+const actLabel = (a: BlockAct) => (a === 'watch' && block.value?.limit ? tl(`Watch again, up to ${block.value.limit}`) : tl(ACT[a].label))
 
 // The button pressed on this task: loading while its action runs, then done for a moment.
 const pressed = ref('')
@@ -205,7 +209,7 @@ const ASK_LABEL: Record<WaitKind, [string, string]> = { question: ['Its agent as
       <div v-else class="task-sheet-actions todo-buttons">
         <template v-if="block">
           <UButton v-for="(a, i) in block.acts" :key="a" :color="i === 0 ? 'primary' : 'neutral'" :variant="i === 0 ? 'solid' : 'outline'" size="xl" :icon="confirmed === a ? 'i-lucide-check' : ACT[a].icon" :class="['hit-44', { confirmed: confirmed === a }]"
-            :loading="a === 'retry' ? pressing : sending(a)" :disabled="a !== 'pr' && busy" :to="a === 'pr' ? pr?.url : undefined" :target="a === 'pr' ? '_blank' : undefined" :data-testid="`todo-${a}`" :data-act="a" @click="ACT[a].fire && act(a, ACT[a].fire)">{{ confirmed === 'retry' && a === 'retry' ? tl('Started') : tl(ACT[a].label) }}</UButton>
+            :loading="a === 'retry' || a === 'watch' ? pressing : sending(a)" :disabled="a !== 'pr' && busy" :to="a === 'pr' ? pr?.url : undefined" :target="a === 'pr' ? '_blank' : undefined" :data-testid="`todo-${a}`" :data-act="a" @click="ACT[a].fire && act(a, ACT[a].fire)">{{ confirmed === a && (a === 'retry' || a === 'watch') ? tl('Started') : actLabel(a) }}</UButton>
         </template>
         <UButton v-else-if="fixes" :color="fixesFirst ? 'primary' : 'neutral'" :variant="fixesFirst ? 'solid' : 'outline'" size="xl" :icon="confirmed === 'fix' ? 'i-lucide-check' : 'i-lucide-wrench'" :class="{ confirmed: confirmed === 'fix' }" :loading="sending('fix')" :disabled="busy" data-testid="todo-fix" @click="act('fix', () => emit('fix'))">{{ tl('Ask the agent to fix it') }}</UButton>
         <StepButton v-if="card.userLabel && kind !== 'refused' && !stepAbove" :card="card" :busy="busy" :loading="sending('press')" @press="act('press', () => emit('press'))" />
