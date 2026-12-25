@@ -186,6 +186,50 @@ describe('the machine bar on the home list', () => {
     expect(w.findAll('.state-away-item').map(a => a.attributes('data-machine'))).toEqual(['devbox'])
   })
 
+  it('shows a machine\'s initials, its full name in the tooltip and the accessible name', async () => {
+    machineGroups.value = [{ id: '*group:studio', name: 'My-Studio', machines: ['laptop'] }]
+    const named = (status: MachineInfo['status']) => ({ ok: true, workspaces, panes, machines: [machine('', 'acme-lab-alice'), machine('laptop', 'Laptop'), machine('devbox', 'acme-lab-anna', status)] }) as never
+    herdrState.value = named('offline')
+    const w = await mountHome()
+    const labels = () => w.findAll('.machine-bar-label').map(i => i.text())
+    expect(labels()).toEqual(['All', 'My-Studio', 'ALAL', 'Laptop', 'ALAN'])
+    const tab = w.get('[data-bar-id="devbox"]')
+    expect(tab.attributes('title')).toBe('acme-lab-anna · offline')
+    expect(tab.attributes('aria-label')).toBe('acme-lab-anna 0')
+    expect(w.get('[data-bar-id="laptop"]').attributes('aria-label')).toBeUndefined()
+    // The cards keep the full name.
+    expect(w.findAll('.state-group .card-origin').map(b => b.text())).toContain('acme-lab-alice')
+    // The same codes once that machine is online, or a tab is hidden.
+    herdrState.value = named('online')
+    machineBarHidden.value = ['']
+    await nextTick()
+    expect(labels()).toEqual(['All', 'My-Studio', 'Laptop', 'ALAN'])
+    // The picker has room for the full name.
+    machineBarStyle.value = 'picker'
+    machineBarSaved.value = 'devbox'
+    await nextTick()
+    expect(w.get('[data-testid="machine-bar-picker"]').text()).toContain('acme-lab-anna')
+  })
+
+  it('shows the only machine\'s initials when the state lists no machine', async () => {
+    machineGroups.value = [{ id: '*group:studio', name: 'Studio', machines: [''] }]
+    herdrState.value = { ok: true, workspaces: workspaces.slice(0, 2), panes: panes.slice(0, 2) }
+    hostLabel.value = 'acme-lab-alice'
+    const w = await mountHome()
+    expect(w.findAll('.machine-bar-label').map(i => i.text())).toEqual(['All', 'Studio', 'ALA'])
+    expect(w.get('[data-bar-id=""]').attributes('aria-label')).toBe('acme-lab-alice 2')
+    hostLabel.value = ''
+  })
+
+  it('never caps the width of initials, only of names: a code\'s last character can be what differs', async () => {
+    const parts = 'a b c d e f g h i j k l m n o p'.split(' ')
+    herdrState.value = { ok: true, workspaces, panes, machines: [machine('', parts.join('-')), machine('laptop', parts.join('_')), machine('devbox', 'averyveryverylongname')] } as never
+    const w = await mountHome()
+    const labels = w.findAll('.machine-bar-label')
+    expect(labels.map(l => l.text())).toEqual(['All', 'ABCDEFGHIJKLMNOP1', 'ABCDEFGHIJKLMNOP2', 'averyveryverylongname'])
+    expect(labels.map(l => l.classes('code'))).toEqual([false, true, true, false])
+  })
+
   it('a tap shows that machine only, and the choice is kept on the device', async () => {
     const w = await mountHome()
     const shown = () => w.findAll('.state-group .card').map(c => c.attributes('data-pane'))

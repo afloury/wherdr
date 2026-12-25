@@ -281,7 +281,11 @@ OMP_API_KEY="$(secret-tool lookup service omp-api)" exec omp "$@"
 The **machine tabs** at the top of the list are **All**, then one tab per machine (the host, the
 machine wherdr runs on, shown by its host name with a **HOST** badge, and each core machine,
 online or offline) with its count: the total of its counters (its rows,
-Alfred and its coordinators). A tap shows that machine alone, with its projects' coordinators
+Alfred and its coordinators). A machine's tab shows the initials of its name, split on `-`, `_`,
+`.` and spaces (`build-box-east`: **BBE**), and its full name on hover and to screen readers; a
+name of one part (`laptop`) stays as it is. Machines with the same initials get more letters, else
+a number. Groups and **All** keep their names, and the picker and every other place show a
+machine's full name. A tap shows that machine alone, with its projects' coordinators
 and tasks to review,
 with its Claude and Codex quotas at the top; an offline or reconnecting machine says so there.
 The tabs hide when they would show a single machine. Each tab has a **menu**, on a right click or

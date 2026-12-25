@@ -9,11 +9,13 @@
 // text selection, no iOS callout, no icon drag, on the tabs and the picker.
 // A tab shows a machine's state dot, a project's color square, a group's or a
 // workspace's icon; `none` dims a tab with nothing for the current choice.
+// `code` is a machine's short text on its tab (machineCodes, utils/machineBar.ts):
+// the full name stays its tooltip and accessible name, and the picker's text.
 import { barArrows } from '~/utils/machineBar'
 import { longPress } from '~/utils/longPress'
 import type { BarStyle } from '~/utils/machineBar'
 
-export interface TabEntry { id: string, label: string, n: number, status: string | null, title?: string, group: boolean, color?: string, badge?: string, workspace?: boolean, none?: boolean }
+export interface TabEntry { id: string, label: string, code?: string, n: number, status: string | null, title?: string, group: boolean, color?: string, badge?: string, workspace?: boolean, none?: boolean }
 const props = defineProps<{ entries: TabEntry[], pick: string | null, barStyle: BarStyle, label: string, testid: string, menu?: (id: string) => MenuItem[] }>()
 const emit = defineEmits<{ pick: [id: string] }>()
 const items = (id: string) => props.menu?.(id) ?? []
@@ -91,14 +93,14 @@ onMounted(() => nextTick(reveal))
       >
         <button
           type="button" class="machine-bar-item" :class="[b.status, { on: b.id === pick, none: b.none }]" :data-bar-id="b.id"
-          :aria-pressed="b.id === pick" :title="b.title"
+          :aria-pressed="b.id === pick" :title="b.title" :aria-label="b.code && `${b.label} ${b.n}`"
           @pointerdown="onDown($event, b)" @pointermove="lp.move" @pointerup="lp.cancel" @pointercancel="lp.cancel"
           @contextmenu="sheetMenus && $event.preventDefault()" @click="pickTab(b.id)"
         >
           <UIcon v-if="b.group" name="i-lucide-group" class="machine-bar-group" aria-hidden="true" />
           <i v-if="b.status" class="machine-bar-state" aria-hidden="true" />
           <i v-if="b.color" class="project-tab-color" :style="{ '--key-c': projectColorVar(b.color) }" aria-hidden="true" />
-          <span class="machine-bar-label">{{ b.label }}</span>
+          <span class="machine-bar-label" :class="{ code: b.code }">{{ b.code ?? b.label }}</span>
           <UIcon v-if="b.workspace" name="i-lucide-layers" class="machine-bar-group" aria-hidden="true" />
           <b class="machine-bar-count">{{ b.n }}</b>
         </button>
