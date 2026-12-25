@@ -164,8 +164,8 @@ const tasksToHandle = useHandle()
 const withHandle = (w: WorkCounts | undefined, keys: string[]) => (handleLoaded.value ? handleCounts(w, keys, tasksToHandle.value) : w)
 const countsOf = (c: CoordinatorView) => withHandle(c.workspace ?? c.work, [c.project, ...(c.workspace?.members.map(m => m.key) ?? [])])
 const memberCounts = (m: WorkCounts & { key: string }) => withHandle(m, [m.key])!
-// What waits changed: the coordinators read again for their working counts.
-watch(() => tasksToHandle.value.map(x => x.id).join(), () => { loadCoordinators() })
+// What waits changed: the coordinators read again for their working counts, a read sent before dropped.
+watch(() => tasksToHandle.value.map(x => x.id).join(), () => { loadCoordinators(true) })
 const live = (c: CoordinatorView) => { const w = countsOf(c); return w ? liveCounts(w, taskAgentWorking) : { working: 0, waiting: [] } }
 // Under a workspace's row: its members' badges and how many tasks work.
 const hasStrip = (c: CoordinatorView) => !!c.workspace && (!!membersShown(c).length || !!live(c).working)

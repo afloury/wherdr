@@ -40,14 +40,21 @@ export function resumeCoordinator(terminal: string) {
 
 // Read once at least: until then a coordinator's pane shows its session title.
 export const coordinatorsLoaded = ref(false)
-export function loadCoordinators() {
+let sent = 0
+// fresh: the server changed since a read in flight was sent (a task left or joined Tasks to review):
+// a new read, and only the newest one sent lands; an older answer arriving late is dropped.
+export function loadCoordinators(fresh = false) {
   // A deadline: a read lost while the phone slept would otherwise hold
   // `loading`, and every later call would wait on it forever.
   // Each caller marks the home load with its own epoch (a retry joining a read in flight).
-  loading ??= api<CoordinatorView[]>('/api/pm/coordinators', undefined, homeReadSignal())
-    .then((v) => { coordinators.value = Array.isArray(v) ? v : []; coordinatorsLoaded.value = true })
-    .finally(() => { loading = null })
-  return homeTrack('coordinators', loading)
+  if (!loading || fresh) {
+    const n = ++sent
+    const read: Promise<void> = api<CoordinatorView[]>('/api/pm/coordinators', undefined, homeReadSignal())
+      .then((v) => { if (n !== sent) return; coordinators.value = Array.isArray(v) ? v : []; coordinatorsLoaded.value = true })
+      .finally(() => { if (loading === read) loading = null })
+    loading = read
+  }
+  return homeTrack('coordinators', loading!)
 }
 
 // Alfred, wherdr's assistant (GET /api/alfred, with projects on or off): its

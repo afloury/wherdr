@@ -24,7 +24,9 @@ mockNuxtImport('navigateTo', () => navigate)
 
 const posts: unknown[] = []
 let views: CoordinatorView[] = []
-registerEndpoint('/api/pm/coordinators', () => views)
+// A read answers with the views at the time it was asked; the next one only once `held` lets it.
+let held: Promise<void> | null = null
+registerEndpoint('/api/pm/coordinators', async () => { const v = views, h = held; held = null; await h; return v })
 // Tasks to review's live list: unread (the server's counts) unless a test sets it.
 let handle: ToHandle[] | null = null
 registerEndpoint('/api/pm/handle', () => { if (!handle) throw createError({ statusCode: 503 }); return handle })
@@ -484,6 +486,30 @@ it("'n need you' drops when a task leaves Tasks to review, in the same update, b
     expect(w.findAll('[data-order-id="WS"] .ws-badge').map(b => b.classes().includes('waits'))).toEqual([false, true])
     expect(views[0]!.work!.waiting).toEqual(['CO-1', 'CO-2'])
   } finally { handle = null; handleLoaded.value = false; handleTasks.value = [] }
+})
+
+it('a task joining Tasks to review reads the coordinators again: an older read in flight never lands after it (WHR-894)', async () => {
+  herdrState.value = { ok: true, workspaces: [], panes: [pane('w:p1', 'host/t1')] }
+  const task = (id: string, project: string): ToHandle => ({ id, shown: id, project, title: id, action: 'Approve', label: 'Approve' })
+  views = [view('WS', { terminal: 'host/t1', workspace: { members: [], working: 1, waiting: [] } })]
+  handle = []
+  let release = () => {}
+  try {
+    w = await mountSuspended(CoordinatorsSection)
+    const counts = () => w!.find('[data-order-id="WS"]').findAll('[data-testid="workspace-counts"]').map(x => x.text())
+    await vi.waitFor(() => expect(counts()).toEqual(['1 working']))
+    // A read still on its way says WS-1 works; then WS-1 waits for the user.
+    held = new Promise((r) => { release = r })
+    void loadCoordinators()
+    await nextTick()
+    views = [view('WS', { terminal: 'host/t1', workspace: { members: [], working: 0, waiting: ['WS-1'] } })]
+    handle = [task('WS-1', 'WS')]
+    taskChanged()
+    await vi.waitFor(() => expect(counts()).toEqual(['1 needs you']))
+    release()
+    await new Promise(r => setTimeout(r, 50))
+    expect(counts()).toEqual(['1 needs you'])
+  } finally { release(); held = null; handle = null; handleLoaded.value = false; handleTasks.value = [] }
 })
 
 it('opening a running coordinator changes no row while its page loads', async () => {
