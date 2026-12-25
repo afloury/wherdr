@@ -499,6 +499,8 @@ export function createPmStore(dir = path.join(DATA_DIR, 'projects')) {
       const file = path.join(files.coordinators, `${c.project}.json`)
       await writeJson(file, keepPast(c, await readJson<CoordinatorRecord>(file)))
     }),
+    // Its record back exactly as it was, when what changed it is undone (Make Home): it held its terminal all along.
+    restoreCoordinator: (c: CoordinatorRecord) => write(() => writeJson(path.join(files.coordinators, `${c.project}.json`), c)),
     // A change of a coordinator's record as it is on disk, in the store's queue: two changes at once both stay. null: none.
     updateCoordinator: (key: string, change: (c: CoordinatorRecord) => CoordinatorRecord | null) => (key === MAIN ? serial : write)(async () => {
       const file = path.join(files.coordinators, `${key}.json`), c = await readJson<CoordinatorRecord>(file)
