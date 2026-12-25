@@ -16,16 +16,18 @@ export function inSessionFolder(file: string, worktree: string) {
 }
 
 // The run with the session its omp worker is in now; as it was when that is not known for certain.
+// alive: its terminal was just seen to run, whatever the run says (a stop whose kill failed).
 // One it left for a session that cannot be kept (not on disk, another folder's) is forgotten: never the wrong one.
-export async function noteSession(deps: Pick<PmLaunchDeps, 'store'> & Partial<Pick<CoreAdminDeps, 'panes' | 'ompSession'>>, run: Run): Promise<Run> {
-  if (run.program !== 'omp' || run.role !== 'worker' || run.state === 'ended' || !run.terminal) return run
+export async function noteSession(deps: Pick<PmLaunchDeps, 'store'> & Partial<Pick<CoreAdminDeps, 'panes' | 'ompSession'>>, run: Run, alive = false): Promise<Run> {
+  if (run.program !== 'omp' || run.role !== 'worker' || (run.state === 'ended' && !alive) || !run.terminal) return run
   const pane = deps.ompSession && deps.panes?.().find(p => p.coreAddress === run.terminal)
   const found = pane ? await deps.ompSession!(pane).catch(() => null) : null
   if (!found) return run
   const session = found.file && inSessionFolder(found.file, run.worktree) ? found.file : undefined
   if (session === run.session) return run
   // On the run as it is at the write: it may have ended during the read.
-  const saved = await deps.store.updateRun(run.id, r => (r.state === 'ended' || r.terminal !== run.terminal ? null : { ...r, session }))
+  const over = (r: Run) => (alive ? !!r.terminal && r.terminal !== run.terminal : r.state === 'ended' || r.terminal !== run.terminal)
+  const saved = await deps.store.updateRun(run.id, r => (over(r) ? null : { ...r, terminal: run.terminal, session }))
   return saved ?? run
 }
 

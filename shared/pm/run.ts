@@ -8,6 +8,7 @@ import type { ContextFolder } from './context'
 import { fillBase, planSteps, type PlannedStep, type StepState } from './steps'
 import { needsShots, shotMode } from './shots'
 import type { Stopped } from './stop'
+import type { Move } from './move'
 import type { Report } from './report'
 import type { TaskTldr } from './summary'
 import type { WorkReport } from './history'
@@ -53,7 +54,9 @@ export interface Task {
   fixes?: { step: string, n: number } // mechanical fixes the coordinator's wakes made in this step (tell --fix)
   run?: string // the current run
   weight?: Weight // light, standard or heavy, set by the user or the coordinator (weight.ts); else from its type
-  machine?: string // where its first start put it: it always goes back there (none, once started: its project's machine)
+  machine?: string // where its first start put it, or its last move: it goes back there (none, once started: its project's machine)
+  move?: Move // it is moving to another machine (move.ts), or its last move failed
+  moves?: { step: string, n: number } // moves the coordinator's wakes made in this step (task move)
   step?: StepState // where the step engine has it
   base?: string // the project's working branch when it started ('' none): a later change leaves it alone
   branch?: string // its branch, named at its first start (branchName.ts), or the one its worker said it pushed
@@ -169,6 +172,7 @@ export interface Run {
   idleLimit?: ReleaseIdle // the limit it was released at (release.ts); absent: the default 10 minutes
   peakMb?: number // the most its worktree's processes took, sampled each tick (peaks.ts)
   session?: string // its conversation, which a resume takes up again: Claude's id, pinned at launch; omp's session file on its machine, once known (pmSession.ts); Codex's and OpenCode's id, once found
+  gone?: true // it never started, or was seen ended: no terminal of it is looked for any more
   context?: ContextFolder[] // the read-only context folders it was given (context.ts): cleanup keeps them while its task is not done
 }
 
