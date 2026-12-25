@@ -1643,7 +1643,8 @@ Every task also has a **⋯** menu after these buttons, with the other actions o
 [sheet](#task-sheet), when that sheet shows them: *Mark done* (for a merge done
 elsewhere, or nothing left to do), *Resume now* and *Stop*, plus *Open the task*,
 always there. *Mark done* and *Stop* ask first, as on the sheet, and the list goes
-on from there.
+on from there. A pipeline watch past its time limit has its own *Mark done*: it
+asks the same, then the task is done and leaves the list.
 
 An agent's question shows its [summary](#tldr), the options of the agent's
 `choices` line as buttons and *Another answer* with *Send*: either goes to the

@@ -248,7 +248,7 @@ const more = (): MenuItem[] => {
   const c = card.value
   if (!c) return []
   const can = busy.value || done.value || answering.value ? [] : endings.value
-  const ask = (how: TaskEnding) => () => { if (card.value?.id === c.id && endings.value.includes(how)) { rejecting.value = false; ending.value = how } }
+  const ask = (how: TaskEnding) => () => { if (card.value?.id === c.id) askEnd(how) }
   return [
     ...(can.includes('done') ? [{ label: tl('Mark done'), icon: 'i-lucide-check', run: ask('done') }] : []),
     ...(can.length && c.parked?.room ? [{ label: tl('Resume now'), icon: 'i-lucide-play', run: () => resume('continue') }] : []),
@@ -256,13 +256,21 @@ const more = (): MenuItem[] => {
     ...(can.includes('stop') ? [{ label: tl('Stop'), icon: 'i-lucide-square', danger: true, run: ask('stop') }] : []),
   ]
 }
-// Closes only the confirmation it started on: moved to another task meanwhile, that one's stays.
+// Stop or Mark done asks first (TaskEnd), from the ⋯ menu or the To do's own Mark done (a pipeline watch past its limit).
+function askEnd(how: TaskEnding) {
+  if (!endings.value.includes(how) || busy.value || done.value) return
+  rejecting.value = false
+  ending.value = how
+}
+// Marked done: off the list at once. Closes only the confirmation it started on: moved to another task meanwhile, that one's stays.
 async function end(act: () => Promise<void>) {
   const c = card.value
   const how = ending.value
   if (!c || !how || !endings.value.includes(how) || busy.value || done.value) return
   await act()
-  if (!failed(c.id) && card.value?.id === c.id && ending.value === how) ending.value = undefined
+  if (failed(c.id)) return
+  if (how === 'done') { handled.value = [...handled.value, c.id]; sync() }
+  if (card.value?.id === c.id && ending.value === how) ending.value = undefined
 }
 // Snooze or dismiss the one on screen: off the list at once, the server keeps it.
 const hiding = ref(false)
@@ -391,7 +399,7 @@ function onKey(e: KeyboardEvent) {
         </template>
         <ReviewQuestion v-else-if="asked" :card="card" :busy="answering || !!gone" :sent="answered" @send="reply" />
         <TaskTodo v-else-if="kind" :card="card" :kind="kind" :pane="pane" :busy="busy || !!gone" :pressing="pressing" :refused="refused" :failed="!!error || !!refused"
-          @press="pressStep" @start="start" @resume="resume" @decide="decide" @back="reject($event, [])" @review="restartReview" @worker="startWorker" @ask="askCoordinator" @fix="fix" @continue="continueModel" @comments="answer()" />
+          @press="pressStep" @start="start" @resume="resume" @decide="decide" @back="reject($event, [])" @review="restartReview" @worker="startWorker" @ask="askCoordinator" @fix="fix" @continue="continueModel" @done="askEnd('done')" @comments="answer()" />
         <ReviewReject v-if="acts && rejecting" :card="card" :busy="busy" @send="reject" @cancel="rejecting = false" />
         <TaskEnd v-if="ending && endings.includes(ending)" :key="ending" :card="card" :how="ending" :busy="busy" :cards="data?.cards" @stop="why => end(() => stop(why))" @done="end(markDone)" @cancel="ending = undefined" />
         <p v-if="error" class="error" role="alert" data-testid="review-error">{{ error }}</p>

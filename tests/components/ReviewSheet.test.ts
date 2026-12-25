@@ -545,6 +545,23 @@ it('drops the Mark done question once the task is stopped elsewhere, and a menu 
   w.unmount()
 })
 
+it('Mark done on a pipeline watch past its limit asks first, then ends the task and leaves the list', async () => {
+  ended.length = 0
+  const error = 'pipeline: still running after 3h.', badge = `Merge: ${error}`
+  cards = [card('HO-W', 'home', { yourTurn: badge, state: { at: 2, started: true, proofs: {}, rounds: {}, yourTurn: { reason: 'action', badge, error } } })]
+  reviewOpen.value = true
+  const w = await mountSuspended(Home)
+  await expect.poll(shown).toBe('HO-W')
+  expect([...document.querySelectorAll<HTMLElement>('[data-act]')].map(b => b.dataset.act)).toEqual(['done', 'watch'])
+  q('todo-done')!.click()
+  await expect.poll(() => !!q('task-done-confirm')).toBe(true)
+  expect(ended).toEqual([])
+  q('task-done-yes')!.click()
+  await expect.poll(shown).toBe('done')
+  expect(ended).toEqual([['done', { id: 'HO-W' }]])
+  w.unmount()
+})
+
 it('a late answer to one task\'s Mark done leaves the confirmation opened on the next task', async () => {
   ended.length = 0
   let release!: () => void
