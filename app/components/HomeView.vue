@@ -193,7 +193,7 @@ const homeSubgroups = computed(() => homeGroupBy.value === 'status'
       const p = homeProjects.value.find(x => x.key === project)
       return {
         key: `project:${project ?? ''}`, kind: 'project', title: p?.name ?? project ?? tl('No project'), badge: p && { text: p.label, color: p.color }, count: rows.length,
-        parts: groupsOf(rows).map(g => ({ ...g, lists: [g.lists.flat()] })),
+        parts: groupsOf(rows),
       }
     }))
 // The square of a status heading: Ready is hollow, like a Ready agent's (docs/design.md).
@@ -623,12 +623,10 @@ function resetListWidth() {
                 <UButton :icon="READY_SORT_LABELS[readySort][1]" color="neutral" variant="ghost" size="xs" class="group-sort" data-testid="ready-sort" :aria-label="`${t('Sort ready')} : ${t(READY_SORT_LABELS[readySort][0])}`" />
               </UDropdownMenu>
             </h4>
-            <template v-for="(cards, i) in s.lists" :key="i">
-              <p v-if="s.lists.length > 1" class="ready-subgroup-label">{{ t(i === 0 ? 'Unread' : 'Read') }}</p>
-              <div class="card-list">
-                <AgentCard v-for="r in cards" :key="r.key" :pane="r.lead" :row="r" :machine-badge="stateCardByKey.get(r.key)?.machine" :agents="stateCardByKey.get(r.key)?.agents" />
-              </div>
-            </template>
+            <!-- Ready: unread first, then read, in one list; their squares and bold titles tell them apart. -->
+            <div class="card-list">
+              <AgentCard v-for="r in s.lists.flat()" :key="r.key" :pane="r.lead" :row="r" :machine-badge="stateCardByKey.get(r.key)?.machine" :agents="stateCardByKey.get(r.key)?.agents" />
+            </div>
           </div>
         </div>
       </section>

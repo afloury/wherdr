@@ -509,7 +509,6 @@ body.short-bottom { --safe-bottom: 0px; }
    A state's heading has its rows' color. */
 .subgroup-title { display: flex; align-items: center; gap: 8px; min-width: 0; margin: 0 0 8px; color: var(--text-2); font: 600 10px/1 var(--mono); letter-spacing: .12em; text-transform: uppercase; }
 .state-group + .state-group { margin-top: 18px; }
-.subgroup-title + .status-group > .ready-subgroup-label:first-child { margin-top: 0; }
 .status-group + .status-group { margin-top: 14px; }
 .state-group.blocked > .subgroup-title, .status-group.blocked > .group-title { color: var(--blocked); }
 .state-group.working > .subgroup-title, .status-group.working > .group-title { color: var(--working); }
@@ -683,7 +682,6 @@ body.short-bottom { --safe-bottom: 0px; }
 .card.stale .card-choices { display: none; }
 
 .card-list { display: flex; flex-direction: column; border: 1px solid var(--line); }
-.ready-subgroup-label { margin: 12px 0 6px; color: var(--dim); font: 600 10px/1 var(--mono); letter-spacing: .12em; text-transform: uppercase; }
 .card {
   position: relative; width: 100%; text-align: left; cursor: pointer;
   display: flex; flex-wrap: wrap; align-items: flex-start; gap: 12px;

@@ -18,7 +18,7 @@ let w: Awaited<ReturnType<typeof mountSuspended>> | null = null
 afterEach(() => { w?.unmount(); w = null; homeGroupBy.value = 'status'; herdrState.value = { ok: false, workspaces: [], panes: [] } })
 
 it('groups by status, or by project and status, kept on this device', async () => {
-  const panes = [pane(1, 'working'), pane(2, 'idle'), pane(3, 'working'), pane(4, 'idle')]
+  const panes = [pane(1, 'working'), pane(2, 'done'), pane(3, 'working'), pane(4, 'idle')]
   herdrState.value = { ok: true, panes, workspaces: [{ id: 'w1', label: 'w', tabs: panes.map((p, i) => ({ id: p.tab, label: '', number: i + 1 })) }] } as unknown as typeof herdrState.value
   const pass = { template: '<div><slot /></div>' }, none = { template: '<div />' }
   w = await mountSuspended(HomeView, { global: { stubs: {
@@ -31,6 +31,10 @@ it('groups by status, or by project and status, kept on this device', async () =
   await vi.waitFor(() => expect(sections()).toEqual([['Working', '2', 'w1:p1', 'w1:p3'], ['Ready', '2', 'w1:p2', 'w1:p4']]))
   expect(w.findAll('[data-testid="agent-section"] h2').map(h => h.find('.group-name').text() + h.find('.count').text())).toEqual(['Agents4'])
   expect(groupBy()).toBe('Group by: Status')
+  // Ready: the unread (p2) then the read (p4), in one list with no Unread / Read sub-label.
+  const ready = w.findAll('[data-testid="agent-subgroup"]')[1]!
+  expect(ready.findAll('.card-list')).toHaveLength(1)
+  expect(ready.text()).not.toMatch(/\b(Unread|Read)\b/)
   // One square per status heading, in its color; Ready's hollow.
   expect(squares()).toEqual([['H3', 'working'], ['H3', 'idle']])
   const sorts = () => w!.findAll('[data-testid="ready-sort"]').map(b => b.element.closest('h3, h4')!.textContent!.trim())

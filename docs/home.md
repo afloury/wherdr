@@ -57,7 +57,8 @@
   coordinators' order, each with its statuses inside, agents of no project last under *No project*.
   Every heading has its count, and a status its color and square (pulsing for Your turn and
   Working, hollow for Ready). The Ready sort is on the Ready heading, under each project in
-  *Project & status*. The choice is kept on each device. When the list mixes several machines,
+  *Project & status*. Ready lists the unread agents first, then the read ones, in one list with
+  no sub-label: a filled square and bold title mark the unread, a hollow square the read. The choice is kept on each device. When the list mixes several machines,
   each card carries its machine's name. There is no section per machine. The list never scrolls
   sideways: long titles and badges are cut with an ellipsis, and its scrollbar stays thin, shown
   while the pointer is over the list.

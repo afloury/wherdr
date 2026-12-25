@@ -56,7 +56,8 @@ On Home, each agent line starts with that agent's own state square, then its log
 agent's row, and on a task's row each agent's line (worker, reviewer), the square carrying the
 state as its tooltip and `aria-label`. An offline agent's square is `--muted`. A status heading
 of the Agents section has its state's square too; Ready's is the hollow Ready square, never the
-filled Done one.
+filled Done one. The Ready group has no *Unread* / *Read* sub-labels: unread rows come first,
+and their filled square and bold title set them apart from the read ones' hollow square.
 
 The accent left bar (2 px, `::before`) marks the open row only, with a light accent tint
 (`color-mix(in srgb, var(--accent) 9%, var(--bg-2))`), the same on Alfred, the coordinators and
