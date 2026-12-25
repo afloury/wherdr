@@ -564,6 +564,13 @@ export function createPmStore(dir = path.join(DATA_DIR, 'projects')) {
     }),
     // An ended run's OpenCode API is forgotten: its address may be reused by another agent.
     saveRun: (r: Run) => write(() => writeJson(path.join(files.runs, `${r.id}.json`), r)).then(() => { if (r.state === 'ended') forgetOpencodeAccess(r.id) }),
+    // A change made on the run as it is on disk, in one write (as updateTask); null: nothing to write.
+    updateRun: (id: string, change: (r: Run) => Run | null) => write(async () => {
+      const file = path.join(files.runs, `${id}.json`), run = await readJson<Run>(file)
+      const next = run && change(run)
+      if (next) await writeJson(file, next)
+      return next || run
+    }),
     receipt: (id: string) => readJson<Receipt>(path.join(files.receipts, `${id}.json`)),
     saveReceipt: (r: Receipt) => write(() => writeJson(path.join(files.receipts, `${r.id}.json`), r)),
 

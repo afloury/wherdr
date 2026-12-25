@@ -14,6 +14,7 @@ import { CLAUDE_HOOK, ID, SESSION_VAR, idArg, resumable, withResume } from '../.
 import { CLAUDE_GATED, GATE_SCRIPT, gateArgs, gateEnv, prePush } from '../../shared/pm/mergeGate'
 import { taskGuards } from '../../shared/pm/actions'
 import { resumeText } from '../../shared/pm/recovery'
+import { movingRefusal } from '../../shared/pm/move'
 import type { PmStore } from './pmStore'
 import { noteBack } from './pmStall'
 import { actAgain, initialState, onEvent } from '../../shared/pm/steps'
@@ -29,7 +30,7 @@ import { branchFor } from '../../shared/pm/branchName'
 import { showIds, shownKey, shownTaskId } from '../../shared/pm/projectKey'
 import { namedAgents } from './settings'
 import { agentsMissing } from '../../shared/pm/namedAgents'
-import { LABEL, TMP_DIR, WS_FILES_SCRIPT, parseWsFiles, wsFilesSection, agentEnv, agentLine, hookGuards, opencodeAllow, isAuthFailure, instructionsText, shotStep, startBase, taskPlan, workflowBaseNote, missingBaseNote, startMissing, reconcile, runLabels, taskPaths, tmpDirs, tmpRefusal, taskAgents, workerPlan, type Run, type Task } from '../../shared/pm/run'
+import { LABEL, TMP_DIR, WS_FILES_SCRIPT, parseWsFiles, wsFilesSection, agentEnv, agentLine, hookGuards, opencodeAllow, isAuthFailure, instructionsText, shotStep, startBase, taskPlan, workflowBaseNote, missingBaseNote, startMissing, reconcile, runLabels, sameAgent, taskPaths, tmpDirs, tmpRefusal, taskAgents, workerPlan, type Run, type Task } from '../../shared/pm/run'
 import { isOpen, type Incident, type Recovery } from '../../shared/pm/incident'
 import { heldRuns, noteReach, recordGone, type CoreList } from './pmIncidents'
 import { interruptTask } from './pmRecovery'
@@ -349,19 +350,23 @@ export function wherdrBase(machine: string, origin = '', appUrl = process.env.AP
 // The herdr-core target of the machine a run is on (undefined: the wherdr
 // host). Everything done for a started task goes there, never to the project's
 // machine. Throws when that machine is unknown or unreachable.
-export const runOn = (deps: CoreAdminDeps, run: Pick<Run, 'machine'>) => machineOn(deps, run.machine).on
+export const runOn = (deps: Pick<CoreAdminDeps, 'machines'>, run: Pick<Run, 'machine'>) => machineOn(deps, run.machine).on
 
 // Where a Claude worker's SessionStart hook (CLAUDE_HOOK) writes the conversation it is in.
 export const sessionFile = (run: Pick<Run, 'worktree' | 'id'>) => `${run.worktree}/${TMP_DIR}/session-${run.id}`
+// The conversation a Claude worker says it is in; undefined: it said none. Throws when its machine cannot be reached.
+export async function sessionSaid(deps: CoreAdminDeps, run: Run): Promise<string | undefined> {
+  const r = await exec(deps, runOn(deps, run), 'cat "$1" 2>/dev/null', [sessionFile(run)])
+  const id = r.code === 0 ? r.out.trim() : ''
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id) ? id : undefined
+}
 // The conversation a resume takes up: a Claude worker's current one, read on its
 // machine (after /clear or /resume it is no longer the one pinned at launch);
 // the pinned one when there is none to read, or for another program.
 export async function sessionNow(deps: CoreAdminDeps, run: Run): Promise<string | undefined> {
   if (run.program !== 'claude') return run.session
   // An unknown or unreachable machine (runOn throws): the pinned one.
-  const r = await Promise.resolve().then(() => exec(deps, runOn(deps, run), 'cat "$1" 2>/dev/null', [sessionFile(run)])).catch(() => undefined)
-  const id = r?.code === 0 ? r.out.trim() : ''
-  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id) ? id : run.session
+  return await sessionSaid(deps, run).catch(() => undefined) ?? run.session
 }
 
 // The task and role of each agent being started now: a second start of the
@@ -405,7 +410,7 @@ const wait = (store: PmStore, task: Task, reason: string, waitKind?: Task['waitK
 // Its machine out of reach: herdr-core's inventory, or an answer of herdr-core midway.
 // A terminal.run whose answer never came: the agent may have started all the same.
 export const unconfirmed = (e: unknown) => e instanceof CoreError && ['timeout', 'disconnected', 'protocol'].includes(e.kind)
-const outOfReach = (e: unknown) => (e instanceof HerdrError && (e.code === 'unreachable' || e.code === 'offline')) || (e instanceof CoreError && (e as { kind?: string }).kind === 'unreachable')
+export const outOfReach = (e: unknown) => (e instanceof HerdrError && (e.code === 'unreachable' || e.code === 'offline')) || (e instanceof CoreError && (e as { kind?: string }).kind === 'unreachable')
 
 // The engine's first start of a task, its machine out of reach (found offline,
 // or gone midway): never a failure for the user. An open offline incident on
@@ -436,9 +441,13 @@ async function machineHold(deps: PmLaunchDeps, task: Task, machine: string, now 
 // by: who starts it (the log's 'back to work' line, when that clears a timeout or a stall).
 // resume: a Claude worker's conversation taken up again (crash recovery), with
 // that first message, or none (no text: the user opens a released worker);
-// a Codex worker's too, when its session was found (program: the session's,
-// never handed to another program); failing at once, a new conversation reads the instructions.
-type StartOpts = { handover?: string, revive?: true, on?: string, by?: string, anyway?: true, resume?: { session: string, text?: string, program?: string } }
+// another program's too, when its session is known (program: the session's,
+// never handed to another program; agent, model: an omp session's, never handed to
+// another of those either); failing at once, a new conversation reads the instructions.
+// only: that conversation or nothing: when it cannot be taken up, the task waits, no new one starts.
+// moving: the move's own start (pmMove.ts); any other is refused while a task moves.
+type StartOpts = { handover?: string, revive?: true, moving?: true, on?: string, by?: string, anyway?: true, resume?: { session: string, text?: string, program?: string, agent?: string, model?: string, only?: true } }
+export const AGENT_CHANGED = 'the task\'s agent or model was changed'
 export async function startTask(deps: PmLaunchDeps, id: unknown, opts: StartOpts = {}): Promise<Task> {
   return oneStart(String(id), 'worker', async () => {
     const before = await deps.store.task(id)
@@ -454,10 +463,12 @@ export async function startTask(deps: PmLaunchDeps, id: unknown, opts: StartOpts
   })
 }
 
-async function startOnce(deps: PmLaunchDeps, id: unknown, { handover, revive, on: asked, by = 'engine', anyway, resume }: StartOpts): Promise<Task> {
+async function startOnce(deps: PmLaunchDeps, id: unknown, { handover, revive, moving, on: asked, by = 'engine', anyway, resume }: StartOpts): Promise<Task> {
   const { store } = deps
   const asRead = await store.task(id)
   if (!asRead) throw new HerdrError('not_found', 'Unknown task')
+  const busy = moving ? undefined : movingRefusal(asRead)
+  if (busy) throw new HerdrError('busy', busy)
   if (asRead.kind === 'feature') throw new HerdrError('refused', `${asRead.id} is a feature: it runs no agent, start its sub-tasks`)
   let task = asRead
   if (task.state === 'working' && !revive) throw new HerdrError('busy', 'This task is already working')
@@ -575,7 +586,11 @@ async function startOnce(deps: PmLaunchDeps, id: unknown, { handover, revive, on
   const step = task.step?.started ? task.step : { ...first, told: first.since }
   const install = await store.install()
   // Claude's conversation id, pinned: a later resume takes it up again. Codex, OpenCode: only one found.
-  const taken = (resume?.program ?? 'claude') === plan.program && ['claude', 'codex', 'opencode'].includes(plan.program) ? resume : undefined
+  // omp's: checked on the plan started here, which may have changed since the caller read the task.
+  const changed = resume?.program === 'omp' && !sameAgent(resume, plan)
+  if (resume?.only && (changed || resume.program !== plan.program)) return wait(store, task, `its conversation could not be taken up again (${AGENT_CHANGED})`)
+  if (changed) task = await store.logTask(task, 'engine', `its conversation could not be taken up again (${AGENT_CHANGED}): a new agent reads a handover note`)
+  const taken = !changed && (resume?.program ?? 'claude') === plan.program && ['claude', 'codex', 'opencode', 'omp'].includes(plan.program) ? resume : undefined
   const session = () => (plan.program === 'claude' ? { session: randomUUID() } : {})
   const { command: _command, ...who } = plan
   let run: Run = { id: randomUUID().replace(/-/g, '').slice(0, 12), task: task.id, role: 'worker', ...who, machine, ...paths, attempt: 1, state: 'starting', startedAt: Date.now(), ...(taken ? { session: taken.session } : session()), ...(ctx.folders.length ? { context: ctx.folders } : {}) }
@@ -594,7 +609,7 @@ async function startOnce(deps: PmLaunchDeps, id: unknown, { handover, revive, on
     // OpenCode: its local API on a port of its own, with a password of its own (opencodeApi.ts).
     const oc = program === 'opencode' ? newOpencodeAccess(run.id) : undefined
     const own = oc ? [...extra, '--port', String(oc.port)] : extra
-    const start = agentLine(plan, plan.model, paths.instructions, run.session ? { id: run.session, ...(taken && run.attempt === 1 ? { resume: taken.text ?? true } : {}) } : undefined, undefined, dirs, own)
+    const start = agentLine(plan, plan.model, paths.instructions, run.session ? { id: run.session, ...(taken && run.session === taken.session ? { resume: taken.text ?? true } : {}) } : undefined, undefined, dirs, own)
     // A fresh Codex's id is found by the reporter once Codex opens its conversation.
     const kept = coreResumes
       ? withResume({ program, setup: PATH_SETUP, start, cwd: paths.worktree, sessionFile: sessionFile(run), ...(run.session ? { id: run.session } : {}),
@@ -610,7 +625,7 @@ async function startOnce(deps: PmLaunchDeps, id: unknown, { handover, revive, on
     } catch (e) {
       // Unconfirmed: it may run anyway. The watchdog finds it by its labels, or ends the run (staleStarts).
       if (unconfirmed(e)) return (await store.task(task.id))!
-      await store.saveRun({ ...run, state: 'ended', endedBy: 'exit' })
+      await store.saveRun({ ...run, state: 'ended', endedBy: 'exit', gone: true })
       if (by === 'engine' && !revive && !asRead.step?.started && outOfReach(e)) throw e // startTask holds it
       return wait(store, task, `herdr-core refused to start ${plan.program}: ${(e as Error).message}`)
     }
@@ -625,9 +640,17 @@ async function startOnce(deps: PmLaunchDeps, id: unknown, { handover, revive, on
     }
     await store.saveRun({ ...run, state: 'ended', endedBy: 'exit' })
     // An agent that exits at once gets one more attempt, never a loop.
-    if (run.attempt > 1 || failed.code === NOT_FOUND)
+    if (run.attempt > 1 || failed.code === NOT_FOUND || (resume?.only && !(plan.program === 'omp' && failed.killed)))
       return wait(store, task, `${plan.program} stopped right after starting (exit code ${failed.code}). Last output:\n${failed.lines || '(none)'}`, isAuthFailure(failed.lines) ? 'auth' : undefined)
-    run = { ...run, id: randomUUID().replace(/-/g, '').slice(0, 12), terminal: undefined, attempt: 2, state: 'starting', startedAt: Date.now(), session: undefined, ...session() }
+    // Killed (a signal), it refused nothing: the one more attempt takes the same conversation up again.
+    const again = taken && plan.program === 'omp' && failed.killed ? { session: taken.session } : undefined
+    if (taken && plan.program === 'omp') {
+      const said = await store.logTask((await store.task(task.id))!, 'engine', again
+        ? `omp was killed as it took its conversation up again (${failed.code}): tried once more`
+        : `omp could not take its conversation up again (exit code ${failed.code}): a new agent reads a handover note`)
+      task = { ...task, log: said.log }
+    }
+    run = { ...run, id: randomUUID().replace(/-/g, '').slice(0, 12), terminal: undefined, attempt: 2, state: 'starting', startedAt: Date.now(), session: undefined, ...(again ?? session()) }
   }
 }
 

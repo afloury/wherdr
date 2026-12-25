@@ -42,10 +42,12 @@ import { countedCards, userEvent, userStep } from './pmBoard'
 import { ensureVisibility } from './pmVisibility'
 import { refreshGit } from './pmFolder'
 import { boardOrder, orderTasks } from '../../shared/pm/boardOrder'
+import { moveTask } from './pmMove'
 import { endAgents, pauseForRoom, archiveTask, removeTask, resumeTask, stopTask } from './pmStop'
 import { checkOnGithub } from './pmGhCheck'
 import { noteBack } from './pmStall'
 import { reviveWorker } from './pmRelease'
+import { noteSession } from './pmSession'
 import { restartReview } from './pmWatchdog'
 import { handFix } from '../../shared/pm/release'
 import { releaseIdleText } from '../../shared/pm/releaseIdle'
@@ -54,7 +56,8 @@ import { checkTaskContext } from '../../shared/pm/context'
 import { READ_LINES, lastWords } from './pmRead'
 import { READ_COMMANDS, reachRefusal } from '../../shared/pm/reach'
 import { agentChangeRefusal, resumeRefusal } from '../../shared/pm/stop'
-import { deferRefusal } from '../../shared/pm/park'
+import { movingText } from '../../shared/pm/move'
+import { canTakeUp, deferRefusal } from '../../shared/pm/park'
 import { pacedStart, paceGauge, paceLine } from '../../shared/pm/pace'
 import { readQuotas } from './quotas'
 import { quotaByKey, reviewAccount, reviewQueueLines, runningReviews } from '../../shared/pm/reviewQueue'
@@ -554,8 +557,8 @@ async function command(deps: Deps, token: unknown, body: CliBody, visit: { on?: 
         const saved = await store.updateTask(task.id, async (x, all) => ({ ...noCycle(afterRefusal(x.project, ids, await all(), projects, x.id, 'after', self), x), after: ids.join(',') || undefined, ...(x.state === 'waiting' && x.waiting?.includes(CHAIN_WAIT) ? { state: 'todo' as const, waiting: undefined } : {}), ...(park ? { state: 'working' as const, waiting: undefined, waitKind: undefined, stopped: undefined, parked: { on: ids[0]!, need: cmd.reason, at: Date.now(), before: afterIds(x).filter(a => !ids.includes(a)) } } : {}) }), { by, text: `${park ? 'parked: ' : ''}starts after ${ids.join(', ') || 'no task'} (${cmd.reason})` })
         // A conversation that cannot be taken up again stays; the others end, to free their machine.
         if (park && saved) {
-          const live = (await store.runs()).filter(r => r.task === saved.id && r.state !== 'ended')
-          if (live.length && live.every(r => r.role !== 'worker' || (r.program === 'claude' && !!r.session))) await endAgents(deps, saved, 'released', ' while the task is parked')
+          const live = await Promise.all((await store.runs()).filter(r => r.task === saved.id && r.state !== 'ended').map(r => noteSession(deps, r)))
+          if (live.length && live.every(r => r.role !== 'worker' || canTakeUp(r))) await endAgents(deps, saved, 'released', ' while the task is parked')
         }
         if (cmd.title === undefined && cmd.description === undefined && cmd.mergeAfter === undefined && cmd.context === undefined && !cmd.prefs) return { task: saved }
       }
@@ -616,6 +619,16 @@ async function command(deps: Deps, token: unknown, body: CliBody, visit: { on?: 
       const task = await taskOf(cmd.task)
       if (cmd.forRoom) return { task: await pauseForRoom(deps, task.id, cmd.reason, by), paused: 'it goes on by itself once its machine has room' }
       return { task: await stopTask(deps, task.id, { who: 'coordinator', wake: turn !== 'user' }, cmd.reason, by) }
+    }
+    case 'task move': {
+      const task = await taskOf(cmd.task), to = machineNamed(needProject(), deps.machines(), cmd.to)
+      if ('refused' in to) throw new HerdrError('refused', to.refused)
+      const { task: moving, move } = await moveTask(deps, task.id, to.machine, { by, why: cmd.reason, ...(turn !== 'user' ? { wake: { autopilot: pilot } } : {}) })
+      return {
+        task: moving,
+        moving: `${movingText(move)}: its log says how it ends; if a step fails, it goes on on ${move.fromLabel}`,
+        conversation: move.fresh ? `stays on ${move.fromLabel} (${move.fresh}): the agent starts fresh there, with a handover note` : 'goes with it: the agent goes on there in the same conversation',
+      }
     }
     case 'task archive': {
       const task = await taskOf(cmd.task)

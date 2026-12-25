@@ -619,9 +619,18 @@ answered says *Replaced*.
 `agent` and `reviewAgent` (and `reviewFallbackAgent`) are `claude`, `codex`,
 `omp` or `opencode`: the programs the engine starts with a pinned model and a first message
 (`exec omp --model <model> '<message>'`; an omp model may be a fuzzy name or
-`provider/model`). An omp task's conversation is not taken up again after a
-restart (it starts a new agent with a handover note, as
-[below](#the-engine-resumes-the-work)), and it cannot be paused for room. omp has
+`provider/model`). wherdr records an omp worker's session file once omp has
+written it (with its first reply), and takes the same conversation up again
+(`omp --resume=<file>`, with the same model and named agent) wherever it does a
+Claude worker's: after a pause for room, a park, a release or
+[an incident](#the-engine-resumes-the-work). It also does when its agent ended
+in the middle of a step, when a released one gets a step or a message, and when
+you or the coordinator continue a stopped omp task. Only an agent restarted
+because it [stalled](#a-stalled-task) starts anew.
+The file is the one omp names for its own terminal, never a guess between two
+sessions of the folder. With none recorded, the file gone, or the task's agent or
+model changed since, a new agent starts
+with a handover note and the task's Log says why. omp has
 no quota reading, so its account is never *out* and the [pace](quotas.md#pace)
 never holds it: only the autopilot's task-count limits apply, and a reviewer
 fallback is never started because of an omp reviewer's quota. An omp agent on a
@@ -1320,9 +1329,9 @@ click, long press, or ••• when it has more than *Open*) offers:
   Chromium; a project without it (a JVM screenshot tool, say) skips that
   check. A result is trusted for 10 minutes (placement does not check a machine
   not ready again before then); the menu shows the last check's result, and ↻
-  under the machine in the project sheet checks it again at once. A task
-  stays on the machine it first started on. The coordinator does the same with
-  `task start <task> --on <machine>`;
+  under the machine in the project sheet checks it again at once. A started task
+  stays on its machine unless you [move it](#move-a-task-to-another-machine).
+  The coordinator does the same with `task start <task> --on <machine>`;
 - **Stop…**, on a running task: its agent ends, the worktree, branch and work
   stay, and nothing is merged;
 - **Continue**, **Take it as it is** or **Archive**, on a stopped task;
@@ -1585,6 +1594,86 @@ only you may merge into), with a link to the PR; a merge wherdr may do is tried
 again within a minute. Closed without a merge: said, with **Archive…**. The
 coordinator and Alfred run the same check with `wherdr pm task check <task>`
 when you ask them to unblock a task.
+
+### Move a task to another machine
+
+A started task stays on its machine unless you move it with **Move to…** in its
+sheet, or a coordinator moves it (below): resume, retry and reviewers go back to
+it. The engine itself never moves a task, even when its machine is full.
+
+**Move to…** is on a started task, not done, of a project that allows two
+machines or more; it lists the others, noting one that is offline or not ready
+as **Start on…** does. A task moves only at its worker's step, with its agent
+working or the task stopped; else the sheet says why not (it waits for you, for
+another task or for room, or wherdr does not know its omp session yet). A
+project without a remote (`origin`) cannot move tasks.
+
+1. wherdr checks the target is ready (the check of **Start on…**), and that the
+   task's worktree is on its branch, with no rebase or merge under way and no
+   change inside a submodule, that the branch may be pushed, that no earlier
+   start of its agent is still unconfirmed, and that the
+   conversation can be copied (looked at again right before the agent is stopped:
+   one that changed meanwhile and cannot go leaves the agent as it is). Else the move is refused, up to about 90 seconds
+   later, and nothing is touched: the agent goes on. When the sheet said that the
+   conversation goes across and it cannot, wherdr says why; **Move** again
+   accepts a new agent.
+2. The rest goes on in the background, the card held on *Moving to
+   machine-b*. The agent is stopped; uncommitted changes, untracked files
+   included, become one WIP commit on the task's branch (the repository's hooks
+   run), and the branch is pushed. A push is never forced, and never goes to a
+   protected branch or the remote's default branch. For a public repository, the
+   messages and changes of every commit the push would publish are first checked
+   for tokens, home paths and e-mail addresses (what is published already is asked
+   of the remote itself, at that moment); a finding, or more than 60 MB to
+   check, fails the move.
+3. The task's worktree is made on the target from the pushed branch, and the
+   agent's conversation is copied there (Claude and omp workers). Only the
+   folders it records as its own are changed to the ones there; what was said
+   and done stays as it was.
+4. The agent goes on there in that conversation, told of the move and of its new
+   folder; when it cannot take it up there, the move fails. Another program, a
+   conversation that is gone or not known for certain (Claude itself says which
+   one it is in, `/clear` and `/resume` included), or an agent you changed since:
+   a new agent starts with a handover note, and the log says why. A conversation larger than 400 MB
+   is not moved: the move is refused. A task that was stopped starts there too.
+5. The task is now on that machine: later restarts go there, and its log says
+   who asked. The old worktree and the old copy of the conversation stay, the
+   worktree until the task is done.
+
+What does not travel:
+
+- the files git ignores (`.env`…): their paths are listed in the task's log;
+- credentials and settings: the agent uses the target's own logins and
+  configuration;
+- files an agent put itself beside its conversation: only what Claude and omp
+  write there goes across (sub-agents, long tool results, images) and omp's notes
+  (`local/*.md`);
+- any of those files named after a key, a login, an account or settings, of a
+  key file's type, or with a private key, a token or a password in it. The log
+  names every file that stayed. The conversation itself is carried as it is,
+  with whatever was said in it;
+- programs the agent left running, and Claude's file history (its `/rewind`).
+
+If a step fails, the task goes on at the source, in its own conversation (a
+stopped task stays stopped), and its log and sheet say which step failed and
+why. A WIP commit not yet pushed is undone, the changes back as they were; once
+pushed, the branch keeps it. The copy of the conversation on the target is
+removed.
+
+Never two agents: nothing starts on one machine before wherdr knows that the
+agent on the other has ended, and a move or a way back is over only once its
+agent is seen at work. While it cannot tell (a machine went offline, an
+answer was lost, herdr-core restarted there), the task stays *Moving to…* or *Going back to…*, its card
+and log say what it waits for, and wherdr looks again every 30 seconds.
+
+A coordinator makes the same move, with the same checks and refusals, with
+`wherdr pm task move <task> --to <machine> --reason "<one sentence>"`: in your
+turn, any task that **Move to…** could move; in a wake only with its autopilot
+on, only a task at work that waits for nobody (never one that waits for your
+answer, a permission or an approval, nor a stopped one), only with its
+conversation, only to a machine that has room for it, and at most twice per
+task and step.
+The task's log names the coordinator and gives its reason.
 
 ### A task waiting for you
 
@@ -2153,7 +2242,7 @@ repository says so: `hc label "$HC_TERMINAL_ID" "wherdr.report=blocked:on WHR-12
   `wherdr pm task edit <task> --after <new task>` (allowed on a parked task).
 
 Once every task it waits for is done, the worker's conversation is taken up
-again (the same Claude session, not a fresh start), told what changed: each
+again (the same Claude or omp session, not a fresh start), told what changed: each
 task's title, PR and report. A task that would close a cycle (WHR-12 already
 waits for this one, directly or not) is refused: this task is not parked, its
 worker is told, and the coordinator gets one wake with a decision: pull the
@@ -2173,8 +2262,9 @@ in a wake, one you stopped yourself.
 A coordinator that only needs to free a crowded machine pauses a started task
 instead of stopping it: `wherdr pm task stop <task> --for-room --reason "machine over its cap"`,
 in your turn or in a wake, for a task at its worker's step that does not wait
-for you, and whose worker's conversation can be taken up again (a Claude worker;
-another is refused: stop it instead). The task is **parked** the same way:
+for you, and whose worker's conversation can be taken up again (a Claude worker,
+or an omp worker that has replied once; another is refused: stop it instead).
+The task is **parked** the same way:
 
 - its agents end, so its machine slot is free; it is never nudged, restarted
   or counted as stalled;
@@ -2273,8 +2363,9 @@ Once the cause is gone, the engine resumes it by itself, every minute:
   its card meanwhile *Waiting for login*;
 - **how**: its worker starts again in its worktree. A Claude worker takes its
   conversation up again (`--resume`, the conversation it was last in: after a
-  `/clear` or `/resume`, the one it moved to, else the one it started with) with
-  *You were interrupted (…): check git status and continue*; Codex, omp, or a
+  `/clear` or `/resume`, the one it moved to, else the one it started with), and an
+  omp worker its recorded session, with
+  *You were interrupted (…): check git status and continue*; Codex, or a
   conversation that cannot be resumed, gets a new agent that reads its
   instructions with a handover note saying the same. A task stopped at the
   review gets its reviewer again. After a login incident, the restarted agent
@@ -2440,10 +2531,10 @@ first asks, in a small dialog, saying the agent was closed at 12:43 to free
 memory on its machine and that its conversation comes back as it was.
 *Reopen* starts the worker again in its worktree with its conversation taken
 up again and no message sent to it, so it costs no model turn until you write
-to it as before; *Cancel* leaves it closed. Claude and Codex workers get their
-conversation back (Codex's is found in its machine's Codex sessions); omp
-workers have no conversation wherdr can take up again, so a new one starts and
-reads the handover, as does a Codex worker whose conversation is not found.
+to it as before; *Cancel* leaves it closed. Claude, omp and Codex workers get
+their conversation back (omp's from its recorded session, Codex's found in its
+machine's Codex sessions); when it is not found, a new one starts and reads the
+handover.
 
 The same goes when you answer and the task moves on: a review decision (*pass*,
 say), *Send back*, *Try again* or a merge you confirm hands the next step to
@@ -2453,7 +2544,7 @@ wherdr also watches every task under way: when the agent that holds its
 current step has not been running for 3 minutes (released, ended on its own,
 gone in a wherdr restart, or a start herdr-core never confirmed: found by its
 labels after a minute, else counted gone), wherdr starts it again in its worktree, with a
-note on where the work stands, and the log says so. When it cannot, the card's
+note on where the work stands (an omp worker in its same conversation), and the log says so. When it cannot, the card's
 status says why (*Waits for its machine (offline)*, *Waits for its machine
 (paused)*, no room on the machine), wherdr tries again every 3 minutes, and at
 the second failure the project's coordinator is woken once (its autopilot on).
