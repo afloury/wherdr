@@ -9,6 +9,7 @@
 // trimmed to what the view shows.
 import path from 'node:path'
 import type { ChatItem, ChatResponse, ModelInfo } from '../../shared/types'
+import { saidItems } from './agentMessages'
 import { type MachineFs, localFs } from './fsx'
 import { type PageOptions, type PageStep, hash12 } from './stepPages'
 import { createChatReplies, firstLine, isMissing, modelInfo, remember, searchSteps, str } from './transcriptReader'
@@ -65,7 +66,8 @@ function slim(r: Json): Msg {
     id: r.id,
     type: str(r.type),
     ts: str(r.timestamp) || null,
-    text: clip(partsText(r.displayContent ?? r.content)),
+    // The user's whole: an agent's message is cut inside its wrapper (saidItems).
+    text: r.type === 'user' ? partsText(r.displayContent ?? r.content) : clip(partsText(r.displayContent ?? r.content)),
     thoughts: (Array.isArray(r.thoughts) ? r.thoughts : []).map((t: Json) => [str(t?.subject), str(t?.description)].filter(s => s.trim()).join('\n\n')).filter(Boolean),
     model: str(r.model),
     tools: (Array.isArray(r.toolCalls) ? r.toolCalls : []).filter((t: unknown) => t && typeof t === 'object').map(slimTool),
@@ -75,7 +77,7 @@ function slim(r: Json): Msg {
 function patch(msgs: Map<string, Msg>, p: Json) {
   const m = typeof p?.id === 'string' ? msgs.get(p.id) : undefined
   if (!m) return
-  if (p.content !== undefined) m.text = clip(partsText(p.content))
+  if (p.content !== undefined) m.text = m.type === 'user' ? partsText(p.content) : clip(partsText(p.content))
   for (const tp of Array.isArray(p.toolCalls) ? p.toolCalls : []) {
     const t = m.tools.find(x => x.id === tp?.id)
     if (t && 'result' in tp) t.result = clip(resultText(tp.result))
@@ -130,7 +132,7 @@ export function geminiSteps(msgs: Iterable<Msg>): PageStep[] {
     const ref = () => `${step.idx}:${step.items.length}`
     const ts = m.ts
     if (m.type === 'user') {
-      if (m.text.trim() && !HIDDEN.test(m.text.trim())) step.items.push({ role: 'user', text: m.text, ts, ref: ref() })
+      if (m.text.trim() && !HIDDEN.test(m.text.trim())) step.items.push(...saidItems({ role: 'user', text: clip(m.text), ts, ref: ref() }, m.text))
     } else if (m.type === 'gemini') {
       for (const t of m.thoughts) step.items.push({ role: 'thinking', text: clip(t), ts, ref: ref() })
       if (m.text.trim()) step.items.push({ role: 'assistant', text: m.text, ts, ref: ref() })

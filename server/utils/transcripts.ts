@@ -21,6 +21,8 @@ import { devinSession } from './devinSessions'
 import { codexDaemonReplyKey, type CodexHistory } from './codexDaemon'
 import { clip, isNoise } from './transcriptText'
 import { isMissing } from './transcriptReader'
+import { agentMessages, isAgentMessage } from '../../shared/agentMessage'
+import { saidItems } from './agentMessages'
 import { ANCHOR_BYTES, anchorHash, createBoundedReads, MAX_READ_BYTES, PAGE_ITEMS, WINDOW_BYTES, type BottomRead } from './boundedRead'
 import { createAgyTranscripts } from './agyTranscripts'
 import { agySession } from './agySessions'
@@ -125,13 +127,14 @@ const stripImageTags = (t: unknown) => String(t || '').replace(/\[Image #\d+(?:,
 // wraps it in <pasted_content id="…">…</pasted_content id="…">. It is a
 // real user message: we keep the text, without the tags; the long blocks
 // pasted next to typed words are also listed (`pasted`) to be shown as cards.
-// A message from another terminal (`hc send` from an agent) comes wrapped in
-// <hc from="t7" reach="…">…</hc> (any attributes, in any order, as long as
-// one is `from`): left out too, so a photo path right after the opening tag is
-// a line of its own again, shown as a photo.
-const HC_OPEN = /<hc\s(?=(?:[^>]*\s)?from=")[^>]*>/
-const PASTED = new RegExp(`<pasted_content(?:\\s[^>]*)?>\\n?|\\n?<\\/pasted_content(?:\\s[^>]*)?>|${HC_OPEN.source}|<\\/hc>`, 'g')
-export const unwrapPasted = (t: string) => (/<pasted_content/.test(t) || HC_OPEN.test(t) ? t.replace(PASTED, '').trim() : t)
+// A message from another terminal (`hc send`, shared/agentMessage.ts) loses its
+// own wrapper too; one quoted in the user's text stays.
+const PASTED = /<pasted_content(?:\s[^>]*)?>\n?|\n?<\/pasted_content(?:\s[^>]*)?>/g
+export const unwrapPasted = (t: string) => {
+  const sent = agentMessages(t)
+  if (sent) return (t.replace(PASTED, '').match(/^(?:\s*\[Image #\d+[^\]]*\])+\s*/)?.[0].trimStart() ?? '') + sent.map(m => m.text).join('\n')
+  return /<pasted_content/.test(t) ? t.replace(PASTED, '').trim() : t
+}
 // Prompt of a scheduled task (CronCreate, /loop…) wrapped by Claude Code.
 const SCHEDULED = /^\s*<scheduled-task(?:\s[^>]*)?>\n?([\s\S]*?)\n?<\/scheduled-task>\s*$/
 // A background task's notification (Claude Code), as a string or a text part.
@@ -300,20 +303,82 @@ export function claudeParser(home = '') {
   let started: ClaudeQueueEntry | null = null
   // A user message appears: it leaves the queue, even without
   // dequeue; otherwise, the head of the queue may be this message, modified.
-  // Photos alone have no text: the oldest photos-only entry leaves the queue
-  // when a message with images and no text appears.
+  // Photos alone have no text: the oldest photos-only entries leave the queue
+  // when a message appears with images that none of its texts' entries had
+  // (Claude may give a photo and a text queued apart in one message).
   const said = (text: string, ts: string | null, images = 0) => {
     const before = queue.length
+    let photos = images
     for (let i = queue.length - 1; i >= 0; i--) {
       const q = queue[i]!
-      if ((!q.ts || !ts || q.ts <= ts) && sameMsg(q.text, text)) queue.splice(i, 1)
+      if ((q.ts && ts && q.ts > ts) || !sameMsg(q.text, text)) continue
+      photos -= q.images || uploadNames(q.text).length
+      queue.splice(i, 1)
     }
-    if (images && !stripImageTags(text)) {
-      const i = queue.findIndex(q => !q.text && (q.images || 0) > 0 && (!q.ts || !ts || q.ts <= ts))
-      if (i >= 0) queue.splice(i, 1)
+    const alone = !stripImageTags(text)
+    for (let i = 0; photos > 0 && i < queue.length;) {
+      const q = queue[i]!, n = q.text ? 0 : q.images || 0
+      if (!n || (q.ts && ts && q.ts > ts) || (!alone && n > photos)) { i++; continue }
+      photos -= n
+      queue.splice(i, 1)
     }
     const head = queue.find(q => !isNoise(q.text))
     if (queue.length === before && head && (!head.ts || !ts || head.ts <= ts)) started = head
+  }
+  // Agent messages Claude queued, as typed: Claude may give several queued
+  // messages in one text, where only the queue tells them from a quoted wrapper.
+  // Each only until it is given or taken back: the user may quote it later.
+  let agentSent: { sent: string, entry: ClaudeQueueEntry }[] = []
+  const splitSent = (raw: string): string[] => {
+    for (const { sent } of agentSent) {
+      const at = raw.indexOf(sent)
+      if (at < 0 || raw.trim() === sent) continue
+      return [...splitSent(raw.slice(0, at)), sent, ...splitSent(raw.slice(at + sent.length))].filter(p => p.trim())
+    }
+    return [raw]
+  }
+  // What was typed into Claude, one entry per text: the user's in one message,
+  // each agent message as its own, in order. The images go with the text whose
+  // "[Image #N]" tags name them, else with the user's.
+  const pushSaid = (texts: { raw: string, text: string }[], at: Pick<ChatItem, 'ts' | 'images' | 'ref'>) => {
+    const { images, ref, ts } = at
+    const out: ChatItem[] = []
+    const tagged: { item: ChatItem, images: number }[] = []
+    let mine: typeof texts = []
+    const flush = () => {
+      const text = mine.map(p => p.text).join('\n').trim()
+      const photos = images ? mine.reduce((n, p) => n + imageTagCount(p.raw), 0) : 0
+      if (text || photos) {
+        const item: ChatItem = { role: 'user', text: clip(text), ts, ...pastedOf(...mine.map(p => p.raw)) }
+        if (photos) tagged.push({ item, images: photos })
+        out.push(item)
+      }
+      mine = []
+    }
+    for (const p of texts) {
+      if (!agentMessages(p.raw)) { mine.push(p); continue }
+      flush()
+      const sent = saidItems({ role: 'user', text: '', ts }, p.raw), photos = images ? imageTagCount(p.raw.split('<hc ')[0]!) : 0
+      if (photos) tagged.push({ item: sent[0]!, images: photos })
+      out.push(...sent)
+    }
+    flush()
+    if (!out.length) out.push({ role: 'user', text: '', ts })
+    if (tagged.length > 1 && tagged.reduce((n, t) => n + t.images, 0) === images) {
+      let first = 0
+      for (const t of tagged) {
+        Object.assign(t.item, { images: t.images, ref, ...(first ? { imageAt: first } : {}) })
+        first += t.images
+      }
+    } else if (images !== undefined) Object.assign(tagged[0]?.item ?? out.find(i => i.role === 'user') ?? out[0]!, { images, ref })
+    items.push(...out)
+    agentSent = agentSent.filter(s => queue.includes(s.entry) && !texts.some(p => p.raw.trim() === s.sent))
+    return out
+  }
+  // They leave the queue: one entry each when Claude gave several in one text.
+  const given = (out: ChatItem[], text: string, ts: string | null, images = 0) => {
+    if (out.length < 2) said(text, ts, images)
+    else for (const i of out) said(i.text, ts, i.images)
   }
   // Prompt injected by Claude Code itself (scheduled task, task notification…):
   // it leaves the queue, never typed by the user. Scheduled ones are shown
@@ -390,7 +455,7 @@ export function claudeParser(home = '') {
   const noteSaid = (d: Json) => {
     const item = items[items.length - 1]
     // A prompt Claude ran from its queue (promptSource "queued") is never put back into its field.
-    lastSaid = item && item.role === 'user' && (d.parentUuid || d.parentUuid === null) && d.promptSource !== 'queued' ? { item, parent: d.parentUuid, uuid: d.uuid } : null
+    lastSaid = item && (item.role === 'user' || isAgentMessage(item)) && (d.parentUuid || d.parentUuid === null) && d.promptSource !== 'queued' ? { item, parent: d.parentUuid, uuid: d.uuid } : null
   }
   // A background task's notification starts a turn Claude takes by itself: its
   // first agent item is marked `own` (the notification itself never shows).
@@ -423,13 +488,17 @@ export function claudeParser(home = '') {
         const text = stripImageTags(raw)
         const images = imageTagCount(raw)
         if (d.operation === 'enqueue') {
-          queue.push({ text, ts: d.timestamp || null, ...(images ? { images } : {}) })
+          const agent = Boolean(agentMessages(String(d.content || '')))
+          const entry: ClaudeQueueEntry = { text, ts: d.timestamp || null, ...(images ? { images } : {}), ...(agent ? { agent, raw: String(d.content) } : {}) }
+          if (agent) agentSent.push({ sent: String(d.content).trim(), entry })
+          queue.push(entry)
           const p = popped.findIndex(q => q.text === text)
           if (p >= 0) popped.splice(p, 1)
         } else {
           if (d.operation === 'popAll' && !isNoise(text)) popped.push({ text, ts: d.timestamp || null, ...(images ? { images } : {}) })
           const i = queue.findIndex(q => q.text === text)
-          queue.splice(i >= 0 ? i : 0, 1)
+          const [out] = queue.splice(i >= 0 ? i : 0, 1)
+          if (d.operation === 'popAll') agentSent = agentSent.filter(s => s.entry !== out)
           if (queue[0] !== started) started = null
         }
         continue
@@ -455,9 +524,9 @@ export function claudeParser(home = '') {
         const text = stripImageTags(unwrapPasted(texts.join('\n')))
         const images = parts.filter(p => p.type === 'image').length
         if (text || images) {
-          items.push({ role: 'user', text: clip(text), images, ref: images ? ref : undefined, ts: d.attachment.timestamp || ts, ...pastedOf(...texts) })
+          const out = pushSaid(texts.flatMap(splitSent).map(raw => ({ raw, text: stripImageTags(unwrapPasted(raw)) })), { images, ref: images ? ref : undefined, ts: d.attachment.timestamp || ts })
           pendingCmd = null
-          said(text, d.attachment.timestamp || ts, images)
+          given(out, text, d.attachment.timestamp || ts, images)
         }
         continue
       }
@@ -527,9 +596,10 @@ export function claudeParser(home = '') {
             const text = humanText(content)
             if (text) {
               notePhotoPaths(d.uuid, ts, text)
-              items.push({ role: 'user', text: clip(text), ts, ...pastedOf(content) })
+              const parts = splitSent(content)
+              const out = pushSaid(parts.length > 1 ? parts.map(raw => ({ raw, text: unwrapPasted(raw) })) : [{ raw: content, text }], { ts })
               pendingCmd = null
-              said(text, ts)
+              given(out, text, ts)
               noteSaid(d)
             }
           }
@@ -537,7 +607,7 @@ export function claudeParser(home = '') {
         }
         if (!Array.isArray(content)) continue
         let text = ''
-        const raw: string[] = []
+        const typed: { raw: string, text: string }[] = []
         let images = 0
         // Images the line's tool results returned come after the message's
         // own (see extractImage).
@@ -561,15 +631,15 @@ export function claudeParser(home = '') {
             if (TASK_NOTE.test(String(part.text || ''))) { ownAt = items.length; continue }
             const t = humanText(part.text)
             if (t === null) continue
-            raw.push(String(part.text || ''))
-            if (/^\[Request interrupted/.test(t)) items.push({ role: 'system', text: 'Interrupted', ts })
-            else text += (text ? '\n' : '') + unwrapPasted(t.replace(/\[Image #\d+\]\s*/g, ''))
+            if (/^\[Request interrupted/.test(t)) { items.push({ role: 'system', text: 'Interrupted', ts }); continue }
+            for (const raw of splitSent(String(part.text || ''))) typed.push({ raw, text: unwrapPasted(raw).replace(/\[Image #\d+\]\s*/g, '') })
+            text = typed.map(p => p.text).join('\n')
           } else if (part.type === 'image') images++
         }
         if (text.trim() || images) {
-          items.push({ role: 'user', text: clip(text.trim()), images, ref: images ? ref : undefined, ts, ...pastedOf(...raw) })
+          const out = pushSaid(typed, { images, ref: images ? ref : undefined, ts })
           pendingCmd = null
-          said(text, ts, images)
+          given(out, text, ts, images)
           noteSaid(d)
         }
       } else if (Array.isArray(content)) {
@@ -771,7 +841,7 @@ export function parseCodex(lines: Lines): Parsed {
       }
       if (text.trim() || images) {
         const item: ChatItem = { role: p.role, text: clip(text.trim()), images, ref: images ? ref : undefined, ts }
-        items.push(p.role === 'assistant' ? replyItem(item, ref) : item)
+        items.push(...(p.role === 'assistant' ? [replyItem(item, ref)] : saidItems(item, text)))
       }
     } else if (p.type === 'custom_tool_call' || p.type === 'function_call' || p.type === 'local_shell_call') {
       let summary: unknown = ''
@@ -896,9 +966,10 @@ export function parseOmp(lines: Lines, home = '', templates: readonly CommandTem
     if (m.role === 'user') {
       if (m.synthetic || m.attribution === 'agent') continue
       const parts: Json[] = typeof m.content === 'string' ? [{ type: 'text', text: m.content }] : Array.isArray(m.content) ? m.content : []
-      const text = ompCommandText(stripImageTags(parts.filter(p => p && p.type === 'text' && typeof p.text === 'string').map(p => p.text).join('\n')), templates)
+      const raw = parts.filter(p => p && p.type === 'text' && typeof p.text === 'string').map(p => p.text).join('\n')
+      const text = ompCommandText(stripImageTags(raw), templates)
       const images = parts.filter(p => p && p.type === 'image').length
-      if (text || images) items.push({ role: 'user', text: clip(text), images, ref: images ? ref : undefined, ts })
+      if (text || images) items.push(...saidItems({ role: 'user', text: clip(text), images, ref: images ? ref : undefined, ts }, raw))
     } else if (m.role === 'assistant') {
       for (const [block, part] of (Array.isArray(m.content) ? m.content : []).entries()) {
         if (!part) continue
@@ -1165,7 +1236,7 @@ function feedCommandCode(p: CmdParseState, lines: Lines) {
     const hidden = m.meta?.isMeta === true
     if (typeof content === 'string') {
       const text = content.trim()
-      if (text && !hidden && (source === 'user' || !source)) items.push({ role: 'user', text: clip(text), ts })
+      if (text && !hidden && (source === 'user' || !source)) items.push(...saidItems({ role: 'user', text: clip(text), ts }, text))
       continue
     }
     if (!Array.isArray(content)) continue
@@ -1233,7 +1304,7 @@ function feedCommandCode(p: CmdParseState, lines: Lines) {
       }
     }
     const human = !hidden && (source === 'user' || (!source && !content.some((p: Json) => p && p.type === 'tool_result')))
-    if (human && (text.trim() || images)) items.push({ role: 'user', text: clip(text.trim()), ...(images ? { images, ref } : {}), ts })
+    if (human && (text.trim() || images)) items.push(...saidItems({ role: 'user', text: clip(text.trim()), ...(images ? { images, ref } : {}), ts }, text))
   }
 }
 

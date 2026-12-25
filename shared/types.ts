@@ -299,6 +299,8 @@ export interface HerdrState {
 // 'notice': note shown by the agent outside its replies (omp advisor,
 // finished background task, IRC message…); `name` gives its kind.
 export type ChatRole = 'user' | 'assistant' | 'thinking' | 'tool' | 'cmd' | 'bash' | 'system' | 'notice' | 'job'
+// Who sent an agent message: a task's agent (SHOP-12, worker), a coordinator, else its terminal (t7).
+export interface MessageSender { name: string, role?: 'worker' | 'reviewer' | 'coordinator' }
 export interface ChatItem {
   role: ChatRole
   text: string
@@ -337,6 +339,11 @@ export interface ChatItem {
   // User message Claude refused (usage policy) and put back into its input
   // field (see claudeParser, withoutRolledBack).
   refused?: boolean
+  // A message sent with `hc send` (shared/agentMessage.ts): its `from`, and the sender it names.
+  from?: string
+  sender?: MessageSender
+  // Its text as typed, wrapper included: the server's only (ownSends).
+  raw?: string
 }
 // An omp tool call: omp's own title ("Bash", "Grep"…), its target (command,
 // path with its line range, pattern, query), counts, wall time, and the end
@@ -361,7 +368,8 @@ export interface OmpToolView {
 // `images`: photos of the entry ("[Image #1]" tags, removed from `text`).
 // `sent`: the message as wherdr sent it (photo and file paths included), when
 // the entry is one of wherdr's messages with photos.
-export interface ClaudeQueueEntry { text: string, ts: string | null, images?: number, sent?: string }
+// agent: another agent's message (`hc send`), not the user's.
+export interface ClaudeQueueEntry { text: string, ts: string | null, images?: number, sent?: string, agent?: true, raw?: string }
 
 // Outcome of a tool call appended after its call was served (see
 // ChatResponse.toolUpdates). Not specific to one reader: any transcript that

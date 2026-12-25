@@ -1466,16 +1466,31 @@ button.omp-tool-head:hover .omp-tool-chev { color: var(--text-strong); }
 /* A link's invisible 44 px hit area, clipped to its own line (overflow on .msg-notice-line):
    a tap just above or below still opens the link, a tap beside it unfolds the notice. */
 .msg-notice-first a::after, .msg-notice-pr::after { content: ''; position: absolute; left: 0; right: 0; top: 50%; height: 44px; transform: translateY(-50%); }
+/* An agent message: its sender as written, its time at the end, its photos under the text. */
+.msg-notice-from { flex: none; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 13px/1.4 var(--sans, inherit); letter-spacing: normal; text-transform: none; color: var(--text); }
+.open > .msg-notice-line > .msg-notice-from, .msg-notice-head > .msg-notice-from { flex-shrink: 1; min-width: 0; }
+.msg-notice .msg-stamp { flex: 0 1 auto; margin-left: auto; padding-left: 8px; white-space: normal; line-height: 1.3; }
+@media (pointer: coarse) {
+  .msg-notice .msg-stamp { flex-shrink: 0; min-width: 44px; max-width: 45%; min-height: 44px; }
+  .msg-notice-head:has(.msg-stamp) { padding-top: 0; padding-bottom: 0; }
+}
+.msg-notice > .msg-actions { margin: 0; padding: 0 6px 6px; }
+.msg-notice-head .msg-stamp { padding-right: 0; }
+.msg-stamp + .msg-notice-toggle { margin-left: 0; }
+.msg-notice > .msg-atts { justify-content: flex-start; max-width: none; padding: 4px 12px 10px; }
 .msg-notice-pr { flex: none; display: flex; max-width: 50%; white-space: nowrap; }
 .msg-notice-repo { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .msg-notice-state { flex: none; white-space: nowrap; }
 .msg-notice-toggle { flex: none; align-self: stretch; display: flex; align-items: center; justify-content: center; width: 32px; margin-left: auto; color: var(--dim); }
 @media (pointer: coarse) { .msg-notice-line { min-height: 44px; } .msg-notice-toggle { width: 44px; } }
-/* Phone width: the repository gives way, so the PR's number and the start of its title show. */
+/* Phone width: an agent message keeps its sender and text (its time shows once opened); the repository gives way, so the PR's number and the start of its title show. */
 .msg-notice.folds { container-type: inline-size; }
 @container (max-width: 480px) {
   .msg-notice-line { gap: 6px; padding-left: 8px; }
   .msg-notice-label { letter-spacing: .02em; }
+  .msg-notice-label:has(+ .msg-notice-from) { display: none; }
+  .msg-notice.folds:not(.open) .msg-stamp { display: none; }
+  .msg-notice.folds:not(.open) .msg-notice-toggle { margin-left: auto; }
   .msg-notice-owner, .msg-notice-dash { display: none; }
   .msg-notice-repo { max-width: 3.2em; }
 }
