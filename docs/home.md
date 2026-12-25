@@ -28,8 +28,11 @@
   asks something else, the answer is refused. The same request still takes it, whatever the
   terminal's size or a live line such as Claude's auto-block countdown: a permission is known by
   its tool call in the transcript (Claude, Codex, omp), whose full command the card shows.
-- **Rows**: one line per card; an agent outside a task adds its current activity on a second
-  line, and terminal spaces are filed under Ready. Every agent terminal is its own row, with its
+- **Rows**: one line per card, starting with the agent's state square, then its logo; an agent
+  outside a task adds its current activity on a second line, and terminal spaces are filed under
+  Ready. The open row (Alfred, a coordinator or an agent) alone gets the accent left bar and a
+  light accent tint; Your turn and Unread have no bar of their own (their heading, square and
+  bold title say it). Every agent terminal is its own row, with its
   pane or tab label.
 - **Task agents**: an agent the [project engine](project-management.md) started for a task keeps
   its own status, but its row is named after its task: the task id badge, the
@@ -37,7 +40,7 @@
   search too) and how long it has been in its state (`8 min`, `2 h`). A second line gives its
   role, then its machine (when the list mixes several) and its last message: **DEV** (working on
   the task), **REVIEW**, **FIX** (sent back by the review, red CI or you) or **CATCH-UP** (merging
-  the base branch). The line starts with the small icon of the agent that runs the role (Claude,
+  the base branch). The line starts with that agent's state square (its tooltip says the state), then the small icon of the agent that runs the role (Claude,
   Codex…); a reviewer's verdict reads as a short line (`Passed, 0 findings`, `2 findings: 1 major,
   1 minor`), never its raw JSON. Several agents of the
   same task (the worker and its reviewer) share one row, in the group of the most urgent: the
@@ -53,7 +56,8 @@
   *Status* (the default: Your turn, Working, Ready) or *Project & status*: the projects in the
   coordinators' order, each with its statuses inside, agents of no project last under *No project*.
   Every heading has its count, and a status its color and square (pulsing for Your turn and
-  Working). The choice is kept on each device. When the list mixes several machines,
+  Working, hollow for Ready). The Ready sort is on the Ready heading, under each project in
+  *Project & status*. The choice is kept on each device. When the list mixes several machines,
   each card carries its machine's name. There is no section per machine. The list never scrolls
   sideways: long titles and badges are cut with an ellipsis, and its scrollbar stays thin, shown
   while the pointer is over the list.
@@ -289,8 +293,8 @@ press on a tab, a group's tab or the picker opens the menu only: no text selecti
 With the tabs hidden,
 the list shows no machine chips while every machine is online: the New sheet picks the machine.
 An offline or reconnecting machine gets one compact line at the bottom (state, name, known
-agents) with **Reconnect**. A task's agent on it keeps its card in its group (Working, say), with
-*Offline · mac-mini* in place of its last message, until the machine is back. Claude quota setup lives in Settings › Agents only.
+agents) with **Reconnect**. A task's agent on it keeps its card in its group (Working, say), its square grey
+and *Offline · mac-mini* in place of its last message, until the machine is back. Claude quota setup lives in Settings › Agents only.
 With the *Tabs* style, when the tabs do not fit, the row scrolls sideways: with a finger, a two-finger trackpad swipe, or
 the mouse wheel; with a mouse, hovering it shows an arrow on each side that has tabs hidden, and
 a click scrolls it. A swipe on the row only scrolls it; a swipe (finger or two-finger trackpad)

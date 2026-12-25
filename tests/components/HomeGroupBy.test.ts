@@ -31,8 +31,10 @@ it('groups by status, or by project and status, kept on this device', async () =
   await vi.waitFor(() => expect(sections()).toEqual([['Working', '2', 'w1:p1', 'w1:p3'], ['Ready', '2', 'w1:p2', 'w1:p4']]))
   expect(w.findAll('[data-testid="agent-section"] h2').map(h => h.find('.group-name').text() + h.find('.count').text())).toEqual(['Agents4'])
   expect(groupBy()).toBe('Group by: Status')
-  // One square per status heading, in its color.
-  expect(squares()).toEqual([['H3', 'working'], ['H3', 'done']])
+  // One square per status heading, in its color; Ready's hollow.
+  expect(squares()).toEqual([['H3', 'working'], ['H3', 'idle']])
+  const sorts = () => w!.findAll('[data-testid="ready-sort"]').map(b => b.element.closest('h3, h4')!.textContent!.trim())
+  expect(sorts()).toEqual(['Ready2'])
 
   homeGroupBy.value = 'project'
   await nextTick()
@@ -40,6 +42,8 @@ it('groups by status, or by project and status, kept on this device', async () =
     ['web-app', '2', 'Working1', 'w1:p3', 'Ready1', 'w1:p2'], ['co-app', '1', 'Working1', 'w1:p1'], ['No project', '1', 'Ready1', 'w1:p4'],
   ]))
   expect(groupBy()).toBe('Group by: Project & status')
-  expect(squares()).toEqual([['H4', 'working'], ['H4', 'done'], ['H4', 'working'], ['H4', 'done']])
+  expect(squares()).toEqual([['H4', 'working'], ['H4', 'idle'], ['H4', 'working'], ['H4', 'idle']])
+  // The Ready sort stays reachable: on each project's Ready heading.
+  expect(sorts()).toEqual(['Ready1', 'Ready1'])
   expect(localStorage.getItem('homeGroupBy')).toBe('project')
 })

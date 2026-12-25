@@ -77,10 +77,10 @@ if (import.meta.client) {
   }
 }
 export const autoReorderReady = syncedRef('autoReorderReady', flag.read(true), flag.write)
-// Sorting of Ready (see shared/spaces.ts sortReady).
 // How Home groups its agents, on this device.
 export const homeGroupBy = ref<HomeGroupBy>(import.meta.client && ls.get('homeGroupBy') === 'project' ? 'project' : 'status')
 watch(homeGroupBy, (v) => { if (v === 'status') ls.remove('homeGroupBy'); else ls.set('homeGroupBy', v) })
+// Sorting of Ready (see shared/spaces.ts sortReady).
 export const readySort = syncedRef<ReadySort>('readySort', raw => ((READY_SORTS as readonly string[]).includes(raw || '') ? raw as ReadySort : 'herdr'), v => v)
 export const quotaDisplay = syncedRef<QuotaDisplay>('quotaDisplay', readQuotaDisplay, v => v)
 export const hiddenAgents = syncedRef<string[]>('hiddenAgents', readHiddenAgents, v => JSON.stringify(v), { deep: true })

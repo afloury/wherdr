@@ -259,7 +259,8 @@ onUnmounted(list.unmount)
       role="button" tabindex="0" @pointerenter="hover" @pointerleave="intent.cancel" @pointerdown="down" @pointermove="lp.move" @pointerup="lp.cancel" @pointercancel="lp.cancel(); intent.cancel()"
       @contextmenu="onContext" @selectstart.prevent @click="open" @keydown.enter.self="open"
     >
-      <!-- A task's row: key, title and duration, then a line per agent; its group's heading has the state. -->
+      <!-- State square first: a loose agent's before its logo, a task's on each agent line, before that agent's logo. -->
+      <span v-if="!task" class="card-state" :class="cardStatus" :title="stateTitle" role="img" :aria-label="stateTitle"><i /></span>
       <AgentAvatar v-if="!task" :agent="pane.agent" />
       <ProjectBadge v-if="badge" class="card-key" :text="badge.text" :color="badge.color" />
       <span class="card-title">{{ title }}</span>
@@ -269,15 +270,14 @@ onUnmounted(list.unmount)
       <span v-if="compactDots.length" class="card-tab-dots" :title="counts" :aria-label="tl('Tab states', 'États des onglets')"><i v-for="(d, i) in compactDots" :key="i" :class="d" /></span>
       <span v-else-if="compact.panes" class="card-panes" :title="counts">{{ compact.panes }}</span>
       <span v-if="age && !offline" class="card-age" :title="tl(`${statusLabel(statePane)} for ${age}`)">{{ age }}</span>
-      <span v-if="!task" class="card-state" :class="cardStatus" :title="stateTitle" role="img" :aria-label="stateTitle"><i /></span>
       <div
         v-for="l in agentLines" :key="l.pane.id" class="task-agent-line" :class="{ reserve: l.reserve, link: grouped }" data-testid="task-agent-line"
         :role="grouped ? 'button' : undefined" :tabindex="grouped ? 0 : undefined"
         @click="grouped && ($event.stopPropagation(), openPane(l.pane))" @keydown.enter.self="grouped && ($event.stopPropagation(), openPane(l.pane))"
       >
+        <span class="card-state" :class="stateKey(l.pane)" :title="stateText(l.pane)" role="img" :aria-label="stateText(l.pane)"><i /></span>
         <AgentAvatar v-if="l.pane.agent" :agent="l.pane.agent" />
         <span class="task-agent-text"><b v-if="l.role" class="task-role" :class="l.role" :title="l.reserve ? tl('Reviewer kept for the next round') : roleTitleOf(l.role)" data-testid="agent-role">{{ tl(l.role) }}</b><template v-if="l.role && l.rest"> · </template>{{ l.rest }}</span>
-        <span v-if="grouped" class="card-state" :class="stateKey(l.pane)" :title="stateText(l.pane)" role="img" :aria-label="stateText(l.pane)"><i /></span>
       </div>
       <span v-if="activityLine" class="home-task-line" :title="activityLine">{{ activityLine }}</span>
       <OmpContext v-if="statePane.agent === 'omp'" :pane="statePane" variant="bar" />
@@ -332,4 +332,7 @@ onUnmounted(list.unmount)
 /* A reviewer kept between rounds: dimmed, not mistaken for an active agent. */
 .card.task-reserve .card-title, .task-agent-line.reserve { opacity: .5; }
 .card.task-row .card-more-in { padding-left: 0; }
+/* A loose agent: the square left of the logo, so its second line and answers start 18 px further (square 10 + gap 8). */
+.card.compact:not(.task-row) .home-task-line { margin-left: 44px; }
+.card.compact:not(.task-row) .card-more-in { padding-left: 44px; }
 </style>
