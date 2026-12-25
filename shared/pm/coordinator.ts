@@ -224,7 +224,7 @@ export const COMMANDS: { usage: string, does: string }[] = [
   { usage: 'task link <task> <url> --label <label>', does: 'a link on the card (PR, ticket, pipeline)' },
   { usage: 'step done <task> [--link <url>]', does: 'end the task\'s current step when you hold it (holder: coordinator)' },
   { usage: 'step wait <task> (--for <duration> | --until-user) --reason "<one sentence>"', does: 'when a recheck of a step you hold finds nothing new, postpone the next one: --for sets it (30m, 2h, up to 1d), --until-user stops rechecks until the user writes to you or acts on the task. Without it, each recheck with no news doubles the next interval, up to 1h; any news on the task starts it over. Written to the task\'s log' },
-  { usage: 'step done <task> --user-said "<their words>"', does: 'end a step that waits for the user, with the user\'s own words; only in a turn that comes from the user' },
+  { usage: 'step done <task> --user-said "<their words>"', does: 'end a step that waits for the user, with the user\'s own words; only in a turn that comes from the user. Also when the user asks to end a pipeline watch that is only polling (a deploy that will not finish): the watch ends and the task is done, as the sheet\'s Mark done does; no task stop needed. Refused while a merge, a push or a PR runs' },
   { usage: 'step back <task> "<what to change>" --user-said "<their words>"', does: 'send a step that waits for the user (a visual merge in Tasks to review) back to the worker, as the sheet\'s Send back does: the approval drops, the worker gets what to change and redoes the screenshots it touches, and the task leaves Tasks to review until its next review is done; only in a turn that comes from the user' },
   { usage: 'task decide <task> <choice> --reason "<one sentence>"', does: 'after N send-backs, pick one of the engine\'s options. Also pass when each remaining finding contradicts a spec change recorded on the task (task edit, task note, tell --spec), the reason citing it (its date YYYY-MM-DD or its words); never before a merge only the user may do nor on a critical finding with proof. Written to the task\'s log: tell the user in your next message' },
   { usage: 'ack <wake> [<wake>…]', does: 'say you handled a wake (each wake ends with its id); unacked, it comes back once, then the user is told' },
@@ -526,10 +526,12 @@ export function templateEditRefusal(old: Template | null, next: Template, turn: 
 // `step done` → the engine's event, or why it is refused. --user-said ends a
 // step that waits for the user, only in a turn that comes from them; otherwise
 // the coordinator ends only a step it holds.
-export function stepDoneEvent(step: PlannedStep | undefined, cmd: { userSaid?: string, link?: string }, turn: Turn): StepEvent | { refused: string } {
+// polling: the step's pipeline.watch only polls (onlyPolling): the user's words close the task, as Mark done.
+export function stepDoneEvent(step: PlannedStep | undefined, cmd: { userSaid?: string, link?: string }, turn: Turn, polling = false): StepEvent | { refused: string } {
   if (!step) return { refused: 'The task has no current step' }
   if (cmd.userSaid !== undefined) {
     if (turn !== 'user') return { refused: '--user-said is only for a turn that comes from the user, not a wake' }
+    if (polling) return { kind: 'close' }
     if (step.ends !== 'user') return { refused: `Step "${step.id}" does not wait for the user` }
     return { kind: 'user' }
   }

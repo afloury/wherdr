@@ -11,7 +11,7 @@ import { projectPlace } from '../../shared/pm/places'
 import { notesStore, runNotes, type NotesStore } from './notesStore'
 import { COORDINATOR_PROGRAMS, FIRST_REPLY, MAIN, PREF_WORDS, canResume, canRunCoordinator, coordinatorBy, commandList, coordinatorArgs, coordinatorEnv, updateNotice, isCoordinatorProgram, promptAsArg, withFirstMessage, mainRoleFiles, OWN_ROLE_FILES, parseCommand, roleFiles, ROOT_RULE_FILES, isPlainFolder, citedSpecChange, specChangeRefusal, specChangedText, specDiff, tellTarget, stepBackRefusal, stepDoneEvent, templateDiff, templateEditRefusal, type CoordinatorAgent, type CoordinatorProgram, type CoordinatorView, type Proposal, type ProposalAnswer, type ProposalOutcome, type Turn, PROPOSAL_ANSWERS, workCounts, workspaceView, type WorkCounts } from '../../shared/pm/coordinator'
 import { FEATURE, WORKSPACE_FIRST, coordinatorKey, handledBy, isWorkspace, membersOf, ownWorkflow } from '../../shared/pm/workspace'
-import { initialState, onEvent, planSteps, currentStep, durationMs, waitStep } from '../../shared/pm/steps'
+import { initialState, onEvent, planSteps, currentStep, durationMs, onlyPolling, waitStep } from '../../shared/pm/steps'
 import { templateChanges } from '../../shared/pm/templateText'
 import { changeSummary, changeTitle, workflowChanges } from '../../shared/pm/workflowChanges'
 import { isDefaultWorkflow, validModel, validateTemplate } from '../../shared/pm/workflow'
@@ -352,9 +352,11 @@ async function command(deps: Deps, token: unknown, body: CliBody, visit: { on?: 
       const task = await taskOf(cmd.task)
       const plan = planOf(needPlan(), task, p)
       const state = task.step ?? initialState()
-      const ev = stepDoneEvent(currentStep(plan, state), cmd, turn)
+      const ev = stepDoneEvent(currentStep(plan, state), cmd, turn, onlyPolling(currentStep(plan, state), state))
       if ('refused' in ev) throw new HerdrError('refused', ev.refused)
       const step = currentStep(plan, state)!.id
+      // A pipeline watch that only polls: closed as the sheet's Mark done, with the user's words in the log.
+      if (ev.kind === 'close') return { task: await userEvent(store, task.id, ev, by, `on the user's message "${(rec?.turn?.said || cmd.userSaid || '').slice(0, 500)}"`) }
       // The user's words: the same path as the step's button (runs its check).
       // The log keeps the user's own message (the turn's), not the coordinator's quote.
       if (ev.kind === 'user') return { task: await store.logTask(await userStep(deps, task.id, true), by, `${step}: done on the user's message "${(rec?.turn?.said ?? '').slice(0, 500)}"`) }
