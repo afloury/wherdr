@@ -13,6 +13,7 @@ import { isOpen, type Incident } from '../../shared/pm/incident'
 import { causeGone, interrupted, interruptedWhy, loginRestartText, resumeOrder, resumeText } from '../../shared/pm/recovery'
 import { handoverText } from '../../shared/pm/stop'
 import type { Run, Task } from '../../shared/pm/run'
+import { taskWorker } from '../../shared/pm/attempts'
 import { machineOn } from './coreCreate'
 import { HerdrError } from './herdr'
 import { limitOf, readAccounts, type IncidentDeps } from './pmIncidents'
@@ -107,7 +108,7 @@ export async function resumeInterrupted(deps: IncidentDeps, now = Date.now()) {
   let live: KeptTerminal[] | undefined, install: string | undefined
   for (const t of resumeOrder(await store.tasks())) {
     const r = t.recovery!
-    const worker = runs.filter(x => x.task === t.id && x.role === 'worker').sort((a, b) => b.startedAt - a.startedAt)[0]
+    const worker = taskWorker(runs, t)
     const p = projects.find(x => x.key === t.project)
     // Never started (its first start found the machine out of reach): it starts there once it is back.
     const machine = r.run ? worker?.machine : r.machine

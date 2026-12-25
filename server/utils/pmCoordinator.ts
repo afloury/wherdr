@@ -26,6 +26,7 @@ import type { Template } from '../../shared/pm/workflow'
 import { allowedMachines, machineNamed, taskMachine, type Project } from '../../shared/pm/project'
 import { projectOf, showIds, shownKey, shownTaskId, storedTaskId } from '../../shared/pm/projectKey'
 import { effortText, modelRefusal, reviewerPlan, workerPlan, taskPlan, trustKeys, waitOf, type Task } from '../../shared/pm/run'
+import { taskRun } from '../../shared/pm/attempts'
 import { HerdrError } from './herdr'
 import { firstTurnKind, noteTurn } from './coordinatorTurn'
 import { AGENT_MODEL_SETTINGS, settingsModel } from './models'
@@ -458,7 +459,7 @@ async function command(deps: Deps, token: unknown, body: CliBody, visit: { on?: 
       // --spec: the message is also a spec note, for the reviewer's next round.
       const noted = (x: Task) => (cmd.spec ? store.logTask({ ...x, specNotes: [...(x.specNotes ?? []), { at: Date.now(), by, text: cmd.text }] }, by, `spec change: ${cmd.text.slice(0, 300)}`) : x)
       const holder = t && !task.step?.done ? currentStep(planOf(t, task, p), task.step ?? initialState())?.holder : undefined
-      const { role, run, released, review } = tellTarget(await store.runs(), task.id, holder, cmd.to, !!cmd.fix, !task.cleanup?.done)
+      const { role, run, released, review } = tellTarget(await store.runs(), task, holder, cmd.to, !!cmd.fix, !task.cleanup?.done)
       // A failed step action handed over with a fix: the worker reports it done, then the engine tries it again.
       const fixesAction = !!(cmd.fix && t && handFix(planOf(t, task, p), task.step, cmd.fix, Date.now()))
       const said = `From the ${main ? 'main' : inScope(projects, scope, key) ? 'project' : `${shown(scope)} project`} coordinator: ${cmd.text}${fixesAction ? `\n\nWhen done: ${DONE_CMD}` : ''}`
@@ -503,8 +504,8 @@ async function command(deps: Deps, token: unknown, body: CliBody, visit: { on?: 
       // The agent tell reaches (or the one asked), its latest run, ended or not.
       const runs = await store.runs()
       const holder = t && !task.step?.done ? currentStep(planOf(t, task, p), task.step ?? initialState())?.holder : undefined
-      const { role } = tellTarget(runs, task.id, holder, cmd.to)
-      const run = runs.filter(r => r.task === task.id && r.role === role && r.terminal).sort((a, b) => b.startedAt - a.startedAt)[0]
+      const { role } = tellTarget(runs, task, holder, cmd.to)
+      const run = taskRun(runs.filter(r => r.terminal), task, role)
       if (!run) throw new HerdrError('not_found', `The task has no ${role} yet`)
       const said = await lastWords(deps, run.terminal!, cmd.lines ?? READ_LINES)
       if (!said) throw new HerdrError('unreachable', `Nothing to read from the task's ${run.role}: its conversation and its terminal are out of reach`)

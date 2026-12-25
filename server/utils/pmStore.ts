@@ -22,6 +22,7 @@ import { WEIGHTS, defaultWorkflow, isContextError, isWeight, readContext, startO
 import { checkTaskContext } from '../../shared/pm/context'
 import { templateChanges, type LogEntry } from '../../shared/pm/templateText'
 import { taskPlan, taskPrefsOf, type Run, type Task, type TaskLogEntry } from '../../shared/pm/run'
+import { runEnded } from '../../shared/pm/attempts'
 import { replan } from '../../shared/pm/steps'
 import { afterIds } from '../../shared/pm/advance'
 import { parseFiles } from '../../shared/pm/files'
@@ -254,6 +255,14 @@ export function createPmStore(dir = path.join(DATA_DIR, 'projects')) {
     if (!await enabled()) throw new HerdrError('pm_off', 'Projects are switched off')
     return fn()
   })
+  // A run that ends settles which of its role is taken up again (attempts.ts), whoever ends it; one that runs is never spare.
+  const writeRun = async (r: Run) => {
+    const file = (x: Run) => path.join(files.runs, `${x.id}.json`)
+    if (r.state !== 'ended') return writeJson(file(r), r.spare ? { ...r, spare: undefined } : r)
+    const all = await runs(), ends = all.some(x => x.id === r.id && x.state !== 'ended')
+    const task = ends ? await readJson<Task>(path.join(files.tasks, `${r.task}.json`)) : null
+    for (const x of task ? runEnded(all, task, r) : [r]) await writeJson(file(x), x)
+  }
   // The task with the marks on disk (a caller's copy may be older) and a new one if its step or turn changed.
   // Its state changes since (onState.ts) are kept on it, and told once it is saved.
   const writeTask = async (t: Task) => {
@@ -563,7 +572,7 @@ export function createPmStore(dir = path.join(DATA_DIR, 'projects')) {
       return next
     }),
     // An ended run's OpenCode API is forgotten: its address may be reused by another agent.
-    saveRun: (r: Run) => write(() => writeJson(path.join(files.runs, `${r.id}.json`), r)).then(() => { if (r.state === 'ended') forgetOpencodeAccess(r.id) }),
+    saveRun: (r: Run) => write(() => writeRun(r)).then(() => { if (r.state === 'ended') forgetOpencodeAccess(r.id) }),
     receipt: (id: string) => readJson<Receipt>(path.join(files.receipts, `${id}.json`)),
     saveReceipt: (r: Receipt) => write(() => writeJson(path.join(files.receipts, `${r.id}.json`), r)),
 
