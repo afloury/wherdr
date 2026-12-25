@@ -28,16 +28,19 @@
   asks something else, the answer is refused. The same request still takes it, whatever the
   terminal's size or a live line such as Claude's auto-block countdown: a permission is known by
   its tool call in the transcript (Claude, Codex, omp), whose full command the card shows.
-- **Rows**: one line per card; an agent outside a task adds its current activity on a second
-  line, and terminal spaces are filed under Ready. Every agent terminal is its own row, with its
+- **Rows**: one line per card, starting with the agent's state square, then its logo; an agent
+  outside a task adds its current activity on a second line, and terminal spaces are filed under
+  Ready. The open row (Alfred, a coordinator, an agent, or a task's row while any of its agents is open) alone gets the accent left bar and a
+  light accent tint; Your turn and Unread have no bar of their own (their heading, square and
+  bold title say it). Every agent terminal is its own row, with its
   pane or tab label.
 - **Task agents**: an agent the [project engine](project-management.md) started for a task keeps
-  its own status, but its row is named after its task: the state square, the task id badge, the
+  its own status, but its row is named after its task: the task id badge, the
   task title (cut when long; a pane you renamed keeps your name, in the conversation header and
   search too) and how long it has been in its state (`8 min`, `2 h`). A second line gives its
   role, then its machine (when the list mixes several) and its last message: **DEV** (working on
   the task), **REVIEW**, **FIX** (sent back by the review, red CI or you) or **CATCH-UP** (merging
-  the base branch). The line starts with the small icon of the agent that runs the role (Claude,
+  the base branch). The line starts with that agent's state square (its tooltip says the state), then the small icon of the agent that runs the role (Claude,
   Codex…); a reviewer's verdict reads as a short line (`Passed, 0 findings`, `2 findings: 1 major,
   1 minor`), never its raw JSON. Several agents of the
   same task (the worker and its reviewer) share one row, in the group of the most urgent: the
@@ -49,7 +52,13 @@
   narrow, Search, then Board move into a ⋯ menu, Settings always stays a button), the counters, the quotas (a
   machine's own quotas under them), Alfred, the [project tabs](#projects-as-tabs), *Needs you
   now*, the [Tasks to review](#tasks-to-review) card, the [coordinators](#coordinators), then the agents of
-  the machines shown, by state (Your turn, Working, Ready). When the list mixes several machines,
+  the machines shown, in one *AGENTS* section. *Group by*, on its title line, sorts them under
+  *Status* (the default: Your turn, Working, Ready) or *Project & status*: the projects in the
+  coordinators' order, each with its statuses inside, agents of no project last under *No project*.
+  Every heading has its count, and a status its color and square (pulsing for Your turn and
+  Working, hollow for Ready). The Ready sort is on the Ready heading, under each project in
+  *Project & status*. Ready lists the unread agents first, then the read ones, in one list with
+  no sub-label: a filled square and bold title mark the unread, a hollow square the read. The choice is kept on each device. When the list mixes several machines,
   each card carries its machine's name. There is no section per machine. The list never scrolls
   sideways: long titles and badges are cut with an ellipsis, and its scrollbar stays thin, shown
   while the pointer is over the list.

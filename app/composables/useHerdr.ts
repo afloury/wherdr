@@ -34,6 +34,7 @@ import type { SettingsMap } from '#shared/settings'
 import type { QuotaDisplay } from '~/utils/quotas'
 import type { ContentWidth } from '~/utils/contentWidth'
 import { safeStorage } from '~/utils/safeStorage'
+import type { HomeGroupBy } from '~/utils/homeGrouping'
 import { PHONE_KEY_HIDDEN_KEY, PHONE_KEY_ORDER_KEY, readHiddenKeys, readKeyOrder, writeHiddenKeys, writeKeyOrder, type PhoneKeyId } from '~/utils/keybarOrder'
 
 const ls = safeStorage
@@ -76,6 +77,9 @@ if (import.meta.client) {
   }
 }
 export const autoReorderReady = syncedRef('autoReorderReady', flag.read(true), flag.write)
+// How Home groups its agents, on this device.
+export const homeGroupBy = ref<HomeGroupBy>(import.meta.client && ls.get('homeGroupBy') === 'project' ? 'project' : 'status')
+watch(homeGroupBy, (v) => { if (v === 'status') ls.remove('homeGroupBy'); else ls.set('homeGroupBy', v) })
 // Sorting of Ready (see shared/spaces.ts sortReady).
 export const readySort = syncedRef<ReadySort>('readySort', raw => ((READY_SORTS as readonly string[]).includes(raw || '') ? raw as ReadySort : 'herdr'), v => v)
 export const quotaDisplay = syncedRef<QuotaDisplay>('quotaDisplay', readQuotaDisplay, v => v)

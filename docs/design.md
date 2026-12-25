@@ -50,6 +50,20 @@ are 9 px (10 px when blocked) under `.card.compact.home-lead`. The shape remains
 square. The color names above describe the default Titanium palette, not fixed
 colors to impose on other themes.
 
+### Home list rows
+
+On Home, each agent line starts with that agent's own state square, then its logo: a loose
+agent's row, and on a task's row each agent's line (worker, reviewer), the square carrying the
+state as its tooltip and `aria-label`. An offline agent's square is `--muted`. A status heading
+of the Agents section has its state's square too; Ready's is the hollow Ready square, never the
+filled Done one. The Ready group has no *Unread* / *Read* sub-labels: unread rows come first,
+and their filled square and bold title set them apart from the read ones' hollow square.
+
+The accent left bar (2 px, `::before`) marks the open row only, with a light accent tint
+(`color-mix(in srgb, var(--accent) 9%, var(--bg-2))`), the same on Alfred, the coordinators and
+the agent rows (`.card.sel`). No state gets a bar: Your turn and Unread are told by their
+heading, square, tint and bold title.
+
 ## Loading states
 
 Never show a default as if it were the value: while a section's data loads, an
