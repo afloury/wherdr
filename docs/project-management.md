@@ -2331,7 +2331,15 @@ A task's worker and reviewer keep their temporary files in the task's
 worktree, in `.wherdr-tmp` (`~/.wherdr/pm/worktrees/<task>/.wherdr-tmp`), not
 in the machine's `/tmp`, which is often small and shared by every agent:
 wherdr sets `TMPDIR`, `CLAUDE_CODE_TMPDIR` and `NODE_COMPILE_CACHE` to it for
-Claude Code and Codex alike. git ignores the folder (through the repository's
+every agent program. `TMPDIR` names it by a short link, `~/.wherdr/t/<id>` (in
+`/tmp/wherdr-<id>/` when the home folder's path is long): programs make sockets
+under it, and a socket's path is limited to about 100 bytes (Chrome stops at
+its start beyond that). When something else already sits at `<id>`, the link is
+`<id>-2`, then `<id>-3`; a task started again or resumed keeps the one it had.
+When none can be made, the agent still starts, with the folder's own path as
+`TMPDIR`, and the task's log says why (headless Chrome may then not start). The
+link goes with the worktree. Claude and OpenCode are given the link as an
+allowed folder, so writing there asks nothing more than in the worktree. git ignores the folder (through the repository's
 `.git/info/exclude`), so it is never committed and never keeps a worktree from
 being removed. It goes with the worktree when the task ends (done, archived);
 it stays when wherdr ends idle agents, for the ones started again later.
