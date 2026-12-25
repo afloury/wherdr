@@ -228,15 +228,16 @@ it('confirms Approve, then slides to the next task; a failure stays put; reduced
   } finally { mm.mockRestore() }
 })
 
-it('a task merged on GitHub before the user looked: done, its badge and screenshots, only Seen, which takes it off the list', async () => {
+it('a task merged on GitHub before the user looked: done, its badge and screenshots, only Approve, which takes it off the list', async () => {
   cards = [card('HO-M', 'home', { yourTurn: undefined, userLabel: undefined, column: 'Done', phase: 'done', state: { at: 2, started: true, done: true, unseen: { at: 1 }, proofs: {}, rounds: { review: 1 }, shots: { work: [{ file: 'aaaaaaaaaaaa.png', phase: 'after', at: 1 }] } } })]
   reviewOpen.value = true
   const w = await mountSuspended(Home)
   await expect.poll(shown).toBe('HO-M')
   expect(q('review-unseen')?.textContent).toBe('Merged on GitHub before you looked')
   expect(sheet()!.querySelectorAll('[data-testid="shot"]').length).toBe(1)
-  expect([q('review-approve'), q('review-reject-open'), q('review-answer')]).toEqual([null, null, null])
-  q('review-seen')!.click()
+  expect([!!q('review-approve'), q('review-reject-open'), q('review-answer'), !!q('review-actions')]).toEqual([true, null, null, true])
+  q('review-approve')!.click()
+  await expect.poll(() => q('review-approve')?.textContent).toBe('Approved')
   await expect.poll(shown).toBe('done')
   expect(seen).toEqual(['HO-M'])
   w.unmount()
@@ -450,9 +451,11 @@ it('snoozes or dismisses an item for the user only: it leaves the list and the c
 })
 
 const ended: [string, unknown][] = []
+let doneHeld: Promise<void> | undefined
 registerEndpoint('/api/pm/task-close', { method: 'POST', handler: async (e) => {
   const b = await readBody(e) as { id: string }
   ended.push(['done', b])
+  if (b.id === 'HO-D') await doneHeld
   if (b.id === 'HO-P') throw createError({ statusCode: 409, statusMessage: 'Its PR is open' })
   cards = cards.filter(c => c.id !== b.id)
   return { task: {} }
@@ -539,6 +542,36 @@ it('drops the Mark done question once the task is stopped elsewhere, and a menu 
   taskSheetTick.value++
   await expect.poll(() => !!q('review-approve')).toBe(true)
   expect([q('task-done-confirm'), ended]).toEqual([null, []])
+  w.unmount()
+})
+
+it('a late answer to one task\'s Mark done leaves the confirmation opened on the next task', async () => {
+  ended.length = 0
+  let release!: () => void
+  doneHeld = new Promise(r => { release = r })
+  cards = [card('HO-D', 'home'), card('HO-2', 'home')]
+  reviewOpen.value = true
+  const w = await mountSuspended(Home)
+  await expect.poll(shown).toBe('HO-D')
+  const pick = async (label: string) => {
+    menuState.items = []
+    q('review-actions')!.querySelector('button')!.click()
+    await expect.poll(() => menuState.items.length).toBeGreaterThan(0)
+    menuState.open = false
+    menuState.items.find(i => i.label === label)!.run!()
+  }
+  await pick('Mark done')
+  await expect.poll(() => !!q('task-done-yes')).toBe(true)
+  q('task-done-yes')!.click()
+  await expect.poll(() => ended.length).toBe(1)
+  q('review-next')!.click()
+  await expect.poll(shown).toBe('HO-2')
+  await pick('Mark done')
+  await expect.poll(() => !!q('task-done-confirm')).toBe(true)
+  release()
+  await expect.poll(() => q('review-progress')?.textContent).toBe('1 of 1')
+  expect([shown(), !!q('task-done-confirm')]).toEqual(['HO-2', true])
+  doneHeld = undefined
   w.unmount()
 })
 

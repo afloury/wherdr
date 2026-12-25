@@ -16,10 +16,10 @@ onMounted(() => root.value?.scrollIntoView?.({ block: 'nearest' }))
 
 <template>
   <form v-if="how === 'stop'" ref="root" class="task-end stop" data-testid="task-stop-confirm" @submit.prevent="emit('stop', why)">
-    <p>{{ tl('Stop this task? Its agent ends; the worktree, branch and work stay, and nothing is merged.', 'Arrêter cette tâche ? Son agent s’arrête ; le worktree, la branche et le travail restent, rien n’est fusionné.') }}</p>
-    <UInput v-model="why" size="xl" maxlength="300" :placeholder="tl('Why (optional)', 'Pourquoi (facultatif)')" data-testid="task-stop-why" />
+    <p>{{ tl('Stop this task? Its agent ends; the worktree, branch and work stay, and nothing is merged.') }}</p>
+    <UInput v-model="why" size="xl" maxlength="300" :placeholder="tl('Why (optional)')" data-testid="task-stop-why" />
     <div class="task-end-actions">
-      <UButton type="submit" color="error" size="xl" :loading="busy" data-testid="task-stop-yes">{{ tl('Stop the task', 'Arrêter la tâche') }}</UButton>
+      <UButton type="submit" color="error" size="xl" :loading="busy" data-testid="task-stop-yes">{{ tl('Stop the task') }}</UButton>
       <UButton color="neutral" variant="outline" size="xl" :disabled="busy" @click="emit('cancel')">{{ t('Cancel') }}</UButton>
     </div>
   </form>

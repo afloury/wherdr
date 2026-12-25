@@ -1637,12 +1637,13 @@ side by side), its PR and the review's verdict in one line, then:
   screen*); a tap opens the pair full size. The To do tab shows the same.
 
 A task merged on GitHub before you looked shows its screenshots with only
-**Seen** ([Merged outside wherdr](#merged-before-you-looked)).
+**Approve** ([Merged outside wherdr](#merged-before-you-looked)).
 
 Every task also has a **⋯** menu after these buttons, with the other actions of its
 [sheet](#task-sheet), when that sheet shows them: *Mark done* (for a merge done
-elsewhere, or nothing left to do), *Resume now* and *Stop*, plus *Open the task*.
-*Mark done* and *Stop* ask first, as on the sheet, and the list goes on from there.
+elsewhere, or nothing left to do), *Resume now* and *Stop*, plus *Open the task*,
+always there. *Mark done* and *Stop* ask first, as on the sheet, and the list goes
+on from there.
 
 An agent's question shows its [summary](#tldr), the options of the agent's
 `choices` line as buttons and *Another answer* with *Send*: either goes to the
@@ -1928,10 +1929,10 @@ merge, and the task goes on to *Done*. When the step was waiting for your look
 (a step with screenshots, or with its own button text or badge, such as *Look at
 the screenshots, then merge*) and you had not approved it yet, the task stays in
 Tasks to review until you saw it: a **Merged on GitHub before you looked**
-banner, its screenshots and report as usual, and one button, **Seen**, which
+banner, its screenshots and report as usual, and one button, **Approve**, which
 takes it off the list and is written to the task's log (until then it is not
-archived, whatever the archive delay). There is no *Approve*
-or *Reject*: the work is merged, so a fix is a new task. A merge step with
+archived, whatever the archive delay). It merges nothing, and there is no
+*Reject*: the work is merged, so a fix is a new task. A merge step with
 nothing to look at just ends. A task's worker is told never to merge a PR whose
 merge step is yours (`gh pr merge`, or a merge on the Git host).
 
