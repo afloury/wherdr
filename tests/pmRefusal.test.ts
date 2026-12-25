@@ -85,3 +85,15 @@ it('says each block in one plain sentence, with only the buttons that can end it
   expect(blockSaid({ waiting: modelRefusal('x', 'codex'), fixable: true, pr: true })).toMatchObject({ detail: 'The agent refused model x (codex): start it again with another model.', acts: ['continue'] })
   expect(blockSaid({ waiting: 'Its agent asks a question', fixable: false, pr: false })).toBeUndefined()
 })
+
+it('a pipeline watch past its time limit says so and leads with Mark done, never the unknown message', () => {
+  const raw = 'pipeline: still running after 3h. status command hit its 60s limit'
+  expect(blockSaid({ error: raw, fixable: true, pr: true })).toEqual({
+    say: 'The pipeline did not finish within its time limit (3h). Mark the task done to end it without this step, or watch again: wherdr waits up to 3h more.',
+    detail: raw, acts: ['done', 'watch'], limit: '3h',
+  })
+  expect(refusalSaid('pipeline: still running after 90m').short).toBe('The pipeline did not finish within 90m')
+  // A merge past its wait for GitHub to show the push: its own words, not the unknown message.
+  expect(blockSaid({ error: 'merge: GitHub still shows the PR head at abc1234, origin/task/X-1 is at def5678 after 15 min', fixable: false, pr: true })?.say).toMatch(/^The merge waited 15 min for GitHub/)
+  expect(refusalSaid('merge: still waiting after 15 min').short).toBe('GitHub did not show the push within 15 min')
+})

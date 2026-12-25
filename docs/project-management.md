@@ -471,7 +471,11 @@ by itself, so no agent is woken only to read *still running*. It checks every
 Green: the step ends, and the coordinator is not woken. Failed (which run and
 job, and the tail of the output) or past its timeout: the task's log and the
 coordinator get it once, and the step comes to you, or goes back to the worker
-with `"onFail": "worker"` (a timeout always comes to you). A step that had the
+with `"onFail": "worker"` (a timeout always comes to you). A timeout says so:
+*The pipeline did not finish within its time limit (3h)*, the last output of
+the command under Details. Its first button is **Mark done** (the task ends
+without this step, after the usual confirmation); **Watch again, up to 3h**
+starts the whole wait over. A step that had the
 coordinator watch the deploy with a recheck becomes, in the JSON:
 
 ```json
@@ -485,7 +489,8 @@ A merge waits, up to 15 minutes, for its checks to finish and, after it
 pushes the task's last commits, for GitHub to show them on the PR. The engine
 looks again every half minute or so, without holding up its other tasks: a
 merge never delays another task's start, in its project or another. Past the
-15 minutes, the step comes to you with what it still waited for.
+15 minutes, the step comes to you with what it still waited for (*The merge
+waited 15 min for GitHub to show the PR's latest commits*).
 
 After a merge (`github.merge`, `bitbucket.merge`, or `git.verify-merged` once
 you merged on the Git host), wherdr deletes the task's remote branch, unless
