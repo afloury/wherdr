@@ -6,8 +6,9 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { createError, readBody } from 'h3'
 import { mountSuspended, registerEndpoint } from '@nuxt/test-utils/runtime'
-import { defineComponent, h } from 'vue'
+import { defineComponent, h, nextTick } from 'vue'
 import ReviewCard from '~/components/ReviewCard.vue'
+import MenuSheet from '~/components/MenuSheet.vue'
 import ReviewSheet from '~/components/ReviewSheet.vue'
 import { coordinators } from '~/composables/useCoordinators'
 import { machineBarSaved, machineGroups } from '~/composables/useMachineBar'
@@ -57,7 +58,7 @@ registerEndpoint('/api/pm/seen', { method: 'POST', handler: async (e) => {
 } })
 let sentBack: unknown
 registerEndpoint('/api/pm/step-back', { method: 'POST', handler: async (e) => { sentBack = await readBody(e); return { task: {} } } })
-afterEach(() => { hid.length = 0; reviewOpen.value = false; reviewFilter.value = null; accepted.length = 0 })
+afterEach(() => { menuState.open = false; hid.length = 0; reviewOpen.value = false; reviewFilter.value = null; accepted.length = 0 })
 
 const sheet = () => document.querySelector('[data-testid="review-sheet"]')
 const q = (id: string) => document.querySelector<HTMLElement>(`[data-testid="${id}"]`)
@@ -445,5 +446,113 @@ it('snoozes or dismisses an item for the user only: it leaves the list and the c
   await expect.poll(() => q('review-hidden')).toBeNull()
   expect(hid.slice(2).map(h => h.show)).toEqual([true, true])
   await expect.poll(() => w.find('[data-testid="review-count"]').text()).toBe('3')
+  w.unmount()
+})
+
+const ended: [string, unknown][] = []
+registerEndpoint('/api/pm/task-close', { method: 'POST', handler: async (e) => {
+  const b = await readBody(e) as { id: string }
+  ended.push(['done', b])
+  if (b.id === 'HO-P') throw createError({ statusCode: 409, statusMessage: 'Its PR is open' })
+  cards = cards.filter(c => c.id !== b.id)
+  return { task: {} }
+} })
+registerEndpoint('/api/pm/task-stop', { method: 'POST', handler: async (e) => {
+  const b = await readBody(e) as { id: string }
+  ended.push(['stop', b])
+  cards = cards.map(c => (c.id === b.id ? { ...c, terminal: undefined, yourTurn: 'Stopped by you', stopped: { by: 'the user', why: '', at: 1 } } : c))
+  return { task: {} }
+} })
+
+it('has the task\'s other actions in a ⋯ menu, under the conditions of its sheet: Mark done and Stop ask first', async () => {
+  ended.length = 0
+  cards = [card('HO-P', 'home'), card('HO-1', 'home', { terminal: 'core-1' }), card('HO-2', 'home')]
+  reviewOpen.value = true
+  const w = await mountSuspended(Home)
+  await expect.poll(shown).toBe('HO-P')
+  const menu = async () => {
+    menuState.items = []
+    q('review-actions')!.querySelector('button')!.click()
+    await expect.poll(() => menuState.items.length).toBeGreaterThan(0)
+    return menuState.items.map(i => i.label)
+  }
+  const pick = (label: string) => { menuState.open = false; menuState.items.find(i => i.label === label)!.run!() }
+  // At a merge step no agent runs: no Stop, as on its sheet.
+  expect(await menu()).toEqual(['Mark done', 'Open the task'])
+  pick('Mark done')
+  await expect.poll(() => q('task-done-confirm')?.textContent).toContain('Nothing is merged or landed')
+  expect(ended).toEqual([])
+  // Neither the button nor its key approves behind the question.
+  expect(q('review-approve')!.hasAttribute('disabled')).toBe(true)
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', bubbles: true }))
+  q('task-done-yes')!.click()
+  // Refused (its PR is open): said, the question stays.
+  await expect.poll(() => q('review-error')?.textContent).toBe('HTTP 409')
+  expect([shown(), !!q('task-done-confirm'), accepted]).toEqual(['HO-P', true, []])
+
+  q('review-next')!.click()
+  await expect.poll(shown).toBe('HO-1')
+  expect(q('task-done-confirm')).toBeNull()
+  expect(await menu()).toEqual(['Mark done', 'Open the task', 'Stop'])
+  pick('Stop')
+  await expect.poll(() => !!q('task-stop-confirm')).toBe(true)
+  q('task-stop-yes')!.click()
+  // Stopped, it still waits for the user: Continue shows, and only its sheet is left in the menu.
+  await expect.poll(() => !!sheet()!.querySelector('[data-resume="continue"]')).toBe(true)
+  expect(q('task-stop-confirm')).toBeNull()
+  expect(await menu()).toEqual(['Open the task'])
+
+  q('review-next')!.click()
+  await expect.poll(shown).toBe('HO-2')
+  await menu()
+  pick('Mark done')
+  await expect.poll(() => !!q('task-done-yes')).toBe(true)
+  q('task-done-yes')!.click()
+  await expect.poll(shown).toBe('done') // off the list, with no Handled elsewhere line
+  expect(ended).toEqual([['done', { id: 'HO-P' }], ['stop', { id: 'HO-1', why: '' }], ['done', { id: 'HO-2' }]])
+  w.unmount()
+})
+
+it('drops the Mark done question once the task is stopped elsewhere, and a menu entry picked too late asks nothing', async () => {
+  ended.length = 0
+  cards = [card('HO-1', 'home')]
+  reviewOpen.value = true
+  const w = await mountSuspended(Home)
+  await expect.poll(shown).toBe('HO-1')
+  menuState.items = []
+  q('review-actions')!.querySelector('button')!.click()
+  await expect.poll(() => menuState.items.length).toBeGreaterThan(0)
+  menuState.open = false
+  const markDone = menuState.items.find(i => i.label === 'Mark done')!.run!
+  markDone()
+  await expect.poll(() => !!q('task-done-yes')).toBe(true)
+  const yes = q('task-done-yes')!
+  // Another client stops it: it stays in the list, with the same id.
+  cards = cards.map(c => ({ ...c, yourTurn: 'Stopped by you', stopped: { by: 'the user', why: '', at: 1 } }))
+  taskSheetTick.value++
+  await expect.poll(() => !!sheet()!.querySelector('[data-resume="continue"]')).toBe(true)
+  expect(q('task-done-confirm')).toBeNull()
+  yes.click()
+  markDone()
+  // Going on again does not bring the old question back.
+  cards = [card('HO-1', 'home')]
+  taskSheetTick.value++
+  await expect.poll(() => !!q('review-approve')).toBe(true)
+  expect([q('task-done-confirm'), ended]).toEqual([null, []])
+  w.unmount()
+})
+
+it('leaves the keys to its menu open as a sheet: A approves nothing behind it', async () => {
+  cards = [card('HO-1', 'home')]
+  reviewOpen.value = true
+  const w = await mountSuspended(defineComponent({ setup: () => () => [h(Home), h(MenuSheet)] }))
+  await expect.poll(shown).toBe('HO-1')
+  q('review-actions')!.querySelector('button')!.click()
+  await expect.poll(() => !!document.querySelector('.menu button')).toBe(true)
+  document.querySelector('.menu button')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', bubbles: true }))
+  await new Promise(r => setTimeout(r, 50))
+  expect([shown(), accepted]).toEqual(['HO-1', []])
+  menuState.open = false
+  await nextTick()
   w.unmount()
 })
