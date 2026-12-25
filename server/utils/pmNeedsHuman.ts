@@ -36,7 +36,10 @@ export async function needsHumanDone(deps: Pick<PmLaunchDeps, 'store' | 'call'>,
   if (!task || !n) throw new HerdrError('stale', 'The task no longer needs a person')
   const run = (await store.runs()).find(r => r.id === task.run)
   if (run?.terminal && run.state !== 'ended') await deps.call('terminal.send', { terminal: run.terminal, text: showIds(await store.projects(), needsHumanDoneText(n.kind)) }, 30000)
-  return store.logTask({ ...task, needsHuman: undefined }, 'user', `needs a person: done (${n.kind})`)
+  // On the task as it is now (the send may take a while): only this ask ends, whatever else changed meanwhile.
+  const same = (x: Task) => x.needsHuman?.kind === n.kind && x.needsHuman.url === n.url && x.needsHuman.at === n.at
+  const done = await store.updateTask(task.id, x => (same(x) ? { ...x, needsHuman: undefined } : null), { by: 'user', text: `needs a person: done (${n.kind})` })
+  return done ?? (await store.task(task.id)) ?? task
 }
 
 type Notify = (task: Task, n: NeedsHuman, shown: string, again: boolean) => Promise<number>
