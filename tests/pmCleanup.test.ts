@@ -248,7 +248,9 @@ describe('the agents\' temp folder', () => {
       expect(fs.readlinkSync(names[1]!)).toBe(path.join(root, TMP_DIR))
       // The folder in the way gone, a resumed task still gets the name it had.
       fs.rmdirSync(names[0]!)
+      fs.chmodSync(own, 0o777)
       expect(sh(...names)).toMatch(new RegExp(`^tmp ${names[1]}$`, 'm'))
+      expect(fs.statSync(own).mode & 0o777).toBe(0o700)
       expect(fs.existsSync(names[0]!)).toBe(false)
       // No name usable (each one's folder a file): the agent gets the folder's own path, and why.
       const files = ['a', 'b', 'c'].map(n => path.join(root, n))

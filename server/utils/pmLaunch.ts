@@ -89,7 +89,7 @@ mkdir -p "$dir/$name" || exit 1
 tgt=$dir/$name use= why=
 for link in "$@"; do
   own=$(dirname "$link")
-  [ -L "$link" ] && [ "$(readlink "$link")" = "$tgt" ] && [ ! -L "$own" ] && [ -O "$own" ] && { use=$link; break; }
+  [ -L "$link" ] && [ "$(readlink "$link")" = "$tgt" ] && [ ! -L "$own" ] && [ -O "$own" ] && chmod 700 "$own" 2>/dev/null && { use=$link; break; }
 done
 [ -n "$use" ] || for link in "$@"; do
   own=$(dirname "$link")
