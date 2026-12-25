@@ -13,7 +13,7 @@ import pkg from '../../package.json'
 type AgentRole = Run['role']
 import type { WorkflowChanges } from './workflowChanges'
 import type { ProjectColor } from './projectKey'
-import { needsPerson, waitsOnYou, type Card } from './board'
+import { needsPerson, waitsOnYou, type Card, type ToHandle } from './board'
 import { FIXES_PER_STEP, FIX_KINDS, FIX_TEXT, taskStatus, type Autopilot, type FixKind, type limitsLeft } from './autopilot'
 import type { Wake, WakeSkip } from './wakes'
 import type { PaceGauge } from './pace'
@@ -151,6 +151,14 @@ export const workCounts = (tasks: Task[], cards: Card[]): WorkCounts => {
 export const liveCounts = (c: WorkCounts, working: (id: string) => boolean): WorkCounts => {
   const waiting = c.waiting.filter(id => !working(id) || !!c.needsPerson?.includes(id))
   return { working: c.working + c.waiting.length - waiting.length, waiting }
+}
+
+// The counts with their waiting tasks read from the live Tasks to review list (`handle`, GET /api/pm/handle,
+// the same waitsOnYou rule), those of the projects `keys`: a task leaving it, or a new one waiting,
+// changes "n need you" in the same update, not at the coordinators' next read.
+export const handleCounts = (c: WorkCounts | undefined, keys: string[], handle: Pick<ToHandle, 'id' | 'project' | 'needsPerson'>[]): WorkCounts => {
+  const mine = handle.filter(x => keys.includes(x.project)), person = mine.filter(x => x.needsPerson).map(x => x.id)
+  return { working: c?.working ?? 0, waiting: mine.map(x => x.id), ...(person.length ? { needsPerson: person } : {}) }
 }
 
 // The sidebar's workspace row: its members (in the order they were added), each

@@ -3,13 +3,16 @@
 // opens a conversation, or offers to resume the stopped one.
 import { afterEach, expect, it, vi } from 'vitest'
 import { mockNuxtImport, mountSuspended, registerEndpoint } from '@nuxt/test-utils/runtime'
-import { readBody } from 'h3'
+import { createError, readBody } from 'h3'
 import CoordinatorsSection from '~/components/CoordinatorsSection.vue'
 import { nextTick } from 'vue'
 import { appConfig, coarse, curPane, desk, herdrState } from '~/composables/useHerdr'
 import { alfred, coordinatorOrder, coordinators, coordinatorsShow, loadCoordinators, paneCoordinatorName, readCoordinatorsShow } from '~/composables/useCoordinators'
 import { answerConfirm, confirmState, menuState } from '~/composables/useUi'
 import { reviewFilter, reviewOpen } from '~/composables/useReview'
+import { handleLoaded, handleTasks } from '~/composables/useHandle'
+import { taskChanged } from '~/composables/useTaskSheet'
+import type { ToHandle } from '#shared/pm/board'
 import { paneNotificationsMuted } from '~/composables/useNotificationRules'
 import { machineBarSaved, machineGroups } from '~/composables/useMachineBar'
 import { projectGroups } from '~/composables/useProjectBar'
@@ -21,7 +24,12 @@ mockNuxtImport('navigateTo', () => navigate)
 
 const posts: unknown[] = []
 let views: CoordinatorView[] = []
-registerEndpoint('/api/pm/coordinators', () => views)
+// A read answers with the views at the time it was asked; the next one only once `held` lets it.
+let held: Promise<void> | null = null
+registerEndpoint('/api/pm/coordinators', async () => { const v = views, h = held; held = null; await h; return v })
+// Tasks to review's live list: unread (the server's counts) unless a test sets it.
+let handle: ToHandle[] | null = null
+registerEndpoint('/api/pm/handle', () => { if (!handle) throw createError({ statusCode: 503 }); return handle })
 registerEndpoint('/api/pm/coordinator-start', { method: 'POST', handler: async (e) => { posts.push(await readBody(e)); return { terminal: 'host/t9' } } })
 registerEndpoint('/api/pm/project-update', { method: 'POST', handler: async (e) => { posts.push({ update: await readBody(e) }); return {} } })
 let closeHeld: Promise<void> = Promise.resolve()
@@ -459,6 +467,49 @@ it("a project's row counts its tasks whatever its coordinator's state, 'n need y
     await row('NEW').find('[data-testid="workspace-waiting"]').trigger('click')
     await vi.waitFor(() => expect(router.currentRoute.value.query.task).toBe('NEW-1'))
   } finally { reviewOpen.value = false; reviewFilter.value = null; await router.replace('/') }
+})
+
+it("'n need you' drops when a task leaves Tasks to review, in the same update, before the coordinators read again (WHR-894)", async () => {
+  herdrState.value = { ok: true, workspaces: [], panes: [pane('w:p1', 'host/t1')] }
+  const task = (id: string, project: string): ToHandle => ({ id, shown: id, project, title: id, action: 'Approve', label: 'Approve' })
+  const members = [{ key: 'PA', name: 'payroll-api', working: 0, waiting: ['PA-1'] }, { key: 'WA', name: 'web-app', working: 0, waiting: ['WA-3'] }]
+  views = [view('CO', { terminal: 'host/t1', work: { working: 0, waiting: ['CO-1', 'CO-2'] } }), view('WS', { terminal: 'host/t1', workspace: { members, working: 0, waiting: ['PA-1', 'WA-3'] } })]
+  handle = [task('CO-1', 'CO'), task('CO-2', 'CO'), task('PA-1', 'PA'), task('WA-3', 'WA')]
+  try {
+    w = await mountSuspended(CoordinatorsSection)
+    const counts = (key: string) => w!.find(`[data-order-id="${key}"]`).findAll('[data-testid="workspace-counts"]').map(x => x.text())
+    await vi.waitFor(() => expect([counts('CO'), counts('WS')]).toEqual([['2 need you'], ['2 need you']]))
+    // CO-1 merged and PA-1 approved: the coordinators still say so, Tasks to review no longer.
+    handle = [task('CO-2', 'CO'), task('WA-3', 'WA')]
+    taskChanged()
+    await vi.waitFor(() => expect([counts('CO'), counts('WS')]).toEqual([['1 needs you'], ['1 needs you']]))
+    expect(w.findAll('[data-order-id="WS"] .ws-badge').map(b => b.classes().includes('waits'))).toEqual([false, true])
+    expect(views[0]!.work!.waiting).toEqual(['CO-1', 'CO-2'])
+  } finally { handle = null; handleLoaded.value = false; handleTasks.value = [] }
+})
+
+it('a task joining Tasks to review reads the coordinators again: an older read in flight never lands after it (WHR-894)', async () => {
+  herdrState.value = { ok: true, workspaces: [], panes: [pane('w:p1', 'host/t1')] }
+  const task = (id: string, project: string): ToHandle => ({ id, shown: id, project, title: id, action: 'Approve', label: 'Approve' })
+  views = [view('WS', { terminal: 'host/t1', workspace: { members: [], working: 1, waiting: [] } })]
+  handle = []
+  let release = () => {}
+  try {
+    w = await mountSuspended(CoordinatorsSection)
+    const counts = () => w!.find('[data-order-id="WS"]').findAll('[data-testid="workspace-counts"]').map(x => x.text())
+    await vi.waitFor(() => expect(counts()).toEqual(['1 working']))
+    // A read still on its way says WS-1 works; then WS-1 waits for the user.
+    held = new Promise((r) => { release = r })
+    void loadCoordinators()
+    await nextTick()
+    views = [view('WS', { terminal: 'host/t1', workspace: { members: [], working: 0, waiting: ['WS-1'] } })]
+    handle = [task('WS-1', 'WS')]
+    taskChanged()
+    await vi.waitFor(() => expect(counts()).toEqual(['1 needs you']))
+    release()
+    await new Promise(r => setTimeout(r, 50))
+    expect(counts()).toEqual(['1 needs you'])
+  } finally { release(); held = null; handle = null; handleLoaded.value = false; handleTasks.value = [] }
 })
 
 it('opening a running coordinator changes no row while its page loads', async () => {

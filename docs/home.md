@@ -163,7 +163,8 @@ before the conversation's own; Alfred's and other agents' menus have none of the
 
 A row whose project has tasks waiting for you says how many at its end (*2 need you*), whatever its
 coordinator's state, stopped or not started too. *n need you* is a link: one task opens its sheet;
-several open *Tasks to review* filtered to the project. A parked task (it waits for another task, no
+several open *Tasks to review* filtered to the project. It reads the same live list as *Tasks to review*:
+a task you merge, approve or send back leaves both at once, and a new one waiting joins both at once. A parked task (it waits for another task, no
 agent works on it) never counts as *working* on a coordinator's, a workspace's or a member's row.
 
 A [workspace](workspaces.md)'s coordinator is its **workspace row**, in the same list (its
