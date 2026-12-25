@@ -11,11 +11,12 @@ import { roomShort } from '../../shared/pm/placement'
 import { HerdrError } from './herdr'
 import { talkOf } from './pmTalk'
 import { errorText } from '../../shared/pm/actions'
-import { handoverText } from '../../shared/pm/stop'
-import { runOn, sessionNow, startTask, type PmLaunchDeps } from './pmLaunch'
+import { handoverText, revivedText } from '../../shared/pm/stop'
+import { runOn, startTask, type PmLaunchDeps } from './pmLaunch'
 import { actionShell } from './pmActions'
 import { endAgents, load } from './pmStop'
 import { forgetMemory } from './pmMemory'
+import { keptSession, lostNote } from './pmSession'
 import { placeFor } from './pmPlace'
 import { reviveWeight, weightOf } from '../../shared/pm/weight'
 
@@ -89,8 +90,10 @@ const heldLogged = new Set<string>()
 // The released worker again, in its worktree, with a handover note; `now`:
 // what it is to do first (red CI, a conflict), when the step itself does not
 // say it. No room on its machine: not now, tried again on a later pass (undefined;
-// onHold gets why). stopped: why its handover says it was stopped. resume: a
-// Claude worker's conversation is taken up again, with that first message ('': none).
+// onHold gets why). stopped: why its handover says it was stopped. resume: the
+// worker's conversation is taken up again (keptSession; Codex's when found), with
+// that first message ('': none). Not given: an omp worker's still is, told to read
+// its handover (revivedText), unless it stalled (pmStall.ts: a new agent).
 export async function reviveWorker(deps: PmLaunchDeps, id: string, why: string, now?: string, onHold?: (hold: string) => void, stopped?: string, resume?: string): Promise<Task | undefined> {
   const { store } = deps
   const { task, plan } = await load(deps, id)
@@ -107,21 +110,28 @@ export async function reviveWorker(deps: PmLaunchDeps, id: string, why: string, 
   }
   heldLogged.delete(id)
   forgetMemory(worker.machine)
-  const handover = handoverText({ ...task, stopped: { by: 'the engine', why: stopped, at: Date.now() } }, plan, worker.branch)
-    + (now ? `\nWhat to do now:\n\n${now}\n` : '')
-  const session = resume === undefined ? undefined : (await sessionNow(deps, worker)) ?? (worker.program === 'codex' ? await codexSession(deps, worker) : undefined)
-  const started = await startTask(deps, id, { handover, revive: true, ...(session ? { resume: { session, ...(resume ? { text: resume } : {}), ...(worker.program !== 'claude' ? { program: worker.program } : {}) } } : {}) })
+  const omp = worker.program === 'omp'
+  // An omp start may still turn out a new agent (its session refused, its model changed): its note has the message too.
+  const todo = now ?? (omp ? resume : undefined)
+  const work = todo ? `\nWhat to do now:\n\n${todo}\n` : ''
+  const handover = handoverText({ ...task, stopped: { by: 'the engine', why: stopped, at: Date.now() } }, plan, worker.branch) + work
+  // A stalled worker is ended without endedAt, a released one with it (endAgents).
+  const stalled = worker.endedBy === 'released' && !worker.endedAt
+  const text = resume ?? (omp && !stalled ? `${revivedText(why, worker.instructions)}\n${work}`.trimEnd() : undefined)
+  const kept = text === undefined ? {} : await keptSession(deps, worker)
+  const session = kept.session ?? (text !== undefined && worker.program === 'codex' ? await codexSession(deps, worker) : undefined)
+  const started = await startTask(deps, id, { handover, revive: true, ...(session ? { resume: { session, ...(text ? { text } : {}), program: worker.program, agent: worker.agent, model: worker.model } } : {}) })
   if (started.state !== 'working') return store.logTask(started, 'engine', `could not start the worker again (${why}): ${started.waiting ?? ''}`)
   // The handover gives the step's text: not sent again.
   const step = started.step && { ...started.step, told: started.step.since }
-  return store.logTask({ ...started, step }, 'engine', `started the worker again in its worktree: ${why}`)
+  return store.logTask({ ...started, step }, 'engine', `started the worker again in its worktree: ${why}${lostNote(kept.lost)}`)
 }
 
 // The user opens the conversation of a worker the engine released: started
 // again in its worktree, its conversation taken up again with no message (no
-// model turn until the user writes): Claude's pinned id, Codex's found in its
-// sessions; omp (no conversation id) and a Codex one not found: a new one reads
-// the handover. Refused with why when it cannot.
+// model turn until the user writes): Claude's pinned id, omp's recorded session,
+// Codex's found in its sessions; none known: a new one reads the handover.
+// Refused with why when it cannot.
 export async function wakeReleased(deps: PmLaunchDeps, id: string): Promise<Task> {
   const worker = (await deps.store.runs()).filter(r => r.task === id && r.role === 'worker').sort((a, b) => b.startedAt - a.startedAt)[0]
   if (!wasReleased(worker)) throw new HerdrError('refused', 'Its worker was not released')
