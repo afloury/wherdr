@@ -492,9 +492,29 @@ body.short-bottom { --safe-bottom: 0px; }
 }
 .group-title { color: var(--mauve); }
 .group-title::before { content: ''; width: 18px; height: 1px; background: var(--mauve); opacity: .6; flex: none; }
-.group-title .count { color: var(--dim); }
-.group-title .group-sort { margin: -8px -6px -8px auto; color: var(--dim); } /* overflow-safe: .scroll has 12-16px side padding */
-.group-title .group-sort:hover { color: var(--text); }
+.group-title .count, .subgroup-title .count { color: var(--dim); }
+.group-sort { margin: -8px -6px -8px auto; color: var(--dim); } /* overflow-safe: .scroll has 12-16px side padding */
+.group-sort:hover { color: var(--text); }
+/* How a heading's list is grouped, 'Group by: Status' and a chevron, opening a menu. */
+.group-title .group-pick { flex: none; margin: -8px -6px -8px auto; padding: 4px 6px; gap: 3px; color: var(--muted); font: inherit; letter-spacing: .04em; text-transform: inherit; } /* overflow-safe: .scroll has 12-16px side padding */
+.group-title .group-pick:hover { color: var(--text); }
+.group-title .group-pick [data-slot="trailingIcon"] { width: 12px; height: 12px; }
+.group-name { min-width: 0; line-height: 1.5; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* By touch it is 44 px tall, in a heading as tall: over no row. */
+@media (pointer: coarse) {
+  .group-title:has(.group-pick) { margin-bottom: 0; }
+  .group-title .group-pick { min-width: 44px; min-height: 44px; margin-block: 0; justify-content: flex-end; }
+}
+/* The groups inside a section (Agents, by status or by project); a project's states have a section's heading.
+   A state's heading has its rows' color. */
+.subgroup-title { display: flex; align-items: center; gap: 8px; min-width: 0; margin: 0 0 8px; color: var(--text-2); font: 600 10px/1 var(--mono); letter-spacing: .12em; text-transform: uppercase; }
+.state-group + .state-group { margin-top: 18px; }
+.subgroup-title + .status-group > .ready-subgroup-label:first-child { margin-top: 0; }
+.status-group + .status-group { margin-top: 14px; }
+.state-group.blocked > .subgroup-title, .status-group.blocked > .group-title { color: var(--blocked); }
+.state-group.working > .subgroup-title, .status-group.working > .group-title { color: var(--working); }
+.state-group.ready > .subgroup-title, .status-group.ready > .group-title { color: var(--done); }
+.status-group > .group-title::before { background: currentColor; }
 .agent-group.blocked .group-title { color: var(--rose); }
 .agent-group.blocked .group-title::before { background: var(--rose); }
 /* Home's attention cards (ReviewCard, NeedsYouCard): a full-width row with a blocked-colored left rule. */
@@ -683,11 +703,8 @@ body.short-bottom { --safe-bottom: 0px; }
 /* The inline rename field stays editable. */
 :is(.card, .press-row) :where(input, textarea) { -webkit-user-select: text; user-select: text; }
 .card + .card { border-top: 1px solid var(--line-soft); }
-.card::before { content: ''; position: absolute; left: -1px; top: -1px; bottom: -1px; width: 2px; background: transparent; }
 .card:active { background: var(--surface-2); }
-.card.blocked::before { background: var(--rose); }
-/* Unread (finished, not looked at yet): line and title marked, like an email. */
-.card.done::before { background: var(--done); }
+/* Unread (finished, not looked at yet): bold title, like an email. */
 .card.done .card-title { font-weight: 700; }
 .card:focus-visible { outline: 1px solid var(--mauve); outline-offset: -1px; }
 
@@ -3101,8 +3118,6 @@ body.kb .interactive-terminal { top: var(--vv-top, 0px); bottom: auto; height: v
   .card-list { border-color: var(--line-soft); }
   .card:hover { background: var(--surface); }
   .card.sel { background: var(--surface-2); }
-  .card.sel::before { background: var(--mauve); }
-  .card.sel.blocked::before { background: var(--rose); }
   .card-title { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; font-size: 14.5px; }
   .card-preview { font-size: 13px; margin-left: 50px; }
   .empty { margin: 0 -12px; } /* overflow-safe: .scroll has the same side padding on the phone */
