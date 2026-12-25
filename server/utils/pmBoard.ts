@@ -240,7 +240,8 @@ const messageOf = (p: Project | undefined, task: Task) => {
 }
 
 // Stopped or archived (task archive, the sheet's Archive) while its step action ran: no merge. archived: only an archive.
-const endedMeanwhile = (t: Task | null, archived = false) => !!t && ((!archived && !!t.stopped) || !!t.archived || (!!t.step?.done && !!t.step.abandoned))
+// Marked done meanwhile: only a pipeline watch's poll may still run then (onlyPolling); its result is dropped too.
+const endedMeanwhile = (t: Task | null, archived = false) => !!t && ((!archived && !!t.stopped) || !!t.archived || (!!t.step?.done && (!!t.step.abandoned || !!t.step.markedDone)))
 
 // lost: its hold went past its limit; another run of the step may have ended it since.
 // held: its hold, lost once past its limit (another run of the step may have ended it since),
@@ -297,7 +298,8 @@ async function stepActionOf(deps: CoreAdminDeps & { store: PmStore }, task: Task
     // Past its time limit, the step was the engine's again: this late result is only said.
     if (held.lost()) return store.logTask(await fresh(), 'engine', `${act.step}: a run past its time limit ended (${result.ok ? 'done' : result.error ?? 'failed'}): its result is dropped`)
     // Archived meanwhile (task archive): the task stays abandoned, whatever the action did.
-    if (endedMeanwhile(await store.task(task.id), true)) return store.logTask(await fresh(), 'engine', `${act.step}: the task was archived meanwhile (${result.ok ? 'done' : result.error ?? 'failed'}): its result is dropped`)
+    const now = await store.task(task.id)
+    if (endedMeanwhile(now, true)) return store.logTask(await fresh(), 'engine', `${act.step}: the task was ${now!.step?.markedDone && !now!.archived ? 'marked done' : 'archived'} meanwhile (${result.ok ? 'done' : result.error ?? 'failed'}): its result is dropped`)
     // A PR opened on a new branch (the old one's PR was merged): the task follows it from now on.
     if (result.ok && run && result.branch && result.branch !== run.branch) {
       for (const r of (await store.runs()).filter(x => x.task === task.id && x.branch === run.branch)) await store.saveRun({ ...r, branch: result.branch })

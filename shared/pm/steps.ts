@@ -253,6 +253,9 @@ export const initialState = (): StepState => ({ at: 0, started: false, proofs: {
 // The agent's step a task waiting at `at` goes back to, or -1 when none comes before it.
 export const sendBackTo = (plan: Pick<Step, 'holder'>[], at: number) => plan.slice(0, at).findLastIndex(p => p.holder === 'worker')
 
+// The step's action only polls a pipeline (pipeline.watch, waiting for its next look or looking): Mark done may end it.
+export const onlyPolling = (step: Pick<Step, 'action'> | undefined, s: Pick<StepState, 'acting' | 'watch'>) => !!s.acting && !!s.watch && step?.action?.kind === 'pipeline.watch'
+
 export const currentStep = (plan: PlannedStep[], s: StepState): PlannedStep | undefined => plan[s.at]
 const hasAgent = (s: Step) => !!s.holder && s.holder !== 'none'
 
@@ -325,11 +328,14 @@ export function onEvent(plan: PlannedStep[], state: StepState, ev: StepEvent, no
   }
   if (!state.started) return refuse('Not started')
   if (ev.kind === 'close') {
-    if (state.acting) return refuse('A step is running: wait for it to end')
+    // A pipeline watch only polls (it changes nothing): closing ends it. A merge, a push or a PR in flight keeps the refusal.
+    const polling = onlyPolling(step, state)
+    if (state.acting && !polling) return refuse(`${step.id}: its ${step.action?.kind ?? 'action'} is running: wait for its result on the card, then Mark done`)
     if (ev.pr === 'open') return refuse(CLOSE_PR_OPEN)
     const merged = ev.pr === 'merged'
-    effects.push({ kind: 'log', text: `${step.id}: ${merged ? 'its PR is merged on GitHub, closed as done' : 'closed as done (not merged)'} by the user` }, { kind: 'done' })
-    return { state: { ...state, done: true, ...(merged ? {} : { markedDone: true as const }), yourTurn: undefined, deadline: undefined, recheckAt: undefined, waitUser: undefined, paused: undefined, watch: undefined, agent: undefined }, effects }
+    const how = polling ? 'watch ended, closed as done' : merged ? 'its PR is merged on GitHub, closed as done' : 'closed as done (not merged)'
+    effects.push({ kind: 'log', text: `${step.id}: ${how} by the user` }, { kind: 'done' })
+    return { state: { ...state, done: true, ...(merged ? {} : { markedDone: true as const }), acting: undefined, yourTurn: undefined, deadline: undefined, recheckAt: undefined, waitUser: undefined, paused: undefined, watch: undefined, agent: undefined }, effects }
   }
   const fromHolder = (from: Holder) => from === step.holder
 

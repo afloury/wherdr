@@ -475,7 +475,13 @@ with `"onFail": "worker"` (a timeout always comes to you). A timeout says so:
 *The pipeline did not finish within its time limit (3h)*, the last output of
 the command under Details. Its first button is **Mark done** (the task ends
 without this step, after the usual confirmation); **Watch again, up to 3h**
-starts the whole wait over. A step that had the
+starts the whole wait over. While a watch only polls (between two looks,
+or during one), **Mark done** on the task's sheet ends it: the log says
+*deploy: watch ended, closed as done by the user* and the task is done, with
+no `task stop` first. When you ask the coordinator to end it, it runs
+`step done <task> --user-said "<your words>"`, which does the same. A merge, a
+push or a PR being made is never cut off: Mark done then says to wait for its
+result on the card. A step that had the
 coordinator watch the deploy with a recheck becomes, in the JSON:
 
 ```json
