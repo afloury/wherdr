@@ -12,7 +12,7 @@ import { parseContext, readContext, validateTemplate, type Template } from '../s
 import { parseCommand } from '../shared/pm/coordinator'
 import type { Project } from '../shared/pm/project'
 import { createPmStore } from '../server/utils/pmStore'
-import { shortTmp } from '../server/utils/pmHome'
+import { shortTmps } from '../server/utils/pmHome'
 import { CONTEXT_SCRIPT, startTask, type PmLaunchDeps } from '../server/utils/pmLaunch'
 import { CONTEXT_LIST_SCRIPT, CONTEXT_REMOVE_SCRIPT, sweepWorktrees } from '../server/utils/pmCleanup'
 
@@ -410,7 +410,7 @@ describe('a task\'s start and the sweep', () => {
         if ([CONTEXT_SCRIPT, CONTEXT_LIST_SCRIPT, CONTEXT_REMOVE_SCRIPT].includes(script!)) { const r = sh(script!, ...args); return { code: r.code, stdout: b64(r.out) } }
         if (script!.includes('command -v')) return { code: 0, stdout: b64('claude') }
         if (script!.includes('printf %s "$HOME"')) return { code: 0, stdout: b64(home) }
-        if (script!.includes('df -Pk /tmp')) return { code: 0, stdout: b64('9000000') }
+        if (script!.includes('df -Pk /tmp')) return { code: 0, stdout: b64(`tmp ${args[2]}\n9000000`) }
         if (p.input) files[args[0]!] = Buffer.from(p.input as string, 'base64').toString()
         return { code: 0, stdout: '' }
       }
@@ -429,7 +429,7 @@ describe('a task\'s start and the sweep', () => {
     await startTask(deps, 'WEB-1')
     const dir = path.join(home, '.wherdr/pm/context/PAY', sha)
     expect(fs.existsSync(path.join(dir, 'src/a.txt'))).toBe(true)
-    expect(runs[0]!.line).toContain(`exec claude '--add-dir' '${dir}' '--add-dir' '${shortTmp(path.join(home, '.wherdr/pm/worktrees/WEB-1'))}' '--settings'`)
+    expect(runs[0]!.line).toContain(`exec claude '--add-dir' '${dir}' '--add-dir' '${shortTmps(path.join(home, '.wherdr/pm/worktrees/WEB-1'))[0]}' '--settings'`)
     expect(runs[0]!.line).not.toContain('context/API')
     const text = files[path.join(home, '.wherdr/pm/tasks/WEB-1/instructions.md')]!
     expect(text).toContain('## Context (read only)')
@@ -508,14 +508,14 @@ describe('a reviewer\'s start', () => {
       if (p.input) files[args.at(-1)!.endsWith('.md') ? args.at(-2)! : args[0]!] = Buffer.from(p.input as string, 'base64').toString()
       const out = script === SIGNAL_READ_SCRIPT ? ['abc1234', '5', '', verdict, `task/${t.id}`].join(`\n${args.at(-1)}\n`)
         : script!.includes('gh pr create') ? 'https://github.com/o/r/pull/9'
-          : script!.includes('command -v') ? 'claude' : script!.includes('$HOME') ? home : ''
+          : script!.includes('command -v') ? 'claude' : script!.includes('$HOME') ? home : script!.includes('df -Pk /tmp') ? `tmp ${args[2]}` : ''
       return { code: script!.includes('--contains') ? 1 : 0, stdout: Buffer.from(out).toString('base64') }
     }
     const deps = { store, call, machines: () => [{ key: '', local: true, label: 'host' }], launchWatchMs: 0 } as unknown as Parameters<typeof advanceTick>[0]
     await tick(deps)
     await tick(deps)
     const started = calls.find(([m]) => m === 'terminal.run')![1]
-    expect(started.line).toContain(`exec claude '--add-dir' '${snap}' '--add-dir' '${shortTmp(started.cwd as string)}' '--model' 'opus' 'Read ${home}/.wherdr/pm/tasks/${t.id}/review.md and follow it.'`)
+    expect(started.line).toContain(`exec claude '--add-dir' '${snap}' '--add-dir' '${shortTmps(started.cwd as string)[0]}' '--model' 'opus' 'Read ${home}/.wherdr/pm/tasks/${t.id}/review.md and follow it.'`)
     expect(fs.existsSync(path.join(snap, 'src/a.txt'))).toBe(true)
     const review = Object.entries(files).find(([f]) => f.endsWith('review.md'))?.[1]
     expect(review).toContain('## Context (read only)')

@@ -4,7 +4,7 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createPmStore, type PmStore } from '../server/utils/pmStore'
 import { FETCH_BRANCH_SCRIPT, START_BRANCH_SCRIPT, WORKTREE_SCRIPT, reconcileRuns, startTask, wherdrBase, type PmLaunchDeps } from '../server/utils/pmLaunch'
-import { shortTmp } from '../server/utils/pmHome'
+import { shortTmps } from '../server/utils/pmHome'
 import { uploadShot } from '../server/utils/pmBoard'
 import { agentEnv, agentLine, duplicateAgents, opencodeAllow, publicTask, reconcile, workerPlan, type Run, type Task } from '../shared/pm/run'
 import type { Template } from '../shared/pm/workflow'
@@ -109,7 +109,7 @@ let dir = '', n = 0
 beforeEach(async () => { dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pm-launch-')) })
 afterEach(() => fs.rm(dir, { recursive: true, force: true }))
 
-async function setup(opts: { installed?: string[], exits?: (number | null)[], template?: Template, screen?: string, tmpFreeKb?: number, exec?: (script: string) => string | undefined, fails?: (script: string) => number | undefined } = {}) {
+async function setup(opts: { installed?: string[], exits?: (number | null)[], template?: Template, screen?: string, tmpFreeKb?: number, tmpLine?: string, exec?: (script: string) => string | undefined, fails?: (script: string) => number | undefined } = {}) {
   const store: PmStore = createPmStore(dir)
   await store.setEnabled(true)
   await store.saveTemplate(opts.template ?? template)
@@ -127,7 +127,7 @@ async function setup(opts: { installed?: string[], exits?: (number | null)[], te
       if (failed) return { code: failed, stdout: '' }
       if (script!.includes('command -v')) return { code: 0, stdout: Buffer.from(args.filter(a => (opts.installed ?? ['claude']).includes(a)).join('\n')).toString('base64') }
       if (script!.includes('printf %s "$HOME"')) return { code: 0, stdout: Buffer.from('/home/u').toString('base64') }
-      if (script!.includes('df -Pk /tmp')) return { code: 0, stdout: Buffer.from(String(opts.tmpFreeKb ?? 9e6)).toString('base64') }
+      if (script!.includes('df -Pk /tmp')) return { code: 0, stdout: Buffer.from(`${opts.tmpLine ?? `tmp ${args[2]}`}\n${opts.tmpFreeKb ?? 9e6}`).toString('base64') }
       if (p.input) files[args[0]!] = Buffer.from(p.input as string, 'base64').toString()
       return { code: 0, stdout: Buffer.from(opts.exec?.(script!) ?? '').toString('base64') }
     }
@@ -190,7 +190,7 @@ describe('startTask', () => {
     expect(runs).toHaveLength(1)
     const install = await store.install()
     expect(runs[0]).toMatchObject({
-      cwd: '/home/u/.wherdr/pm/worktrees/WEB-1', env: { DISABLE_AUTOUPDATER: '1', TMPDIR: shortTmp('/home/u/.wherdr/pm/worktrees/WEB-1'), CLAUDE_CODE_TMPDIR: '/home/u/.wherdr/pm/worktrees/WEB-1/.wherdr-tmp' }, no_parent: true,
+      cwd: '/home/u/.wherdr/pm/worktrees/WEB-1', env: { DISABLE_AUTOUPDATER: '1', TMPDIR: shortTmps('/home/u/.wherdr/pm/worktrees/WEB-1')[0], CLAUDE_CODE_TMPDIR: '/home/u/.wherdr/pm/worktrees/WEB-1/.wherdr-tmp' }, no_parent: true,
       labels: { 'wherdr.install': install, 'wherdr.task': 'WEB-1', 'wherdr.run': t.run, 'wherdr.role': 'worker' },
     })
     expect(runs[0]!.line).toContain(`'--model' 'opus' '--session-id' '${(await store.runs())[0]!.session}' 'Read /home/u/.wherdr/pm/tasks/WEB-1/instructions.md and follow it.'`)
@@ -301,6 +301,14 @@ describe('startTask', () => {
     expect(runs).toHaveLength(0)
   })
 
+  it('no short link could be made: the agent starts with the temp folder\'s own path, and the task says why', async () => {
+    const { store, deps, runs } = await setup({ tmpLine: 'tmp-none /tmp/wherdr-x-3 is not a folder of this user\'s own' })
+    expect(await startTask(deps, 'WEB-1')).toMatchObject({ state: 'working' })
+    expect(runs[0]!.env).toMatchObject({ TMPDIR: '/home/u/.wherdr/pm/worktrees/WEB-1/.wherdr-tmp' })
+    expect(runs[0]!.line).not.toContain('/tmp/wherdr-')
+    expect((await store.task('WEB-1'))!.log?.map(l => l.text)).toContain('TMPDIR is the temp folder\'s own path: its short link could not be made (/tmp/wherdr-x-3 is not a folder of this user\'s own); headless Chrome may not start')
+  })
+
   it('a failing worktree setup command: the task waits for the user with its output, no terminal', async () => {
     const exec = (s: string) => (s.includes('ls-files') ? 'share no node_modules differs\nneed' : s.includes('sh -c "$cmd"') ? 'run 1 4\nout npm ERR! boom' : undefined)
     const { store, deps, runs } = await setup({ template: { ...template, worktree: { command: 'npm ci' } }, exec })
@@ -399,7 +407,7 @@ describe('startTask', () => {
     expect(runs[0]!.line).toContain('OSC7577_TOKEN')
     expect(runs[0]!.line).toMatch(new RegExp(`'--session-id' '${worker.session}' '[^']+'$`))
     expect(env.WHERDR_RESUME).toContain(`'--model' 'opus' '--resume' "$1" 'You were interrupted (herdr-core or wherdr restarted`)
-    expect([runs[0]!.line, env.WHERDR_RESUME].map(l => (l as string).includes(`exec claude '--add-dir' '${shortTmp('/home/u/.wherdr/pm/worktrees/WEB-1')}' '--settings' '{"hooks"`))).toEqual([true, true])
+    expect([runs[0]!.line, env.WHERDR_RESUME].map(l => (l as string).includes(`exec claude '--add-dir' '${shortTmps('/home/u/.wherdr/pm/worktrees/WEB-1')[0]}' '--settings' '{"hooks"`))).toEqual([true, true])
     expect(runs[0]!.line).toContain(`printf %s '${worker.session}' > "$WHERDR_SESSION_FILE"`)
     expect(env.DISABLE_AUTOUPDATER).toBe('1')
     // A reboot: the engine saw the agent gone, then its core brought the kept terminal back.

@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest'
 import { cleanupOf, cleanupRefusal, factsRefusal, mergedByStep, mergedCommit, parseFacts, underRoot } from '../shared/pm/cleanup'
 import type { PlannedStep } from '../shared/pm/steps'
 import { TMP_DIR, agentEnv, tmpRefusal, type Run, type Task } from '../shared/pm/run'
-import { TMP_MAX, shortTmp } from '../server/utils/pmHome'
+import { TMP_MAX, TMP_NAMES, shortTmps } from '../server/utils/pmHome'
 import { TMP_SCRIPT } from '../server/utils/pmLaunch'
 import { REMOVING, WORKTREE_PROBE_SCRIPT, WORKTREE_REMOVE_SCRIPT } from '../server/utils/pmCleanup'
 
@@ -207,17 +207,20 @@ describe('the agents\' temp folder', () => {
     const homes = ['/root', '/home/user', '/Users/alice', `/home/${'u'.repeat(32)}`, `/srv/${'é'.repeat(40)}`, `/${'long/'.repeat(40)}home`]
     const seen = new Set<string>()
     for (const home of homes) for (const pm of ['.wherdr/pm', `.wherdr/${'pm-second-'.repeat(20)}`]) for (const id of ['A-1', `${'LONGKEY'.repeat(30)}-123456789`]) {
-      const link = shortTmp(`${home}/${pm}/worktrees/${id}`, pm)
-      expect(Buffer.byteLength(link)).toBeLessThanOrEqual(TMP_MAX)
-      expect(Buffer.byteLength(`${link}/org.chromium.Chromium.XXXXXX/SingletonSocket`)).toBeLessThanOrEqual(103)
-      seen.add(link)
+      const names = shortTmps(`${home}/${pm}/worktrees/${id}`, pm)
+      expect(names).toHaveLength(TMP_NAMES)
+      for (const link of names) {
+        expect(Buffer.byteLength(link)).toBeLessThanOrEqual(TMP_MAX)
+        expect(Buffer.byteLength(`${link}/org.chromium.Chromium.XXXXXX/SingletonSocket`)).toBeLessThanOrEqual(103)
+      }
+      seen.add(names[0]!)
     }
     expect(seen.size).toBe(homes.length * 4)
-    expect(shortTmp('/home/user/.wherdr/pm/worktrees/WH-1', '.wherdr/pm')).toMatch(/^\/home\/user\/\.wherdr\/t\/[0-9a-f]{12}$/)
-    expect(shortTmp(`/${'long/'.repeat(40)}home/.wherdr/pm/worktrees/WH-1`, '.wherdr/pm')).toMatch(/^\/tmp\/wherdr-[0-9a-f]{12}\/t$/)
+    expect(shortTmps('/home/user/.wherdr/pm/worktrees/WH-1', '.wherdr/pm')).toEqual([expect.stringMatching(/^\/home\/user\/\.wherdr\/t\/[0-9a-f]{12}$/), expect.stringMatching(/-2$/), expect.stringMatching(/-3$/)])
+    expect(shortTmps(`/${'long/'.repeat(40)}home/.wherdr/pm/worktrees/WH-1`, '.wherdr/pm')).toEqual([expect.stringMatching(/^\/tmp\/wherdr-[0-9a-f]{12}\/t$/), expect.stringMatching(/-2\/t$/), expect.stringMatching(/-3\/t$/)])
   })
 
-  it('its link: a private folder, repaired when it points elsewhere, refused in a folder reached through a link', () => {
+  it('its link: a private folder, repaired when it points elsewhere, never made in a folder reached through a link', () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pm-link-'))
     const sh = (link: string) => execFileSync('sh', ['-c', TMP_SCRIPT, 'sh', root, TMP_DIR, link], { stdio: 'pipe' })
     try {
@@ -229,7 +232,30 @@ describe('the agents\' temp folder', () => {
       expect(fs.statSync(own).mode & 0o777).toBe(0o700)
       expect(fs.readlinkSync(link)).toBe(path.join(root, TMP_DIR))
       fs.symlinkSync(own, path.join(root, 'planted'))
-      expect(() => sh(path.join(root, 'planted/y'))).toThrow()
+      expect(sh(path.join(root, 'planted/y')).toString()).toMatch(/^tmp-none .*planted is not a folder of this user's own$/m)
+      expect(fs.existsSync(path.join(own, 'y'))).toBe(false)
+    } finally { fs.rmSync(root, { recursive: true, force: true }) }
+  })
+
+  it('takes <id>-2 when something sits at <id>, keeps it on a start again, and falls back to the folder itself', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pm-alt-'))
+    const sh = (...links: string[]) => execFileSync('sh', ['-c', TMP_SCRIPT, 'sh', root, TMP_DIR, ...links], { encoding: 'utf8' })
+    try {
+      execFileSync('git', ['init', '-q', root])
+      const own = path.join(root, 't'), names = ['x', 'x-2', 'x-3'].map(n => path.join(own, n))
+      fs.mkdirSync(names[0]!, { recursive: true })
+      expect(sh(...names)).toMatch(new RegExp(`^tmp ${names[1]}$`, 'm'))
+      expect(fs.readlinkSync(names[1]!)).toBe(path.join(root, TMP_DIR))
+      // The folder in the way gone, a resumed task still gets the name it had.
+      fs.rmdirSync(names[0]!)
+      expect(sh(...names)).toMatch(new RegExp(`^tmp ${names[1]}$`, 'm'))
+      expect(fs.existsSync(names[0]!)).toBe(false)
+      // No name usable (each one's folder a file): the agent gets the folder's own path, and why.
+      const files = ['a', 'b', 'c'].map(n => path.join(root, n))
+      for (const f of files) fs.writeFileSync(f, '')
+      const out = sh(...files.map(f => `${f}/t`))
+      expect(out).toMatch(/^tmp-none .*c is not a folder of this user's own$/m)
+      expect(Number(out.trim().split('\n').pop())).toBeGreaterThan(0)
     } finally { fs.rmSync(root, { recursive: true, force: true }) }
   })
 
@@ -239,7 +265,7 @@ describe('the agents\' temp folder', () => {
     try {
       const repo = path.join(root, 'repo'), wt = path.join(root, 'WH-1'), link = path.join(root, 't/x')
       sh('git init -q "$1" && git -C "$1" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m init && git -C "$1" worktree add -q -b task/WH-1 "$2"', repo, wt)
-      expect(Number(sh(TMP_SCRIPT, wt, TMP_DIR, link))).toBeGreaterThan(0)
+      expect(sh(TMP_SCRIPT, wt, TMP_DIR, link)).toMatch(new RegExp(`^tmp ${link}\n\\d+\n$`))
       sh(TMP_SCRIPT, wt, TMP_DIR, link)
       fs.writeFileSync(path.join(link, 'cache.bin'), 'x')
       expect(fs.existsSync(path.join(wt, TMP_DIR, 'cache.bin'))).toBe(true)

@@ -5,7 +5,9 @@ import { describe, expect, it, vi } from 'vitest'
 import { execFileSync } from 'node:child_process'
 import { DONE_CMD, READ_SEP, chainState, dueText, parseRead, proofsOf, runsNow, signalEvent, signalKept, type SignalRead } from '../shared/pm/advance'
 import { SIGNAL_READ_SCRIPT } from '../server/utils/pmAdvance'
-import { shortTmp } from '../server/utils/pmHome'
+import { shortTmps } from '../server/utils/pmHome'
+// The temp folder script's answer: the first short name linked.
+const tmpOut = (argv: string[]) => (argv[2]!.includes('df -Pk /tmp') ? `tmp ${argv[6]}` : '')
 import { initialState, onEvent, planSteps, type StepEvent, type StepState } from '../shared/pm/steps'
 import { company, github, vibe, common } from '../shared/pm/examples'
 import type { Template } from '../shared/pm/workflow'
@@ -331,7 +333,7 @@ describe('advanceTick (store and a fake herdr-core)', () => {
       const call = async (method: string, p: Record<string, unknown>) => {
         if (method === 'terminal.list') return { terminals: [{ address: 'h/t1', labels: labels('r1', 'worker') }, { address: 'h/t2', state: 'finished', exit_code: 1, finished_ms: now, labels: labels('r2', 'reviewer') }] }
         if (method === 'terminal.run') { started.push(p); return { address: 'h/t3' } }
-        return method === 'machine.exec' ? { code: 0, stdout: '' } : {}
+        return method === 'machine.exec' ? { code: 0, stdout: Buffer.from(tmpOut(p.argv as string[])).toString('base64') } : {}
       }
       // The engine's account reading: Codex at its limit for another hour.
       const quotas = async () => ({ claude: null, codex: { at: now, five: null, week: null, limited: { resetsAt } }, accounts: [] })
@@ -377,7 +379,7 @@ describe('advanceTick (store and a fake herdr-core)', () => {
         if (method === 'terminal.list') return { terminals: Object.entries(labels).map(([address, l]) => ({ address, labels: l })) }
         if (method === 'terminal.read') return { text: p.terminal === 'h/r1' ? screen : '' }
         if (method === 'terminal.run') return { address: `h/n${calls.length}` }
-        return method === 'machine.exec' ? { code: 0, stdout: '' } : {}
+        return method === 'machine.exec' ? { code: 0, stdout: Buffer.from(tmpOut(p.argv as string[])).toString('base64') } : {}
       }
       // Codex's reading has no numbers: primary and secondary null.
       const quotas = async () => ({ claude: null, codex: { at: Date.now(), five: null, week: null }, accounts: [] })
@@ -385,7 +387,7 @@ describe('advanceTick (store and a fake herdr-core)', () => {
       expect(calls.some(([m, p]) => m === 'terminal.kill' && p.terminal === 'h/r1')).toBe(true)
       expect((await store.runs()).find(r => r.id === 'r1')).toMatchObject({ state: 'ended', endedBy: 'lost' })
       const started = calls.filter(([m]) => m === 'terminal.run').map(([, p]) => p)
-      expect(started.map(p => [p.cwd, p.line])).toEqual([...['/w1', '/w2'].map(w => [w, expect.stringContaining(`exec claude '--add-dir' '${shortTmp(w)}' '--model' 'sonnet'`)])])
+      expect(started.map(p => [p.cwd, p.line])).toEqual([...['/w1', '/w2'].map(w => [w, expect.stringContaining(`exec claude '--add-dir' '${shortTmps(w)[0]}' '--model' 'sonnet'`)])])
       expect((await store.task('CO-2'))!.log?.map(l => l.text)).toContain('review: Codex out of quota until 23:59, reviewed by claude sonnet')
     }
     finally { SCREEN_OUT.clear(); await fs.rm(dir, { recursive: true, force: true }) }
@@ -533,7 +535,7 @@ describe('advanceTick (store and a fake herdr-core)', () => {
         const sep = (p.argv as string[]).at(-1)!
         const out = script === SIGNAL_READ_SCRIPT ? ['abc1234', '5', '', verdict, 'feature/CO-1-fix'].join(`\n${sep}\n`)
           : script.includes('gh pr create') ? 'https://github.com/o/r/pull/9'
-            : script.includes('command -v') ? 'claude' : script.includes('$HOME') ? '/h' : ''
+            : script.includes('command -v') ? 'claude' : script.includes('$HOME') ? '/h' : tmpOut(p.argv as string[])
         return { code: script.includes('--contains') ? 1 : 0, stdout: Buffer.from(out).toString('base64') }
       }
       const deps = { store, call, machines: () => [{ key: '', local: true, label: 'host' }], launchWatchMs: 0 } as unknown as Parameters<typeof advanceTick>[0]
@@ -555,7 +557,7 @@ describe('advanceTick (store and a fake herdr-core)', () => {
       task = (await store.task(t.id))!
       const started = calls.find(([m]) => m === 'terminal.run')![1]
       expect(started).toMatchObject({ cwd: '/w', labels: { 'wherdr.role': 'reviewer', 'wherdr.task': t.id }, env: { DISABLE_AUTOUPDATER: '1' } })
-      expect(started.line).toContain(`exec claude '--add-dir' '${shortTmp('/w')}' '--model' 'opus' 'Read /h/.wherdr/pm/tasks/CO-1/review.md and follow it.'`)
+      expect(started.line).toContain(`exec claude '--add-dir' '${shortTmps('/w')[0]}' '--model' 'opus' 'Read /h/.wherdr/pm/tasks/CO-1/review.md and follow it.'`)
       expect(task.run).not.toBe('r1')
       expect(task.step!.told).toBe(task.step!.since)
       await tick(deps) // nothing new: told once

@@ -15,9 +15,13 @@ export const TMP_MAX = 58
 // A task's temp folder (TMP_DIR in its worktree) under a short name: a link in
 // ~/.wherdr/t, or, when the home is too long for that, in a folder of its own
 // in /tmp. Named after the whole worktree path: two installs never share one.
-export function shortTmp(worktree: string, pm = pmDir()) {
+// The names to try in turn (TMP_SCRIPT): <id>, then <id>-2 and <id>-3 when
+// something else already sits there; ids are hex, so never one of another task.
+export const TMP_NAMES = 3
+export function shortTmps(worktree: string, pm = pmDir()) {
   const id = createHash('sha256').update(worktree).digest('hex').slice(0, 12)
+  const ids = Array.from({ length: TMP_NAMES }, (_, i) => (i ? `${id}-${i + 1}` : id))
   const at = worktree.lastIndexOf(`/${pm}/worktrees/`)
-  const link = `${worktree.slice(0, at)}/.wherdr/t/${id}`
-  return at > 0 && Buffer.byteLength(link) <= TMP_MAX ? link : `/tmp/wherdr-${id}/t`
+  const home = ids.map(n => `${worktree.slice(0, at)}/.wherdr/t/${n}`)
+  return at > 0 && home.every(l => Buffer.byteLength(l) <= TMP_MAX) ? home : ids.map(n => `/tmp/wherdr-${n}/t`)
 }

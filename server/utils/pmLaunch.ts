@@ -33,7 +33,7 @@ import { LABEL, TMP_DIR, WS_FILES_SCRIPT, parseWsFiles, wsFilesSection, agentEnv
 import { isOpen, type Incident, type Recovery } from '../../shared/pm/incident'
 import { heldRuns, noteReach, recordGone, type CoreList } from './pmIncidents'
 import { interruptTask } from './pmRecovery'
-import { pmDir, shortTmp } from './pmHome'
+import { pmDir, shortTmps } from './pmHome'
 import { bindOpencodeTerminal, newOpencodeAccess, trackOpencodeSession } from './opencodeApi'
 import { INSTRUCTIONS_CAP, repoPath, workspaceInstructions, workspaceOf, workspaceSkills } from '../../shared/pm/workspace'
 import { contextArgs, contextLine, contextMembers, contextRoot, contextSection, taskContext, type ContextFolder } from '../../shared/pm/context'
@@ -79,13 +79,26 @@ if [ -n "$5" ] && [ -n "$tgt" ]; then base=$tgt
 k="branch.$branch.wherdrstart"
 [ -z "$base" ] || git -C "$repo" config "$k" >/dev/null || git -C "$repo" config "$k" "$(git -C "$dir" merge-base HEAD "$base")"`
 // The agents' temp folder in the worktree ($2 under $1), ignored through the
-// repository's info/exclude (shared by its worktrees), and its short link $3
-// (shortTmp) in a folder only this user can enter; prints the KB free in /tmp.
-export const TMP_SCRIPT = `dir=$1 name=$2 link=$3
+// repository's info/exclude (shared by its worktrees), and its short link: the
+// first of the names after $2 (shortTmps) already linked to it, else the first
+// one that can be made, in a folder only this user can enter. Prints `tmp <link>`
+// or `tmp-none <why>` (the agent then gets the folder's own path), then the KB
+// free in /tmp. A start again or a resume finds the same link.
+export const TMP_SCRIPT = `dir=$1 name=$2; shift 2
 mkdir -p "$dir/$name" || exit 1
-own=$(dirname "$link")
-mkdir -p "$own" && [ ! -L "$own" ] && [ -O "$own" ] && chmod 700 "$own" || exit 1
-if [ "$(readlink "$link")" != "$dir/$name" ]; then rm -f "$link" && ln -s "$dir/$name" "$link" || exit 1; fi
+tgt=$dir/$name use= why=
+for link in "$@"; do
+  own=$(dirname "$link")
+  [ -L "$link" ] && [ "$(readlink "$link")" = "$tgt" ] && [ ! -L "$own" ] && [ -O "$own" ] && { use=$link; break; }
+done
+[ -n "$use" ] || for link in "$@"; do
+  own=$(dirname "$link")
+  { mkdir -p "$own" && [ ! -L "$own" ] && [ -O "$own" ] && chmod 700 "$own"; } 2>/dev/null || { why="$own is not a folder of this user's own"; continue; }
+  [ -e "$link" ] && [ ! -L "$link" ] && { why="$link is taken by something else"; continue; }
+  rm -f "$link" 2>/dev/null && ln -s "$tgt" "$link" 2>/dev/null && { use=$link; break; }
+  why="$link could not be made"
+done
+if [ -n "$use" ]; then echo "tmp $use"; else echo "tmp-none $why"; fi
 x=$(git -C "$dir" rev-parse --git-path info/exclude) || exit 1
 case $x in /*) ;; *) x=$dir/$x;; esac
 if ! grep -qxF "/$name/" "$x" 2>/dev/null; then
@@ -239,12 +252,18 @@ export const WRITE_SCRIPT = 'mkdir -p "$(dirname "$1")" && cat > "$1"'
 // The same, only when the file is missing: an agent's own file is never overwritten.
 // An existing file still reads its input, so the writer never hits a closed pipe.
 export const CREATE_SCRIPT = `if [ -e "$1" ]; then cat > /dev/null; else ${WRITE_SCRIPT}; fi`
-// Makes the temp folder: why the agent may not start, or undefined.
+// Makes the temp folder. why: the agent may not start. tmp: its TMPDIR, the
+// short link (also in link), else the folder's own path, with a note for the
+// task's log saying why.
 export async function prepareTmp(deps: Pick<CoreAdminDeps, 'call'>, on: string | undefined, worktree: string) {
-  const r = await exec(deps, on, TMP_SCRIPT, [worktree, TMP_DIR, shortTmp(worktree)])
-  const why = r.code !== 0 ? `Could not make the agents' temp folder ${TMP_DIR} in the worktree, or its link ${shortTmp(worktree)}` : tmpRefusal(r.out)
+  const names = shortTmps(worktree)
+  const r = await exec(deps, on, TMP_SCRIPT, [worktree, TMP_DIR, ...names])
+  const why = r.code !== 0 ? `Could not make the agents' temp folder ${TMP_DIR} in the worktree` : tmpRefusal(r.out)
   if (why) console.warn(`[pm] ${worktree}: ${why}`)
-  return why
+  const link = /^tmp (\/.+)$/m.exec(r.out)?.[1]
+  const none = /^tmp-none (.*)$/m.exec(r.out)?.[1]
+  const note = link ? undefined : `TMPDIR is the temp folder's own path: its short link could not be made (${none || 'no reason given'}); headless Chrome may not start`
+  return { why, link, tmp: link ?? `${worktree}/${TMP_DIR}`, note }
 }
 const NOT_FOUND = '127' // the shell found no such program: starting again cannot help
 
@@ -522,8 +541,9 @@ async function startOnce(deps: PmLaunchDeps, id: unknown, { handover, revive, on
   }
   // Its worktree is there now: the task stays on this machine.
   if (task.machine !== machine) task = await store.saveTask({ ...task, machine })
-  const tmpWhy = await prepareTmp(deps, on, paths.worktree)
-  if (tmpWhy) return wait(store, task, tmpWhy)
+  const tmp = await prepareTmp(deps, on, paths.worktree)
+  if (tmp.why) return wait(store, task, tmp.why)
+  if (tmp.note) task = await store.logTask(task, 'engine', tmp.note)
   const skills = await linkSkills(deps, store, on, p, machine, paths.worktree, home)
   if (skills) task = await store.logTask(task, 'engine', skills)
   // The project's worktree setup (files copied, folders shared, its command); a failed command: the user's turn.
@@ -563,7 +583,7 @@ async function startOnce(deps: PmLaunchDeps, id: unknown, { handover, revive, on
   // only a core that says so; older ones get the line as before, and the engine resumes the task.
   const program = plan.program
   const coreResumes = resumable(program) && (await coreCaps(deps))?.programResume === true
-  const dirs = [...ctx.folders.map(f => f.dir), ...tmpDirs(program, shortTmp(paths.worktree))]
+  const dirs = [...ctx.folders.map(f => f.dir), ...tmpDirs(program, tmp.link)]
   // Claude's SessionStart hook writes down the conversation it is in (/clear, /resume): the reporter
   // reports it, and wherdr's own resumes take it up (sessionNow).
   // A webhook's task: `gh pr merge` denied too.
@@ -584,7 +604,7 @@ async function startOnce(deps: PmLaunchDeps, id: unknown, { handover, revive, on
     try {
       address = await runTerminal(deps.call, {
         cwd: paths.worktree, ...(on ? { on } : {}), no_parent: true, wait: false,
-        env: { ...agentEnv(paths.worktree, shortTmp(paths.worktree), oc && { password: oc.password, allow: opencodeAllow(paths.instructions, dirs) }), ...(program === 'claude' ? { [SESSION_VAR]: sessionFile(run) } : {}), ...(gate ? gateEnv(gate) : {}), ...kept?.env }, labels: runLabels(install, run),
+        env: { ...agentEnv(paths.worktree, tmp.tmp, oc && { password: oc.password, allow: opencodeAllow(paths.instructions, dirs) }), ...(program === 'claude' ? { [SESSION_VAR]: sessionFile(run) } : {}), ...(gate ? gateEnv(gate) : {}), ...kept?.env }, labels: runLabels(install, run),
         line: kept?.line ?? `${PATH_SETUP}; ${start}`,
       })
     } catch (e) {

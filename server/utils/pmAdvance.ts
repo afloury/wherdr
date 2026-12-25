@@ -21,7 +21,6 @@ import { showIds } from '../../shared/pm/projectKey'
 import { PATH_SETUP, launchFailure, runTerminal } from './coreCreate'
 import { WRITE_SCRIPT, contextFolders, exec, linkSkills, oneStart, prepareTmp, runOn, saveSession, unconfirmed, workspaceFiles, type PmLaunchDeps } from './pmLaunch'
 import { bindOpencodeTerminal, newOpencodeAccess, trackOpencodeSession } from './opencodeApi'
-import { shortTmp } from './pmHome'
 import { contextSection } from '../../shared/pm/context'
 import { HerdrError } from './herdr'
 import { startAction } from './pmBoard'
@@ -348,8 +347,9 @@ async function reviewer(deps: PmLaunchDeps, { task, p, t, on }: Ctx, text: strin
     await deps.call('terminal.send', { terminal: live.terminal, text: `Review again: read ${files.review} and follow it.` }, 30000)
     return void await store.logTask({ ...task, step: told, run: live.id }, 'engine', 'review: sent to the reviewer')
   }
-  const tmpWhy = await prepareTmp(deps, on, worker.worktree)
-  if (tmpWhy) return void await waitFor(deps, task.id, `The reviewer was not started: ${tmpWhy}`)
+  const tmp = await prepareTmp(deps, on, worker.worktree)
+  if (tmp.why) return void await waitFor(deps, task.id, `The reviewer was not started: ${tmp.why}`)
+  if (tmp.note) task = await store.logTask(task, 'engine', tmp.note)
   // Skills added at the workspace's root since the worker started are linked too (the worker's start logged them).
   const skills = await linkSkills(deps, store, on, p, worker.machine, worker.worktree)
   if (skills.includes('could not')) task = await store.logTask(task, 'engine', skills)
@@ -363,12 +363,12 @@ async function reviewer(deps: PmLaunchDeps, { task, p, t, on }: Ctx, text: strin
   await store.logTask({ ...task, step: told, run: run.id, ...(said ? { recovery: { ...task.recovery!, say: undefined } } : {}) }, 'engine',
     (switched ? `review: ${switched}, reviewed by ${plan.program} ${plan.model}` : `review: started the reviewer${again} (${plan.program} ${plan.model})`) + (said ? `; told it: ${said}` : ''))
   let address: string
-  const dirs = [...ctx.folders.map(f => f.dir), ...tmpDirs(plan.program, shortTmp(worker.worktree))]
+  const dirs = [...ctx.folders.map(f => f.dir), ...tmpDirs(plan.program, tmp.link)]
   // OpenCode: its local API on a port of its own, with a password of its own (opencodeApi.ts).
   const oc = plan.program === 'opencode' ? newOpencodeAccess(run.id) : undefined
   try {
     address = await runTerminal(deps.call, {
-      cwd: worker.worktree, ...(on ? { on } : {}), no_parent: true, wait: false, env: agentEnv(worker.worktree, shortTmp(worker.worktree), oc && { password: oc.password, allow: opencodeAllow(files.review, dirs) }),
+      cwd: worker.worktree, ...(on ? { on } : {}), no_parent: true, wait: false, env: agentEnv(worker.worktree, tmp.tmp, oc && { password: oc.password, allow: opencodeAllow(files.review, dirs) }),
       labels: runLabels(await store.install(), run), line: `${PATH_SETUP}; ${agentLine(plan, plan.model, files.review, undefined, said, dirs, oc ? ['--port', String(oc.port)] : [])}`,
     })
   } catch (e) {
