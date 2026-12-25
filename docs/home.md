@@ -282,7 +282,8 @@ The **machine tabs** at the top of the list are **All**, then one tab per machin
 machine wherdr runs on, shown by its host name with a **HOST** badge, and each core machine,
 online or offline) with its count: the total of its counters (its rows,
 Alfred and its coordinators). A machine's tab shows the initials of its name, split on `-`, `_`,
-`.` and spaces (`build-box-east`: **BBE**), and its full name on hover and to screen readers; a
+`.` and spaces (`build-box-east`: **BBE**); its full name, then its state, show in a tooltip on
+hover or keyboard focus, and screen readers read the full name; a
 name of one part (`laptop`) stays as it is. Machines with the same initials get more letters, else
 a number. Groups and **All** keep their names, and the picker and every other place show a
 machine's full name. A tap shows that machine alone, with its projects' coordinators
