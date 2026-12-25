@@ -18,6 +18,7 @@ import { fmt } from '../../shared/message'
 import { placementLabels, splitLabels } from '../../shared/coreLayout'
 import { machineKey } from '../../shared/coreState'
 import { codexInstalling, codexLine } from '../../shared/codexLaunch'
+import { KEEP, KEEPER_LABEL, keeperSetup, kept } from '../../shared/sleepKeeper'
 import { coreCapabilities, hasPort, type CoreCapabilities } from '../../shared/coreCapabilities'
 import { lingerOff } from '../../shared/coreState'
 import type { ChatItem, DirEntry, DirListing, MachineConfig, MachineInfo, Pane, QueuedMessage, Workspace } from '../../shared/types'
@@ -216,8 +217,12 @@ export async function sendAfterDialog(deps: CoreAdminDeps, address: string, text
   return 'skipped'
 }
 
-// Codex runs in a line that keeps its terminal when an update ends it (shared/codexLaunch.ts).
-const launchLine = (kind: string, args: string[]) => (kind === 'codex' ? codexLine(args) : `exec ${[kind, ...args].join(' ')}`)
+// Codex runs in a line that keeps its terminal when an update ends it (shared/codexLaunch.ts);
+// Claude, Codex and omp run through a keeper (shared/sleepKeeper.ts).
+function launchLine(kind: string, args: string[], keeper?: string) {
+  if (!keeper) return `exec ${[kind, ...args].join(' ')}`
+  return `${keeperSetup(keeper)}; ${kind === 'codex' ? codexLine(args, KEEP) : `exec ${[KEEP, kind, ...args].join(' ')}`}`
+}
 
 export interface CreateBody { kind?: unknown, machine?: unknown, cwd?: unknown, name?: unknown, workspace?: unknown, prompt?: unknown, resume?: unknown, beside?: unknown, run?: unknown, size?: unknown }
 
@@ -299,9 +304,10 @@ export async function coreCreate(deps: CoreAdminDeps, body: CreateBody) {
   // right width, not 200×120 then a resize. Not asked when no size came.
   const asked = viewerSize(body.size)
   const size = asked && (await coreCaps(deps))?.runSize ? asked : null
+  const keeper = kept(kind) ? newId('k') : undefined
   const params = {
     cwd, ...(size ? { size } : {}), ...(on ? { on } : {}), ...(name ? { name } : {}), no_parent: true, wait: false,
-    labels: { [REQUEST_LABEL]: request, ...placement }, ...(kind === 'shell' ? (run ? { line: `${PATH_SETUP}; "\${SHELL:-/bin/sh}" -lc ${shq(run)}; exec "\${SHELL:-/bin/sh}" -l` } : {}) : { line: `${PATH_SETUP}; ${launchLine(kind, [...(body.resume === true ? RESUME_ARGS[kind] || [] : []), ...(onLine ? ['--prompt', shq(first)] : [])])}` }),
+    labels: { [REQUEST_LABEL]: request, ...placement, ...(keeper ? { [KEEPER_LABEL]: keeper } : {}) }, ...(kind === 'shell' ? (run ? { line: `${PATH_SETUP}; "\${SHELL:-/bin/sh}" -lc ${shq(run)}; exec "\${SHELL:-/bin/sh}" -l` } : {}) : { line: `${PATH_SETUP}; ${launchLine(kind, [...(body.resume === true ? RESUME_ARGS[kind] || [] : []), ...(onLine ? ['--prompt', shq(first)] : [])], keeper)}` }),
   }
   let address: string
   try {
