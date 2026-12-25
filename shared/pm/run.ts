@@ -168,7 +168,7 @@ export interface Run {
   endedAt?: number // when the engine released it (release.ts)
   idleLimit?: ReleaseIdle // the limit it was released at (release.ts); absent: the default 10 minutes
   peakMb?: number // the most its worktree's processes took, sampled each tick (peaks.ts)
-  session?: string // Claude's conversation id, pinned at launch (Codex's and OpenCode's, once found to take it up again): a resume takes it up again
+  session?: string // its conversation, which a resume takes up again: Claude's id, pinned at launch; omp's session file on its machine, once known (pmSession.ts); Codex's and OpenCode's id, once found
   context?: ContextFolder[] // the read-only context folders it was given (context.ts): cleanup keeps them while its task is not done
 }
 
@@ -277,7 +277,9 @@ const quote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`
 // The shell line that starts the agent: model pinned, first message points at the file.
 // session: Claude's conversation id, new (--session-id), or taken up again
 // (--resume) with `resume` as its first message; Codex's only taken up again
-// (`resume <id>`: its id is never pinned at launch, codexSessionScript finds it).
+// (`resume <id>`: its id is never pinned at launch, codexSessionScript finds it);
+// omp's too, by its session file. --resume, never omp's --restore: that one takes
+// no first message, and runs a cut-off turn's tool calls again by itself.
 // then: said after the instructions, in the same first message.
 // dirs: read-only context folders (context.ts) the agent may read (see dirArgs).
 // agent: a program, or a named agent (Settings › Agents): its command and fixed
@@ -293,7 +295,8 @@ export function agentLine(agent: string | AgentRef & { effort?: string }, model:
   const { program, command, effort } = typeof agent === 'string' ? { program: agent, command: undefined, effort: undefined } : agent
   const own = program === 'claude' && session ? (session.resume ? ['--resume', session.id] : ['--session-id', session.id])
     : program === 'codex' && session?.resume ? ['resume', session.id]
-      : program === 'opencode' && session?.resume ? ['--session', session.id] : []
+      : program === 'opencode' && session?.resume ? ['--session', session.id]
+        : program === 'omp' && session?.resume ? [`--resume=${session.id}`] : []
   const said = !session?.resume || !own.length ? [`Read ${instructions} and follow it.${then ? ` ${then}` : ''}`] : session.resume === true ? [] : [session.resume]
   const first = program === 'opencode' && said.length ? ['--prompt', ...said] : said
   const [exe, ...options] = command ? commandWords(command) : [program]
@@ -389,6 +392,10 @@ export function workerPlan(t: Template, task: Pick<Task, 'type' | 'prefs'>, name
   const effort = prefOf(t, task, 'effort')
   return { ...ref, model, ...(effort ? { effort } : {}) }
 }
+
+// The same agent: program, named agent and model. omp's conversation is only taken up again by the one it was with.
+type Who = { program?: string, agent?: string, model?: string }
+export const sameAgent = (a: Who, b: Who) => a.program === b.program && a.agent === b.agent && a.model === b.model
 
 // Why a task's prefs give its worker or its reviewer a model of another
 // program's family (task add, task edit), or undefined.
