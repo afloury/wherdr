@@ -20,6 +20,7 @@ export interface TabEntry { id: string, label: string, code?: string, n: number,
 const props = defineProps<{ entries: TabEntry[], pick: string | null, barStyle: BarStyle, label: string, testid: string, menu?: (id: string) => MenuItem[] }>()
 const emit = defineEmits<{ pick: [id: string] }>()
 const items = (id: string) => props.menu?.(id) ?? []
+const { tip, setTip, focusTab } = useTabTip()
 
 let pressed: TabEntry | null = null
 const lp = longPress({
@@ -93,10 +94,10 @@ onMounted(() => nextTick(reveal))
         :items="sheetMenus ? [] : toDropdown(items(b.id))" :ui="{ content: 'hw-dropdown' }"
       >
         <!-- Mouse and keyboard only: no tooltip on a touch, nor on the focus a menu gives back after one. -->
-        <UTooltip :text="b.title" :delay-duration="150" ignore-non-keyboard-focus>
+        <UTooltip :text="b.title" :open="tip === b.id" :delay-duration="150" ignore-non-keyboard-focus @update:open="setTip(b.id, $event)">
           <button
             type="button" class="machine-bar-item" :class="[b.status, { on: b.id === pick, none: b.none }]" :data-bar-id="b.id"
-            :aria-pressed="b.id === pick" :aria-label="b.code && `${b.label} ${b.n}`"
+            :aria-pressed="b.id === pick" :aria-label="b.code && `${b.label} ${b.n}`" @focus="b.title && focusTab($event, b.id)"
             @pointerdown="onDown($event, b)" @pointermove="lp.move" @pointerup="lp.cancel" @pointercancel="lp.cancel"
             @contextmenu="sheetMenus && $event.preventDefault()" @click="pickTab(b.id)"
           >
