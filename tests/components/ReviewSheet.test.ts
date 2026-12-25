@@ -4,7 +4,7 @@
 // the others' own answers, previous and next (a task passed over stays), the keys,
 // All done after the last; its filter follows the group tab by default.
 import { afterEach, expect, it, vi } from 'vitest'
-import { createError, readBody } from 'h3'
+import { createError, readBody, setResponseStatus } from 'h3'
 import { mountSuspended, registerEndpoint } from '@nuxt/test-utils/runtime'
 import { defineComponent, h, nextTick } from 'vue'
 import ReviewCard from '~/components/ReviewCard.vue'
@@ -604,5 +604,53 @@ it('leaves the keys to its menu open as a sheet: A approves nothing behind it', 
   expect([shown(), accepted]).toEqual(['HO-1', []])
   menuState.open = false
   await nextTick()
+  w.unmount()
+})
+
+// WHR-901: every card solvable in place: Allow / Deny a permission (a stale one says so, then
+// answered, it leaves), Done, go on for a person's ask (no Ask the agent to fix it), Start the
+// worker on work whose worker ended at any step, and a reviewer that never started said so.
+it('answers a permission, a person\'s ask and an ended worker in place, and says a reviewer never started', async () => {
+  const at = (i: number) => ({ at: i, started: true, proofs: {}, rounds: {} })
+  const ended = 'Waits for its agent: it ended. The coordinator, or Stop then Resume, continues it'
+  const why = 'The reviewer was not started: no room on its machine'
+  cards = [
+    card('HO-P', 'home', { holder: 'worker', userLabel: undefined, yourTurn: 'approve Bash: npm test', asks: { kind: 'permission', text: 'approve Bash: npm test' }, state: at(0) }),
+    card('HO-W', 'home', { holder: 'worker', userLabel: undefined, yourTurn: ended, state: { ...at(0), agent: { kind: 'ci-to-agent', at: 1, waits: ended, told: 'user' } } }),
+    card('HO-N', 'home', { holder: 'worker', userLabel: undefined, yourTurn: 'Needs you now: login https://example.com/sign-in', needsHuman: { kind: 'login', url: 'https://example.com/sign-in', at: 1, pushed: 1, step: 0 }, state: at(0) }),
+    card('HO-V', 'home', { holder: 'reviewer', userLabel: undefined, yourTurn: why, state: at(1) }),
+  ]
+  const sent: string[] = []
+  let stale = true
+  const gone = (path: string) => async (e: Parameters<typeof readBody>[0]) => {
+    const b = await readBody(e) as { id: string, allow?: boolean }
+    if (path === 'permission' && stale) { stale = false; setResponseStatus(e, 409); return { error: 'No permission prompt on the agent\'s screen: open the agent' } }
+    sent.push(`${path} ${b.id}${b.allow === undefined ? '' : ` ${b.allow}`}`)
+    cards = cards.filter(c => c.id !== b.id)
+    return { task: { id: b.id } }
+  }
+  for (const p of ['permission', 'needs-human-done', 'worker-start']) registerEndpoint(`/api/pm/${p}`, { method: 'POST', handler: gone(p) })
+  reviewOpen.value = true
+  const w = await mountSuspended(Home)
+  // A person's ask comes first: Done, go on, never Ask the agent to fix it.
+  await expect.poll(shown).toBe('HO-N')
+  expect([q('todo-fix'), q('todo-human-done')?.textContent]).toEqual([null, 'Done, go on'])
+  q('todo-human-done')!.click()
+  await expect.poll(shown).toBe('HO-P')
+  // A permission: Allow and Deny; a stale request says to open the agent and stays.
+  expect([q('todo-allow')?.textContent, q('todo-deny')?.textContent]).toEqual(['Allow', 'Deny'])
+  q('todo-allow')!.click()
+  await expect.poll(() => q('review-error')?.textContent).toContain('open the agent')
+  expect(shown()).toBe('HO-P')
+  q('todo-deny')!.click()
+  await expect.poll(shown).toBe('HO-W')
+  // Handed work whose worker ended, at the work step: Start the worker.
+  expect(q('todo-fix')).toBeNull()
+  q('todo-worker-start')!.click()
+  await expect.poll(shown).toBe('HO-V')
+  expect(sent).toEqual(['needs-human-done HO-N', 'permission HO-P false', 'worker-start HO-W'])
+  // A reviewer that never started: said so, the engine's reason under Details, Restart the review.
+  expect(q('task-badge')?.textContent).toBe('The reviewer never started. Restart the review once what stopped it is fixed.')
+  expect([q('todo-review-detail')?.textContent, !!q('todo-review-restart')]).toEqual([`Details${why}`, true])
   w.unmount()
 })

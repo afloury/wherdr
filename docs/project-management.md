@@ -1657,6 +1657,22 @@ coordinator's `tell`) leaves *Tasks to review* and *Tasks to handle* at once,
 without waiting for the engine's next pass; so does a question or permission
 prompt that goes from the agent's terminal by itself, within seconds.
 
+Every other card is solved in place too:
+
+- **A permission request** (and a folder trust prompt) has **Allow** and
+  **Deny**: the agent's own Yes or No is picked for you, and the task leaves the
+  list. A request that changed or went in the meantime says so (*open the agent*)
+  and stays.
+- **Work handed to a worker that ended** (*Waits for its agent: it ended*), at
+  any step, has **Start the worker**: started again in its worktree with that
+  work. A wait for its machine (offline, paused) or for room shows without a
+  button: the engine goes on by itself once it can.
+- **A task that needs a person** (a login, a passkey, a payment…) has **Done, go
+  on** instead of *Ask the agent to fix it*: the ask ends, and its agent is told
+  *I did it: <kind>. Go on.*
+- **A reviewer that never started** says so, with the engine's reason under
+  *Details*, and **Restart the review**.
+
 An agent's wait shows here (and in its notification) only once it needs you. A
 permission prompt shows after about 20 seconds, so one that goes by itself never
 alerts. A question its coordinator is woken for (its autopilot on) shows only if

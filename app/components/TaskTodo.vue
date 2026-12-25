@@ -10,6 +10,9 @@
 // the merge ends, what it waits for said under it; while its checks are red, it is on hold
 // instead, with why (the worker fixes them, or waits to). A step the coordinator holds that
 // waits on the user says what waits, and Ask the coordinator sends it the user's message.
+// A permission request (the folder trust prompt too) has Allow and Deny; work handed to an
+// ended worker has Start the worker at any step; a task that needs a person has Done, go on
+// (never Ask the agent to fix it: the agent waits for them); a reviewer that never started says so.
 // The button pressed alone shows it sends (loading) until the server answered, the others
 // disabled meanwhile; once through, a check on it for a moment (DONE_MS), Send back's says Sent back,
 // Try again's and Watch again's Started; Mark done opens the sheet's confirmation. A step action (Try again's merge) is through once the task left that wait
@@ -17,7 +20,7 @@
 // Under the step's line, below the TL;DR (its `review` slot), every step that is not a stop or a decision
 // shows TaskReview: the task's links and screenshots to look at, one tap each (no screenshots chip above a gallery).
 import { adviceChoices } from '#shared/pm/decisions'
-import { canStart, coordinatorWait, mayAccept, mergeGoesNow, mergeStuck, mergeWaits, prLink, prUpdating, type Card } from '#shared/pm/board'
+import { canStart, coordinatorWait, workerEnded, mayAccept, mergeGoesNow, mergeStuck, mergeWaits, prLink, prUpdating, type Card } from '#shared/pm/board'
 import { sendBackTo, stepLabels } from '#shared/pm/steps'
 import { RESUMES, stoppedText, type Resume } from '#shared/pm/stop'
 import { earlierCommit, shotUrl } from '#shared/pm/shots'
@@ -29,7 +32,7 @@ import type { WaitKind } from '#shared/pm/run'
 import type { TodoKind } from '~/utils/taskTodo'
 
 const props = defineProps<{ card: Card, kind: TodoKind, pane?: Pane, busy: boolean, pressing: boolean, refused: string, failed?: boolean, waitsFor?: string[], stepAbove?: boolean }>()
-const emit = defineEmits<{ press: [], start: [], resume: [how: Resume], decide: [choice: Choice], back: [note: string], review: [], worker: [], ask: [], fix: [], continue: [], comments: [], done: [] }>()
+const emit = defineEmits<{ press: [], start: [], resume: [how: Resume], decide: [choice: Choice], back: [note: string], review: [], worker: [], ask: [], fix: [], continue: [], comments: [], done: [], permission: [allow: boolean], human: [] }>()
 
 // Where the engine's catch-up of a conflict stands: the agent on it, or done.
 const told = computed(() => agentCatchingUp(props.card))
@@ -37,6 +40,8 @@ const told = computed(() => agentCatchingUp(props.card))
 const waits = computed(() => mergeWaits(props.card))
 // It waits on something the engine cannot do alone: said plainly, with Start the worker, no spinner.
 const stuck = computed(() => mergeStuck(props.card))
+// Start the worker: a stuck merge, or work handed to a worker that ended, at any step.
+const startsWorker = computed(() => !!stuck.value || workerEnded(props.card))
 // Otherwise it goes on now (Merge loading), or it is held: red checks the worker fixes or waits to fix.
 const goes = computed(() => !stuck.value && mergeGoesNow(props.card))
 // Not the user's turn yet the engine updates its PR: Accept with the step's own badge, what goes on under it.
@@ -67,7 +72,11 @@ const note = ref('')
 const sendsBack = computed(() => sendBackTo(props.card.plan, props.card.state?.at ?? 0) >= 0
   && (props.kind === 'merge' || (!!props.card.userLabel && !props.card.state?.acting && props.kind !== 'stopped' && props.kind !== 'decide')))
 // A stalled review in one plain sentence: its reviewer gone, or still there past the step's time limit.
-const reviewSay = computed(() => (props.card.terminal
+// A reviewer that never started: said so, the engine's reason under Details.
+const notStarted = computed(() => (props.kind === 'review' ? reviewNotStarted(props.card) : undefined))
+const reviewSay = computed(() => (notStarted.value
+  ? tl('The reviewer never started. Restart the review once what stopped it is fixed.')
+  : props.card.terminal
   ? tl(`The review has run over ${props.card.plan[props.card.state?.at ?? 0]?.timeout ?? 'its time limit'} without a verdict. Restart it to review the PR's latest commit from the start.`)
   : tl('The reviewer stopped without giving a verdict. Restart the review to review the PR\'s latest commit again.')))
 
@@ -166,6 +175,10 @@ const ASK_LABEL: Record<WaitKind, [string, string]> = { question: ['Its agent as
 
     <template v-else-if="kind === 'review'">
       <p class="todo-say" data-testid="task-badge">{{ reviewSay }}</p>
+      <details v-if="notStarted" class="todo-block-detail" data-testid="todo-review-detail">
+        <summary>{{ tl('Details') }}</summary>
+        <p>{{ notStarted }}</p>
+      </details>
       <TaskReview :card="card" />
     </template>
 
@@ -214,7 +227,12 @@ const ASK_LABEL: Record<WaitKind, [string, string]> = { question: ['Its agent as
         <UButton v-else-if="fixes" :color="fixesFirst ? 'primary' : 'neutral'" :variant="fixesFirst ? 'solid' : 'outline'" size="xl" :icon="confirmed === 'fix' ? 'i-lucide-check' : 'i-lucide-wrench'" :class="{ confirmed: confirmed === 'fix' }" :loading="sending('fix')" :disabled="busy" data-testid="todo-fix" @click="act('fix', () => emit('fix'))">{{ tl('Ask the agent to fix it') }}</UButton>
         <StepButton v-if="card.userLabel && kind !== 'refused' && !stepAbove" :card="card" :busy="busy" :loading="sending('press')" @press="act('press', () => emit('press'))" />
         <UButton v-if="pr && !block" color="neutral" variant="outline" size="xl" icon="i-lucide-square-arrow-out-up-right" :to="pr.url" target="_blank" data-testid="todo-pr">{{ tl('Open the PR') }}</UButton>
-        <UButton v-if="stuck" color="primary" size="xl" :icon="confirmed === 'worker' ? 'i-lucide-check' : 'i-lucide-play'" :class="{ confirmed: confirmed === 'worker' }" :loading="sending('worker')" :disabled="busy" data-testid="todo-worker-start" @click="act('worker', () => emit('worker'))">{{ tl('Start the worker') }}</UButton>
+        <template v-if="kind === 'ask' && card.asks?.kind === 'permission' && !refused">
+          <UButton color="primary" size="xl" :icon="confirmed === 'allow' ? 'i-lucide-check' : 'i-lucide-shield-check'" :class="{ confirmed: confirmed === 'allow' }" :loading="sending('allow')" :disabled="busy" data-testid="todo-allow" @click="act('allow', () => emit('permission', true))">{{ tl('Allow') }}</UButton>
+          <UButton color="neutral" variant="outline" size="xl" :icon="confirmed === 'deny' ? 'i-lucide-check' : 'i-lucide-shield-x'" :class="{ confirmed: confirmed === 'deny' }" :loading="sending('deny')" :disabled="busy" data-testid="todo-deny" @click="act('deny', () => emit('permission', false))">{{ tl('Deny') }}</UButton>
+        </template>
+        <UButton v-if="card.needsHuman" color="primary" size="xl" :icon="confirmed === 'human' ? 'i-lucide-check' : 'i-lucide-check-check'" :class="{ confirmed: confirmed === 'human' }" :loading="sending('human')" :disabled="busy" data-testid="todo-human-done" @click="act('human', () => emit('human'))">{{ tl('Done, go on') }}</UButton>
+        <UButton v-if="startsWorker" color="primary" size="xl" :icon="confirmed === 'worker' ? 'i-lucide-check' : 'i-lucide-play'" :class="{ confirmed: confirmed === 'worker' }" :loading="sending('worker')" :disabled="busy" data-testid="todo-worker-start" @click="act('worker', () => emit('worker'))">{{ tl('Start the worker') }}</UButton>
         <UButton v-if="kind === 'review'" color="primary" size="xl" :icon="confirmed === 'review' ? 'i-lucide-check' : 'i-lucide-rotate-ccw'" :class="{ confirmed: confirmed === 'review' }" :loading="sending('review')" :disabled="busy" data-testid="todo-review-restart" @click="act('review', () => emit('review'))">{{ tl('Restart the review') }}</UButton>
         <UButton v-if="coord" color="primary" size="xl" :icon="coord.asked ? 'i-lucide-check' : 'i-lucide-message-circle'" :loading="sending('ask')" :disabled="busy || coord.asked !== undefined" data-testid="todo-ask-coordinator" @click="act('ask', () => emit('ask'))">{{ coord.asked ? tl('Asked') : tl('Ask the coordinator') }}</UButton>
         <UButton v-if="kind === 'blocked' && canStart(card) && !waitsFor?.length" color="primary" size="xl" :icon="confirmed === 'start' ? 'i-lucide-check' : 'i-lucide-play'" :class="{ confirmed: confirmed === 'start' }" :loading="sending('start')" :disabled="busy" data-testid="task-start" @click="act('start', () => emit('start'))">{{ tl('Start', 'Lancer') }}</UButton>

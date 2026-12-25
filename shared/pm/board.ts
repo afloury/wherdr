@@ -506,6 +506,11 @@ export function mergeStuck(c: Parameters<typeof mergeWaits>[0], now = Date.now()
   if (redAtMerge(c)) return 'Its PR\'s checks failed and no agent is fixing them. Start the worker to fix them; the merge then goes on.'
 }
 
+// Work handed to its worker, at any step, that waits because the worker ended:
+// Start the worker continues it. A wait for its machine (offline, paused) or for
+// room is shown without that button: the engine goes on by itself once it can.
+export const workerEnded = (c: Pick<Card, 'state' | 'stopped'>) => !!c.state?.started && !c.state.done && !c.stopped && c.state.agent?.waits === AGENT_ENDED
+
 // A step the coordinator holds that waits on the user: past its time limit,
 // or its rechecks stopped until the user writes (step wait --until-user), or
 // the user just asked the coordinator to look (askCoordinator, the log line

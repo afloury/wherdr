@@ -93,6 +93,10 @@ export function useTaskActions(card: () => Card | undefined, changed: (id: strin
     markDone: () => run(() => api('/api/pm/task-close', { id: id() })),
     restartReview: () => run(() => api('/api/pm/review-restart', { id: id() })),
     startWorker: () => run(() => api('/api/pm/worker-start', { id: id() })),
+    // Allow or Deny an agent's permission request (the folder trust prompt too).
+    permit: (allow: boolean) => run(() => api('/api/pm/permission', { id: id(), allow })),
+    // Done, go on: the person did what the task needed; its agent is told to go on.
+    humanDone: () => run(() => api('/api/pm/needs-human-done', { id: id() })),
     askCoordinator: () => run(() => api('/api/pm/ask-coordinator', { id: id() })),
     // Ask the agent to fix it: its worker (started again if it ended) gets the block's reason.
     askFix: () => run(() => api('/api/pm/agent-fix', { id: id() })),

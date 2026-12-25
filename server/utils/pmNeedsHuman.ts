@@ -3,10 +3,11 @@
 // with a link to the task, sent again at 5 and 15 minutes while it is not cleared.
 import { NEEDS_HUMAN_CMD, needsHumanDue, needsHumanOpen, parseNeedsHuman, type NeedsHuman } from '../../shared/pm/needsHuman'
 import type { Run, Task } from '../../shared/pm/run'
-import { shownTaskId } from '../../shared/pm/projectKey'
+import { showIds, shownTaskId } from '../../shared/pm/projectKey'
 import type { PmLaunchDeps } from './pmLaunch'
 import type { PmStore } from './pmStore'
 import { notificationAllowed } from './notificationRules'
+import { HerdrError } from './herdr'
 import { pushSend } from './push'
 
 export async function needsHumanReport(deps: PmLaunchDeps, run: Run, label: string, now: number) {
@@ -23,6 +24,19 @@ export async function needsHumanReport(deps: PmLaunchDeps, run: Run, label: stri
   if (task.needsHuman?.kind === said.kind && task.needsHuman.url === said.url) return
   await store.logTask({ ...task, needsHuman: { ...said, at: now, pushed: 0, step: task.step!.at } }, 'engine', `needs a person: ${said.kind}${said.url ? ` ${said.url}` : ''}`)
   await needsHumanTick(store, now)
+}
+
+// The user's Done, go on (Tasks to review, the To do tab): the person did what was
+// needed. The ask ends as with `needs-human: clear`, and its worker, when running, is told.
+export const needsHumanDoneText = (kind: string) => `I did it: ${kind}. Go on.`
+export async function needsHumanDone(deps: Pick<PmLaunchDeps, 'store' | 'call'>, id: unknown): Promise<Task> {
+  const { store } = deps
+  const task = await store.task(id)
+  const n = task && needsHumanOpen(task)
+  if (!task || !n) throw new HerdrError('stale', 'The task no longer needs a person')
+  const run = (await store.runs()).find(r => r.id === task.run)
+  if (run?.terminal && run.state !== 'ended') await deps.call('terminal.send', { terminal: run.terminal, text: showIds(await store.projects(), needsHumanDoneText(n.kind)) }, 30000)
+  return store.logTask({ ...task, needsHuman: undefined }, 'user', `needs a person: done (${n.kind})`)
 }
 
 type Notify = (task: Task, n: NeedsHuman, shown: string, again: boolean) => Promise<number>
