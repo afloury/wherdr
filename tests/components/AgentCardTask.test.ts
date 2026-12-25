@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { mockNuxtImport, mountSuspended } from '@nuxt/test-utils/runtime'
 import AgentCard from '~/components/AgentCard.vue'
-import { herdrState } from '~/composables/useHerdr'
+import { curPane, herdrState } from '~/composables/useHerdr'
 import { taskAgents, taskAgentsNow } from '~/composables/useTaskAgents'
 import type { Pane } from '#shared/types'
 
@@ -70,6 +70,12 @@ it('several agents of a task: one title line, then a line per agent that opens i
     expect(lines.map(l => l.find('.card-state').classes())).toEqual([expect.arrayContaining(['idle']), expect.arrayContaining(['working'])])
     expect(lines[0]!.find('.avatar.claude').exists()).toBe(true)
     expect(lines[1]!.find('.avatar.codex').exists()).toBe(true)
+    // The row looks open (bar and tint) while any of its agents is the open one, not only its lead.
+    expect(w.find('.card').classes()).not.toContain('sel')
+    curPane.value = pane.id
+    await w.vm.$nextTick()
+    expect(w.find('.card').classes()).toContain('sel')
+    curPane.value = null
     // Each line opens its own agent, not the row's lead.
     await lines[0]!.trigger('click')
     expect(navigate).toHaveBeenCalledTimes(1)

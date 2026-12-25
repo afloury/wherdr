@@ -30,7 +30,7 @@
   its tool call in the transcript (Claude, Codex, omp), whose full command the card shows.
 - **Rows**: one line per card, starting with the agent's state square, then its logo; an agent
   outside a task adds its current activity on a second line, and terminal spaces are filed under
-  Ready. The open row (Alfred, a coordinator or an agent) alone gets the accent left bar and a
+  Ready. The open row (Alfred, a coordinator, an agent, or a task's row while any of its agents is open) alone gets the accent left bar and a
   light accent tint; Your turn and Unread have no bar of their own (their heading, square and
   bold title say it). Every agent terminal is its own row, with its
   pane or tab label.

@@ -81,10 +81,10 @@ function verdictLine(text: string): string {
 // Normal mode: the current activity on a second line, unless the answers show below.
 const activityLine = computed(() => !task.value && !more.value ? offline.value || preview.value || '' : '')
 const subtitle = computed(() => (isAlfredPane(props.pane) ? '' : conversationSubtitle(props.pane, ws.value)))
-// Selection (computer): the pane being viewed, or for a space one of its panes / tabs.
+// Selection (computer): the pane being viewed (on a task's row, any of its agents), or for a space one of its panes / tabs.
 const route = useRoute()
 const selected = computed(() => {
-  if (!space.value) return props.pane.id === curPane.value
+  if (!space.value) return props.pane.id === curPane.value || !!props.agents?.some(a => a.pane.id === curPane.value)
   const tab = route.path.startsWith('/t/') ? String(route.params.tab || '') : null
   return space.value.panes.some(p => p.id === curPane.value || p.tab === tab)
 })
