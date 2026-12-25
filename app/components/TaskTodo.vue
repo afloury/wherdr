@@ -48,7 +48,7 @@ const goes = computed(() => !stuck.value && mergeGoesNow(props.card))
 const open = computed(() => mayAccept(props.card))
 const accepts = computed(() => !props.card.yourTurn && open.value)
 const updating = computed(() => (accepts.value ? prUpdating(props.card) : undefined))
-const badge = computed(() => (stuck.value ? tl(waits.value !== undefined ? 'Merge approved: it waits for its worker' : 'The merge waits for its worker') : goes.value ? tl('Merge approved: it merges by itself') : waits.value !== undefined ? `${tl('Merge approved, on hold')}: ${waits.value}` : accepts.value ? tl(stepLabels(props.card.plan[props.card.state!.at]!).badge) : stepRefusalText(props.card.yourTurn ?? '', told.value)))
+const badge = computed(() => (!stuck.value && startsWorker.value ? tl('Its worker ended before finishing the work handed to it. Start it again to finish; the step then goes on.') : stuck.value ? tl(waits.value !== undefined ? 'Merge approved: it waits for its worker' : 'The merge waits for its worker') : goes.value ? tl('Merge approved: it merges by itself') : waits.value !== undefined ? `${tl('Merge approved, on hold')}: ${waits.value}` : accepts.value ? tl(stepLabels(props.card.plan[props.card.state!.at]!).badge) : stepRefusalText(props.card.yourTurn ?? '', told.value)))
 const advice = computed(() => props.card.state?.yourTurn?.advice)
 const choices = computed(() => (advice.value ? adviceChoices(advice.value) : { options: [] }))
 

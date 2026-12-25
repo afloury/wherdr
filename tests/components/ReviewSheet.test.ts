@@ -646,6 +646,7 @@ it('answers a permission, a person\'s ask and an ended worker in place, and says
   await expect.poll(shown).toBe('HO-W')
   // Handed work whose worker ended, at the work step: Start the worker.
   expect(q('todo-fix')).toBeNull()
+  expect(q('task-badge')?.textContent).toBe('Its worker ended before finishing the work handed to it. Start it again to finish; the step then goes on.')
   q('todo-worker-start')!.click()
   await expect.poll(shown).toBe('HO-V')
   expect(sent).toEqual(['needs-human-done HO-N', 'permission HO-P false', 'worker-start HO-W'])
