@@ -67,7 +67,7 @@ export interface StepState {
   catchUp?: CatchUp // the PR conflicts with or is behind its base: being updated, one at a time
   caughtUp?: CaughtUp // updated with its base: not the user's turn until GitHub reads the PR clean (caughtUpSettled)
   lookAgain?: LookAgain // why an approval was dropped: shown until the user approves again
-  unseen?: { at: number } // its merge step, waiting for the user's look, ended merged on GitHub without it: in Tasks to review until Seen
+  unseen?: { at: number } // its merge step, waiting for the user's look, ended merged on GitHub without it: in Tasks to review until Approved
 }
 
 // The user's Accept, kept: who, when, at which reviewed commit.
