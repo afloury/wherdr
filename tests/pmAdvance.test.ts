@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { execFileSync } from 'node:child_process'
 import { DONE_CMD, READ_SEP, chainState, dueText, parseRead, proofsOf, runsNow, signalEvent, signalKept, type SignalRead } from '../shared/pm/advance'
 import { SIGNAL_READ_SCRIPT } from '../server/utils/pmAdvance'
+import { shortTmp } from '../server/utils/pmHome'
 import { initialState, onEvent, planSteps, type StepEvent, type StepState } from '../shared/pm/steps'
 import { company, github, vibe, common } from '../shared/pm/examples'
 import type { Template } from '../shared/pm/workflow'
@@ -336,7 +337,7 @@ describe('advanceTick (store and a fake herdr-core)', () => {
       const quotas = async () => ({ claude: null, codex: { at: now, five: null, week: null, limited: { resetsAt } }, accounts: [] })
       await advanceTick({ store, call, quotas, machines: () => [{ key: '', local: true, label: 'host' }], launchWatchMs: 0 } as unknown as Parameters<typeof advanceTick>[0], now)
       expect(started).toHaveLength(1)
-      expect(started[0]!.line).toContain(`exec claude '--model' 'sonnet'`)
+      expect(started[0]!.line).toMatch(/exec claude '--add-dir' '[^']+' '--model' 'sonnet'/)
       const runs = await store.runs()
       expect(runs.find(r => r.id === 'r2')).toMatchObject({ state: 'ended', endedBy: 'lost' })
       expect(runs.find(r => r.role === 'reviewer' && r.id !== 'r2')).toMatchObject({ program: 'claude', model: 'sonnet' })
@@ -384,7 +385,7 @@ describe('advanceTick (store and a fake herdr-core)', () => {
       expect(calls.some(([m, p]) => m === 'terminal.kill' && p.terminal === 'h/r1')).toBe(true)
       expect((await store.runs()).find(r => r.id === 'r1')).toMatchObject({ state: 'ended', endedBy: 'lost' })
       const started = calls.filter(([m]) => m === 'terminal.run').map(([, p]) => p)
-      expect(started.map(p => [p.cwd, p.line])).toEqual([['/w1', expect.stringContaining(`exec claude '--model' 'sonnet'`)], ['/w2', expect.stringContaining(`exec claude '--model' 'sonnet'`)]])
+      expect(started.map(p => [p.cwd, p.line])).toEqual([...['/w1', '/w2'].map(w => [w, expect.stringContaining(`exec claude '--add-dir' '${shortTmp(w)}' '--model' 'sonnet'`)])])
       expect((await store.task('CO-2'))!.log?.map(l => l.text)).toContain('review: Codex out of quota until 23:59, reviewed by claude sonnet')
     }
     finally { SCREEN_OUT.clear(); await fs.rm(dir, { recursive: true, force: true }) }
@@ -554,7 +555,7 @@ describe('advanceTick (store and a fake herdr-core)', () => {
       task = (await store.task(t.id))!
       const started = calls.find(([m]) => m === 'terminal.run')![1]
       expect(started).toMatchObject({ cwd: '/w', labels: { 'wherdr.role': 'reviewer', 'wherdr.task': t.id }, env: { DISABLE_AUTOUPDATER: '1' } })
-      expect(started.line).toContain(`exec claude '--model' 'opus' 'Read /h/.wherdr/pm/tasks/CO-1/review.md and follow it.'`)
+      expect(started.line).toContain(`exec claude '--add-dir' '${shortTmp('/w')}' '--model' 'opus' 'Read /h/.wherdr/pm/tasks/CO-1/review.md and follow it.'`)
       expect(task.run).not.toBe('r1')
       expect(task.step!.told).toBe(task.step!.since)
       await tick(deps) // nothing new: told once
