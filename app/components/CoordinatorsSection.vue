@@ -23,7 +23,7 @@
 // row's menu) also focuses the list (WHR-739), under COORDINATOR for a single project.
 // An active row lists its tasks at work or waiting for the user as chips under
 // it (CoordinatorChips.vue), on the machine tab's machines.
-import { canResume, liveCounts, type CoordinatorView } from '#shared/pm/coordinator'
+import { canResume, handleCounts, liveCounts, type CoordinatorView, type WorkCounts } from '#shared/pm/coordinator'
 import type { Pane } from '#shared/types'
 import { coordinatorShown, memberShown, type CoordinatorShow } from '#shared/pm/coordinatorActivity'
 import { orderKeys, placeShown } from '#shared/pm/coordinatorOrder'
@@ -71,7 +71,7 @@ const shownChips = computed(() => sorted.value.flatMap((c) => {
 }))
 const visible = computed(() => shownChips.value.map(r => r.c))
 const membersShown = (c: CoordinatorView) =>
-  (c.workspace?.members ?? []).filter(m => memberShown(coordinatorsShow.value, m, { running: !!coordinatorPane(c), atWork: atWork.value }))
+  (c.workspace?.members ?? []).filter(m => memberShown(coordinatorsShow.value, { ...m, ...memberCounts(m) }, { running: !!coordinatorPane(c), atWork: atWork.value }))
 const list = ref<HTMLElement | null>(null)
 // A drop: the rows shown (a tab may show only some) swap places among themselves.
 const dnd = useDragOrder(list, (slots) => {
@@ -158,8 +158,14 @@ function openWaiting(ids: string[], project: string, member: boolean) {
   reviewFilter.value = `p:${project}`
   reviewOpen.value = true
 }
-// Its project's counts, whatever its coordinator's state (a workspace's: its members' and its own features').
-const countsOf = (c: CoordinatorView) => c.workspace ?? c.work
+// Its project's counts, whatever its coordinator's state (a workspace's: its members' and its own features'),
+// its waiting tasks from the live Tasks to review list once read (handleCounts), else the server's.
+const tasksToHandle = useHandle()
+const withHandle = (w: WorkCounts | undefined, keys: string[]) => (handleLoaded.value ? handleCounts(w, keys, tasksToHandle.value) : w)
+const countsOf = (c: CoordinatorView) => withHandle(c.workspace ?? c.work, [c.project, ...(c.workspace?.members.map(m => m.key) ?? [])])
+const memberCounts = (m: WorkCounts & { key: string }) => withHandle(m, [m.key])!
+// What waits changed: the coordinators read again for their working counts.
+watch(() => tasksToHandle.value.map(x => x.id).join(), () => { loadCoordinators() })
 const live = (c: CoordinatorView) => { const w = countsOf(c); return w ? liveCounts(w, taskAgentWorking) : { working: 0, waiting: [] } }
 // Under a workspace's row: its members' badges and how many tasks work.
 const hasStrip = (c: CoordinatorView) => !!c.workspace && (!!membersShown(c).length || !!live(c).working)
@@ -301,15 +307,15 @@ onUnmounted(() => clearInterval(timer))
             v-if="membersShown(c).length" type="button" class="ws-members" :aria-expanded="membersOpen === c.project"
             :aria-label="tl(`Members of ${coordinatorName(c)}`)" data-testid="workspace-members" @click="toggleMembers(c)"
           >
-            <span v-for="m in membersShown(c)" :key="m.key" class="ws-badge" :class="{ waits: liveCounts(m, taskAgentWorking).waiting.length }"><ProjectBadge :text="m.label ?? m.key" :color="m.color" /></span>
+            <span v-for="m in membersShown(c)" :key="m.key" class="ws-badge" :class="{ waits: liveCounts(memberCounts(m), taskAgentWorking).waiting.length }"><ProjectBadge :text="m.label ?? m.key" :color="m.color" /></span>
             <UIcon name="i-lucide-chevron-down" class="ws-chevron" :class="{ open: membersOpen === c.project }" />
           </button>
-          <WorkspaceCounts :counts="c.workspace" only="working" class="ws-counts" />
+          <WorkspaceCounts :counts="countsOf(c)!" only="working" class="ws-counts" />
           </div>
           <ul v-if="membersOpen === c.project" class="ws-member-list" data-testid="workspace-member-list">
             <li v-for="m in membersShown(c)" :key="m.key" class="ws-member-row" data-testid="workspace-member">
               <NuxtLink :to="coordinatorBoardPath(m.key)" class="ws-member"><ProjectBadge :text="m.label ?? m.key" :color="m.color" /><span>{{ m.name }}</span></NuxtLink>
-              <WorkspaceCounts :counts="m" class="ws-member-counts" @open="ids => openWaiting(ids, m.key, true)" />
+              <WorkspaceCounts :counts="memberCounts(m)" class="ws-member-counts" @open="ids => openWaiting(ids, m.key, true)" />
             </li>
           </ul>
         </template>
