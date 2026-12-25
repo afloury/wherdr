@@ -236,7 +236,7 @@ export interface ToHandle { id: string, shown: string, project: string, color?: 
 // working (`working`: the client's live read of the panes; the server cannot see them and passes none),
 // unless it needs a person (needsPerson). A task whose agent works again keeps its step and guards: it
 // only leaves the counts until the agent is idle.
-// A done task merged on GitHub before the user looked (StepState.unseen) waits for their Seen too.
+// A done task merged on GitHub before the user looked (StepState.unseen) waits for their Approve too.
 export const waitsOnYou = (c: Pick<Card, 'id' | 'yourTurn' | 'state' | 'hidden' | 'needsHuman' | 'asks' | 'plan' | 'prNow' | 'queueOut'>, working: (id: string) => boolean = () => false) =>
   ((!!c.yourTurn && !c.state?.done) || unseenMerge(c)) && !c.hidden && (!working(c.id) || needsPerson(c))
 // Its merge step, waiting for the user's look, ended merged on GitHub without it: done, shown with
