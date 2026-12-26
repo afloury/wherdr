@@ -35,9 +35,18 @@ if [ "$relay" = 1 ]; then
   done
   if [ -n "$found" ]; then say relay ok ""; else say relay fail "the omp browser relay's native host is not registered in any browser it supports (Chrome, Chromium, Brave): run omp's browser relay setup again (an omp update can unregister it)"; fi
 fi
+# Gemini has no status command: a key in the environment or its .env, or its
+# sign-in's file or macOS keychain item, is enough (only their presence: nothing is read);
+# none found is a warning, since a Linux keyring cannot be checked without reading it.
+gemini_auth() {
+  g=$HOME/.gemini
+  if [ -n "$GEMINI_API_KEY$GOOGLE_API_KEY$GOOGLE_APPLICATION_CREDENTIALS" ] || grep -qsE '^(export )?(GEMINI_API_KEY|GOOGLE_API_KEY)=.' "$g/.env" \\
+    || [ -s "$g/oauth_creds.json" ] || [ -s "$g/gemini-credentials.json" ] || security find-generic-password -s gemini-cli-oauth >/dev/null 2>&1; then say agent:gemini ok ""
+  else say agent:gemini warn "no Gemini login found: run gemini once and sign in, or set GEMINI_API_KEY (a sign-in kept in a Linux keyring is not seen)"; fi
+}
 for p in "$@"; do
   if ! command -v "$p" >/dev/null 2>&1; then say "agent:$p" fail "$p is not installed"
-  else case $p in claude) check "agent:$p" claude auth status;; codex) check "agent:$p" codex login status;; *) say "agent:$p" ok "";; esac; fi
+  else case $p in claude) check "agent:$p" claude auth status;; codex) check "agent:$p" codex login status;; gemini) gemini_auth;; *) say "agent:$p" ok "";; esac; fi
 done
 pm=$HOME/\${WHERDR_PM_DIR:-.wherdr/pm}
 check pm sh -c 'mkdir -p "$1/worktrees" "$1/tasks" && : > "$1/tasks/.ready-check" && rm -f "$1/tasks/.ready-check"' sh "$pm"

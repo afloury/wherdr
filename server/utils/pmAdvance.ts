@@ -10,7 +10,7 @@ import { randomUUID } from 'node:crypto'
 import { DONE_CMD, READ_SEP, appendLine, dueText, parseRead, reviewFile, runFiles, runsNow, signalEvent, signalKept, type SignalRead } from '../../shared/pm/advance'
 import { landed, onEvent, type PlannedStep } from '../../shared/pm/steps'
 import { followedBranch } from '../../shared/pm/branchName'
-import { LABEL, agentEnv, agentLine, opencodeAllow, duplicateAgents, prefOf, programName, quotaOut, reviewerPlan, runLabels, startBase, taskPlan, tmpDirs, type LabelledTerminal, type Run, type Task } from '../../shared/pm/run'
+import { LABEL, agentEnv, agentLine, outsideDirs, duplicateAgents, prefOf, programName, quotaOut, reviewerPlan, runLabels, startBase, taskPlan, tmpDirs, type LabelledTerminal, type Run, type Task } from '../../shared/pm/run'
 import { accountOut } from '../../shared/pm/pace'
 import { codexError } from '../../shared/codexError'
 import { codexLimitReset } from './quotas'
@@ -19,7 +19,7 @@ import { reviewAccount, reviewCap, reviewTurn, reviewerOut, runningReviews } fro
 import { policyIn, readPolicies } from './pacingPolicies'
 import { showIds } from '../../shared/pm/projectKey'
 import { PATH_SETUP, launchFailure, runTerminal } from './coreCreate'
-import { WRITE_SCRIPT, contextFolders, exec, linkSkills, oneStart, prepareTmp, runOn, saveSession, unconfirmed, workspaceFiles, type PmLaunchDeps } from './pmLaunch'
+import { WRITE_SCRIPT, contextFolders, exec, linkSkills, oneStart, prepareGemini, prepareTmp, runOn, saveSession, unconfirmed, workspaceFiles, type PmLaunchDeps } from './pmLaunch'
 import { bindOpencodeTerminal, newOpencodeAccess, trackOpencodeSession } from './opencodeApi'
 import { contextSection } from '../../shared/pm/context'
 import { HerdrError } from './herdr'
@@ -417,9 +417,15 @@ async function reviewer(deps: PmLaunchDeps, { task, p, t, on }: Ctx, text: strin
   const dirs = [...ctx.folders.map(f => f.dir), ...tmpDirs(plan.program, tmp.link)]
   // OpenCode: its local API on a port of its own, with a password of its own (opencodeApi.ts).
   const oc = plan.program === 'opencode' ? newOpencodeAccess(run.id) : undefined
+  const gem = plan.program === 'gemini' ? await prepareGemini(deps, on, worker.worktree, outsideDirs(files.review, dirs)) : {}
+  if (gem.note) await store.logTask((await store.task(task.id))!, 'engine', gem.note)
+  if (gem.why) {
+    await store.saveRun({ ...run, state: 'ended', endedBy: 'exit' })
+    return void await waitFor(deps, task.id, `The reviewer was not started: ${gem.why}`)
+  }
   try {
     address = await runTerminal(deps.call, {
-      cwd: worker.worktree, ...(on ? { on } : {}), no_parent: true, wait: false, env: agentEnv(worker.worktree, tmp.tmp, oc && { password: oc.password, allow: opencodeAllow(files.review, dirs) }),
+      cwd: worker.worktree, ...(on ? { on } : {}), no_parent: true, wait: false, env: agentEnv(worker.worktree, tmp.tmp, oc && { password: oc.password, allow: outsideDirs(files.review, dirs) }, plan.program === 'gemini'),
       labels: runLabels(await store.install(), run), line: `${PATH_SETUP}; ${agentLine(plan, plan.model, files.review, undefined, said, dirs, oc ? ['--port', String(oc.port)] : [])}`,
     })
   } catch (e) {

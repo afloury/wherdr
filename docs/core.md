@@ -400,6 +400,9 @@ their thoughts folded, each tool call with its result (an edit's diff, a
 shell command's output) and Gemini's notices, with paging, search and the
 model; a session over 64 MB is not read, and a `GEMINI_CLI_HOME` set only in
 Gemini's own environment is not followed yet.
+A task's Gemini worker or reviewer is started with `--session-id` (and taken up
+again with `--resume <id>`), so its conversation is always the one it names
+([Worker and reviewer agents](project-management.md#worker-and-reviewer-agents)).
 
 Gemini's question, permission and folder-trust boxes become Your turn cards
 (`parseGeminiPrompt` in `server/utils/choices.ts`), answered with digit keys, which do not
