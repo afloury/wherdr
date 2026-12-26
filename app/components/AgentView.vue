@@ -157,7 +157,7 @@ const ctl = createTerminal(props.paneId, {
   setBanner: (b) => { banner.value = b },
   hasBanner: () => Boolean(banner.value),
   fill: () => Boolean(props.cell),
-  input: () => live.value,
+  input: () => live.value && !connecting.value,
   // Claude Code accelerates wheel reports: see createWheelPacer.
   wheelAccel: () => pane.value?.agent === 'claude',
   keepSavedLines: () => pane.value?.agent === 'agy',
@@ -332,7 +332,7 @@ const coreDeskComposer = computed(() => core && desk.value && live.value && !pro
 const composerShown = computed(() => (coreDeskComposer.value || showComposer({ desk: desk.value, live: live.value, mode: mode.value, cell: Boolean(props.cell) })) && !(mode.value === 'chat' && interactionOpen.value))
 const canAttachTerminal = computed(() => terminalAttachment({
   desk: desk.value, live: live.value, mode: mode.value,
-  available: Boolean(pane.value && linkShown.value && !offlineView.value && !machineDown.value && !paneStale(pane.value)),
+  available: Boolean(pane.value && liveNow.value && !machineDown.value && !paneStale(pane.value)),
 }))
 
 async function sendFiles(files: File[]) {
@@ -733,7 +733,7 @@ const viewStyle = computed(() => (kbOpen.value ? { height: `${vvHeight.value}px`
       <button type="button" class="phone-keybar-toggle" :class="{ on: phoneKeysOpen }" :aria-label="t('Show or hide terminal keys')" :aria-expanded="phoneKeysOpen" :aria-controls="keybarId"
         @pointerdown.prevent @mousedown.prevent @click.stop="togglePhoneKeys"><UIcon :name="phoneKeysOpen ? 'i-lucide-chevron-down' : 'i-lucide-chevron-up'" /></button>
     </div>
-    <Keybar v-if="keybarShown" :id="keybarId" :ctl="ctl" :compact="compactPhone" :terminal="termShown" @keyboard="toggleComposerKeyboard" />
+    <Keybar v-if="keybarShown" :id="keybarId" :inert="connecting" :ctl="ctl" :compact="compactPhone" :terminal="termShown" @keyboard="toggleComposerKeyboard" />
     <UiOpenCard v-if="uiBar" :event="uiBar" @close="uiCard = null" />
     <UiShowCard v-if="showCard" :event="showCard" @close="showCard = null" />
     <LimitDock v-if="composerShown && pane && (pane.usageLimit || pane.resumeAt)" :key="pane.id" :pane="pane" />

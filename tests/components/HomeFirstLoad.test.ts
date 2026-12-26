@@ -6,7 +6,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { mountSuspended, registerEndpoint } from '@nuxt/test-utils/runtime'
 import HomeView from '~/components/HomeView.vue'
-import { cachedAt, eventsOpen, herdrState } from '~/composables/useHerdr'
+import { cachedAt, connecting, eventsOpen, herdrState } from '~/composables/useHerdr'
 import { coordinators, loadCoordinators } from '~/composables/useCoordinators'
 import { homeFirstLoad, homeListReady } from '~/composables/useHomeLoad'
 import type { Pane } from '#shared/types'
@@ -39,6 +39,7 @@ afterEach(() => {
   coordinators.value = []
   homeListReady.value = false
   cachedAt.value = null
+  connecting.value = false
   coordinatorsFail = false
   offlineReads = false
   hung = []
@@ -83,6 +84,39 @@ it('shows skeletons until every section is read, then the whole list at once, an
   expect(w.findAll('[data-testid="coordinator-row"]')).toHaveLength(1)
   await open('coordinators')
   await refresh
+  w.unmount()
+})
+
+// Opened on a slow network: the agents kept on this device, once "Connecting…" shows.
+const slowHome = async () => {
+  cachedAt.value = Date.now()
+  connecting.value = true
+  const w = await home()
+  const shown = (id: string) => (w.get(`[data-testid="${id}"]`).element as HTMLElement).style.display !== 'none'
+  await vi.waitFor(() => expect(shown('home-sections')).toBe(true))
+  return { w, shown, live: () => { cachedAt.value = null; connecting.value = false } }
+}
+
+it('after a slow start the agents show alone until every section is read, then all at once', async () => {
+  const { w, shown, live } = await slowHome()
+  expect(w.find('[data-testid="agent-section"]').exists()).toBe(true)
+  live()
+  for (const name of ['coordinators', 'alfred', 'handle']) await open(name)
+  await vi.waitFor(() => expect(homeFirstLoad.handle).toBe('ok'))
+  expect([shown('home-sections'), shown('home-read-sections')]).toEqual([true, false])
+  await open('agents')
+  await vi.waitFor(() => expect(shown('home-read-sections')).toBe(true))
+  expect(w.findAll('[data-testid="coordinator-row"]')).toHaveLength(1)
+  w.unmount()
+})
+
+it('after a slow start a failed read shows the sections that loaded, with the error', async () => {
+  coordinatorsFail = true
+  const { w, shown, live } = await slowHome()
+  live()
+  for (const name of ['alfred', 'handle', 'agents']) await open(name)
+  await vi.waitFor(() => expect(w.get('[data-testid="load-error"]').text()).toContain('Coordinators did not load.'))
+  expect([shown('home-sections'), shown('home-read-sections')]).toEqual([true, true])
   w.unmount()
 })
 
