@@ -14,7 +14,7 @@ import { awaitsHolder } from '../../shared/pm/blocked'
 import { MODEL_REFUSED, modelRefusal } from '../../shared/pm/refusal'
 import { caughtUpSettled, onEvent, reviewedCommit, waitsToMerge, type PlannedStep, type StepEvent } from '../../shared/pm/steps'
 import { LABEL, followsPr, hookGuards, isLoginPrompt, refusedModelOf, linkedMerge, linkedPr, prLink, taskPlan, trustKeys, waitOf, type LabelledTerminal, type Run, type Task } from '../../shared/pm/run'
-import { taskRun, taskWorker } from '../../shared/pm/attempts'
+import { racing, taskRun, taskWorker } from '../../shared/pm/attempts'
 import { PATH_SETUP } from './coreCreate'
 import { HerdrError } from './herdr'
 import { CoreError } from './core'
@@ -499,6 +499,7 @@ export async function mechanicTick(deps: PmLaunchDeps, now = Date.now(), doing: 
 // One task's facts for this tick; undefined: nothing to move (why, if any, on its card).
 async function followTask(deps: PmLaunchDeps, task: Task, projects: Project[], runs: Run[], now: number): Promise<Seen | undefined> {
   const { store } = deps
+  if (racing(task)) return
   if (task.state === 'todo' || task.step?.done) {
     prSeen.delete(task.id)
     prReads.delete(task.id)

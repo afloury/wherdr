@@ -11,7 +11,7 @@ import { DONE_CMD, READ_SEP, appendLine, dueText, parseRead, reviewFile, runFile
 import { landed, onEvent, type PlannedStep } from '../../shared/pm/steps'
 import { followedBranch } from '../../shared/pm/branchName'
 import { LABEL, agentEnv, agentLine, opencodeAllow, duplicateAgents, prefOf, programName, quotaOut, reviewerPlan, runLabels, startBase, taskPlan, tmpDirs, type LabelledTerminal, type Run, type Task } from '../../shared/pm/run'
-import { taskRun, taskWorker } from '../../shared/pm/attempts'
+import { racing, taskRun, taskWorker } from '../../shared/pm/attempts'
 import { accountOut } from '../../shared/pm/pace'
 import { codexError } from '../../shared/codexError'
 import { codexLimitReset } from './quotas'
@@ -27,8 +27,8 @@ import { HerdrError } from './herdr'
 import { startAction } from './pmBoard'
 import { cleanTask } from './pmCleanup'
 import { tickPlanFile } from './pmPlan'
-import { readLeakCheck } from './pmVisibility'
-import { isPublic, leakText, scanDiff } from '../../shared/pm/visibility'
+import { branchLeaks } from './pmVisibility'
+import { isPublic, leakText } from '../../shared/pm/visibility'
 import type { Project } from '../../shared/pm/project'
 import { agentBack, retriesAction, wasReleased } from '../../shared/pm/release'
 import { reviveWorker } from './pmRelease'
@@ -197,8 +197,7 @@ async function signal(deps: PmLaunchDeps, run: Run, now: number, noChange?: stri
   if ('fix' in ev) return void await tell(ev.fix)
   // A public repository with no leak check of its own: the engine scans the diff first.
   if (run.role === 'worker' && isPublic(c.p)) {
-    const own = await readLeakCheck(deps, c.on, run, true)
-    const leaks = own.check === undefined ? scanDiff(own.diff) : []
+    const leaks = await branchLeaks(deps, c.on, run)
     if (leaks.length) return void await Promise.all([tell(`${leakText(leaks)}\n\nWhen done: ${DONE_CMD}`), deps.store.logTask(c.task, 'engine', `${step!.id}: leak scan, ${leaks.length} finding(s)`)])
   }
   const res = onEvent(c.plan, c.task.step!, ev, now)
@@ -270,7 +269,7 @@ async function endGoneBeside({ store }: PmLaunchDeps, alive: (r?: Run) => Labell
   const live = (await store.runs()).filter(r => r.state !== 'ended')
   for (const r of live.filter(r => r.terminal && !alive(r) && !held.has(r.id))) {
     const task = await store.task(r.task)
-    if (task && taskRun(live, task, r.role) !== r) await store.saveRun({ ...r, state: 'ended', endedBy: 'lost' })
+    if (task && !racing(task) && taskRun(live, task, r.role) !== r) await store.saveRun({ ...r, state: 'ended', endedBy: 'lost' })
   }
 }
 
@@ -279,6 +278,7 @@ async function advance(deps: PmLaunchDeps, id: string, alive: (r?: Run) => Label
   const c = await context(deps, id)
   if (!c) return
   const { task, plan } = c, s = task.step!
+  if (racing(task)) return
   const runs = await deps.store.runs()
   if (s.done) {
     for (const r of runs.filter(x => x.task === id && x.state !== 'ended')) {

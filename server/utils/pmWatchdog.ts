@@ -5,7 +5,7 @@
 // refused: the status line says why; at the second failure the coordinator is
 // woken once. The rules are in shared/pm/watchdog.ts.
 import { LABEL, staleStarts, taskPlan, type LabelledTerminal, type Task } from '../../shared/pm/run'
-import { taskRun, taskWorker } from '../../shared/pm/attempts'
+import { racing, taskRun, taskWorker } from '../../shared/pm/attempts'
 import { MACHINE_OFFLINE, MACHINE_PAUSED } from '../../shared/pm/release'
 import { isReadHold } from '../../shared/pm/sentinel'
 import { AGENTLESS_WHY, agentNeeded, reviewRestartRefusal, reviewRestarted, watchAgent, watchFailed, type AgentWatch } from '../../shared/pm/watchdog'
@@ -53,7 +53,7 @@ export async function watchAgents(deps: PmLaunchDeps, wake: (task: Task, why: st
   for (const f of staleStarts(await store.runs(), terminals, await store.install(), now))
     await store.saveRun(f.state === 'running' ? { ...f.run, terminal: f.terminal, state: 'running' } : { ...f.run, state: 'ended', endedBy: f.state })
   const runs = await store.runs(), projects = await store.projects(), restarted: string[] = []
-  for (const task of await store.tasks()) {
+  for (const task of (await store.tasks()).filter(x => !racing(x))) {
     const p = projects.find(x => x.key === task.project)
     const t = p ? await store.workflow(p.key).catch(() => null) : null
     const role = p && t ? agentNeeded(task, taskPlan(t, task, p)) : undefined

@@ -4,7 +4,7 @@
 // re-enters every working task that has been quiet with no stated reason.
 import { READ_HOLD, SENTINEL_LOG, SENTINEL_MS, isReadHold, seenBy, sentinelDue, sentinelFired, strandedAction } from '../../shared/pm/sentinel'
 import { taskPlan, type Task } from '../../shared/pm/run'
-import { taskWorker } from '../../shared/pm/attempts'
+import { racing, taskWorker } from '../../shared/pm/attempts'
 import { showIds } from '../../shared/pm/projectKey'
 import { thrownReason } from '../../shared/pm/refusal'
 import { actionRunning, startAction } from './pmBoard'
@@ -71,7 +71,7 @@ export async function sentinelTick(deps: PmLaunchDeps, now = Date.now(), opts: S
     try {
       const p = projects.find(x => x.key === task.project)
       const t = p ? await store.workflow(p.key).catch(() => null) : null
-      if (!p || !t) continue
+      if (!p || !t || racing(task)) continue
       const plan = taskPlan(t, task, p)
       const key = sentinelDue(task, plan, now, ms)
       if (!key || actionRunning(task.id) || await agentWorking(deps, task)) continue
