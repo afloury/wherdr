@@ -13,6 +13,7 @@ import { agentsMissing } from '../../shared/pm/namedAgents'
 import { namedAgents } from './settings'
 import { busyNext, busyQueue, coordinatorStartRefusal, holdsSlot, type SlotOf } from '../../shared/pm/autopilot'
 import { byBoardOrder } from '../../shared/pm/boardOrder'
+import { racingRefusal } from '../../shared/pm/attempts'
 import { sameFilesText } from '../../shared/pm/files'
 import { showIds, shownTaskId } from '../../shared/pm/projectKey'
 import type { PmStore } from './pmStore'
@@ -44,8 +45,10 @@ export const roomWaits = new Map<string, string>()
 // that take nothing now (paceOf). weight: what this start does, when it is not
 // the task's (a worker started again: reviveWeight). A started task only ever
 // goes back to its own; a new one never goes to a machine paused for the project. A task too big for every machine goes anyway, said
-// once in its log.
-export async function placeFor(deps: PmLaunchDeps, task: Task, { asked, waits = {}, weight }: { asked?: string, waits?: Record<string, string>, weight?: Weight } = {}): Promise<Placement> {
+// once in its log. starting: tasks' workers being started count as at work (an attempt's placement).
+export async function placeFor(deps: PmLaunchDeps, task: Task, { asked, waits = {}, weight, starting }: { asked?: string, waits?: Record<string, string>, weight?: Weight, starting?: boolean } = {}): Promise<Placement> {
+  const race = racingRefusal(task)
+  if (race) throw new HerdrError('refused', race)
   const p = (await deps.store.projects()).find(x => x.key === task.project)
   if (!p) throw new HerdrError('not_found', 'Unknown project')
   const fixed = taskMachine(task, p, asked)
@@ -70,7 +73,7 @@ export async function placeFor(deps: PmLaunchDeps, task: Task, { asked, waits = 
     const wait = paused ? PAUSED : agentsMissing(needed, named, key) ?? waits[key] ?? (fresh ? roomWaits.get(key) : undefined) ?? (notReady ? `not ready (${notReady})` : undefined)
     return {
       key, label: m?.label ?? key, online, ...(wait ? { wait } : {}), settings: settings[key] ?? DEFAULT_MEMORY,
-      capacity: online ? await machineCapacity(deps, key) : null, running: online ? await atWork(deps.store, key) : [],
+      capacity: online ? await machineCapacity(deps, key) : null, running: online ? await atWork(deps.store, key, starting) : [],
     }
   })).catch(() => null)
   if (!candidates) return { machine: fixed.machine }

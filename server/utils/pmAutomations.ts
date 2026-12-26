@@ -9,9 +9,9 @@ import { HerdrError } from './herdr'
 import { tellCardOutcome } from './cardOutcome'
 import { MAIN } from '../../shared/pm/coordinator'
 import { paceWait } from '../../shared/pm/pace'
-import { forgetMemory } from './pmMemory'
+import { forgetMemory, placesTaken } from './pmMemory'
 import { goesTo, paceOf, placeFor } from './pmPlace'
-import { startTask, type PmLaunchDeps } from './pmLaunch'
+import { RoomTaken, startTask, type PmLaunchDeps } from './pmLaunch'
 
 // Adds the firing's task and starts it; a refusal stays on the firing.
 async function fire(deps: PmLaunchDeps, p: Project, a: Automation, f: Omit<Firing, 'task' | 'error' | 'held'>): Promise<Firing> {
@@ -24,10 +24,13 @@ async function fire(deps: PmLaunchDeps, p: Project, a: Automation, f: Omit<Firin
   try {
     const task = await deps.store.addTask(firingTask(a, p.key, Object.keys(t.taskTypes)[0]!, f.at, f.cause))
     // No room on any allowed machine: the task is added and waits for it (the engine starts it then). "Run now" goes.
+    const wait = async (held: string): Promise<Firing> => ({ ...f, task: (await deps.store.logTask({ ...task, held }, 'engine', held)).id, error: held, held: true })
+    const room = f.by === 'user' ? undefined : placesTaken.attempts
     const { on, short: held } = goesTo(await placeFor(deps, task, { waits: pace?.waits }))
-    if (held && f.by !== 'user') return { ...f, task: (await deps.store.logTask({ ...task, held }, 'engine', held)).id, error: held, held: true }
+    if (held && f.by !== 'user') return await wait(held)
     if (on !== undefined) forgetMemory(on)
-    const started = await startTask(deps, task.id, on !== undefined ? { on } : {}).catch((e: Error) => ({ ...task, state: 'waiting' as const, waiting: e.message }))
+    const started = await startTask(deps, task.id, { room, ...(on !== undefined ? { on } : {}) }).catch((e: Error) => (e instanceof RoomTaken ? e : { ...task, state: 'waiting' as const, waiting: e.message }))
+    if (started instanceof RoomTaken) return await wait(started.message)
     return { ...f, task: task.id, ...(started.state === 'waiting' ? { error: started.waiting ?? 'Not started' } : {}) }
   } catch (e) { return { ...f, error: (e as Error).message } }
 }

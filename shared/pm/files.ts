@@ -5,6 +5,7 @@
 // started). A new start that touches what a started task, its work or review
 // still ahead, touches waits behind it, unless the user starts it anyway. Pure:
 // server/utils/pmFiles.ts reads the worktrees and starts the waiting tasks.
+import { racing } from './attempts'
 import type { Task } from './run'
 import type { PlannedStep } from './steps'
 
@@ -34,19 +35,20 @@ const counted = (paths: string[]) => paths.filter(f => !MERGED_ALONE.includes(f)
 const footprint = (t: Pick<Task, 'files' | 'changed'>) => counted([...t.files ?? [], ...t.changed ?? []])
 
 // Still holds its files: started, not done, its work or review still ahead or
-// under way (stopped too); not once it only waits for its merge (merging).
-const holds = (t: Task, merging: (t: Task) => boolean) => !!t.step?.started && !t.step.done && !merging(t)
+// under way (stopped too); not once it only waits for its merge (merging), which no task does while its attempts have it.
+const holds = (t: Task, merging: (t: Task) => boolean) => !!t.step?.started && !t.step.done && (racing(t) || !merging(t))
 
 // A task past its work and review: no worker or reviewer step from its current one on.
 export const pastAgents = (plan: Pick<PlannedStep, 'holder'>[], at: number) => plan.slice(at).every(p => p.holder !== 'worker' && p.holder !== 'reviewer')
 
 // The task a start of `task` waits behind: a started task of the same project
 // that touches what `task` declared, with the paths in common. None: it may start.
-export function fileConflict(task: Task, tasks: Task[], merging: (t: Task) => boolean = () => false): { task: string, files: string[] } | undefined {
+// starting: a task not started yet whose worker is on its way.
+export function fileConflict(task: Task, tasks: Task[], merging: (t: Task) => boolean = () => false, starting: (id: string) => boolean = () => false): { task: string, files: string[] } | undefined {
   const mine = counted(task.files ?? [])
   if (!mine.length) return
   for (const other of tasks) {
-    if (other.id === task.id || other.project !== task.project || !holds(other, merging)) continue
+    if (other.id === task.id || other.project !== task.project || !(other.step?.started ? holds(other, merging) : starting(other.id))) continue
     const files = shared(mine, footprint(other))
     if (files.length) return { task: other.id, files: files.slice(0, 5) }
   }
