@@ -344,6 +344,17 @@ offers no edit or write tool; its shell can still write) and its repository allo
 sheet's OpenCode takes `-c` for *Resume the last conversation* and its first message as
 `--prompt`.
 
+Alfred or a project's coordinator on Gemini CLI starts as
+`gemini [-m <model>] [--include-directories <repo> --policy <folder>/.gemini/wherdr-policy.toml] [-r latest] -i '<first message>'`:
+its first message with `-i` (it stays interactive), `-r latest` to take up the newest
+session of its own folder (a resume types any message once it is ready). The policy file
+denies its `write_file` and `replace` tools for a project's coordinator (its shell can
+still write; a plain folder keeps them). `GEMINI_CLI_TRUSTED_FOLDERS_PATH` points at
+`.gemini/trusted.json` in its folder, which trusts that folder and the repository for this
+process only, so no trust dialog shows (an older Gemini that ignores it gets its folder
+dialog answered, as Claude's and Codex's are); `.gemini/settings.json` there turns its
+self-update off. The New sheet's Gemini takes `-r latest` for *Resume the last conversation*.
+
 An OpenCode started by hand has no API port, so its questions and permission
 requests are read from its screen (`parseOpencodePrompt`). A single question
 with one answer becomes a choices card, each option answered by its digit key

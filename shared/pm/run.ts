@@ -188,19 +188,23 @@ export function waitOf(t: { labels?: Record<string, string>, status?: string | {
   const s = typeof t?.status === 'string' ? t.status : t?.status?.state
   if (s === 'blocked') return 'permission'
 }
-// The folder trust dialog (Claude's or Codex's) on a folder wherdr made itself
+// The folder trust dialog (Claude's, Codex's or Gemini's) on a folder wherdr made itself
 // (a task's worktree, a coordinator's or Alfred's folder): the keys that pick
 // its "trust" option from where the cursor is, then confirm; none for any other screen.
-const TRUST_OPTION = /^\s*(?:[❯›>]\s*)?(?:\d+\.\s+)?(Yes, I trust this folder|Yes, proceed|Yes, continue|Trust and continue|No, exit|No, quit|Back to\b)/
+// Gemini names the folder by its last part only: "Trust folder (<name>)".
+const TRUST_OPTION = /^\s*(?:[❯›>●]\s*)?(?:\d+\.\s+)?(Yes, I trust this folder|Yes, proceed|Yes, continue|Trust and continue|Trust folder \(|Trust parent folder\b|Don't trust|No, exit|No, quit|Back to\b)/
 export function trustKeys(screen: string, folder: string): string[] | undefined {
   // The folder exactly: alone on its line (Claude, Codex's folder access) or
   // Codex's "You are in <folder>"; never a longer path, nor one with spaces ending in it.
-  const named = screen.split('\n').some(l => { const t = l.trim(); return t === folder || /^[>›]?\s*You are in$/.test(t.slice(0, -folder.length).trimEnd()) && t.endsWith(` ${folder}`) })
+  // Gemini draws its dialog in a box: its side borders are not part of a line.
+  const lines = screen.split('\n').map(l => l.replace(/^\s*│/, '').replace(/│\s*$/, ''))
+  const gemini = `Trust folder (${folder.replace(/\/$/, '').split('/').pop()})`
+  const named = lines.some(l => { const t = l.trim(); return t === folder || /^[>›]?\s*You are in$/.test(t.slice(0, -folder.length).trimEnd()) && t.endsWith(` ${folder}`) || t.endsWith(gemini) })
   if (!/trust/i.test(screen) || !named) return undefined
-  const options = screen.split('\n').filter(l => TRUST_OPTION.test(l))
-  const yes = options.findIndex(l => !/^(No|Back)\b/.test(TRUST_OPTION.exec(l)![1]!))
+  const options = lines.filter(l => TRUST_OPTION.test(l))
+  const yes = options.findIndex(l => !/^(No|Back|Don't)\b/.test(TRUST_OPTION.exec(l)![1]!))
   if (yes < 0 || options.length < 2) return undefined
-  const at = Math.max(0, options.findIndex(l => /^\s*[❯›>]/.test(l)))
+  const at = Math.max(0, options.findIndex(l => /^\s*[❯›>●]/.test(l)))
   return [...Array<string>(Math.abs(yes - at)).fill(yes > at ? 'down' : 'up'), 'enter']
 }
 // An agent that stopped because it is not logged in.

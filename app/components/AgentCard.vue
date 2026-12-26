@@ -112,6 +112,9 @@ const screen = computed(() => knownScreen(props.pane))
 const limitText = computed(() => {
   const l = props.pane.usageLimit
   if (!l) return ''
+  // Continue with… picked: the new agent is on its way.
+  const next = props.pane.task && switching.value[props.pane.task]
+  if (next) return tl(`Starting ${kindLabel(next)}…`)
   const reset = l.resetsAt ? resetText({ used: 100, minutes: 0, resetsAt: l.resetsAt }, Date.now(), language) : null
   return [tl('Usage limit reached'), reset ? tl(`resets ${reset}`) : '', l.automatic ? tl('continues automatically') : ''].filter(Boolean).join(' · ')
 })
@@ -153,6 +156,7 @@ async function setRead(read: boolean, p = props.pane) {
 useNotificationClock()
 function paneItems(p: Pane, read: MenuItem | null): MenuItem[] {
   return [
+    ...(canContinueWith(p) ? [{ label: tl('Continue with…'), icon: 'i-lucide-arrow-right-left', run: () => void openContinueWith(p) }] : []),
     notificationMenuItem(p, true),
     ...(read ? [read, { kind: 'separator' as const }] : []),
     ...paneWorkspaceItems(p),

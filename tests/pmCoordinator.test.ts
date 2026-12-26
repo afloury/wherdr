@@ -16,7 +16,7 @@ import { execFileSync } from 'node:child_process'
 import { trustKeys } from '../shared/pm/run'
 import { coordinatorStart, setupDone } from '../shared/pm/setup'
 import { WORKSPACE_FIRST } from '../shared/pm/workspace'
-import { FIRST_REPLY, MAIN, OMP_COORDINATOR_ROLE, OMP_COORDINATOR_TOOLS, canResume, canRunCoordinator, commandList, defaultProjectProgram, parseCommand, promptAsArg, roleFiles, coordinatorArgs, coordinatorEnv, withFirstMessage, tellTarget, updateNotice } from '../shared/pm/coordinator'
+import { FIRST_REPLY, MAIN, OMP_COORDINATOR_ROLE, OMP_COORDINATOR_TOOLS, canResume, canRunCoordinator, commandList, defaultProjectProgram, geminiTrusted, parseCommand, promptAsArg, roleFiles, coordinatorArgs, coordinatorEnv, withFirstMessage, tellTarget, updateNotice } from '../shared/pm/coordinator'
 import pkg from '../package.json'
 import { EXAMPLES, common, company as example, github } from '../shared/pm/examples'
 import { DONE_CMD, reviewFile } from '../shared/pm/advance'
@@ -762,6 +762,11 @@ describe('role files', () => {
     expect(trustKeys((await fixture('codex-trust')).replace('/home/user/code/example', folder), folder)).toEqual(['enter'])
     expect(trustKeys((await fixture('claude-trust-folder')).replace('/home/user/projects/new-folder', `/tmp/team ${folder}`), folder)).toBeUndefined()
     expect(trustKeys((await fixture('codex-trust')).replace('/home/user/code/example', `/tmp/team ${folder}`), folder)).toBeUndefined()
+    // Gemini (0.74): its folder named by its last part, in a box; trusting its parent or another folder never.
+    const gemini = (name: string, at = 0) => ['╭──╮', '│ Do you trust the files in this folder? │', ...[`Trust folder (${name})`, 'Trust parent folder (coordinators)', 'Don\'t trust'].map((o, i) => `│ ${i === at ? '●' : ' '} ${i + 1}. ${o} │`), '╰──╯'].join('\n')
+    expect(trustKeys(gemini('CO'), '/h/.wherdr/pm/coordinators/CO')).toEqual(['enter'])
+    expect(trustKeys(gemini('CO', 2), '/h/.wherdr/pm/coordinators/CO')).toEqual(['up', 'up', 'enter'])
+    expect(trustKeys(gemini('project'), '/h/.wherdr/pm/coordinators/CO')).toBeUndefined()
     // Setup step 3 follows the agent: starting, asking (the dialog left unanswered), then running.
     expect([undefined, { status: null }, { status: 'unknown' }, { status: 'blocked' }, { status: null, screen: {} }, { status: 'idle' }].map(x => coordinatorStart(x as never)))
       .toEqual(['none', 'starting', 'starting', 'asks', 'asks', 'runs'])
@@ -969,7 +974,7 @@ describe('role files', () => {
 
   it('say who it is, its commands, each plan and the user\'s instructions, all inside its own folder', () => {
     const files = roleFiles({ key: 'CO', name: 'Company', machine: '', path: '/src/co', from: { template: 'company', version: 1 }, addedAt: 1 }, company, EXAMPLES)
-    expect(Object.keys(files).sort()).toEqual(['.claude/settings.json', '.claude/skills/wherdr-pm/SKILL.md', 'AGENTS.md', 'CLAUDE.md', 'GEMINI.md', 'QWEN.md', 'bin/wherdr'])
+    expect(Object.keys(files).sort()).toEqual(['.claude/settings.json', '.claude/skills/wherdr-pm/SKILL.md', '.gemini/settings.json', '.gemini/wherdr-policy.toml', 'AGENTS.md', 'CLAUDE.md', 'GEMINI.md', 'QWEN.md', 'bin/wherdr'])
     const agents = files['AGENTS.md']!
     expect(agents).toContain('You coordinate project CO only')
     expect(agents).toContain('`memory.md` in your folder is yours')
@@ -1026,6 +1031,16 @@ describe('role files', () => {
     expect(defaultProjectProgram(['omp', 'pi'])).toBe('omp')
     expect(defaultProjectProgram(['pi'])).toBeUndefined()
     expect(defaultProjectProgram(['opencode', 'claude'])).toBe('claude')
+    // Gemini: its model with -m, the repository included, its write tools denied by its policy file
+    // (not in a plain folder, nor for Alfred), -r latest for its folder's newest session, the first message with -i.
+    expect(coordinatorArgs('gemini', '/h/c', '/src/co', false, false, 'gemini-2.5-pro')).toEqual(['gemini', '-m', 'gemini-2.5-pro', '--include-directories', '/src/co', '--policy', '/h/c/.gemini/wherdr-policy.toml'])
+    expect([coordinatorArgs('gemini', '/h/c', '/src/co', true, true), coordinatorArgs('gemini', '/h/c')]).toEqual([['gemini', '--include-directories', '/src/co', '-r', 'latest'], ['gemini']])
+    expect(files['.gemini/wherdr-policy.toml']).toMatch(/toolName = \["write_file", "replace"\]\ndecision = "deny"/)
+    expect(withFirstMessage('gemini', ['gemini', '--include-directories', '/src/co'], 'Hi')).toEqual(['gemini', '--include-directories', '/src/co', '-i', 'Hi'])
+    expect([canResume('gemini'), promptAsArg('gemini', MAIN), promptAsArg('gemini', 'CO'), canRunCoordinator('gemini', 'CO')]).toEqual([true, true, true, true])
+    expect(coordinatorEnv('gemini', '/src/co', false, '/h/c')).toEqual({ GEMINI_CLI_TRUSTED_FOLDERS_PATH: '/h/c/.gemini/trusted.json' })
+    expect(JSON.parse(geminiTrusted('/h/c', '/src/co/'))).toEqual({ '/h/c': 'TRUST_FOLDER', '/src/co': 'TRUST_FOLDER' })
+    expect(defaultProjectProgram(['gemini', 'claude'])).toBe('claude')
     expect(codex).not.toContain('--add-dir')
     expect(codex).not.toContain('-s') // a sandbox mode would bring back the profile-less sandbox, without network
     expect(codex).toEqual(expect.arrayContaining(['default_permissions="wherdr"', 'permissions.wherdr.extends=":workspace"', 'permissions.wherdr.network.enabled=true']))

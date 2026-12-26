@@ -41,7 +41,7 @@ another project's workflow, ask Alfred: it reads that one and proposes it.
    repository is public; correct it if the check is wrong (until it is
    checked, it says *not checked* and nothing more). Then name its coordinator
    (prefilled with the project's name), pick its
-   coordinator's agent and, for Claude, Codex, omp or OpenCode (`provider/model`), its model (empty: the agent's
+   coordinator's agent and, for Claude, Codex, omp, OpenCode (`provider/model`) or Gemini CLI, its model (empty: the agent's
    default; you can also change it later in its conversation). Both are kept as
    the project's coordinator default, so a restart uses them again. With several projects, pick the one to set up,
    or add another.
@@ -714,7 +714,10 @@ never committed, and the task's log says so. A file that is not plain JSON
 changed. Gemini has no effort option (the task shows *effort not supported*),
 no quota reading, and opens no login incident; the
 ready check (*Start on…* below) says when no Gemini login is found (an API
-key, its sign-in file or macOS keychain item: only their presence is checked).
+key, its sign-in file or macOS keychain item: only their presence is checked),
+and warns while Gemini updates itself, with the setting to change (`"general": {
+"enableAutoUpdate": false }` in `~/.gemini/settings.json`): wherdr never changes
+your Gemini settings.
 
 They may also name a [named agent](home.md#named-agents) of Settings › Agents
 (`"agent": "omp-sub"`): the engine starts its command and options, then the
@@ -759,6 +762,11 @@ saying that its work is in the worktree. The sheet's History names the agent of 
 the line where it starts (*started the task · Worker omp-api*, *review: started
 the reviewer · Reviewer codex*). `autopilot show` gives each machine's agents at
 work by name (*agents omp-api, 2 claude*).
+
+A task's worker or reviewer that hits its account's usage limit can be handed to another agent
+from its limit card, its Home row's menu or the task sheet's ⋯: **Continue with…** stops it,
+changes the task's `agent` (or `reviewAgent`) as `task edit --agent` does, and continues the task,
+said in its History ([Continue with another agent](quotas.md#continue-with-another-agent)).
 
 #### Reasoning effort
 
