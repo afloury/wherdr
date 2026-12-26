@@ -53,9 +53,11 @@ import { writeFileAtomic, writeJsonAtomic } from './atomicWrite'
 // address), where its current turn comes from (said: the user's message), the
 // project's default agent, the agent its conversation ran with, and a template
 // change waiting for the user.
+export interface PastTerminal { terminal: string, from?: number, to: number }
 export interface CoordinatorRecord {
+  // since: when it took its terminal. past: its earlier ones, latest last (an address alone: when is not known). Who sent an agent message (agentSenders.ts).
   // cliHash: Alfred's `wherdr alfred` token (the main coordinator's record only).
-  project: string, tokenHash: string, cliHash?: string, terminal?: string, turn?: { kind: NotedTurn, at: number, said?: string, look?: true }
+  project: string, tokenHash: string, cliHash?: string, terminal?: string, since?: number, past?: (string | PastTerminal)[], turn?: { kind: NotedTurn, at: number, said?: string, look?: true }
   // answers: the last answers to its proposals, oldest first (answered: the one
   // kept before there were several).
   agent?: CoordinatorAgent, ran?: CoordinatorAgent, proposal?: Proposal, answers?: ProposalAnswer[], answered?: ProposalAnswer
@@ -86,6 +88,16 @@ export interface CoordinatorRecord {
 // A whole-record save from an older copy does not drop the Stop saved meanwhile.
 const keepRested = (c: CoordinatorRecord, now: CoordinatorRecord | null): CoordinatorRecord =>
   now?.rested && now.rested.terminal === c.terminal && (c.rested?.terminal !== c.terminal || c.rested!.guessed) ? { ...c, rested: now.rested } : c
+const PAST_TERMINALS = 100
+const keepPast = (c: CoordinatorRecord, now: CoordinatorRecord | null): CoordinatorRecord => {
+  const { since: _, past: __, ...rest } = c
+  const same = now?.terminal === c.terminal, at = Date.now()
+  const since = c.terminal ? (same ? now?.since : at) : undefined
+  const past = now?.terminal && !same
+    ? [...(now.past ?? []), { terminal: now.terminal, ...(now.since !== undefined ? { from: now.since } : {}), to: at }].slice(-PAST_TERMINALS)
+    : now?.past
+  return { ...rest, ...(since !== undefined ? { since } : {}), ...(past ? { past } : {}) }
+}
 
 export interface AutomationsFile { automations: Automation[], seen?: Record<string, Mark>, proposals?: AutomationProposal[] }
 
@@ -508,12 +520,19 @@ export function createPmStore(dir = path.join(DATA_DIR, 'projects')) {
     // Alfred (the main coordinator) also runs with projects off: its record is saved then too.
     saveCoordinator: (c: CoordinatorRecord) => (c.project === MAIN ? serial : write)(async () => {
       const file = path.join(files.coordinators, `${c.project}.json`)
+      const now = await readJson<CoordinatorRecord>(file)
+      await writeJson(file, keepPast(keepRested(c, now), now))
+    }),
+    // Its record back as it was, when what changed it is undone (Make Home): it held its terminal all along.
+    // A Stop saved meanwhile stays.
+    restoreCoordinator: (c: CoordinatorRecord) => write(async () => {
+      const file = path.join(files.coordinators, `${c.project}.json`)
       await writeJson(file, keepRested(c, await readJson<CoordinatorRecord>(file)))
     }),
     // A change of a coordinator's record as it is on disk, in the store's queue: two changes at once both stay. null: none.
     updateCoordinator: (key: string, change: (c: CoordinatorRecord) => CoordinatorRecord | null) => (key === MAIN ? serial : write)(async () => {
       const file = path.join(files.coordinators, `${key}.json`), c = await readJson<CoordinatorRecord>(file)
-      const next = c && change(c)
+      const changed = c && change({ ...c }), next = changed && keepPast(changed, c)
       if (next) await writeJson(file, next)
       return next || null
     }),
