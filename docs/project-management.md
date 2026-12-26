@@ -2431,8 +2431,9 @@ engine's facts:
 - **Needs the user**: a permission, a question, a sign-in, a merge or another
   Your turn.
 
-Each project's coordinator gets its own tasks; the main coordinator (Alfred)
-gets every project's, so he can say what happened for all of them. Both
+Each project's coordinator gets its own tasks (a workspace's coordinator: those
+of its members too, in one wake that names the members hit); the main
+coordinator (Alfred) gets every project's, so he can say what happened for all of them. Both
 follow one rule: **never state a cause they did not read**. Before explaining
 a stop they run `wherdr pm incidents`, `wherdr pm autopilot show` and
 `wherdr pm read <task>`; when those facts do not decide, they say the cause is
