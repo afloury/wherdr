@@ -348,8 +348,15 @@ export function wherdrBase(machine: string, origin = '', appUrl = process.env.AP
 
 // The herdr-core target of the machine a run is on (undefined: the wherdr
 // host). Everything done for a started task goes there, never to the project's
-// machine. Throws when that machine is unknown or unreachable.
-export const runOn = (deps: CoreAdminDeps, run: Pick<Run, 'machine'>) => machineOn(deps, run.machine).on
+// machine. Throws when that machine is unknown or unreachable, or its name now a temporary one's.
+export function runOn(deps: Pick<CoreAdminDeps, 'machines'>, run: Pick<Run, 'machine'>) {
+  noTemporary(deps, [run.machine])
+  return machineOn(deps, run.machine).on
+}
+
+// A task's newest run in that role.
+export const latest = (runs: Run[], task: string, role: Run['role']) =>
+  runs.filter(r => r.task === task && r.role === role).sort((a, b) => b.startedAt - a.startedAt)[0]
 
 // Where a Claude worker's SessionStart hook (CLAUDE_HOOK) writes the conversation it is in.
 export const sessionFile = (run: Pick<Run, 'worktree' | 'id'>) => `${run.worktree}/${TMP_DIR}/session-${run.id}`
@@ -488,7 +495,11 @@ async function startOnce(deps: PmLaunchDeps, id: unknown, { handover, revive, on
   const s = task.step
   const steps = s?.started && !s.done ? taskPlan(t, task, p) : undefined
   const held = steps?.[s!.at]
-  if (held && held.holder !== 'worker' && !revive) {
+  const back = held && held.holder !== 'worker' && !revive
+  // Such a step goes on where its worker was, as the advance pass does (context in pmAdvance.ts).
+  const there = back ? latest(await store.runs(), task.id, 'worker') : undefined
+  try { noTemporary(deps, [there?.machine ?? placed.machine]) } catch (e) { return wait(store, task, (e as Error).message) }
+  if (back) {
     const { told: _told, ...step } = actAgain(steps!, s!, Date.now())
     const saved = await store.saveTask({ ...task, state: 'working', waiting: undefined, waitKind: undefined, stopped: undefined, held: undefined, sameFiles: undefined, machineWait: undefined, step })
     return noteBack(store, saved, taskPlan(t, saved, p), by, `started again by the ${by}`)
@@ -498,7 +509,7 @@ async function startOnce(deps: PmLaunchDeps, id: unknown, { handover, revive, on
   if (live) throw new HerdrError('busy', `This task's worker is still running (${live.program} ${live.model}): stop the task first`)
   const { machine } = placed
   let on: string | undefined, label = ''
-  try { noTemporary(deps, [machine]); ({ on, m: { label } } = machineOn(deps, machine)) } catch (e) {
+  try { ({ on, m: { label } } = machineOn(deps, machine)) } catch (e) {
     if (by === 'engine' && !revive && !asRead.step?.started && outOfReach(e)) throw e // startTask holds it
     return wait(store, task, (e as Error).message)
   }
