@@ -1,10 +1,17 @@
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
-import { afterEach, beforeEach, expect, it } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { startAttempts } from '../server/utils/pmAttemptStart'
+import { noteTurn } from '../server/utils/coordinatorTurn'
+import { issueToken, runCommand } from '../server/utils/pmCoordinator'
+import { reconcileRuns, startTask } from '../server/utils/pmLaunch'
+import { resumeTask, stopTask } from '../server/utils/pmStop'
 import type { PmStore } from '../server/utils/pmStore'
 import { DEFAULT_AUTOPILOT, limitsLeft } from '../shared/pm/autopilot'
-import { Race, two, type Term } from './helpers/attemptRace'
+import { parseCommand } from '../shared/pm/coordinator'
+import { github } from '../shared/pm/examples'
+import { Race, two, user, type Term } from './helpers/attemptRace'
 
 let r: Race, n = 0, store: PmStore, terms: Record<string, Term>
 const { deps, start, tick, task, states, says, live } = Object.fromEntries((['deps', 'start', 'tick', 'task', 'states', 'says', 'live'] as const).map(k => [k, (...a: unknown[]) => (r[k] as (...a: unknown[]) => unknown)(...a)])) as unknown as Race
@@ -35,4 +42,63 @@ it('on a machine too small for the task, one runs at a time', async () => {
   expect([await states(), (await task()).held]).toEqual([['working', 'held'], 'Attempt B: Waits for another attempt to end: no machine has room for two'])
   says('t1', 'done'); await tick()
   expect(await states()).toEqual(['ready', 'working'])
+})
+
+it('reports move nothing on: no review, no pull request; all over, the task waits; stop then archive ends it', async () => {
+  await start()
+  const step = (await task()).step!
+  says('t1', 'done'); says('t2', 'no-change: already fixed'); await tick(); await tick()
+  const t = await task()
+  expect([t.state, t.step!.at, t.run, live(), (await store.runs()).map(r => [r.role, r.spare])]).toEqual(['waiting', step.at, undefined, [], [['worker', undefined], ['worker', undefined]]])
+  expect(t.waiting).toMatch(/^Its attempts are over: A ready, B ready \(nothing to change: already fixed\)\..*cannot choose one yet/)
+  await expect(startTask(deps(), 'CO-1', { by: 'user' })).rejects.toThrow('runs 2 attempts')
+  await expect(store.saveTask({ ...t, step: { ...step, at: step.at + 1 } })).rejects.toThrow('runs 2 attempts')
+  await stopTask(deps(), 'CO-1', user, 'enough', 'user')
+  for (const how of ['continue', 'as-is'] as const) await expect(resumeTask(deps(), 'CO-1', how, user, 'user')).rejects.toThrow('runs 2 attempts')
+  expect((await resumeTask(deps(), 'CO-1', 'archive', user, 'user')).step).toMatchObject({ done: true, abandoned: true })
+  await vi.waitFor(async () => expect((await task()).cleanup).toEqual({ done: true }), 10_000)
+  expect(['t1', 't2'].map(a => fs.existsSync(terms[a]!.cwd))).toEqual([false, false])
+}, 60_000)
+
+it('one agent gone fails alone; out of reach, or after a restart of wherdr, it is not gone; blocked fails with its reason; a stop ends all', async () => {
+  await start()
+  r.online = false; await reconcileRuns(deps()); await tick()
+  expect(await states()).toEqual(['working', 'working'])
+  r.online = true; terms.t1!.state = 'finished'; await tick()
+  expect([await states(), (await task()).state, live()]).toEqual([['failed', 'working'], 'working', ['t2']])
+  await stopTask(deps(), 'CO-1', user, 'enough', 'user')
+  says('t2', 'done'); await tick()
+  expect([live(), (await task()).stopped?.why]).toEqual([[], 'enough'])
+  await store.addTask({ project: 'CO', title: 'Other', type: 'simple' })
+  await startAttempts(deps(), 'CO-2', user, 'user', 2)
+  says('t3', 'blocked:on CO-1: its endpoint'); await tick()
+  const other = (await store.task('CO-2'))!
+  expect([other.parked, other.attempts!.list[0]]).toEqual([undefined, expect.objectContaining({ state: 'failed', why: 'blocked on CO-1: its endpoint' })])
+}, 60_000)
+
+it('refuses a type that does not allow it, too many, a wake, a bad agent, a started task: nothing is started', async () => {
+  await expect(start(4)).rejects.toThrow('takes 2 to 3 attempts')
+  await expect(start(2, [two[0]!, { agent: 'claude', model: 'gpt-5' }])).rejects.toThrow('Attempt B: ')
+  await store.addTask({ project: 'CO', title: 'Doc', type: 'doc' })
+  await expect(startAttempts(deps(), 'CO-2', user, 'user', 2)).rejects.toThrow('does not allow attempts')
+  const token = await issueToken(store, 'CO'), argv = ['task', 'start', 'CO-1', '--attempts', '2', '--with', 'claude:opus,codex:gpt-5']
+  await store.saveCoordinator({ ...(await store.coordinator('CO'))!, autopilot: { ...DEFAULT_AUTOPILOT, on: true } })
+  await noteTurn(store, 'CO', 'wake')
+  await expect(runCommand(deps(), token, { argv })).rejects.toThrow('never in a wake')
+  expect([terms, (await task()).attempts]).toEqual([{}, undefined])
+  await noteTurn(store, 'CO', 'user')
+  expect(await runCommand(deps(), token, { argv })).toMatchObject({ attempts: 'A working, B working' })
+  await expect(start()).rejects.toThrow('not a task still to start')
+}, 60_000)
+
+it('a task started without attempts is as before', async () => {
+  await startTask(deps(), 'CO-1', { by: 'user' })
+  expect([(await task()).attempts, (await store.runs())[0]!.variant, terms.t1!.env.WHERDR_ATTEMPT, terms.t1!.env.GIT_CONFIG_COUNT]).toEqual([undefined, undefined, undefined, undefined])
+})
+
+it('the command', () => {
+  const on = (...a: string[]) => parseCommand(['task', 'start', 'CO-1', ...a])
+  expect(on('--attempts', '2', '--with', 'omp:anthropic/claude-opus-5:high,codex')).toEqual({ name: 'task start', task: 'CO-1', attempts: 2, with: [{ agent: 'omp', model: 'anthropic/claude-opus-5:high' }, { agent: 'codex' }] })
+  for (const bad of [['--attempts', '1'], ['--attempts', '5'], ['--attempts', 'x'], ['--with', 'claude,codex'], ['--attempts', '3', '--with', 'claude,codex'], ['--attempts', '2', '--with', ':opus,codex'], ['--attempts', '2', '--on', 'm']])
+    expect(on(...bad)).toHaveProperty('error')
 })
