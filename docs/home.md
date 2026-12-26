@@ -249,7 +249,9 @@ its edit permission denied (no edit or write tool), may read the repository with
 its shell can still write. So omp and OpenCode
 are offered for a project's coordinator but never picked for you: with no explicit choice, the first
 offered Claude or Codex is the default, even when omp or OpenCode is first in your order (the first
-of them is the default only when neither is offered). Choices and order follow you on every device.
+of them is the default only when neither is offered). A task's worker and reviewer run with Claude,
+Codex, omp, OpenCode or Gemini CLI ([Worker and reviewer agents](project-management.md#worker-and-reviewer-agents)).
+Choices and order follow you on every device.
 
 ### Named agents
 
@@ -257,7 +259,7 @@ Settings › Agents › **Named agents** gives a name to a command on some machi
 executable on the machine's PATH (often a wrapper script) and its fixed options, for a second
 account of the same program (a subscription and an API key) or launch options such as
 `--thinking medium`. Each one has a name (`omp-sub`), the program it runs (claude, codex,
-omp or opencode: wherdr reads its conversation, choices and status as that program's), the command
+omp, opencode or gemini: wherdr reads its conversation, choices and status as that program's), the command
 (`omp-sub --thinking medium`) and the machines that have it; *Add named agent*, then edit or
 remove a row. A workflow names it in `prefs.agent`, `reviewAgent` or `reviewFallbackAgent`
 ([Worker and reviewer agents](project-management.md#worker-and-reviewer-agents)). The list

@@ -1,12 +1,13 @@
+import { execFileSync } from 'node:child_process'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createPmStore, type PmStore } from '../server/utils/pmStore'
-import { FETCH_BRANCH_SCRIPT, START_BRANCH_SCRIPT, WORKTREE_SCRIPT, reconcileRuns, startTask, wherdrBase, type PmLaunchDeps } from '../server/utils/pmLaunch'
+import { FETCH_BRANCH_SCRIPT, GEMINI_SCRIPT, START_BRANCH_SCRIPT, WORKTREE_SCRIPT, reconcileRuns, startTask, wherdrBase, type PmLaunchDeps } from '../server/utils/pmLaunch'
 import { shortTmps } from '../server/utils/pmHome'
 import { uploadShot } from '../server/utils/pmBoard'
-import { agentEnv, agentLine, duplicateAgents, opencodeAllow, publicTask, reconcile, workerPlan, type Run, type Task } from '../shared/pm/run'
+import { agentEnv, agentLine, duplicateAgents, geminiTrust, outsideDirs, publicTask, reconcile, workerPlan, type Run, type Task } from '../shared/pm/run'
 import type { Template } from '../shared/pm/workflow'
 import { wherdr } from '../shared/pm/examples'
 import { planSteps } from '../shared/pm/steps'
@@ -38,7 +39,7 @@ describe('worker plan and command line', () => {
     expect(workerPlan(template, task({ prefs: { model: 'haiku' } }))).toEqual({ program: 'claude', model: 'haiku' })
     expect(workerPlan(template, task({ type: 'talk' }))).toEqual({ reason: 'Task type "talk" has no worker step' })
     expect(workerPlan({ ...template, prefs: { agent: 'claude' } }, task())).toMatchObject({ reason: expect.stringMatching(/^No model set/) })
-    expect(workerPlan(template, task({ prefs: { agent: 'pi' } }))).toEqual({ reason: 'The engine cannot start "pi": claude, codex, omp, opencode or a named agent of Settings › Agents' })
+    expect(workerPlan(template, task({ prefs: { agent: 'pi' } }))).toEqual({ reason: 'The engine cannot start "pi": claude, codex, omp, opencode, gemini or a named agent of Settings › Agents' })
     // omp starts with a pinned model too (a provider/model name is a valid model).
     expect(workerPlan(template, task({ prefs: { agent: 'omp', model: 'anthropic/claude-sonnet-5-5' } }))).toEqual({ program: 'omp', model: 'anthropic/claude-sonnet-5-5' })
     expect(workerPlan(template, task({ prefs: { model: 'x; rm -rf ~' } }))).toMatchObject({ reason: expect.stringMatching(/^Invalid model/) })
@@ -55,10 +56,53 @@ describe('worker plan and command line', () => {
     expect(agentLine('opencode', 'opencode/big-pickle', '/h/t/W-1/instructions.md', undefined, undefined, ['/h/ctx'], ['--port', '20001']))
       .toBe(`exec opencode '--port' '20001' '--model' 'opencode/big-pickle' '--prompt' 'Read /h/t/W-1/instructions.md and follow it.'`)
     expect(agentLine('opencode', 'opencode/big-pickle', '/h/i.md', { id: 'ses_1', resume: true })).toBe(`exec opencode '--model' 'opencode/big-pickle' '--session' 'ses_1'`)
-    const env = agentEnv('/w', '/t/1', { password: 'pw', allow: opencodeAllow('/h/t/W-1/instructions.md', ['/h/ctx']) })
+    const env = agentEnv('/w', '/t/1', { password: 'pw', allow: outsideDirs('/h/t/W-1/instructions.md', ['/h/ctx']) })
     expect(env).toMatchObject({ DISABLE_AUTOUPDATER: '1', OPENCODE_DISABLE_AUTOUPDATE: '1', OPENCODE_SERVER_USERNAME: 'opencode', OPENCODE_SERVER_PASSWORD: 'pw' })
     expect(JSON.parse(env.OPENCODE_PERMISSION!)).toEqual({ external_directory: { '/h/t/W-1': 'allow', '/h/t/W-1/*': 'allow', '/h/ctx': 'allow', '/h/ctx/*': 'allow' } })
     expect(agentEnv('/w', '/t/1')).not.toHaveProperty('OPENCODE_SERVER_PASSWORD')
+  })
+
+  it('starts Gemini on a Gemini model only, and refuses one for another program', () => {
+    expect(workerPlan(template, task({ prefs: { agent: 'gemini', model: 'gemini-2.5-pro' } }))).toEqual({ program: 'gemini', model: 'gemini-2.5-pro' })
+    expect(workerPlan(template, task({ prefs: { agent: 'gemini', model: 'auto' } }))).toEqual({ program: 'gemini', model: 'auto' })
+    expect(workerPlan(template, task({ prefs: { agent: 'gemini', model: 'sonnet' } }))).toMatchObject({ misfit: true, reason: expect.stringMatching(/a Claude model; gemini needs a Gemini model/) })
+    expect(workerPlan(template, task({ prefs: { agent: 'codex', model: 'gemini-2.5-pro' } }))).toMatchObject({ misfit: true, reason: expect.stringMatching(/a Gemini model; codex needs a Codex model/) })
+  })
+
+  it('launches Gemini pinned to its session, in yolo, with its task folder included and trusted', () => {
+    expect(agentLine('gemini', 'gemini-2.5-pro', '/h/t/W-1/instructions.md', { id: 'u1' }, undefined, ['/h/ctx']))
+      .toBe(`exec gemini '--approval-mode' 'yolo' '--include-directories' '/h/t/W-1' '--include-directories' '/h/ctx' '--model' 'gemini-2.5-pro' '--session-id' 'u1' '--prompt-interactive' 'Read /h/t/W-1/instructions.md and follow it.'`)
+    expect(agentLine('gemini', 'gemini-2.5-pro', '/h/t/W-1/i.md', { id: 'u1', resume: true })).toBe(`exec gemini '--approval-mode' 'yolo' '--include-directories' '/h/t/W-1' '--model' 'gemini-2.5-pro' '--resume' 'u1'`)
+    expect(agentLine('gemini', 'gemini-2.5-pro', '/h/t/W-1/i.md', { id: 'u1', resume: 'Go on.' })).toMatch(/'--resume' 'u1' '--prompt-interactive' 'Go on\.'$/)
+    expect(agentEnv('/w', '/t/1', undefined, true)).toMatchObject({ DISABLE_AUTOUPDATER: '1', GEMINI_CLI_TRUSTED_FOLDERS_PATH: '/w/.wherdr-tmp/gemini-trusted.json' })
+    expect(agentEnv('/w', '/t/1')).not.toHaveProperty('GEMINI_CLI_TRUSTED_FOLDERS_PATH')
+    expect(JSON.parse(geminiTrust('/w', outsideDirs('/h/t/W-1/i.md', ['/h/ctx'])))).toEqual({ '/w': 'TRUST_FOLDER', '/h/t/W-1': 'TRUST_FOLDER', '/h/ctx': 'TRUST_FOLDER' })
+  })
+
+  it("writes Gemini's trusted folders and no-update settings, never committed, also into the repository's own", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'pm-gemini-'))
+    const sh = () => execFileSync('sh', ['-c', GEMINI_SCRIPT, 'sh', root, `${root}/.wherdr-tmp/g.json`], { input: '{"x":1}\n', encoding: 'utf8' })
+    const git = (...a: string[]) => execFileSync('git', ['-C', root, ...a], { encoding: 'utf8' })
+    const settings = async () => JSON.parse(await fs.readFile(`${root}/.gemini/settings.json`, 'utf8'))
+    try {
+      execFileSync('git', ['init', '-q', root])
+      expect(sh()).toBe('')
+      expect(await fs.readFile(`${root}/.wherdr-tmp/g.json`, 'utf8')).toBe('{"x":1}\n')
+      expect(await settings()).toEqual({ general: { enableAutoUpdate: false, enableAutoUpdateNotification: false }, context: { fileName: ['AGENTS.md', 'GEMINI.md'] } })
+      expect(git('status', '--porcelain', '--untracked-files=all')).toBe('?? .wherdr-tmp/g.json\n')
+      expect(sh()).toBe('') // again: the same file
+      // The repository's own, tracked: wherdr's keys win, the rest is kept, git sees no change.
+      await fs.rm(`${root}/.wherdr-tmp`, { recursive: true })
+      await fs.writeFile(`${root}/.git/info/exclude`, '')
+      await fs.writeFile(`${root}/.gemini/settings.json`, '{"general":{"enableAutoUpdate":true,"vimMode":true},"context":{"fileName":"CUSTOM.md"}}')
+      git('add', '.'); git('-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', 'own')
+      expect(sh().trim()).toBe('own')
+      expect(await settings()).toEqual({ general: { enableAutoUpdate: false, vimMode: true, enableAutoUpdateNotification: false }, context: { fileName: ['CUSTOM.md', 'AGENTS.md', 'GEMINI.md'] } })
+      expect(git('status', '--porcelain', '--untracked-files=all')).toBe('?? .wherdr-tmp/g.json\n')
+      // A file node cannot read as JSON: refused, so the agent does not start.
+      await fs.writeFile(`${root}/.gemini/settings.json`, '// comment\n{}')
+      expect(() => execFileSync('sh', ['-c', GEMINI_SCRIPT, 'sh', root, `${root}/g.json`], { input: '', stdio: 'pipe' })).toThrow()
+    } finally { await fs.rm(root, { recursive: true, force: true }) }
   })
 
   it('quotes everything after the program', () => {
@@ -447,6 +491,19 @@ describe('startTask', () => {
     expect((await resumeInterrupted(deps)).resumed).toEqual(['WEB-1'])
     expect(killed).toEqual([worker.terminal])
     expect(runs).toHaveLength(2)
+  })
+
+  it('a Gemini worker interrupted goes on in its pinned session', async () => {
+    const { store, deps, runs, machine } = await setup({ installed: ['gemini'], template: { ...template, prefs: { agent: 'gemini', model: 'gemini-2.5-pro' } } })
+    await startTask(deps, 'WEB-1')
+    const worker = (await store.runs())[0]!
+    expect(runs[0]!.line).toContain(`'--session-id' '${worker.session}'`)
+    const [i] = await store.addIncidents([{ at: Date.now(), machine, label: machine, cause: 'restart', evidence: [], tasks: ['WEB-1'], runs: [worker.id] }])
+    await store.saveRun({ ...worker, state: 'ended', endedBy: 'lost' })
+    await interruptTask(deps, (await store.task('WEB-1'))!, i!)
+    expect((await resumeInterrupted(deps)).resumed).toEqual(['WEB-1'])
+    expect(runs[1]!.line).toMatch(new RegExp(`'--resume' '${worker.session}' '--prompt-interactive' 'You were interrupted`))
+    expect((await store.runs()).at(-1)!.session).toBe(worker.session)
   })
 
   it('a kept terminal herdr-core never respawns (a bare shell, the restart\'s reason still set) is killed after a few minutes, and the worker starts again', async () => {

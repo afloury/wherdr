@@ -153,7 +153,7 @@ export interface Run {
   id: string
   task: string
   role: 'worker' | 'reviewer'
-  program: string // claude, codex, omp or opencode
+  program: string // claude, codex, omp, opencode or gemini
   agent?: string // the named agent (Settings › Agents) that started it
   model: string // pinned at launch
   machine: string // herdr-core machine key, '' = the wherdr host
@@ -169,7 +169,7 @@ export interface Run {
   stalled?: true // ended by the stall restart (pmStall.ts): its conversation is never taken up again
   idleLimit?: ReleaseIdle // the limit it was released at (release.ts); absent: the default 10 minutes
   peakMb?: number // the most its worktree's processes took, sampled each tick (peaks.ts)
-  session?: string // its conversation, which a resume takes up again: Claude's id, pinned at launch; omp's session file on its machine, once known (pmSession.ts); Codex's and OpenCode's id, once found
+  session?: string // its conversation, which a resume takes up again: Claude's and Gemini's id, pinned at launch; omp's session file on its machine, once known (pmSession.ts); Codex's and OpenCode's id, once found
   context?: ContextFolder[] // the read-only context folders it was given (context.ts): cleanup keeps them while its task is not done
 }
 
@@ -245,11 +245,20 @@ export const TMP_DIR = '.wherdr-tmp'
 // CLAUDE_CODE_TMPDIR keeps the real one: it marks the task's processes (procs.ts).
 // opencode: an OpenCode run's local API password (server-side only, never in
 // the line, a log or the board) and the folders outside its worktree it may
-// write without a permission prompt (opencodeAllow).
-export const agentEnv = (worktree: string, tmpdir: string, opencode?: { password: string, allow: string[] }) => {
+// write without a permission prompt (outsideDirs).
+// gemini: a Gemini run, which reads its trusted folders from wherdr's file (geminiTrust).
+export const agentEnv = (worktree: string, tmpdir: string, opencode?: { password: string, allow: string[] }, gemini = false) => {
   const tmp = `${worktree}/${TMP_DIR}`
-  return { DISABLE_AUTOUPDATER: '1', TMPDIR: tmpdir, CLAUDE_CODE_TMPDIR: tmp, NODE_COMPILE_CACHE: tmp, ...(opencode ? opencodeEnv(opencode.password, opencode.allow) : {}) }
+  return { DISABLE_AUTOUPDATER: '1', TMPDIR: tmpdir, CLAUDE_CODE_TMPDIR: tmp, NODE_COMPILE_CACHE: tmp, ...(opencode ? opencodeEnv(opencode.password, opencode.allow) : {}),
+    ...(gemini ? { GEMINI_CLI_TRUSTED_FOLDERS_PATH: geminiTrustFile(worktree) } : {}) }
 }
+// Gemini CLI asks whether to trust its folder, and each --include-directories
+// one, even in yolo mode; this file (GEMINI_CLI_TRUSTED_FOLDERS_PATH, for that
+// process only: the user's own list stays as it is) trusts the worktree and the
+// folders it works in beside it (outsideDirs), so no dialog shows.
+export const geminiTrustFile = (worktree: string) => `${worktree}/${TMP_DIR}/gemini-trusted.json`
+export const geminiTrust = (worktree: string, outside: string[]) =>
+  `${JSON.stringify(Object.fromEntries([worktree, ...outside].map(d => [d, 'TRUST_FOLDER'])), null, 2)}\n`
 // OpenCode asks before it touches a folder outside its project (external_directory):
 // these are allowed up front, each with what is in it.
 const opencodeEnv = (password: string, allow: string[]) => ({
@@ -258,13 +267,13 @@ const opencodeEnv = (password: string, allow: string[]) => ({
   OPENCODE_SERVER_PASSWORD: password,
   OPENCODE_PERMISSION: JSON.stringify({ external_directory: Object.fromEntries(allow.flatMap(d => [[d, 'allow'], [`${d}/*`, 'allow']])) }),
 })
-// The folders an OpenCode run works in beside its worktree: its task's folder
-// (instructions, files.txt, report.md, the review files) and its context folders.
-export const opencodeAllow = (instructions: string, dirs: string[] = []) =>
+// The folders an OpenCode or Gemini run works in beside its worktree: its task's
+// folder (instructions, files.txt, report.md, the review files) and its context folders.
+export const outsideDirs = (instructions: string, dirs: string[] = []) =>
   [instructions.slice(0, instructions.lastIndexOf('/')), ...dirs].filter(Boolean)
 // The programs that ask before writing outside their worktree judge the link by
-// its own path: it is one more folder they may use (dirArgs, opencodeAllow).
-export const tmpDirs = (program: string, link: string | undefined) => (link && (program === 'claude' || program === 'opencode') ? [link] : [])
+// its own path: it is one more folder they may use (dirArgs, outsideDirs).
+export const tmpDirs = (program: string, link: string | undefined) => (link && (program === 'claude' || program === 'opencode' || program === 'gemini') ? [link] : [])
 // Below this, the machine's /tmp would make the agent's shell commands fail.
 export const MIN_TMP_FREE_KB = 500 * 1024
 // The temp folder script's output: the KB free in /tmp. Unknown: no refusal.
@@ -292,24 +301,33 @@ const quote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`
 // agent.effort: its reasoning effort, passed the way its program takes it (effortArgs).
 // OpenCode: its first message goes with --prompt, its conversation is taken up
 // again with --session (its id is never pinned at launch: opencodeApi.ts finds it).
+// Gemini: its id pinned as Claude's (--session-id, then --resume), its first
+// message with --prompt-interactive, yolo as Codex and omp (GEMINI_OPTS), and
+// its task's folder with the others in its workspace (dirArgs).
 export function agentLine(agent: string | AgentRef & { effort?: string }, model: string, instructions: string, session?: { id: string, resume?: string | true }, then?: string, dirs: string[] = [], extra: string[] = []) {
   const { program, command, effort } = typeof agent === 'string' ? { program: agent, command: undefined, effort: undefined } : agent
-  const own = program === 'claude' && session ? (session.resume ? ['--resume', session.id] : ['--session-id', session.id])
+  const own = (program === 'claude' || program === 'gemini') && session ? (session.resume ? ['--resume', session.id] : ['--session-id', session.id])
     : program === 'codex' && session?.resume ? ['resume', session.id]
       : program === 'opencode' && session?.resume ? ['--session', session.id]
         : program === 'omp' && session?.resume ? [`--resume=${session.id}`] : []
   const said = !session?.resume || !own.length ? [`Read ${instructions} and follow it.${then ? ` ${then}` : ''}`] : session.resume === true ? [] : [session.resume]
-  const first = program === 'opencode' && said.length ? ['--prompt', ...said] : said
+  const first = said.length && FIRST_FLAG[program] ? [FIRST_FLAG[program], ...said] : said
   const [exe, ...options] = command ? commandWords(command) : [program]
-  return ['exec', exe!, ...options, ...(program === 'codex' ? CODEX_NO_UPDATE : []), ...dirArgs(program, dirs), ...extra, '--model', model, ...effortArgs(program, effort), ...own, ...first].map((s, i) => (i < 2 ? s : quote(s))).join(' ')
+  return ['exec', exe!, ...options, ...(program === 'codex' ? CODEX_NO_UPDATE : program === 'gemini' ? GEMINI_OPTS : []), ...dirArgs(program, program === 'gemini' ? outsideDirs(instructions, dirs) : dirs), ...extra, '--model', model, ...effortArgs(program, effort), ...own, ...first].map((s, i) => (i < 2 ? s : quote(s))).join(' ')
 }
+
+const FIRST_FLAG: Record<string, string> = { opencode: '--prompt', gemini: '--prompt-interactive' }
+const GEMINI_OPTS = ['--approval-mode', 'yolo']
 
 // How a program gets access to folders beside its worktree: the one place that
 // knows each program. Claude: one --add-dir per folder, each followed by an
 // option (the flag takes a list: a word after it would be read as a folder, the
 // first message included); omp the same (--add-dir, repeatable). Codex: its sandbox
 // already reads everywhere, and --add-dir would make the folder writable.
+// Gemini: one --include-directories per folder (its file tools refuse any path
+// outside its workspace; each folder is trusted too, geminiTrust).
 export function dirArgs(program: string, dirs: string[]): string[] {
+  if (program === 'gemini') return dirs.flatMap(d => ['--include-directories', d])
   return program === 'claude' || program === 'omp' ? dirs.flatMap(d => ['--add-dir', d]) : []
 }
 

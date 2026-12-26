@@ -90,14 +90,15 @@ export const PREF_KEYS = ['agent', 'model', 'reviewAgent', 'reviewModel', 'revie
 export type TextPref = typeof PREF_KEYS[number]
 
 // Agents the engine knows how to start with a pinned model and a first message.
-export const PROGRAMS = ['claude', 'codex', 'omp', 'opencode'] as const
+export const PROGRAMS = ['claude', 'codex', 'omp', 'opencode', 'gemini'] as const
 export type Program = typeof PROGRAMS[number]
 // Reasoning effort levels, and how each program takes one (checked against each
 // one's own help: claude --help `--effort low|medium|high|xhigh|max`; omp --help
 // `--thinking off|minimal|low|medium|high|xhigh|max|auto`; codex: the setting
 // model_reasoning_effort, by `-c`, and `codex debug models` lists low, medium,
 // high, xhigh and max for every model). Every level is one each program has, so
-// none is mapped to another; a program missing here is passed none.
+// none is mapped to another; a program missing here is passed none (Gemini CLI
+// 0.74 has no effort option, only a settings key).
 export const EFFORTS = ['low', 'medium', 'high', 'max'] as const
 export type Effort = typeof EFFORTS[number]
 const EFFORT_ARGS: Record<string, (e: string) => string[]> = {
@@ -119,9 +120,10 @@ const OMP_ROLE_RE = /^(?=.{2,64}$)@[A-Za-z0-9._-]+(:[A-Za-z0-9._-]+)?$/
 export const validModel = (program: string | undefined, model: string) => MODEL_RE.test(model) || (program === 'omp' && OMP_ROLE_RE.test(model))
 // The program a model name belongs to, by its family; undefined when unknown
 // (omp takes any provider's model, so a name tells nothing of it).
-export function modelProgram(model: string): 'claude' | 'codex' | undefined {
+export function modelProgram(model: string): 'claude' | 'codex' | 'gemini' | undefined {
   if (/^(claude-|sonnet|opus|haiku)/i.test(model)) return 'claude'
   if (/^(gpt-|o\d|codex-)/i.test(model)) return 'codex'
+  if (/^gemini-/i.test(model)) return 'gemini'
 }
 // Why `program` cannot run `model` (another program's family), or undefined.
 // fix: where to set another one, for the reason.
@@ -129,6 +131,8 @@ export function modelMisfit(program: string, model: string, fix: string): string
   const of = modelProgram(model)
   // OpenCode takes any provider's model, always named provider/model (anthropic/claude-sonnet-4-5).
   if (program === 'opencode') return OPENCODE_MODEL_RE.test(model) ? undefined : `model ${model} is ${of ? `a ${programName(of)} model` : 'not a provider/model id'}; opencode needs a provider/model id such as anthropic/claude-sonnet-4-5: set ${fix}`
+  // Gemini: a gemini-* model or its own router, auto.
+  if (program === 'gemini') return of === 'gemini' || model === 'auto' ? undefined : `model ${model} is ${of ? `a ${programName(of)} model` : 'not a Gemini model'}; gemini needs a Gemini model such as gemini-2.5-pro (or auto): set ${fix}`
   if (!of || of === program || (program !== 'claude' && program !== 'codex')) return
   return `model ${model} is a ${programName(of)} model; ${program} needs a ${programName(program)} model: set ${fix}`
 }

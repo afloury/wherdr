@@ -13,6 +13,7 @@ import { coordinatorKey } from '../../shared/pm/workspace'
 import { isOpen, type Incident } from '../../shared/pm/incident'
 import { causeGone, interrupted, interruptedWhy, loginRestartText, resumeOrder, resumeText } from '../../shared/pm/recovery'
 import { handoverText } from '../../shared/pm/stop'
+import { takesUp } from '../../shared/pm/park'
 import type { Run, Task } from '../../shared/pm/run'
 import { machineOn } from './coreCreate'
 import { HerdrError } from './herdr'
@@ -190,7 +191,7 @@ export async function resumeInterrupted(deps: IncidentDeps, now = Date.now()) {
     const { plan } = await load(deps, t.id)
     // After a login incident, one message sets it going again: the resumed conversation's first, else its handover's next step (as tell --fix).
     const said = r.cause === 'login' ? loginRestartText('worker') : undefined
-    const kin = worker.program === 'claude' || worker.program === 'omp' ? await keptSession(deps, worker) : {}
+    const kin = takesUp(worker.program) ? await keptSession(deps, worker) : {}
     const session = kin.session ? { session: kin.session, text: said ?? resumeText(r, worker.instructions), program: worker.program, agent: worker.agent, model: worker.model } : undefined
     const handover = handoverText({ ...fresh, stopped: { by: 'the engine', why: interruptedWhy(r), at: now } }, plan, worker.branch)
       + (said && !session ? `\nWhat to do now:\n\n${said}\n` : '')
