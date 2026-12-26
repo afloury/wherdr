@@ -24,6 +24,7 @@ import { USER_PATH_SETUP } from './agentAvailability'
 import { coreShell, machineOfAddress, agentDescendants, processInfo } from './coreTranscripts'
 import { collectPiProc, isPiArgv, parsePiArgs, parsePiEnviron, PI_ENVIRON_SH } from './piTranscripts'
 import { withBuiltins } from './agentBuiltins'
+import { parse as parseToml } from 'smol-toml'
 import { HerdrError } from './herdr'
 import type { ShellExec } from './fsx'
 
@@ -242,51 +243,77 @@ export function parseOpencodeCommands(stdout: string): SlashCommand[] | null {
   return null
 }
 
-const TOML_ESCAPES: Record<string, string> = { n: '\n', t: '\t', r: '\r', b: '\b', f: '\f', '"': '"', '\\': '\\' }
+// Gemini CLI 0.74.1's top-level built-ins (BuiltinCommandLoader), less those of a nightly or
+// development build and of a setting off by default (voice, upgrade): a command file of one of
+// these names does not take it (see parseGeminiCommands).
+const GEMINI_BUILTIN_NAMES = ['about', 'agents', 'auth', 'bug', 'bug-memory', 'chat', 'clear', 'commands', 'compress', 'copy', 'corgi',
+  'docs', 'export-session', 'directory', 'editor', 'extensions', 'help', 'footer', 'shortcuts', 'hooks', 'rewind', 'ide', 'init', 'mcp',
+  'memory', 'model', 'permissions', 'plan', 'policies', 'privacy', 'quit', 'restore', 'resume', 'stats', 'theme', 'tools', 'skills',
+  'settings', 'gemma', 'tasks', 'vim', 'setup-github', 'terminal-setup']
 
-// The string a TOML key holds at the top of a file (before any [table]): basic, literal or
-// multi-line. Enough for a command file's `prompt` and `description`; not a TOML parser.
-export function tomlString(src: string, key: string): string | null {
-  const top = src.split(/^\s*\[/m)[0]!
-  const m = new RegExp(`^[ \\t]*${key}[ \\t]*=[ \\t]*("""|'''|"|')`, 'm').exec(top)
-  if (!m) return null
-  const q = m[1]!
-  const rest = top.slice(m.index + m[0].length)
-  if (q[0] === '\'') {
-    const end = rest.indexOf(q)
-    if (end < 0 || (q.length === 1 && rest.slice(0, end).includes('\n'))) return null
-    return rest.slice(0, end).replace(/^\r?\n/, '')
-  }
-  // The closing quote(s): not preceded by an odd number of backslashes.
-  const end = new RegExp(`(?<!\\\\)(?:\\\\\\\\)*${q}`).exec(rest)
-  if (!end) return null
-  const raw = rest.slice(0, end.index + end[0].length - q.length)
-  if (q.length === 1 && raw.includes('\n')) return null
-  return raw.replace(/^\r?\n/, '').replace(/\\\r?\n\s*/g, '')
-    .replace(/\\(?:u([0-9a-fA-F]{4})|(.))/g, (_, u: string | undefined, c: string) => (u ? String.fromCharCode(parseInt(u, 16)) : TOML_ESCAPES[c] ?? ''))
+// A command file as Gemini 0.74.1 accepts it (a TOML document with a string `prompt` and, if any,
+// a string `description`), or null.
+function geminiFile(body: string): { description?: string } | null {
+  let d: Record<string, unknown>
+  try { d = parseToml(body) } catch { return null }
+  if (typeof d.prompt !== 'string' || (d.description !== undefined && typeof d.description !== 'string')) return null
+  return d as { description?: string }
 }
 
-// Gemini CLI 0.74: a file's path under its commands folder, without ".toml", is its name, folders
-// joined by ":" ("git/commit.toml" is /git:commit), each part sanitized as Gemini does. A file
-// without a `prompt` is skipped, as Gemini skips it; a project command hides the user's of the
-// same name. Extensions' commands are not read (which extensions are active is Gemini's).
+interface GeminiFile { name: string, scope: 'user' | 'workspace', desc?: string }
+
+// Gemini 0.74.1's SlashCommandResolver: the built-ins come first and keep their names; a command
+// file whose name is taken becomes "user.<name>" / "workspace.<name>" ("1", "2"… after it if that
+// is taken too), and a command file that held the name is renamed the same way.
+function resolveGemini(files: GeminiFile[]): GeminiFile[] {
+  const BUILTIN = null
+  const held = new Map<string, GeminiFile | typeof BUILTIN>(GEMINI_BUILTIN_NAMES.map(n => [n, BUILTIN]))
+  const seen = new Set(GEMINI_BUILTIN_NAMES)
+  const renamed = (f: GeminiFile) => {
+    const base = `${f.scope}.${f.name}`
+    let name = base
+    for (let i = 1; held.has(name); i++) name = `${base}${i}`
+    return name
+  }
+  for (const f of files) {
+    if (!seen.has(f.name)) {
+      seen.add(f.name)
+      held.set(f.name, f)
+      continue
+    }
+    const name = renamed(f)
+    const owner = held.get(f.name)
+    if (owner) {
+      const to = renamed(owner)
+      held.delete(f.name)
+      held.set(to, { ...owner, name: to })
+    }
+    held.set(name, { ...f, name })
+  }
+  return [...held.values()].filter((f): f is GeminiFile => f !== BUILTIN)
+}
+
+// Gemini CLI 0.74.1: a file's path under its commands folder, without ".toml", is its name, folders
+// joined by ":" ("git/commit.toml" is /git:commit), each part sanitized as Gemini does; the user's
+// files come before the folder's. A file Gemini would refuse is skipped. Extensions' commands are
+// not read (which extensions are active is Gemini's).
 export function parseGeminiCommands(stdout: string): SlashCommand[] | null {
   const parts = stdout.split('\x1E')
   if (!parts.some(p => /^end\r?\n?$/.test(p))) return null
-  const found: Record<'user' | 'project', SlashCommand[]> = { user: [], project: [] }
+  const files: GeminiFile[] = []
   for (const part of parts.slice(1)) {
     const nl = part.indexOf('\n')
     const head = /^(user|project) (.+)\.toml$/.exec(nl < 0 ? part : part.slice(0, nl))
-    const body = part.slice(nl + 1)
-    if (!head || tomlString(body, 'prompt') === null) continue
+    const file = head ? geminiFile(part.slice(nl + 1)) : null
+    if (!head || !file) continue
     const name = head[2]!.split('/').map((s) => {
       const c = s.replace(/[^\w\-.]/g, '_')
       return c.length > 50 ? `${c.slice(0, 47)}...` : c
     }).join(':')
-    const desc = text(tomlString(body, 'description') || `Custom command from ${head[2]!.split('/').pop()}.toml`)
-    found[head[1] as 'user' | 'project'].push({ name, kind: 'command', aliases: undefined, desc, hint: undefined })
+    const desc = text(file.description || `Custom command from ${head[2]!.split('/').pop()}.toml`)
+    files.push({ name, scope: head[1] === 'user' ? 'user' : 'workspace', desc })
   }
-  return finish([...found.project, ...found.user])
+  return finish(resolveGemini(files).map(f => ({ name: f.name, kind: 'command', aliases: undefined, desc: f.desc, hint: undefined })))
 }
 
 const PARSE: Record<Agent, (stdout: string) => SlashCommand[] | null> = { omp: parseOmpCommands, claude: parseClaudeCommands, opencode: parseOpencodeCommands, pi: parsePiCommands, gemini: parseGeminiCommands }

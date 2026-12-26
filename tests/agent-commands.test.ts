@@ -655,13 +655,14 @@ exec sleep 15
   })
 })
 
-// Gemini CLI 0.74.1 command files: user ones (one in a folder, one without a prompt) and the
-// project's, whose shared.toml hides the user's.
+// Gemini CLI 0.74.1 command files: the user's (one in a folder, one named like a built-in, one
+// without a prompt) and the project's, both with a shared.toml.
 describe('Gemini CLI command files', () => {
   const fixtures = path.join(import.meta.dirname, 'fixtures/gemini-commands')
   const GEMINI_BUILTINS = BUILTIN_COMMANDS.gemini.map(c => c.name)
+  const cmd = (name: string, desc: string) => ({ name, kind: 'command', desc, hint: undefined, aliases: undefined })
 
-  it('lists the project’s commands, then the user’s, then the built-ins, never running a file', async () => {
+  it('names them as Gemini does, a clash renamed and a built-in kept, then the built-ins, never running a file', async () => {
     const project = folder()
     const { core, commands } = setup([pane('w1:p5', 't5', 'gemini', project), pane('w1:p6', 't6', 'gemini', null)])
     core.install('gemini', '')
@@ -670,16 +671,19 @@ describe('Gemini CLI command files', () => {
     const list = await commands.list('w1:p5')
     expect(list.agent).toBe('gemini')
     expect(list.error).toBeUndefined()
-    expect(list.commands.slice(0, 4)).toEqual([
-      { name: 'my_notes', kind: 'command', desc: 'Custom command from my notes.toml', hint: undefined, aliases: undefined },
-      { name: 'shared', kind: 'command', desc: 'Deploy the project\'s version', hint: undefined, aliases: undefined },
-      { name: 'git:commit', kind: 'command', desc: 'Write a commit message for {{args}}', hint: undefined, aliases: undefined },
-      { name: 'review', kind: 'command', desc: 'Review the staged changes', hint: undefined, aliases: undefined },
+    expect(list.commands.slice(0, 6)).toEqual([
+      cmd('user.clear', 'Clear my notes'),
+      cmd('git:commit', 'Write a commit message for {{args}}'),
+      cmd('review', 'Review the staged changes'),
+      cmd('my_notes', 'Custom command from my notes.toml'),
+      cmd('user.shared', 'The user\'s version'),
+      cmd('workspace.shared', 'Deploy the project\'s version'),
     ])
-    expect(list.commands.slice(4).map(c => c.name)).toEqual(GEMINI_BUILTINS)
+    expect(list.commands.slice(6).map(c => c.name)).toEqual(GEMINI_BUILTINS)
+    expect(list.commands.find(c => c.name === 'clear')!.desc).toBe('Clear the screen and start a new session')
     expect(() => core.ran('gemini')).toThrow() // never started: `command -v` only
     // In the home folder, its .gemini/commands is the user's, read once.
-    expect((await commands.list('w1:p6')).commands.map(c => c.name).slice(0, 3)).toEqual(['git:commit', 'review', 'shared'])
+    expect((await commands.list('w1:p6')).commands.map(c => c.name).slice(0, 4)).toEqual(['user.clear', 'git:commit', 'review', 'shared'])
   })
 
   it('says when Gemini is not there, and has nothing from a cut output', async () => {

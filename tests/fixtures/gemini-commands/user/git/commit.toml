@@ -1,2 +1,2 @@
-description = 'Write a commit message for {{args}}'
-prompt = "Write a commit message. \"Short\" first line."
+"description" = 'Write a commit message for {{args}}'
+"prompt" = "Write a commit message. \"Short\" first line."
