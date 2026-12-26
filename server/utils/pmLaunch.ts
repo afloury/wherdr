@@ -267,24 +267,37 @@ export async function prepareTmp(deps: Pick<CoreAdminDeps, 'call'>, on: string |
 }
 // Gemini CLI (0.74) has no option nor environment variable that keeps it from
 // updating itself (an npm install does, in the background) or makes it read
-// AGENTS.md: its workspace settings do both, written into the worktree ($1)
-// when it has none of its own, and ignored through info/exclude. Its trusted
-// folders (geminiTrust, the input) go to $2. Prints `own` when the worktree's
-// own settings were kept.
-const GEMINI_SETTINGS = JSON.stringify({ general: { enableAutoUpdate: false, enableAutoUpdateNotification: false }, context: { fileName: ['AGENTS.md', 'GEMINI.md'] } })
+// AGENTS.md: its workspace settings (<worktree>/.gemini/settings.json, over the
+// user's) do both. wherdr's keys are set in that file, made if missing, kept
+// with the rest of a repository's own (its context files first): new, it is
+// ignored through info/exclude; the repository's, its change is hidden from
+// git (skip-worktree), so neither is ever committed. Its trusted folders
+// (geminiTrust, the input) go to $2. Prints `own` for the repository's file.
+const GEMINI_MERGE = `const fs = require("fs"), f = process.argv[1], obj = v => v && typeof v === "object" && !Array.isArray(v)
+const s = fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, "utf8")) : {}
+if (!obj(s)) throw new Error(f + " is not a JSON object")
+const g = s.general = obj(s.general) ? s.general : {}, c = s.context = obj(s.context) ? s.context : {}
+g.enableAutoUpdate = false; g.enableAutoUpdateNotification = false
+c.fileName = [...new Set([...[].concat(c.fileName ?? []), "AGENTS.md", "GEMINI.md"])]
+fs.writeFileSync(f, JSON.stringify(s, null, 2) + "\\n")`
 export const GEMINI_SCRIPT = `dir=$1 s=$1/.gemini/settings.json
 mkdir -p "$(dirname "$2")" && cat > "$2" || exit 1
+mkdir -p "$dir/.gemini" && node -e '${GEMINI_MERGE}' "$s" || exit 1
+if git -C "$dir" ls-files --error-unmatch .gemini/settings.json >/dev/null 2>&1; then
+  git -C "$dir" update-index --skip-worktree .gemini/settings.json && echo own; exit
+fi
 x=$(git -C "$dir" rev-parse --git-path info/exclude) || exit 1
 case $x in /*) ;; *) x=$dir/$x;; esac
-if [ -e "$s" ]; then grep -qxF /.gemini/settings.json "$x" 2>/dev/null || echo own; exit 0; fi
+grep -qxF /.gemini/settings.json "$x" 2>/dev/null && exit 0
 mkdir -p "$(dirname "$x")" || exit 1
 [ -s "$x" ] && [ -n "$(tail -c1 "$x")" ] && echo >> "$x"
-echo /.gemini/settings.json >> "$x" && mkdir -p "$dir/.gemini" && printf '%s\\n' '${GEMINI_SETTINGS}' > "$s"`
-// Before a Gemini worker or reviewer starts. why: it may not start; note: for the task's log.
+echo /.gemini/settings.json >> "$x"`
+// Before a Gemini worker or reviewer starts (node found as the agent's line finds it).
+// why: it may not start; note: for the task's log.
 export async function prepareGemini(deps: Pick<CoreAdminDeps, 'call'>, on: string | undefined, worktree: string, outside: string[]) {
-  const r = await exec(deps, on, GEMINI_SCRIPT, [worktree, geminiTrustFile(worktree)], geminiTrust(worktree, outside))
-  if (r.code !== 0) return { why: `Could not write Gemini's trusted folders and settings in the worktree: ${r.err || r.out || `exit code ${r.code}`}` }
-  return r.out.includes('own') ? { note: 'the worktree has its own .gemini/settings.json: kept, so Gemini may update itself and skip AGENTS.md' } : {}
+  const r = await exec(deps, on, `${PATH_SETUP}; ${GEMINI_SCRIPT}`, [worktree, geminiTrustFile(worktree)], geminiTrust(worktree, outside))
+  if (r.code !== 0) return { why: `Could not write Gemini's trusted folders and no-update settings in the worktree: ${(r.err || r.out).split('\n').slice(-3).join(' ') || `exit code ${r.code}`}` }
+  return r.out.includes('own') ? { note: "Gemini: auto-update off and AGENTS.md set in the repository's own .gemini/settings.json, a change hidden from git (skip-worktree)" } : {}
 }
 const NOT_FOUND = '127' // the shell found no such program: starting again cannot help
 

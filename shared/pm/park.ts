@@ -83,9 +83,10 @@ export function resumeText(task: Task, tasks: Task[], projects: Project[]): stri
   return [`You were waiting for ${shownTaskId(projects, task.parked!.on)}: ${task.parked!.need}`, ...lines, 'Update your branch with what you need, then go on with your task.'].join('\n')
 }
 
-// Whether an ended worker's conversation can be taken up again: Claude's (its id, pinned at
-// launch) and omp's (its session file, once known). Any other agent is not ended while its task waits.
-export const canTakeUp = (r: { program?: string, session?: string }) => (r.program === 'claude' || r.program === 'omp') && !!r.session
+// Whether an ended worker's conversation can be taken up again: Claude's and Gemini's (its id,
+// pinned at launch) and omp's (its session file, once known). Any other agent is not ended while its task waits.
+export const takesUp = (program?: string) => program === 'claude' || program === 'gemini' || program === 'omp'
+export const canTakeUp = (r: { program?: string, session?: string }) => takesUp(r.program) && !!r.session
 
 // A started task a coordinator pauses to free its machine: why not, or undefined.
 // Only a worker's step: the worker is what the engine starts again.
@@ -100,7 +101,7 @@ export function roomPauseRefusal(task: Task, holder: string | undefined, live: {
   if (!live.length) return `${task.id} has no agent running: it holds no room`
   const worker = live.find(r => r.role === 'worker')
   if (worker?.program === 'omp' && !worker.session) return `${task.id}'s omp worker has no session wherdr knows yet (omp writes it with its first reply): try again in a minute, or stop it instead`
-  if (!worker || !canTakeUp(worker)) return `${task.id}'s worker conversation cannot be taken up again later (only a Claude or omp worker's can): stop it instead, or let it finish`
+  if (!worker || !canTakeUp(worker)) return `${task.id}'s worker conversation cannot be taken up again later (only a Claude, Gemini or omp worker's can): stop it instead, or let it finish`
 }
 
 // task edit --after on a started task (deferRefusal): only a stopped one at its worker's step

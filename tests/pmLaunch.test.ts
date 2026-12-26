@@ -79,18 +79,29 @@ describe('worker plan and command line', () => {
     expect(JSON.parse(geminiTrust('/w', outsideDirs('/h/t/W-1/i.md', ['/h/ctx'])))).toEqual({ '/w': 'TRUST_FOLDER', '/h/t/W-1': 'TRUST_FOLDER', '/h/ctx': 'TRUST_FOLDER' })
   })
 
-  it("writes Gemini's trusted folders and no-update settings, ignored by git, never over the worktree's own", async () => {
+  it("writes Gemini's trusted folders and no-update settings, never committed, also into the repository's own", async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), 'pm-gemini-'))
     const sh = () => execFileSync('sh', ['-c', GEMINI_SCRIPT, 'sh', root, `${root}/.wherdr-tmp/g.json`], { input: '{"x":1}\n', encoding: 'utf8' })
+    const git = (...a: string[]) => execFileSync('git', ['-C', root, ...a], { encoding: 'utf8' })
+    const settings = async () => JSON.parse(await fs.readFile(`${root}/.gemini/settings.json`, 'utf8'))
     try {
       execFileSync('git', ['init', '-q', root])
       expect(sh()).toBe('')
       expect(await fs.readFile(`${root}/.wherdr-tmp/g.json`, 'utf8')).toBe('{"x":1}\n')
-      expect(JSON.parse(await fs.readFile(`${root}/.gemini/settings.json`, 'utf8'))).toMatchObject({ general: { enableAutoUpdate: false }, context: { fileName: ['AGENTS.md', 'GEMINI.md'] } })
-      expect(execFileSync('git', ['-C', root, 'status', '--porcelain', '--untracked-files=all'], { encoding: 'utf8' })).toBe('?? .wherdr-tmp/g.json\n')
-      expect(sh()).toBe('') // again: its own file, kept
-      await fs.rm(`${root}/.git/info/exclude`)
-      expect(sh().trim()).toBe('own') // the repository's own settings: left alone
+      expect(await settings()).toEqual({ general: { enableAutoUpdate: false, enableAutoUpdateNotification: false }, context: { fileName: ['AGENTS.md', 'GEMINI.md'] } })
+      expect(git('status', '--porcelain', '--untracked-files=all')).toBe('?? .wherdr-tmp/g.json\n')
+      expect(sh()).toBe('') // again: the same file
+      // The repository's own, tracked: wherdr's keys win, the rest is kept, git sees no change.
+      await fs.rm(`${root}/.wherdr-tmp`, { recursive: true })
+      await fs.writeFile(`${root}/.git/info/exclude`, '')
+      await fs.writeFile(`${root}/.gemini/settings.json`, '{"general":{"enableAutoUpdate":true,"vimMode":true},"context":{"fileName":"CUSTOM.md"}}')
+      git('add', '.'); git('-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', 'own')
+      expect(sh().trim()).toBe('own')
+      expect(await settings()).toEqual({ general: { enableAutoUpdate: false, vimMode: true, enableAutoUpdateNotification: false }, context: { fileName: ['CUSTOM.md', 'AGENTS.md', 'GEMINI.md'] } })
+      expect(git('status', '--porcelain', '--untracked-files=all')).toBe('?? .wherdr-tmp/g.json\n')
+      // A file node cannot read as JSON: refused, so the agent does not start.
+      await fs.writeFile(`${root}/.gemini/settings.json`, '// comment\n{}')
+      expect(() => execFileSync('sh', ['-c', GEMINI_SCRIPT, 'sh', root, `${root}/g.json`], { input: '', stdio: 'pipe' })).toThrow()
     } finally { await fs.rm(root, { recursive: true, force: true }) }
   })
 
@@ -480,6 +491,19 @@ describe('startTask', () => {
     expect((await resumeInterrupted(deps)).resumed).toEqual(['WEB-1'])
     expect(killed).toEqual([worker.terminal])
     expect(runs).toHaveLength(2)
+  })
+
+  it('a Gemini worker interrupted goes on in its pinned session', async () => {
+    const { store, deps, runs, machine } = await setup({ installed: ['gemini'], template: { ...template, prefs: { agent: 'gemini', model: 'gemini-2.5-pro' } } })
+    await startTask(deps, 'WEB-1')
+    const worker = (await store.runs())[0]!
+    expect(runs[0]!.line).toContain(`'--session-id' '${worker.session}'`)
+    const [i] = await store.addIncidents([{ at: Date.now(), machine, label: machine, cause: 'restart', evidence: [], tasks: ['WEB-1'], runs: [worker.id] }])
+    await store.saveRun({ ...worker, state: 'ended', endedBy: 'lost' })
+    await interruptTask(deps, (await store.task('WEB-1'))!, i!)
+    expect((await resumeInterrupted(deps)).resumed).toEqual(['WEB-1'])
+    expect(runs[1]!.line).toMatch(new RegExp(`'--resume' '${worker.session}' '--prompt-interactive' 'You were interrupted`))
+    expect((await store.runs()).at(-1)!.session).toBe(worker.session)
   })
 
   it('a kept terminal herdr-core never respawns (a bare shell, the restart\'s reason still set) is killed after a few minutes, and the worker starts again', async () => {

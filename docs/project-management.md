@@ -698,16 +698,19 @@ Like omp, it has no quota reading and opens no login incident.
 any other name is refused. It starts in yolo mode, like Codex and omp, with its
 conversation id pinned as Claude's (`exec gemini --approval-mode yolo
 --include-directories <task folder> --model <model> --session-id <id>
---prompt-interactive '<message>'`); a released or paused worker takes it up again
-(`--resume <id>`). The task's folder and its context folders are in its workspace
+--prompt-interactive '<message>'`); it takes it up again (`--resume <id>`) wherever a
+Claude worker's is: after a pause for room, a park, a release or an incident. The task's folder and its context folders are in its workspace
 (`--include-directories`: its file tools refuse any other path), and they and the
 worktree are trusted for that process only (`GEMINI_CLI_TRUSTED_FOLDERS_PATH`, a
 file in the worktree's `.wherdr-tmp`; your own trusted folders are left as they
 are), so no trust dialog shows. Gemini has no option to stop it from updating
-itself, nor to read `AGENTS.md`: wherdr writes the worktree's
+itself, nor to read `AGENTS.md`: wherdr sets them in the worktree's
 `.gemini/settings.json` (auto-update and its notice off, `AGENTS.md` and
-`GEMINI.md` as context files), ignored by git; a worktree whose repository has
-its own is left alone, and the task's log says so. `~/.gemini` is never
+`GEMINI.md` added to the context files), which wins over `~/.gemini`. A new file is
+ignored by git; in a repository that has its own, the rest of it is kept and
+the change is hidden from git (`git update-index --skip-worktree`), so it is
+never committed, and the task's log says so. A file that is not plain JSON
+(comments) cannot be changed: the agent is not started, and the task waits saying why. `~/.gemini` is never
 changed. Gemini has no effort option (the task shows *effort not supported*),
 no quota reading, and opens no login incident; the
 ready check (*Start on…* below) says when no Gemini login is found (an API
@@ -2278,7 +2281,7 @@ repository says so: `hc label "$HC_TERMINAL_ID" "wherdr.report=blocked:on WHR-12
   `wherdr pm task edit <task> --after <new task>` (allowed on a parked task).
 
 Once every task it waits for is done, the worker's conversation is taken up
-again (the same Claude or omp session, not a fresh start), told what changed: each
+again (the same Claude, Gemini or omp session, not a fresh start), told what changed: each
 task's title, PR and report. A task that would close a cycle (WHR-12 already
 waits for this one, directly or not) is refused: this task is not parked, its
 worker is told, and the coordinator gets one wake with a decision: pull the
@@ -2298,7 +2301,7 @@ in a wake, one you stopped yourself.
 A coordinator that only needs to free a crowded machine pauses a started task
 instead of stopping it: `wherdr pm task stop <task> --for-room --reason "machine over its cap"`,
 in your turn or in a wake, for a task at its worker's step that does not wait
-for you, and whose worker's conversation can be taken up again (a Claude worker,
+for you, and whose worker's conversation can be taken up again (a Claude or Gemini worker,
 or an omp worker that has replied once; another is refused: stop it instead).
 The task is **parked** the same way:
 
