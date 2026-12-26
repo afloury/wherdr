@@ -8,6 +8,7 @@ import { exec, runOn, type PmLaunchDeps } from './pmLaunch'
 import { contextBase, staleSnapshots } from '../../shared/pm/context'
 import { homeOf } from './coreCreate'
 import { taskPaths, taskPlan } from '../../shared/pm/run'
+import { taskWorker } from '../../shared/pm/attempts'
 import { cloneOn } from '../../shared/pm/project'
 import { cleanupOf, cleanupRefusal, factsRefusal, mergedCommit, parseFacts } from '../../shared/pm/cleanup'
 import { KILL_UNDER } from '../../shared/pm/procs'
@@ -154,7 +155,7 @@ async function clean(deps: Deps, id: string) {
   const p = (await store.projects()).find(x => x.key === task.project)
   if (!p) return
   const runs = await store.runs()
-  const run = runs.filter(r => r.task === task.id && r.role === 'worker').sort((a, b) => b.startedAt - a.startedAt)[0]
+  const run = taskWorker(runs, task)
   const finish = async (text?: string) => {
     const fresh = (await store.task(id)) ?? task
     const out = { ...fresh, cleanup: { done: true as const } }
