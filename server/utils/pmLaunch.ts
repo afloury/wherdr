@@ -29,12 +29,13 @@ import { branchFor } from '../../shared/pm/branchName'
 import { showIds, shownKey, shownTaskId } from '../../shared/pm/projectKey'
 import { namedAgents } from './settings'
 import { agentsMissing } from '../../shared/pm/namedAgents'
-import { LABEL, TMP_DIR, WS_FILES_SCRIPT, parseWsFiles, wsFilesSection, agentEnv, agentLine, hookGuards, outsideDirs, geminiTrust, geminiTrustFile, isAuthFailure, instructionsText, shotStep, startBase, taskPlan, workflowBaseNote, missingBaseNote, startMissing, reconcile, runLabels, sameAgent, taskPaths, tmpDirs, tmpRefusal, taskAgents, workerPlan, type Run, type Task } from '../../shared/pm/run'
+import { LABEL, TMP_DIR, WS_FILES_SCRIPT, parseWsFiles, wsFilesSection, agentEnv, agentLine, hookGuards, outsideDirs, geminiTrust, geminiTrustFile, isAuthFailure, instructionsText, shotStep, startBase, taskPlan, workflowBaseNote, missingBaseNote, startMissing, reconcile, runLabels, sameAgent, taskPaths, tmpDirs, tmpRefusal, taskAgents, workerFallback, workerPlan, programName, type Run, type Task } from '../../shared/pm/run'
 import { isOpen, type Incident, type Recovery } from '../../shared/pm/incident'
 import { heldRuns, noteReach, recordGone, type CoreList } from './pmIncidents'
 import { interruptTask } from './pmRecovery'
 import { pmDir, shortTmps } from './pmHome'
 import { bindOpencodeTerminal, newOpencodeAccess, trackOpencodeSession } from './opencodeApi'
+import { accountOut } from '../../shared/pm/pace'
 import { INSTRUCTIONS_CAP, repoPath, workspaceInstructions, workspaceOf, workspaceSkills } from '../../shared/pm/workspace'
 import { contextArgs, contextLine, contextMembers, contextRoot, contextSection, taskContext, type ContextFolder } from '../../shared/pm/context'
 import type { Template } from '../../shared/pm/workflow'
@@ -516,7 +517,7 @@ async function startOnce(deps: PmLaunchDeps, id: unknown, { handover, revive, on
   const t = p ? await store.workflow(p.key) : null
   if (!t) return wait(store, task, `The project has no workflow: ask its coordinator to propose one in ${projectPlace(task.project, 'workflow')}`)
   const named = await namedAgents()
-  const plan = workerPlan(t, task, named)
+  let plan = workerPlan(t, task, named)
   if ('reason' in plan) return wait(store, task, plan.reason)
   // Stopped at a step the worker does not hold (the review): no new worker. That
   // step's holder is told again (the reviewer started again) by the next advance
@@ -537,6 +538,15 @@ async function startOnce(deps: PmLaunchDeps, id: unknown, { handover, revive, on
   try { ({ on, m: { label } } = machineOn(deps, machine)) } catch (e) {
     if (by === 'engine' && !revive && !asRead.step?.started && outOfReach(e)) throw e // startTask holds it
     return wait(store, task, (e as Error).message)
+  }
+  // The worker's account out on this machine, or its agent hit its usage limit at this step (pmAdvance.ts): its fallback starts instead.
+  const fallback = workerFallback(t, task, named)
+  const out = !fallback ? undefined : task.fellBack !== undefined && task.fellBack === task.step?.since ? `${programName(plan.program)} hit its usage limit`
+    : accountOut(await (await import('./pmIncidents')).readAccounts(deps), plan.program, machine, Date.now())
+  if (out && fallback) {
+    if ('reason' in fallback) return wait(store, task, `${out}: ${fallback.reason}`)
+    plan = fallback
+    task = await store.logTask(task, 'engine', `${out}: the fallback worker starts instead (${plan.program} ${plan.model})`)
   }
   if (!(await kindsOf(deps, on)).includes(plan.program)) return wait(store, task, `${plan.program} is not installed on ${label}`)
   const lacking = agentsMissing(taskAgents(t, task, named), named, machine)
@@ -615,7 +625,7 @@ async function startOnce(deps: PmLaunchDeps, id: unknown, { handover, revive, on
   // omp's: checked on the plan started here, which may have changed since the caller read the task.
   const changed = resume?.program === 'omp' && !sameAgent(resume, plan)
   if (changed) task = await store.logTask(task, 'engine', `its conversation could not be taken up again (${AGENT_CHANGED}): a new agent reads a handover note`)
-  const taken = !changed && (resume?.program ?? 'claude') === plan.program && ['claude', 'codex', 'opencode', 'omp', 'gemini'].includes(plan.program) ? resume : undefined
+  const taken = !changed && (!out || (!!resume && sameAgent(resume, plan))) && (resume?.program ?? 'claude') === plan.program && ['claude', 'codex', 'opencode', 'omp', 'gemini'].includes(plan.program) ? resume : undefined
   const session = () => (plan.program === 'claude' || plan.program === 'gemini' ? { session: randomUUID() } : {})
   const { command: _command, ...who } = plan
   let run: Run = { id: randomUUID().replace(/-/g, '').slice(0, 12), task: task.id, role: 'worker', ...who, machine, ...paths, attempt: 1, state: 'starting', startedAt: Date.now(), ...(taken ? { session: taken.session } : session()), ...(ctx.folders.length ? { context: ctx.folders } : {}) }

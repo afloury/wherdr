@@ -56,7 +56,7 @@ const ready = ref<Record<string, string>>({}) // each other machine's last readi
 const loaded = ref(false)
 const error = ref('')
 const busy = ref('')
-const form = reactive({ name: '', coordinatorName: '', key: '', color: '', base: '', branchName: '', commitMessage: '', onStateCommand: '', onStateEvents: ['done'] as string[], onStateRepeat: false, archiveAfter: '', releaseIdle: String(DEFAULT_RELEASE_IDLE_MIN), deleteBranch: true, agent: '', model: '', reviewAgent: '', reviewModel: '', reviewFallbackAgent: '', reviewFallbackModel: '', reach: {} as Record<string, string>, stopWoken: 'default' as 'default' | 'on' | 'off' })
+const form = reactive({ name: '', coordinatorName: '', key: '', color: '', base: '', branchName: '', commitMessage: '', onStateCommand: '', onStateEvents: ['done'] as string[], onStateRepeat: false, archiveAfter: '', releaseIdle: String(DEFAULT_RELEASE_IDLE_MIN), deleteBranch: true, agent: '', model: '', reviewAgent: '', reviewModel: '', fallbackAgent: '', fallbackModel: '', reviewFallbackAgent: '', reviewFallbackModel: '', reach: {} as Record<string, string>, stopWoken: 'default' as 'default' | 'on' | 'off' })
 const others = computed(() => (props.projects ?? []).filter(x => x.key !== p.value.key))
 // The sheet's latest copy of the project (a save answers before the prop follows).
 const last = shallowRef(props.project)
@@ -85,7 +85,7 @@ async function load(x = p.value) {
   loaded.value = true
 }
 // A workspace's base, branch name, archive delay and delete-branch are in its shared settings (liftShared).
-const fill = (raw: Project, prefs: Prefs, x = liftShared(raw)) => Object.assign(form, { name: x.name, coordinatorName: x.coordinatorName ?? '', key: shownKey(x), color: x.color ?? '', base: x.base ?? '', branchName: x.branchName ?? '', commitMessage: (x.kind === 'workspace' ? x.shared?.commitMessage : x.commitMessage) ?? '', ...onStateForm(x.kind === 'workspace' ? x.shared?.onStateChange : x.onStateChange), archiveAfter: String(archiveDays(x)), releaseIdle: String(x.releaseIdleMinutes ?? DEFAULT_RELEASE_IDLE_MIN), stopWoken: x.stopWoken === undefined ? 'default' : x.stopWoken ? 'on' : 'off', deleteBranch: x.deleteBranch !== false, agent: prefs.agent ?? '', model: prefs.model ?? '', reviewAgent: prefs.reviewAgent ?? '', reviewModel: prefs.reviewModel ?? '', reviewFallbackAgent: prefs.reviewFallbackAgent ?? '', reviewFallbackModel: prefs.reviewFallbackModel ?? '', reach: Object.fromEntries((x.reach ?? []).map(r => [r.project, r.level])) })
+const fill = (raw: Project, prefs: Prefs, x = liftShared(raw)) => Object.assign(form, { name: x.name, coordinatorName: x.coordinatorName ?? '', key: shownKey(x), color: x.color ?? '', base: x.base ?? '', branchName: x.branchName ?? '', commitMessage: (x.kind === 'workspace' ? x.shared?.commitMessage : x.commitMessage) ?? '', ...onStateForm(x.kind === 'workspace' ? x.shared?.onStateChange : x.onStateChange), archiveAfter: String(archiveDays(x)), releaseIdle: String(x.releaseIdleMinutes ?? DEFAULT_RELEASE_IDLE_MIN), stopWoken: x.stopWoken === undefined ? 'default' : x.stopWoken ? 'on' : 'off', deleteBranch: x.deleteBranch !== false, agent: prefs.agent ?? '', model: prefs.model ?? '', reviewAgent: prefs.reviewAgent ?? '', reviewModel: prefs.reviewModel ?? '', fallbackAgent: prefs.fallbackAgent ?? '', fallbackModel: prefs.fallbackModel ?? '', reviewFallbackAgent: prefs.reviewFallbackAgent ?? '', reviewFallbackModel: prefs.reviewFallbackModel ?? '', reach: Object.fromEntries((x.reach ?? []).map(r => [r.project, r.level])) })
 // The On state change command and its events (none set: done ticked, for a first command).
 const onStateForm = (o?: OnStateChange) => ({ onStateCommand: o?.command ?? '', onStateEvents: o ? [...o.events] : ['done'], onStateRepeat: o?.repeatWaits === true })
 const onStateBody = () => ({ command: form.onStateCommand, events: form.onStateEvents, ...(form.onStateRepeat && form.onStateEvents.includes('waits') ? { repeatWaits: true } : {}) })
@@ -159,12 +159,12 @@ const send = async () => {
   loadTaskAgents()
 }
 const auto = useAutosave(send, invalid)
-const GROUP: Record<string, string> = { instrFiles: 'instrMode', color: 'key', agent: 'worker', model: 'worker', reviewAgent: 'reviewer', reviewModel: 'reviewer', reviewFallbackAgent: 'fallback', reviewFallbackModel: 'fallback', noShare: 'share', onStateCommand: 'onState', onStateEvents: 'onState', onStateRepeat: 'onState' }
+const GROUP: Record<string, string> = { instrFiles: 'instrMode', color: 'key', agent: 'worker', model: 'worker', reviewAgent: 'reviewer', reviewModel: 'reviewer', fallbackAgent: 'workerFallback', fallbackModel: 'workerFallback', reviewFallbackAgent: 'fallback', reviewFallbackModel: 'fallback', noShare: 'share', onStateCommand: 'onState', onStateEvents: 'onState', onStateRepeat: 'onState' }
 // The key is typed in keyInput and saved only on blur or Enter (commitKey): a
 // pause mid-rename would make a partial key a real rename and a former key for good.
 const keyInput = ref('')
 const commitKey = () => { form.key = keyInput.value }
-const TYPED = ['name', 'coordinatorName', 'branchName', 'commitMessage', 'onStateCommand', 'model', 'reviewModel', 'reviewFallbackModel', 'copy', 'share', 'lockfile', 'command', 'timeout', 'instrFiles']
+const TYPED = ['name', 'coordinatorName', 'branchName', 'commitMessage', 'onStateCommand', 'model', 'reviewModel', 'fallbackModel', 'reviewFallbackModel', 'copy', 'share', 'lockfile', 'command', 'timeout', 'instrFiles']
 let filling = false
 for (const [o, keys] of [[form, Object.keys(form)], [setup, Object.keys(setup)], [instr, Object.keys(instr)]] as const)
   for (const k of keys) watch(() => JSON.stringify((o as Record<string, unknown>)[k]), () => { if (!filling) auto.change(GROUP[k] ?? k, !TYPED.includes(k)) }, { flush: 'sync' })
@@ -223,13 +223,14 @@ const visibilityItems = [
 // The agents its tasks start with: the offered programs, or the workflow's default.
 const agentItems = computed(() => [
   { label: tl('Default'), value: NONE },
-  ...[...new Set([...offerAgents().filter(k => k !== 'shell'), form.agent, form.reviewAgent, form.reviewFallbackAgent].filter(Boolean))].map(k => ({ label: kindLabel(k), value: k })),
+  ...[...new Set([...offerAgents().filter(k => k !== 'shell'), form.agent, form.reviewAgent, form.fallbackAgent, form.reviewFallbackAgent].filter(Boolean))].map(k => ({ label: kindLabel(k), value: k })),
 ])
 // The fallback has no default: none, or the agent the user picks.
 const fallbackItems = computed(() => [{ label: tl('None'), value: NONE }, ...agentItems.value.slice(1)])
-const agentModel = (k: 'agent' | 'reviewAgent' | 'reviewFallbackAgent') => computed({ get: () => orNone(form[k]), set: (v: string) => { form[k] = fromNone(v) } })
+const agentModel = (k: 'agent' | 'reviewAgent' | 'fallbackAgent' | 'reviewFallbackAgent') => computed({ get: () => orNone(form[k]), set: (v: string) => { form[k] = fromNone(v) } })
 const agent = agentModel('agent')
 const reviewAgent = agentModel('reviewAgent')
+const workerFallback = agentModel('fallbackAgent')
 const fallbackAgent = agentModel('reviewFallbackAgent')
 // No working branch set: the branch its workflow opens PRs to, where tasks then start.
 const fromWorkflow = computed(() => (form.base ? undefined : Object.keys(workflow.value?.taskTypes ?? {}).map(k => workflowBase(workflow.value, k)).find(Boolean)))
@@ -431,6 +432,12 @@ async function remove() {
                 <small v-if="auto.errors.worker" class="form-error pm-field-error" role="alert">{{ t(auto.errors.worker) }}</small>
               </span>
               <span class="pm-col pm-agent">
+                <span class="field-label">{{ tl('Fallback') }}<SavedMark :s="auto.state.workerFallback" /></span>
+                <USelect v-model="workerFallback" :items="fallbackItems" size="lg" class="w-full" :aria-label="tl('Worker fallback agent')" data-testid="pm-worker-fallback-agent" />
+                <UInput v-model="form.fallbackModel" size="lg" class="w-full mono" :placeholder="tl('model, or same')" :aria-label="tl('Worker fallback model')" maxlength="80" />
+                <small v-if="auto.errors.workerFallback" class="form-error pm-field-error" role="alert">{{ t(auto.errors.workerFallback) }}</small>
+              </span>
+              <span class="pm-col pm-agent">
                 <span class="field-label">{{ tl('Reviewer') }}<SavedMark :s="auto.state.reviewer" /></span>
                 <USelect v-model="reviewAgent" :items="agentItems" size="lg" class="w-full" :aria-label="tl('Reviewer agent')" />
                 <UInput v-model="form.reviewModel" size="lg" class="w-full mono" :placeholder="tl('default model')" :aria-label="tl('Reviewer model')" maxlength="80" />
@@ -444,7 +451,7 @@ async function remove() {
               </span>
             </div>
           </template>
-          <small v-if="workflow" class="muted">{{ tl('Fallback: the reviewer started instead while the reviewer\'s account is out of quota. None: reviews wait for it.') }}</small>
+          <small v-if="workflow" class="muted">{{ tl('Fallback: the agent started instead while the worker\'s or the reviewer\'s account is out of quota (a worker on its usage limit mid-step hands over once per step). None: it waits for the reset.') }}</small>
           <template v-if="workflow">
             <span class="field-label pm-later">{{ tl('Worktree setup') }}</span>
             <ProjectFollow :project="last" field="worktree" :workspace="wsName" :own-workflow="!inherited" @followed="followed" />
