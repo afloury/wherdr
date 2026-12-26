@@ -80,7 +80,7 @@ it('Check recipe waits for a computer, sends what it showed, and follows it to t
   try {
     envMachine.value = undefined
     const c = { id: 'ab', recipe: 'docker', machine: '', at: 1, state: 'creating', hash: 'h1' }
-    const { w, calls, press } = await mount([[200, view({ approved: 1 })], [200, [c]]], {}, [[200, []], [200, [{ ...c, state: 'destroying', stuck: 'no link', next: 2, byHand: 'cd x && ./destroy' }]], [200, [{ ...c, state: 'gone', error: 'create failed', unlimited: ['disk'] }]]])
+    const { w, calls, press } = await mount([[200, view({ approved: 1 })], [200, [c]]], {}, [[200, []], [200, [{ ...c, state: 'destroying', stuck: 'no link', next: 2, byHand: 'cd x && ./destroy' }]], [200, [{ ...c, state: 'cloning', sent: ['.netrc'] }]], [200, [{ ...c, state: 'gone', error: 'create failed', unlimited: ['disk'], sent: [] }]]])
     const button = () => w.get('[data-testid="env-check"]'), said = () => w.get('[data-testid="env-check-state"]').text()
     await press('env-read')
     expect(button().attributes('disabled')).toBeDefined()
@@ -92,7 +92,9 @@ it('Check recipe waits for a computer, sends what it showed, and follows it to t
     await vi.advanceTimersByTimeAsync(2000)
     expect(said()).toMatch(/ab is not removed.*no link.*cd x && .\/destroy/)
     await vi.advanceTimersByTimeAsync(2000)
-    expect(said()).toMatch(/Check failed.*Nothing is left there.*create failed.*Not limited by this recipe: disk/)
+    expect(said()).toMatch(/cloning the project into the environment.*Your files sent into it: \.netrc\./)
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(said()).toMatch(/Check failed.*Nothing is left there.*create failed.*None of your files was sent.*Not limited by this recipe: disk/)
     expect(button().attributes('disabled')).toBeUndefined()
     await vi.advanceTimersByTimeAsync(60_000)
     expect(calls).toHaveLength(2)
@@ -115,6 +117,12 @@ it('never shows the result of an earlier version of a recipe', async () => {
   const { w } = await mount([[200, view({ approved: 1 })]], { auto: true }, [[200, [c]]])
   await flushPromises()
   expect([w.findAll('[data-testid="env-recipe"]').length, w.find('[data-testid="env-check-state"]').exists()]).toEqual([1, false])
+})
+
+it('does not say linked or ready of a check made before it did that', async () => {
+  const { w } = await mount([[200, view({ approved: 1 })]], { auto: true }, [[200, [{ id: 'ab', recipe: 'docker', machine: '', at: 1, state: 'gone', hash: 'h1' }]]])
+  await flushPromises()
+  expect(w.get('[data-testid="env-check-state"]').text()).not.toMatch(/linked|ready/)
 })
 
 it('says that the passkey lock is missing before anything else, and runs nothing', async () => {
