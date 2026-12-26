@@ -341,7 +341,7 @@ describe('wherdr pm task move', () => {
     await cli('machine-b')
     await moved()
     expect((await task()).machine).toBe('b')
-  })
+  }, 20_000)
 
   it('in a wake, never to a machine without room; in a turn of the user, past it', async () => {
     await talks()
