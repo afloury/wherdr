@@ -82,8 +82,10 @@ watch(() => items.value.length, (n) => { if (n) forgetFirstPrompt(props.pane.id)
 const olderBusy = ref(false)
 const savedAt = ref<number | null>(null)
 const readOnly = computed(() => offlineView.value || paneStale(props.pane))
+// A Command Code end kept on this device may show: offline, or until the live state is in.
+const copyAllowed = computed(() => readOnly.value || connecting.value)
 // The end kept on this device, still not read again after 600 ms: "Read at" over the list.
-const cachedTag = useDelayedFlag(computed(() => savedAt.value !== null && !readOnly.value && !netDown.value), 600, 0)
+const cachedTag = useDelayedFlag(computed(() => savedAt.value !== null && !readOnly.value && !netDown.value && !connecting.value), 600, 0)
 // Nothing kept and the end still loading: its shapes, after 300 ms (ChatSkeleton).
 const skeleton = useDelayedFlag(computed(() => !rendered.value && !unavailable.value && !loadError.value))
 // The conversation belongs to one process identity: the same id showing
@@ -153,12 +155,12 @@ async function restoreChat() {
   if (!mayReadOffline(readOfflineAccess())) return
   // Online, a kept tail cannot prove it came from the live Command Code
   // process. The explicit offline / stale-pane read-only policy still applies.
-  if (props.pane.agent === 'cmd' && !readOnly.value) return
+  if (props.pane.agent === 'cmd' && !copyAllowed.value) return
   const id = props.pane.id
   const gen = resetGen
   const saved = await readChat(id)
   if (!saved || unavailable.value || staleGen(gen) || id !== props.pane.id) return
-  if (props.pane.agent === 'cmd' && !readOnly.value) return
+  if (props.pane.agent === 'cmd' && !copyAllowed.value) return
   // The server answered first: the kept end still tells what this device missed.
   if (synced || rendered.value) { markMissed(saved.items); return }
   // Its replies are known: one the server's answer adds is new to this
@@ -173,7 +175,7 @@ async function restoreChat() {
     chat.value = { ...fresh(), file: saved.file || null, tail: saved.items, queue: readOnly.value ? [] : saved.queue ?? [], held: true }
     savedAt.value = saved.at
   })
-  if (staleGen(gen) || id !== props.pane.id || (props.pane.agent === 'cmd' && !readOnly.value)) return
+  if (staleGen(gen) || id !== props.pane.id || (props.pane.agent === 'cmd' && !copyAllowed.value)) return
   touchChat(props.pane.id)
 }
 
@@ -622,8 +624,8 @@ watch(() => identityOf(props.pane), () => {
 })
 // A Command Code transcript is only shown from a kept copy while read-only:
 // once live again, drop the offline copy and load the live selection.
-watch(readOnly, (ro, was) => {
-  if (ro || !was || props.pane.agent !== 'cmd' || savedAt.value === null) return
+watch(copyAllowed, (ok, was) => {
+  if (ok || !was || props.pane.agent !== 'cmd' || savedAt.value === null) return
   resetChat()
   tailLoader.invalidate()
   loadChat()
@@ -1330,14 +1332,14 @@ function syncChoices() {
     const live = given === null && !readOnly.value
     group.classList.toggle('done', !live)
     for (const b of buttons) {
-      b.disabled = !live
+      b.disabled = !live || connecting.value
       b.setAttribute('aria-pressed', String(given !== null && given === (b.dataset.a || '').toLowerCase()))
     }
   }
 }
 function choose(btn: HTMLButtonElement) {
   const ref = choiceRef(btn)
-  if (!ref || btn.disabled || !btn.dataset.a) return
+  if (!ref || btn.disabled || connecting.value || !btn.dataset.a) return
   // Locked at once, before the bubble of the answer shows (syncChoices then keeps it so).
   for (const b of btn.parentElement?.querySelectorAll<HTMLButtonElement>('.q-choice') || []) {
     b.disabled = true
@@ -1794,7 +1796,7 @@ const unsentHere = computed(() => !readOnly.value && hasDraft.value && !(props.p
 const restartCard = computed(() => !readOnly.value && Boolean(props.pane.stopped) && Boolean(queuedList.value.length || liveRun.value || hasDraft.value))
 const runAt = (key: string) => Boolean(liveRun.value) && (key === liveRunAt.value || (liveRunAt.value === null && key === firstBubble.value))
 // An answer of a `choices` card on its way, or cancelled: the card follows (syncChoices).
-watch(() => queuedBubbles.value.map(q => q.raw).join('\0'), () => nextTick(syncChoices), { flush: 'post' })
+watch([() => queuedBubbles.value.map(q => q.raw).join('\0'), connecting, readOnly], () => nextTick(syncChoices), { flush: 'post' })
 // wherdr's own notes in Claude's queue (a card's outcome, a wake), tagged like
 // their row in the conversation: Claude's Send now has the message it sends (WHR-550).
 const queuedNotes = computed(() => queuedList.value.filter(q => q.note))
@@ -1815,7 +1817,7 @@ function cancelQueued(q: { id: string, raw: string }) {
 const retrying = ref<string | null>(null)
 // "Send anyway" for a message refused as already sent (its `repeatAt`).
 async function retryQueued(q: { id: string, repeatAt?: number }) {
-  if (retrying.value) return
+  if (retrying.value || connecting.value) return
   retrying.value = q.id
   haptic()
   try {
@@ -2155,7 +2157,8 @@ defineExpose({ scrollToEnd, reload: () => setTimeout(loadChat, 400), focusSearch
 
   <div class="chat-wrap" data-wherdr="conversation">
     <OfflineNote v-if="readOnly || netDown" :label="readOnly ? t('Offline reading') : undefined" :at="savedAt" />
-    <OfflineNote v-else-if="isStale(misses)" :label="t('Conversation not up to date — reconnecting…')" />
+    <OfflineNote v-else-if="isStale(misses) && !connecting" :label="t('Conversation not up to date — reconnecting…')" />
+    <ConnectingTag />
     <!-- The end kept on this device while the network is slow to answer: said, over the list (nothing moves). -->
     <span v-if="cachedTag && savedAt" class="cached-tag chat-cached" role="status">{{ tl(`Read at ${fmtTime(savedAt)}`, `Lu à ${fmtTime(savedAt)}`) }}</span>
     <div ref="box" class="chat" @scroll.passive="onScroll" @wheel.passive="onUserScroll" @touchmove.passive="onUserScroll" @pointerdown="onPointerDown" @click.capture="onJump">
@@ -2294,7 +2297,7 @@ defineExpose({ scrollToEnd, reload: () => setTimeout(loadChat, 400), focusSearch
                 <Transition name="msg-tag">
                   <div v-if="b.pending && b.pending.state === 'failed' && !b.pending.inInput" key="failed" class="queued-tag failed" role="alert">
                     <UIcon name="i-lucide-circle-alert" /><span>{{ failedLabel(b.pending) }}</span>
-                    <button type="button" class="queued-cancel" :disabled="Boolean(retrying)" @click="retryQueued(b.pending)">
+                    <button type="button" class="queued-cancel" :disabled="Boolean(retrying) || connecting" @click="retryQueued(b.pending)">
                       <UIcon :name="retrying === b.pending.id ? 'i-lucide-loader-circle' : b.pending.repeatAt ? 'i-lucide-send' : 'i-lucide-rotate-cw'" :class="{ spin: retrying === b.pending.id }" />{{ b.pending.repeatAt ? tl('Send anyway') : t('Retry') }}
                     </button>
                     <button type="button" class="queued-cancel" @click="cancelQueued(b.pending)">
