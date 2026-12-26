@@ -29,7 +29,7 @@ import { branchFor } from '../../shared/pm/branchName'
 import { showIds, shownKey, shownTaskId } from '../../shared/pm/projectKey'
 import { namedAgents } from './settings'
 import { agentsMissing } from '../../shared/pm/namedAgents'
-import { LABEL, TMP_DIR, WS_FILES_SCRIPT, parseWsFiles, wsFilesSection, agentEnv, agentLine, hookGuards, opencodeAllow, isAuthFailure, instructionsText, shotStep, startBase, taskPlan, workflowBaseNote, missingBaseNote, startMissing, reconcile, runLabels, taskPaths, tmpDirs, tmpRefusal, taskAgents, workerPlan, type Run, type Task } from '../../shared/pm/run'
+import { LABEL, TMP_DIR, WS_FILES_SCRIPT, parseWsFiles, wsFilesSection, agentEnv, agentLine, hookGuards, outsideDirs, geminiTrust, geminiTrustFile, isAuthFailure, instructionsText, shotStep, startBase, taskPlan, workflowBaseNote, missingBaseNote, startMissing, reconcile, runLabels, taskPaths, tmpDirs, tmpRefusal, taskAgents, workerPlan, type Run, type Task } from '../../shared/pm/run'
 import { isOpen, type Incident, type Recovery } from '../../shared/pm/incident'
 import { heldRuns, noteReach, recordGone, type CoreList } from './pmIncidents'
 import { interruptTask } from './pmRecovery'
@@ -264,6 +264,27 @@ export async function prepareTmp(deps: Pick<CoreAdminDeps, 'call'>, on: string |
   const none = /^tmp-none (.*)$/m.exec(r.out)?.[1]
   const note = link ? undefined : `TMPDIR is the temp folder's own path: its short link could not be made (${none || 'no reason given'}); headless Chrome may not start`
   return { why, link, tmp: link ?? `${worktree}/${TMP_DIR}`, note }
+}
+// Gemini CLI (0.74) has no option nor environment variable that keeps it from
+// updating itself (an npm install does, in the background) or makes it read
+// AGENTS.md: its workspace settings do both, written into the worktree ($1)
+// when it has none of its own, and ignored through info/exclude. Its trusted
+// folders (geminiTrust, the input) go to $2. Prints `own` when the worktree's
+// own settings were kept.
+const GEMINI_SETTINGS = JSON.stringify({ general: { enableAutoUpdate: false, enableAutoUpdateNotification: false }, context: { fileName: ['AGENTS.md', 'GEMINI.md'] } })
+export const GEMINI_SCRIPT = `dir=$1 s=$1/.gemini/settings.json
+mkdir -p "$(dirname "$2")" && cat > "$2" || exit 1
+x=$(git -C "$dir" rev-parse --git-path info/exclude) || exit 1
+case $x in /*) ;; *) x=$dir/$x;; esac
+if [ -e "$s" ]; then grep -qxF /.gemini/settings.json "$x" 2>/dev/null || echo own; exit 0; fi
+mkdir -p "$(dirname "$x")" || exit 1
+[ -s "$x" ] && [ -n "$(tail -c1 "$x")" ] && echo >> "$x"
+echo /.gemini/settings.json >> "$x" && mkdir -p "$dir/.gemini" && printf '%s\\n' '${GEMINI_SETTINGS}' > "$s"`
+// Before a Gemini worker or reviewer starts. why: it may not start; note: for the task's log.
+export async function prepareGemini(deps: Pick<CoreAdminDeps, 'call'>, on: string | undefined, worktree: string, outside: string[]) {
+  const r = await exec(deps, on, GEMINI_SCRIPT, [worktree, geminiTrustFile(worktree)], geminiTrust(worktree, outside))
+  if (r.code !== 0) return { why: `Could not write Gemini's trusted folders and settings in the worktree: ${r.err || r.out || `exit code ${r.code}`}` }
+  return r.out.includes('own') ? { note: 'the worktree has its own .gemini/settings.json: kept, so Gemini may update itself and skip AGENTS.md' } : {}
 }
 const NOT_FOUND = '127' // the shell found no such program: starting again cannot help
 
@@ -576,8 +597,8 @@ async function startOnce(deps: PmLaunchDeps, id: unknown, { handover, revive, on
   const step = task.step?.started ? task.step : { ...first, told: first.since }
   const install = await store.install()
   // Claude's conversation id, pinned: a later resume takes it up again. Codex, OpenCode: only one found.
-  const taken = (resume?.program ?? 'claude') === plan.program && ['claude', 'codex', 'opencode'].includes(plan.program) ? resume : undefined
-  const session = () => (plan.program === 'claude' ? { session: randomUUID() } : {})
+  const taken = (resume?.program ?? 'claude') === plan.program && ['claude', 'codex', 'opencode', 'gemini'].includes(plan.program) ? resume : undefined
+  const session = () => (plan.program === 'claude' || plan.program === 'gemini' ? { session: randomUUID() } : {})
   const { command: _command, ...who } = plan
   let run: Run = { id: randomUUID().replace(/-/g, '').slice(0, 12), task: task.id, role: 'worker', ...who, machine, ...paths, attempt: 1, state: 'starting', startedAt: Date.now(), ...(taken ? { session: taken.session } : session()), ...(ctx.folders.length ? { context: ctx.folders } : {}) }
   // herdr-core resumes the worker's conversation itself after a reboot or a crash (OSC 7577, programResume.ts):
@@ -589,6 +610,9 @@ async function startOnce(deps: PmLaunchDeps, id: unknown, { handover, revive, on
   // reports it, and wherdr's own resumes take it up (sessionNow).
   // A webhook's task: `gh pr merge` denied too.
   const extra = program === 'claude' ? ['--settings', gate ? CLAUDE_GATED : CLAUDE_HOOK] : []
+  const gem = program === 'gemini' ? await prepareGemini(deps, on, paths.worktree, outsideDirs(paths.instructions, dirs)) : {}
+  if (gem.why) return wait(store, task, gem.why)
+  if (gem.note) task = await store.logTask(task, 'engine', gem.note)
   for (;;) {
     await store.saveRun(run) // the receipt, before the terminal exists
     await store.saveTask({ ...task, state: 'working', waiting: undefined, waitKind: undefined, stopped: undefined, held: undefined, sameFiles: undefined, machineWait: undefined, run: run.id, step, base, branch: paths.branch, branchStart: task.branchStart ?? paths.branch, ...(shotToken ? { shotToken } : {}) })
@@ -605,7 +629,7 @@ async function startOnce(deps: PmLaunchDeps, id: unknown, { handover, revive, on
     try {
       address = await runTerminal(deps.call, {
         cwd: paths.worktree, ...(on ? { on } : {}), no_parent: true, wait: false,
-        env: { ...agentEnv(paths.worktree, tmp.tmp, oc && { password: oc.password, allow: opencodeAllow(paths.instructions, dirs) }), ...(program === 'claude' ? { [SESSION_VAR]: sessionFile(run) } : {}), ...(gate ? gateEnv(gate) : {}), ...kept?.env }, labels: runLabels(install, run),
+        env: { ...agentEnv(paths.worktree, tmp.tmp, oc && { password: oc.password, allow: outsideDirs(paths.instructions, dirs) }, program === 'gemini'), ...(program === 'claude' ? { [SESSION_VAR]: sessionFile(run) } : {}), ...(gate ? gateEnv(gate) : {}), ...kept?.env }, labels: runLabels(install, run),
         line: kept?.line ?? `${PATH_SETUP}; ${start}`,
       })
     } catch (e) {

@@ -656,7 +656,7 @@ answered says *Replaced*.
 #### Worker and reviewer agents
 
 `agent` and `reviewAgent` (and `reviewFallbackAgent`) are `claude`, `codex`,
-`omp` or `opencode`: the programs the engine starts with a pinned model and a first message
+`omp`, `opencode` or `gemini`: the programs the engine starts with a pinned model and a first message
 (`exec omp --model <model> '<message>'`; an omp model may be a fuzzy name or
 `provider/model`). An omp task's conversation is not taken up again after a
 restart (it starts a new agent with a handover note, as
@@ -683,6 +683,25 @@ read and answered through that API (*Allow once*, *Allow always*, *Reject*), and
 task's one-tap allow or deny; no key reaches its terminal ([Conversations](core.md#conversations)).
 Like omp, it has no quota reading and opens no login incident.
 
+`gemini` (Gemini CLI) works too, on a `gemini-*` model or `auto` (its own router):
+any other name is refused. It starts in yolo mode, like Codex and omp, with its
+conversation id pinned as Claude's (`exec gemini --approval-mode yolo
+--include-directories <task folder> --model <model> --session-id <id>
+--prompt-interactive '<message>'`); a released or paused worker takes it up again
+(`--resume <id>`). The task's folder and its context folders are in its workspace
+(`--include-directories`: its file tools refuse any other path), and they and the
+worktree are trusted for that process only (`GEMINI_CLI_TRUSTED_FOLDERS_PATH`, a
+file in the worktree's `.wherdr-tmp`; your own trusted folders are left as they
+are), so no trust dialog shows. Gemini has no option to stop it from updating
+itself, nor to read `AGENTS.md`: wherdr writes the worktree's
+`.gemini/settings.json` (auto-update and its notice off, `AGENTS.md` and
+`GEMINI.md` as context files), ignored by git; a worktree whose repository has
+its own is left alone, and the task's log says so. `~/.gemini` is never
+changed. Gemini has no effort option (the task shows *effort not supported*),
+no quota reading, and opens no login incident; the
+ready check (*Start on…* below) says when no Gemini login is found (an API
+key, its sign-in file or macOS keychain item: only their presence is checked).
+
 They may also name a [named agent](home.md#named-agents) of Settings › Agents
 (`"agent": "omp-sub"`): the engine starts its command and options, then the
 program's usual arguments (`exec omp-sub '--thinking' 'medium' '--model' …`),
@@ -705,7 +724,8 @@ and at the start (*model sonnet is a Claude model; codex needs a Codex model:
 set --model or prefs.models.codex*): Claude's are `claude-*`, `sonnet`, `opus`,
 `haiku`, Codex's `gpt-*` and `o3`-style names. omp takes any provider's model,
 and a name of no known family is allowed. OpenCode needs a `provider/model` id
-(`anthropic/claude-sonnet-4-5`), whatever the name. The reviewer follows the same rule:
+(`anthropic/claude-sonnet-4-5`), whatever the name; Gemini a `gemini-*` name or
+`auto`, and a `gemini-*` model is refused for Claude and Codex. The reviewer follows the same rule:
 a Codex reviewer needs a Codex `reviewModel`.
 
 One task may use another agent than its workflow says: its coordinator adds it
@@ -1387,7 +1407,8 @@ click, long press, or ••• when it has more than *Open*) offers:
   workflow uses GitHub, node and npm, read inside the clone so a version
   manager's pinned version counts (against `.nvmrc` or `engines`), the
   clone's dependencies (a warning only: tasks cannot share them, see *Worktree setup* under [General](#general)), the
-  worker's and reviewer's agent CLI and login, the `~/.wherdr/pm` folders, 5 GB
+  worker's and reviewer's agent CLI and login (Gemini's only a warning: a
+  sign-in kept in a Linux keyring cannot be seen), the `~/.wherdr/pm` folders, 5 GB
   free disk, and for a task with screenshots, reaching wherdr (set `APP_URL`
   behind a proxy) and, for a project that uses Playwright (a `playwright` or
   `@playwright/test` dependency, or a `playwright.config.*` file), Playwright
@@ -2438,7 +2459,7 @@ its start beyond that). When something else already sits at `<id>`, the link is
 `<id>-2`, then `<id>-3`; a task started again or resumed keeps the one it had.
 When none can be made, the agent still starts, with the folder's own path as
 `TMPDIR`, and the task's log says why (headless Chrome may then not start). The
-link goes with the worktree. Claude and OpenCode are given the link as an
+link goes with the worktree. Claude, OpenCode and Gemini are given the link as an
 allowed folder, so writing there asks nothing more than in the worktree. git ignores the folder (through the repository's
 `.git/info/exclude`), so it is never committed and never keeps a worktree from
 being removed. It goes with the worktree when the task ends (done, archived);
