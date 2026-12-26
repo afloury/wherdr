@@ -17,6 +17,7 @@
 // other (PartHead).
 import type { Project } from '#shared/pm/project'
 import { PROJECT_COLORS, shownKey } from '#shared/pm/projectKey'
+import { envFolder } from '#shared/pm/environment'
 import { ARCHIVE_DAYS, archiveDays } from '#shared/pm/archive'
 import { DEFAULT_RELEASE_IDLE_MIN, minutesText, isReleaseIdle } from '#shared/pm/releaseIdle'
 import { liftShared, type SharedField } from '#shared/pm/workspace'
@@ -52,6 +53,7 @@ const workflow = ref<Template | null>(null)
 const inherited = ref('') // a member's workspace, when it runs that workspace's workflow
 const log = ref<LogEntry[]>([])
 const ready = ref<Record<string, string>>({}) // each other machine's last readiness check
+const envApproved = ref(false) // an environment recipe was approved: read again when shown
 const loaded = ref(false)
 const error = ref('')
 const busy = ref('')
@@ -64,12 +66,13 @@ watch(() => props.project, (v) => { last.value = v })
 let reads = 0
 async function read() {
   const n = ++reads
-  const r = await api<{ workflow: Template | null, inherited?: string, log: LogEntry[], ready?: Record<string, string> }>(`/api/pm/project?key=${encodeURIComponent(p.value.key)}`)
+  const r = await api<{ workflow: Template | null, inherited?: string, log: LogEntry[], ready?: Record<string, string>, envApproved?: boolean }>(`/api/pm/project?key=${encodeURIComponent(p.value.key)}`)
   if (n !== reads) return false
   workflow.value = r.workflow
   inherited.value = r.inherited ?? ''
   log.value = r.log
   ready.value = r.ready ?? {}
+  envApproved.value = r.envApproved === true
   return true
 }
 async function load(x = p.value) {
@@ -252,6 +255,10 @@ watch(() => `${props.tab}|${route.query.target}|${!!sheet.value}`, async () => {
   if (el && uiTarget(route.query.target) === id) { el.scrollIntoView({ block: 'nearest' }); endHalo = showHalo(el) }
 }, { immediate: true })
 onBeforeUnmount(() => endHalo())
+const showBase = () => {
+  const el = sheet.value!.querySelector<HTMLElement>('[data-testid="pm-base"]')!
+  el.scrollIntoView({ block: 'center' }); endHalo(); endHalo = showHalo(el)
+}
 const reviewed = (accepted: boolean) => { if (accepted) workflowChanged() }
 // Accept / Refuse on the Workflow tab's proposal row, as on its card in the chat.
 const { busy: answerBusy, error: answerError, answer } = useProposalAnswer(() => p.value.key, reviewed)
@@ -495,6 +502,10 @@ async function remove() {
           <span class="field-label pm-later">{{ tl('Machines') }}</span>
           <ProjectFollow :project="last" field="machines" :workspace="wsName" @followed="followed" />
           <ProjectMachines :project="p" :ready="ready" :workspace="wsName" @changed="emit('changed')" />
+          <template v-if="loaded && p.git !== false">
+            <span class="field-label pm-later">{{ tl('Environment recipes') }}</span>
+            <EnvRecipes :key="last.base" :project="p.key" :folder="envFolder(p)" :inherits="follows('base') ? wsName : ''" :auto="envApproved" @base="showBase" />
+          </template>
           <span class="field-label pm-later">{{ tl('Shown in') }}</span>
           <ProjectShownIn :project="p" />
         </template>

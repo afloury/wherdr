@@ -19,7 +19,7 @@ import { reviewAccount, reviewCap, reviewTurn, reviewerOut, runningReviews } fro
 import { policyIn, readPolicies } from './pacingPolicies'
 import { showIds } from '../../shared/pm/projectKey'
 import { PATH_SETUP, launchFailure, runTerminal } from './coreCreate'
-import { WRITE_SCRIPT, contextFolders, exec, linkSkills, oneStart, prepareTmp, runOn, saveSession, unconfirmed, workspaceFiles, type PmLaunchDeps } from './pmLaunch'
+import { WRITE_SCRIPT, contextFolders, exec, latest, linkSkills, oneStart, prepareTmp, runOn, saveSession, unconfirmed, workspaceFiles, type PmLaunchDeps } from './pmLaunch'
 import { bindOpencodeTerminal, newOpencodeAccess, trackOpencodeSession } from './opencodeApi'
 import { contextSection } from '../../shared/pm/context'
 import { HerdrError } from './herdr'
@@ -96,8 +96,6 @@ async function context(deps: PmLaunchDeps, id: string): Promise<Ctx | null> {
   return { task, p, on, t, plan: taskPlan(t, task, p) }
 }
 
-const latest = (runs: Run[], task: string, role: Run['role']) =>
-  runs.filter(r => r.task === task && r.role === role).sort((a, b) => b.startedAt - a.startedAt)[0]
 const clearSignal = (deps: PmLaunchDeps, terminal: string) =>
   deps.call('terminal.label', { terminal, labels: { [LABEL.report]: '' } }, 8000).catch(() => {})
 // Reviewer accounts a Codex reviewer's screen showed out ("You've hit your usage

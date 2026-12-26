@@ -3,8 +3,9 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:f
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
-import { READY_SCRIPT, readyOf, readyRefusal, sameRepo } from '../shared/pm/ready'
-import { checkMachine, ensureReady, lastReadiness, readiness } from '../server/utils/pmReady'
+import { READY_SCRIPT, readyCut, readyOf, readyRefusal, sameRepo } from '../shared/pm/ready'
+import { checkMachine, envRefusal, ensureReady, lastReadiness, readiness } from '../server/utils/pmReady'
+import { readyRows } from './helpers/readyRows'
 import type { PmLaunchDeps } from '../server/utils/pmLaunch'
 import type { Project } from '../shared/pm/project'
 import type { Task } from '../shared/pm/run'
@@ -61,6 +62,16 @@ disk ok 1048576`
   })
 })
 
+it('no row passes on a verdict that only starts like one, or on one the script never gives it', () => {
+  for (const id of ['clone', 'fetch', 'push', 'gh', 'node', 'npm', 'deps', 'relay', 'agent:claude', 'pm', 'disk', 'reach', 'browsers']) {
+    const detail = id === 'clone' ? ORIGIN : id === 'disk' ? '20971520' : 'v22.3.0'
+    const read = (verdict: string) => { const out = `${id} ${verdict} ${detail}`; return [readyCut({ code: 0, out: `${out}\nend` }, [id]), readyRefusal(readyOf(out, ORIGIN))] }
+    expect([id, read('ok')]).toEqual([id, [undefined, undefined]])
+    for (const v of ['okfail', 'ok:', 'warning', 'failed']) expect([id, v, read(v)[0]]).toEqual([id, v, 'an answer that cannot be read'])
+    for (const v of id === 'deps' ? ['fail'] : ['fail', 'warn']) expect([id, v, read(v)[1]]).toEqual([id, v, expect.any(String)])
+  }
+})
+
 describe('READY_SCRIPT', () => {
   it('reads node and npm inside the clone, where a per-directory version manager picks the pinned version', () => {
     const root = mkdtempSync(join(tmpdir(), 'ready-'))
@@ -80,9 +91,21 @@ describe('READY_SCRIPT', () => {
       })
       expect(out).toContain('node ok v22.23.0 want=22\n')
       expect(out).toContain('npm ok 10.9.0\n')
+      expect(readyCut({ code: 0, out }, ['fetch', 'push', 'pm', 'disk'])).toBeUndefined()
       expect(readyRefusal(readyOf(out, ''))).not.toContain('node:')
     } finally { rmSync(root, { recursive: true, force: true }) }
   })
+})
+
+it('READY_SCRIPT keeps a failure with control characters in it one readable row', () => {
+  const bin = mkdtempSync(join(tmpdir(), 'ready-'))
+  try {
+    writeFileSync(join(bin, 'claude'), '#!/bin/sh\nprintf "one\\rtwo\\033[0m"; exit 1\n', { mode: 0o755 })
+    const out = execFileSync('sh', ['-c', READY_SCRIPT, 'sh', bin, '', '', '0', '0', '0', 'claude'], { encoding: 'utf8', env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, HOME: bin, GIT_CEILING_DIRECTORIES: tmpdir() } })
+    expect(out).toContain('agent:claude fail one two [0m\n')
+    expect(readyCut({ code: 0, out }, ['clone', 'fetch', 'push', 'agent:claude', 'pm', 'disk'])).toBeUndefined()
+    expect(readyRefusal(readyOf(out, undefined))).toContain('claude login: not logged in')
+  } finally { rmSync(bin, { recursive: true, force: true }) }
 })
 
 describe('READY_SCRIPT browsers check', () => {
@@ -128,13 +151,13 @@ describe('ensureReady', () => {
   const relay = { type: 'work', prefs: { browser: 'relay' } } as Task
 
   // A machine whose relay is not registered: the script's relay argument decides what it prints.
-  function setup() {
+  function setup(result: object = { code: 0 }, answer = readyRows) {
     const checks: string[] = []
     const call = async (_: string, p: { argv: string[] }) => {
       const isReady = p.argv[2]!.includes('relay=$6')
       if (isReady) checks.push(p.argv[9]!)
-      const lines = isReady ? `clone ok ${ORIGIN}\n${p.argv[9] === '1' ? 'relay fail not registered' : ''}` : ORIGIN
-      return { code: 0, stdout: Buffer.from(lines).toString('base64') }
+      const lines = isReady ? answer(p.argv, `clone ok ${ORIGIN}\n${p.argv[9] === '1' ? 'relay fail not registered' : ''}`) : ORIGIN
+      return { ...(isReady ? result : { code: 0 }), stdout: Buffer.from(lines).toString('base64') }
     }
     const deps = { call, machines: () => [{ key: '', label: 'Home', local: true, status: 'online' }, { key: 'm', label: 'M', local: true, status: 'online' }] } as unknown as PmLaunchDeps
     return { deps, checks }
@@ -149,6 +172,27 @@ describe('ensureReady', () => {
     expect(await readiness(deps, project, template, relay, 'm')).toBe('browser relay: not registered')
     expect(checks).toEqual(['0', '1'])
   })
+
+  it.each([
+    ['too long', { code: null, timed_out: true }, (_: string, all: string) => all, 'it took too long'],
+    ['killed', { code: 137 }, (given: string) => given, 'exit 137'],
+    ['ended early', { code: 0 }, (given: string) => given, 'no full answer'],
+    ['with its first row and its end only', { code: 0 }, (given: string) => `${given}\nend`, 'no answer for git fetch, push rights, claude login, wherdr folders, disk space'],
+    ['without the agent\'s row', { code: 0 }, (_: string, all: string) => all.replace(/agent.*\n/, ''), 'no answer for claude login'],
+    ['with a row cut by a control character', { code: 0 }, (_: string, all: string) => all.replace('agent:claude ok', 'agent:claude fail not\rlogged in'), 'an answer that cannot be read'],
+    ['with a verdict that is no whole word', { code: 0 }, (_: string, all: string) => all.replace('agent:claude ok', 'agent:claude okfail'), 'an answer that cannot be read'],
+  ])('a check %s, where every row read passes, is not ready', async (name, result, answer, why) => {
+    const { deps } = setup(result, (argv, given) => answer(given.trim(), readyRows(argv, given))), p = { ...project, key: name }
+    await expect(ensureReady(deps, p, template, plain, 'm', '/work/project')).rejects.toThrow(`the check is not complete (${why})`)
+  })
+
+  it('an environment\'s refusal holds no text of what ran there', async () => {
+    const secret = 'fake-secret-3f9c', said = (rows: string) => envRefusal(async (_s, args) => ({ code: 0, out: readyRows(['', '', '', '', ...args], rows), err: '' }), project, template, '/root/repo')
+    for (const text of [`helper for ${secret} not installed`, `claude is not installed ${secret}`, secret]) expect(await said(`clone ok x\nagent:claude fail ${text}`)).toBe('claude login: not logged in')
+    expect(await said('agent:claude fail claude is not installed')).toBe('claude login: claude is not installed')
+    expect(await said(`push fail ${secret}\npm fail ${secret}\ndisk ok ${secret}`)).not.toContain(secret)
+    expect(await said('')).toBeUndefined()
+  })
 })
 
 describe('lastReadiness', () => {
@@ -157,7 +201,7 @@ describe('lastReadiness', () => {
     const project = { key: 'LAST', name: 'Project', machine: '', path: '/work/project' } as Project
     let fail = true
     const call = async (_: string, p: { argv: string[] }) => {
-      const lines = p.argv[2]!.includes('relay=$6') ? `clone ok ${ORIGIN}\n${fail ? 'disk ok 1048576' : ''}` : ORIGIN
+      const lines = p.argv[2]!.includes('relay=$6') ? readyRows(p.argv, `clone ok ${ORIGIN}\n${fail ? 'disk ok 1048576' : ''}`) : ORIGIN
       return { code: 0, stdout: Buffer.from(lines).toString('base64') }
     }
     const deps = { call, machines: () => [{ key: '', label: 'Home', local: true, status: 'online' }, { key: 'm', label: 'M', local: true, status: 'online' }] } as unknown as PmLaunchDeps
@@ -182,7 +226,7 @@ describe('checkMachine', () => {
     const call = async (_: string, p: { argv: string[] }) => {
       const isReady = p.argv[2]!.includes('relay=$6')
       if (isReady) visual.push(p.argv[8]!)
-      return { code: 0, stdout: Buffer.from(isReady ? `clone ok ${ORIGIN}\n${browsers}` : ORIGIN).toString('base64') }
+      return { code: 0, stdout: Buffer.from(isReady ? readyRows(p.argv, `clone ok ${ORIGIN}\n${browsers}`) : ORIGIN).toString('base64') }
     }
     const deps = { call, machines: () => [{ key: '', label: 'Home', local: true, status: 'online' }, { key: 'm', label: 'M', local: true, status: 'online' }], store: { project: async () => project, workflow: async () => template } } as unknown as PmLaunchDeps
     expect(await readiness(deps, project, template, { type: 'work' } as Task, 'm')).toBe('browsers: no Chromium')

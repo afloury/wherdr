@@ -32,7 +32,7 @@ const memOf = (k: string) => {
   const mem = memoryRows.value?.find(r => r.key === k)?.mem
   return mem ? memoryLabel(mem) : ''
 }
-const addable = computed(() => machines.value
+const addable = computed(() => lastingMachines.value
   .filter(m => !m.session && (m.local || m.status === 'online') && !allowedMachines(p.value).includes(m.key))
   .map(m => ({ label: m.label, value: m.key })))
 

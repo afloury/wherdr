@@ -58,6 +58,13 @@ export function machineOn(deps: Pick<CoreAdminDeps, 'machines'>, key: unknown): 
   return { m, on: m.local ? undefined : m.label }
 }
 
+// A temporary machine (docs/environments.md) goes with what it was made for: nothing is ever given it.
+export const TEMPORARY = 'a temporary machine, which no project or task uses'
+export function noTemporary(deps: Pick<CoreAdminDeps, 'machines'>, keys: string[]) {
+  const m = deps.machines().find(x => x.temporary && keys.includes(x.key))
+  if (m) throw new HerdrError('refused', `${m.label} is ${TEMPORARY}`)
+}
+
 async function exec(deps: Pick<CoreAdminDeps, 'call'>, on: string | undefined, script: string, args: string[] = []) {
   try {
     const r = await deps.call<{ code: number | null, stdout: string, timed_out?: boolean }>('machine.exec',
@@ -124,9 +131,9 @@ export async function coreIsGit(deps: CoreAdminDeps, path: string | null, machin
   return { git: (await exec(deps, on, 'test -e "$1/.git"', [dir])).code === 0 }
 }
 
-// Machines of the "New" sheet (only with several).
+// Machines of the "New" sheet (only with several), never a temporary one.
 export async function coreMachineConfigs(deps: CoreAdminDeps): Promise<MachineConfig[] | undefined> {
-  const ms = deps.machines()
+  const ms = deps.machines().filter(m => !m.temporary)
   if (ms.length < 2) return undefined
   return Promise.all(ms.map(async (m) => {
     const online = m.local || m.status === 'online'
@@ -342,7 +349,8 @@ export async function coreCreate(deps: CoreAdminDeps, body: CreateBody) {
   return { pane_id: pane.id, workspace_id: pane.workspace, tab_id: pane.tab, address, name: kind === 'shell' ? null : name || kind, first_message: sent, ...(queued ? { queued } : {}) }
 }
 
-// Adds a machine over SSH (like `hc machine add <target>`): no command (`via`) and no
+// Adds a machine over SSH (like `hc machine add <target>`): no command (`via`; only an approved
+// recipe's environment is linked by one: pmEnvLink.ts) and no
 // installation from here; the target is checked so that it can never be read as an ssh option.
 export async function coreAddMachine(deps: CoreAdminDeps, body: { target?: unknown, name?: unknown }) {
   const target = typeof body.target === 'string' ? body.target.trim() : ''

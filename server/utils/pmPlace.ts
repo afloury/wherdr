@@ -2,6 +2,7 @@
 // machine read now (capacity, settings, agents at work, readiness, pace),
 // then placeTask picks one or holds the start with each machine's reason.
 import { HerdrError } from './herdr'
+import { TEMPORARY } from './coreCreate'
 import { PAUSED, allowedMachines, isPaused, taskMachine, type Project } from '../../shared/pm/project'
 import { machineLine, machineNow, placeTask, type Candidate, type MachineView, type Placement } from '../../shared/pm/placement'
 import { DEFAULT_MEMORY } from '../../shared/pm/memory'
@@ -67,7 +68,7 @@ export async function placeFor(deps: PmLaunchDeps, task: Task, { asked, waits = 
     const paused = fresh && isPaused(p, key)
     // Another machine than home, before the task's first start there: ready for the project?
     const notReady = online && fresh && !paused && key !== p.machine ? await readiness(deps, p, t, task, key).catch((e: Error) => e.message) : ''
-    const wait = paused ? PAUSED : agentsMissing(needed, named, key) ?? waits[key] ?? (fresh ? roomWaits.get(key) : undefined) ?? (notReady ? `not ready (${notReady})` : undefined)
+    const wait = m?.temporary ? TEMPORARY : paused ? PAUSED : agentsMissing(needed, named, key) ?? waits[key] ?? (fresh ? roomWaits.get(key) : undefined) ?? (notReady ? `not ready (${notReady})` : undefined)
     return {
       key, label: m?.label ?? key, online, ...(wait ? { wait } : {}), settings: settings[key] ?? DEFAULT_MEMORY,
       capacity: online ? await machineCapacity(deps, key) : null, running: online ? await atWork(deps.store, key) : [],
@@ -98,7 +99,7 @@ async function machineViews(deps: PmLaunchDeps, p: Project, now: number, task?: 
     const online = !!m && (m.local || m.status === 'online')
     const home = key === p.machine, ready = home ? '' : lastReadiness(p.key, key)
     return {
-      key, label: m?.label ?? key, online, home, ...(isPaused(p, key) ? { paused: true } : waits[key] ? { wait: waits[key] } : ready ? { wait: `not ready (${ready})` } : {}), ...(ready === undefined ? { unchecked: true } : {}),
+      key, label: m?.label ?? key, online, home, ...(isPaused(p, key) ? { paused: true } : m?.temporary ? { wait: TEMPORARY } : waits[key] ? { wait: waits[key] } : ready ? { wait: `not ready (${ready})` } : {}), ...(ready === undefined ? { unchecked: true } : {}),
       settings: settings[key] ?? DEFAULT_MEMORY, capacity: online ? await machineCapacity(deps, key) : null, running: online ? await atWork(deps.store, key) : [],
     }
   }))

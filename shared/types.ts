@@ -264,6 +264,7 @@ export interface MachineInfo {
   local: boolean
   status: 'online' | 'connecting' | 'offline'
   error: string | null
+  temporary?: true // made for one task (docs/environments.md): on no tab, not in New
   // herdr-core waits for an SSH login there (it retries after 2, 5, then every 10 min).
   needsLogin?: true
   // Its agents stop at logout (systemd linger off): the user to pass to `loginctl enable-linger`, '' if unknown.

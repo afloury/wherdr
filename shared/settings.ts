@@ -27,6 +27,8 @@ export const SYNCED_SETTINGS = [
   'namedAgents',
   // Coordinators section: their order (shared/pm/coordinatorOrder.ts)
   'coordinatorOrder',
+  // The computer environments run on (shared/pm/environment.ts), read by the server; missing: none
+  'envMachine',
   // Conversation
   'typewriterSpeed', 'encryptedText', 'defaultViewMode', 'copyOnSelect', 'conversationNotices',
   // Board
