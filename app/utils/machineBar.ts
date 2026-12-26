@@ -102,10 +102,11 @@ export const TAB_NAME_CHARS = 13
 export const nameFits = (name: string) => [...name].length <= TAB_NAME_CHARS
 
 // The short text of each machine's tab, by machine id, for a name its tab would
-// cut (nameFits): the initials of its name (notebook-pro-alice: NPA), a part of
-// digits whole (server 10: S10). A name that fits, or of one part, keeps itself
-// (no entry). Machines with the same initials get more letters of one part, else
-// a number. The result depends on the names and ids only, never on their order or state.
+// cut (nameFits): the initials of its name (notebook-pro-alice: NPA), the digits
+// ending a part whole (server 10, server10: S10). A name that fits, or of one
+// part, keeps itself (no entry). Machines with the same initials get more letters
+// of one part, else a number. The result depends on the names and ids only, never
+// on their order or state.
 const CODE_LETTERS = 4
 export function machineCodes(machines: readonly { id: string, name: string }[]): Map<string, string> {
   const codes = new Map<string, string>()
@@ -135,10 +136,13 @@ export function machineCodes(machines: readonly { id: string, name: string }[]):
   }
   return codes
 }
-// The first letter of each part, `letters` of them for the part at `long`; a
-// part of digits whole.
+// The first letter of each part, `letters` of them for the part at `long`; the
+// digits that end a part stay whole (server10: S10, 10: 10).
 const initials = (parts: readonly string[], long = -1, letters = 1) =>
-  parts.map((p, i) => (/^\p{N}+$/u.test(p) ? p : [...p].slice(0, i === long ? letters : 1).join(''))).join('')
+  parts.map((p, i) => {
+    const [, word = '', number = ''] = /^(.*?)(\p{N}*)$/u.exec(p)!
+    return [...word].slice(0, i === long ? letters : 1).join('') + number
+  }).join('')
 // As few letters as tell them all apart, taken from the last part that does.
 function longerCodes(names: readonly string[][], free: (code: string) => boolean): string[] | null {
   for (let letters = 2; letters <= CODE_LETTERS; letters++) {

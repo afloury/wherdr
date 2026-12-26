@@ -47,6 +47,9 @@ describe('machine tab codes', () => {
   it('keeps a number readable: the initials stay when unique, a number goes after a dash', () => {
     expect(codes('build-server-1', 'build-server-2', 'build-server-10'))
       .toEqual({ 'build-server-1': 'BS1', 'build-server-2': 'BS2', 'build-server-10': 'BS10' })
+    expect(codes('build-server10', 'build-server20', 'build-box-east-7'))
+      .toEqual({ 'build-server10': 'BS10', 'build-server20': 'BS20', 'build-box-east-7': 'BBE7' })
+    expect(codes('build-server10', 'build-server-10')).toEqual({ 'build-server-10': 'BS10-1', 'build-server10': 'BS10-2' })
     expect(codes('build-server-1x', 'build-server-1y')).toEqual({ 'build-server-1x': 'BS1X', 'build-server-1y': 'BS1Y' })
     expect([...machineCodes([{ id: 'b', name: 'build-server-1' }, { id: 'a', name: 'build-server-1' }])].sort()).toEqual([['a', 'BS1-1'], ['b', 'BS1-2']])
   })
