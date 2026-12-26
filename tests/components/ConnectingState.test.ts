@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
-import { connecting, herdrState, leaveEvents, linkShown, locked, netDown, offlineView, recoverEvents, showLock, start } from '~/composables/useHerdr'
+import { mountSuspended } from '@nuxt/test-utils/runtime'
+import ConnectingTag from '~/components/ConnectingTag.vue'
+import OfflineNote from '~/components/OfflineNote.vue'
+import { connecting, herdrState, leaveEvents, linkShown, liveNow, locked, netDown, noteNoNetwork, offlineView, recoverEvents, showLock, start } from '~/composables/useHerdr'
 import { setOfflineAccess } from '~/utils/offlineAccess'
 import type { HerdrState, Pane } from '#shared/types'
 
@@ -112,6 +115,87 @@ describe('back in the foreground', () => {
     expect(offline()).toEqual(OFFLINE)
   })
 
+  it('a timer overdue after a freeze starts the wait anew instead of saying offline', async () => {
+    last().close()
+    // Frozen with no event at all: the clock moved, the timer fires late.
+    vi.setSystemTime(Date.now() + 60_000)
+    await wait(2500)
+    expect(offline()).toEqual(CONNECTING)
+    last().live()
+    expect(offline()).toEqual(LIVE)
+  })
+
+  it('a healthy socket is kept: live again as soon as it answers', async () => {
+    const ws = last()
+    hide()
+    await wait(60_000)
+    comeBack()
+    expect(liveNow.value).toBe(false)
+    expect(ws.sent.filter(d => d.includes('ping'))).toHaveLength(1)
+    ws.push({ type: 'pong' })
+    expect(offline()).toEqual(LIVE)
+    expect(sockets).toHaveLength(1)
+  })
+
+  it('no network: offline at once, connecting when it is back', async () => {
+    onLine = false
+    noteNoNetwork()
+    expect(offline()).toEqual(OFFLINE)
+    hide()
+    comeBack()
+    expect(offline()).toEqual(OFFLINE)
+    onLine = true
+    await wait(2000)
+    void recoverEvents()
+    expect(offline()).toEqual(CONNECTING)
+  })
+
+  it('the network back at once starts a new wait, on a silent open socket too', async () => {
+    onLine = false
+    noteNoNetwork()
+    await wait(700)
+    expect(offline()).toEqual(OFFLINE)
+    onLine = true
+    void recoverEvents()
+    expect(offline()).toEqual(CONNECTING)
+    await wait(1700)
+    expect(sockets).toHaveLength(2)
+    last().live()
+    expect(offline()).toEqual(LIVE)
+  })
+
+  it.each([['focus', async () => { await wait(1500); void recoverEvents() }], ['return to the foreground', async () => { hide(); await wait(1500); comeBack() }]])('a %s while still offline does not lose the network\'s return', async (_, meanwhile) => {
+    onLine = false
+    noteNoNetwork()
+    await meanwhile()
+    expect(offline()).toEqual(OFFLINE)
+    await wait(100)
+    onLine = true
+    void recoverEvents()
+    expect(offline()).toEqual(CONNECTING)
+  })
+
+  it('an open socket delivering what waited since before the return is not live until it answers', async () => {
+    const ws = last()
+    hide()
+    await wait(60_000)
+    comeBack()
+    ws.push(state({ title: 'Old' }))
+    expect(offline()).toEqual(CONNECTING)
+    ws.push({ type: 'pong' })
+    expect(offline()).toEqual(LIVE)
+  })
+
+  it('a server restart announced before the return keeps its longer hold', async () => {
+    last().push({ type: 'restarting' })
+    last().close()
+    expect(offline()).toEqual(LIVE)
+    hide()
+    comeBack()
+    await wait(10_000)
+    expect(netDown.value).toBe(false)
+  })
+
   it('a session the server says is locked hides everything', async () => {
     status = () => Promise.resolve(Response.json({ enabled: true, unlocked: false }))
     hide()
@@ -121,5 +205,77 @@ describe('back in the foreground', () => {
     expect(locked.value).toBe(true)
     expect(herdrState.value.panes).toEqual([])
     expect(connecting.value).toBe(false)
+  })
+})
+
+describe('cold start', () => {
+  beforeEach(() => { saved.home = { at: Date.now() - 60_000, state: state() } })
+
+  it.each([[200, false], [800, true]])('live after %i ms: "Connecting…" shown=%s', async (ms, shown) => {
+    const w = await mountSuspended(ConnectingTag)
+    await start({ resume: true })
+    expect(offline()).toEqual(CONNECTING)
+    expect(herdrState.value.panes).toHaveLength(1)
+    await wait(ms)
+    expect(w.find('[data-testid="connecting"]').exists()).toBe(shown)
+    last().live()
+    await wait(400)
+    expect(w.find('[data-testid="connecting"]').exists()).toBe(false)
+    expect(offline()).toEqual(LIVE)
+    w.unmount()
+  })
+
+  it('the server\'s empty startup frame is not the live state', async () => {
+    await start({ resume: true })
+    last().live({ ok: false, ready: false, error: 'starting…', workspaces: [], panes: [] })
+    last().push({ type: 'pong' })
+    expect(offline()).toEqual(CONNECTING)
+    expect(herdrState.value.panes).toHaveLength(1)
+    last().push(state())
+    expect(offline()).toEqual(LIVE)
+  })
+
+  it('unreachable: offline after the wait, with the state kept on this device', async () => {
+    status = () => Promise.reject(new TypeError('Failed to fetch'))
+    await start({ resume: true })
+    await wait(4900)
+    expect(offline()).toEqual(CONNECTING)
+    await wait(200)
+    expect(offline()).toEqual(OFFLINE)
+    expect(herdrState.value.panes).toHaveLength(1)
+  })
+
+  it.each([['open but silent', 1], ['still connecting', 0]])('Retry replaces a socket %s, at once and once', async (_, readyState) => {
+    await start({ resume: true })
+    const stuck = last()
+    if (readyState) { stuck.readyState = 1; stuck.onopen?.() }
+    await wait(5100)
+    expect(offline()).toEqual(OFFLINE)
+    const w = await mountSuspended(OfflineNote)
+    const before = sockets.length
+    await w.find('.offline-retry').trigger('click')
+    expect(offline()).toEqual(CONNECTING)
+    expect([sockets.length - before, stuck.readyState]).toEqual([1, 3])
+    last().live()
+    expect(offline()).toEqual(LIVE)
+    w.unmount()
+  })
+
+  it('Retry without any network stays offline', async () => {
+    await start({ resume: true })
+    onLine = false
+    noteNoNetwork()
+    const w = await mountSuspended(OfflineNote)
+    await w.find('.offline-retry').trigger('click')
+    expect(offline()).toEqual(OFFLINE)
+    w.unmount()
+  })
+
+  it('past the offline lease and unreachable: locked, nothing shown', async () => {
+    setOfflineAccess({ enabled: true, expiresAt: Date.now() - 1 })
+    status = () => Promise.reject(new TypeError('Failed to fetch'))
+    await start({ resume: true })
+    expect(locked.value).toBe(true)
+    expect(herdrState.value.panes).toEqual([])
   })
 })
