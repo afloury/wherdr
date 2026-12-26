@@ -1,5 +1,9 @@
 import { chatDelta } from '../utils/chatDelta'
 import { chatPolled } from '../utils/pmTalk'
+import { deliveredMemory } from '../utils/delivered'
+import { ownQueue, ownSends } from '../utils/agentMessages'
+import { nameSenders } from '../utils/agentSenders'
+import { pmStore } from '../utils/pmStore'
 
 export default defineApi(async (event) => {
   const q = getQuery(event)
@@ -27,8 +31,10 @@ export default defineApi(async (event) => {
   })
   if (r.token) r.token += mark
   if (r.unchanged) r.token = sent
+  const sends = p.coreAddress ? deliveredMemory().to(p.coreAddress) : []
+  if (r.queue) r.queue = ownQueue(r.queue, sends)
   if (r.items) {
-    r.items = chatPasted(withoutTakenBack(r.items, hidden))
+    r.items = await nameSenders(chatPasted(withoutTakenBack(ownSends(r.items, sends, deliveredMemory().keep), hidden)), p, pmStore())
     await addUploadHashes(r.items)
     // Bottom of the conversation: only what changed since the client's list
     // when the server still knows it (`n`: the number of items it holds).

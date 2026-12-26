@@ -504,7 +504,8 @@ field, so nothing moves when it comes or goes.
 Each setting says whether it is saved on this device or follows you on every device.
 
 **Notices** follows you across devices. It covers what omp shows outside its replies (PR monitor
-reports, agent messages, processes, diagnostics):
+reports, agent messages, processes, diagnostics) and, with every agent, the messages other agents
+sent it with `hc send`:
 
 - **Compacted** (default): one line per notice: its icon, its label and its first line, with a PR
   monitor report's link, title and state (*MERGED*), and an agent message's sender and the first
@@ -512,5 +513,11 @@ reports, agent messages, processes, diagnostics):
   page instead.
 - **Expanded**: shows each notice in full.
 
+A message sent with `hc send` names its sender: the task and role (*SHOP-12 worker*), the coordinator
+(*Shop coordinator*), else the terminal (*t7*, *host-b/t7* on another machine), also once that terminal
+is finished. It keeps its time (on a phone, once opened), its photos and files. While it waits in Claude's queue it is not shown.
+Open, it has **Copy** and **Reply**, and a selected passage can be quoted, as in the agent's own replies.
+A wrapper (`<hc from=…>`) you send from wherdr yourself stays your message.
+
 Advisor findings, errors, compaction and branch summaries look the same with both, and so does
-every other agent's notice (Gemini's info, warnings and errors).
+every other agent's own notice (Gemini's info, warnings and errors).

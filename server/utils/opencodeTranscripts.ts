@@ -9,6 +9,7 @@
 // own `opencode db`, else (2.x) python3, reads it (remoteOpencodeQuery), in
 // pages that each stay well under the exec reply limit.
 import type { ChatResponse, ModelInfo } from '../../shared/types'
+import { saidItems } from './agentMessages'
 import { type MachineFs, localFs } from './fsx'
 import { opencodeQuery, opencodeTables } from './opencodeSessions'
 import { type DatabaseSyncCtor, isSqliteUnsupported } from './sqliteDb'
@@ -192,6 +193,7 @@ export function opencodeSteps(rows: Row[]): { steps: PageStep[], model: string |
       const role = msg.role === 'user' ? 'user' : 'assistant'
       // A user message's text parts read as one message.
       if (role === 'user' && last?.role === 'user') last.text = clip(`${last.text}\n\n${part.text}`)
+      else if (role === 'user') step.items.push(...saidItems({ role, text: clip(part.text), ts, ref }, part.text))
       else step.items.push({ role, text: clip(part.text), ts, ref })
     } else if (part.type === 'reasoning' && str(part.text).trim()) {
       const ms = Number(part.time?.end) - Number(part.time?.start)
