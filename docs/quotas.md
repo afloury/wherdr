@@ -157,6 +157,22 @@ replaces the old one.
   limit with no known reset holds nothing, and a limit screen read again after its reset (its bare
   time then reads as the next day) holds no longer than the reset first seen.
 
+### Continue with another agent
+
+When the agent at its limit is a task's worker or reviewer, the card also offers **Continue
+with…**, and so do the agent's menu on its Home row and the task sheet's ⋯. It lists the agents
+that can take the step on the task's machine (the programs offered in Settings › Agents and the
+named agents set for that machine), each with what its account has left when known (*Claude ·
+45 % left (5 h)*: the tighter of its 5-hour and weekly windows); those out of quota, the limited
+one first, are disabled with their reset time. Picking one stops the limited agent, sets it as the
+task's worker (or reviewer) with the workflow's model for that program, and starts it again in the
+same worktree, in a new conversation told that the earlier agent's work is there; the task's
+History says *switched the worker from claude to codex (usage limit)*. The row says *Starting
+Codex…* at once, without waiting for the start. It is `POST /api/pm/agent-switch` `{"id", "role":
+"worker" | "reviewer", "agent"}`, refused unless that agent shows a live usage limit (or the task
+was stopped for it), holds the task's current step, and no switch or engine action is already
+moving the task. Not for Alfred or coordinators: their agent is chosen in their own settings.
+
 ## Refresh Codex quotas on demand
 
 An API client can send `POST /api/quotas/refresh` with `Content-Type: application/json` and a
