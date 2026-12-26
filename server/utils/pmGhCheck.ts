@@ -13,6 +13,7 @@ import { taskWorker } from '../../shared/pm/attempts'
 import { waitsToMerge } from '../../shared/pm/steps'
 import { actionShell } from './pmActions'
 import { stepAction, userClose } from './pmBoard'
+import { movingRefusal } from '../../shared/pm/move'
 import { runOn } from './pmLaunch'
 import type { CoreAdminDeps } from './coreCreate'
 import { HerdrError } from './herdr'
@@ -69,6 +70,8 @@ export async function markDone(deps: CoreAdminDeps & { store: PmStore }, id: unk
   const { store } = deps
   const task = await store.task(id)
   if (!task) throw new HerdrError('not_found', 'Unknown task')
+  const moving = movingRefusal(task)
+  if (moving) throw new HerdrError('refused', moving)
   const url = prLink(task)
   if (!url) return userClose(store, task.id)
   const run = taskWorker(await store.runs(), task)
