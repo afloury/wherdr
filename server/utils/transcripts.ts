@@ -22,7 +22,7 @@ import { codexDaemonReplyKey, type CodexHistory } from './codexDaemon'
 import { startsBefore } from './chatSince'
 import { clip, isNoise } from './transcriptText'
 import { isMissing } from './transcriptReader'
-import { agentMessages, isAgentMessage } from '../../shared/agentMessage'
+import { agentMessage, isAgentMessage } from '../../shared/agentMessage'
 import { saidItems } from './agentMessages'
 import { ANCHOR_BYTES, anchorHash, createBoundedReads, MAX_READ_BYTES, PAGE_ITEMS, WINDOW_BYTES, type BottomRead } from './boundedRead'
 import { createAgyTranscripts } from './agyTranscripts'
@@ -133,8 +133,8 @@ const stripImageTags = (t: unknown) => String(t || '').replace(/\[Image #\d+(?:,
 // own wrapper too; one quoted in the user's text stays.
 const PASTED = /<pasted_content(?:\s[^>]*)?>\n?|\n?<\/pasted_content(?:\s[^>]*)?>/g
 export const unwrapPasted = (t: string) => {
-  const sent = agentMessages(t)
-  if (sent) return (t.replace(PASTED, '').match(/^(?:\s*\[Image #\d+[^\]]*\])+\s*/)?.[0].trimStart() ?? '') + sent.map(m => m.text).join('\n')
+  const sent = agentMessage(t)
+  if (sent) return (t.replace(PASTED, '').match(/^(?:\s*\[Image #\d+[^\]]*\])+\s*/)?.[0].trimStart() ?? '') + sent.text
   return /<pasted_content/.test(t) ? t.replace(PASTED, '').trim() : t
 }
 // Prompt of a scheduled task (CronCreate, /loop…) wrapped by Claude Code.
@@ -373,7 +373,7 @@ export function claudeParser(home = '', split?: SplitTools<ChatItem>) {
       mine = []
     }
     for (const p of texts) {
-      if (!agentMessages(p.raw)) { mine.push(p); continue }
+      if (!agentMessage(p.raw)) { mine.push(p); continue }
       flush()
       const sent = saidItems({ role: 'user', text: '', ts }, p.raw), photos = images ? imageTagCount(p.raw.split('<hc ')[0]!) : 0
       if (photos) tagged.push({ item: sent[0]!, images: photos })
@@ -505,7 +505,7 @@ export function claudeParser(home = '', split?: SplitTools<ChatItem>) {
         const text = stripImageTags(raw)
         const images = imageTagCount(raw)
         if (d.operation === 'enqueue') {
-          const agent = Boolean(agentMessages(String(d.content || '')))
+          const agent = Boolean(agentMessage(String(d.content || '')))
           const entry: ClaudeQueueEntry = { text, ts: d.timestamp || null, ...(images ? { images } : {}), ...(agent ? { agent, raw: String(d.content) } : {}) }
           if (agent) agentSent.push({ sent: String(d.content).trim(), entry })
           queue.push(entry)

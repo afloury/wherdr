@@ -171,7 +171,7 @@ export function takeBackFromClaude(p: Pane, io: { screen: () => Promise<string>,
   return takeBackInterrupted({
     screen: io.screen,
     keys: io.keys,
-    chat: async () => ownSends((await transcripts.chat(p, { fresh: true })).items || [], p.coreAddress ? deliveredMemory().to(p.coreAddress) : []),
+    chat: async () => ownSends((await transcripts.chat(p, { fresh: true })).items || [], p.coreAddress ? deliveredMemory().to([p.coreAddress]) : []),
     sleep,
     pending: () => [],
   }).catch(() => null)

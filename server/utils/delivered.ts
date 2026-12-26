@@ -136,8 +136,8 @@ export function createDelivered(store?: DeliveredStore, now = Date.now) {
       list = list.map(x => (x === r ? { ...x, hc } : x))
       save()
     },
-    // Those the agent has, or may have.
-    to: (terminal: string) => [fresh(), own].reverse().flat().filter(r => r.terminal === terminal),
+    // Those the agent has, or may have: its conversation's terminals (agentSenders.ts conversationTerminals).
+    to: (terminals: string[]) => [fresh(), own].reverse().flat().filter(r => terminals.includes(r.terminal)),
     // When the same text last went to this terminal, if it did.
     sentAt: (terminal: string, text: string) => {
       const h = hashOf(text.trim())

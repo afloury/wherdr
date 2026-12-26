@@ -520,7 +520,7 @@ export function createDevinTranscripts({
       const { role, text: message } = found, at = matchAt(message, text)
       const ts = typeof step.timestamp === 'string' ? step.timestamp
         : typeof step.metadata?.created_at === 'string' ? step.metadata.created_at : null
-      hits.push({ raw: rawOf(parts, found), role, text: message.slice(0, 180), excerpt: excerpt(message, at, 120, text), ts, offset: id })
+      hits.push({ raw: rawOf(found), role, text: message.slice(0, 180), excerpt: excerpt(message, at, 120, text), ts, offset: id })
       if (hits.length === 8) return { hits, limited: i > 0, kind: 'devin' }
     }
     return { hits, limited: false, kind: 'devin' }

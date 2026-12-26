@@ -47,19 +47,23 @@ function closeOf(text: string, start: number): number {
   return early ? -1 : unclosed
 }
 
-// The messages `raw` is made of; null when it holds anything else: the user may
-// quote a wrapper in their own words, and a broken or unknown one stays as it is.
-export function agentMessages(raw: string): { from: string, text: string }[] | null {
+// The agent message `raw` is; null when it holds anything else: the user may quote a
+// wrapper in their own words, and a broken or unknown one stays as it is.
+// herdr-core does not escape what it wraps: several wrappers in one text are one
+// message from the first one's sender (a body may close its wrapper and open one
+// "from" another), unless Claude's queue shows them apart (transcripts.ts).
+export function agentMessage(raw: string): { from: string, text: string } | null {
   if (!raw.includes('<hc ')) return null
   const text = typedText(raw)
-  const out: { from: string, text: string }[] = []
+  let first: { from: string, start: number } | undefined, last = -1
   for (let at = 0; at < text.length;) {
     const open = openAt(text, at), end = open ? closeOf(text, open.start) : -1
     if (!open || end < 0) return null
-    out.push({ from: open.from, text: text.slice(open.start, end).trim() })
+    first ??= open
+    last = end
     at = end + CLOSE.length
   }
-  return out.length ? out : null
+  return first ? { from: first.from, text: text.slice(first.start, last).trim() } : null
 }
 
 // The address in `from`, without the terminal's name.

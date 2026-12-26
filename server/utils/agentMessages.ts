@@ -1,18 +1,17 @@
 import { createHash } from 'node:crypto'
-import { AGENT_MESSAGE, agentMessages, isAgentMessage, typedText } from '../../shared/agentMessage'
+import { AGENT_MESSAGE, agentMessage, isAgentMessage, typedText } from '../../shared/agentMessage'
 import { withoutUploads } from '../../shared/queuedMatch'
 import type { ChatItem, ClaudeQueueEntry } from '../../shared/types'
 import type { DeliveredRecord } from './delivered'
 import { clip } from './transcriptText'
 
 // The items of a message typed into the agent: the user's (`item`), or, when
-// `raw` (its text before any cut) was sent with `hc send`, one notice per
-// message, the images on the first. All carry the row they come from (`ref`).
+// `raw` (its text before any cut) was sent with `hc send`, its notice.
 export function saidItems(item: ChatItem, raw = item.text): ChatItem[] {
-  const sent = agentMessages(raw)
+  const sent = agentMessage(raw)
   if (!sent) return [item]
-  const { pasted: _, ...first } = item
-  return sent.map((m, i) => ({ ...(i ? { ts: item.ts, ...(item.ref ? { ref: item.ref } : {}) } : { ...first, raw }), role: 'notice', name: AGENT_MESSAGE, from: m.from, text: clip(m.text) }))
+  const { pasted: _, ...rest } = item
+  return [{ ...rest, raw, role: 'notice', name: AGENT_MESSAGE, from: sent.from, text: clip(sent.text) }]
 }
 
 // A text the user sent from wherdr that reads as an agent's message (a wrapper
@@ -20,7 +19,7 @@ export function saidItems(item: ChatItem, raw = item.text): ChatItem[] {
 export const wrapperHash = (text: string) => createHash('sha256').update(typedText(text).replace(/\s+/g, ' ')).digest('hex')
 export const sentWrapperHash = (text: string) => {
   const typed = withoutUploads(text)
-  return agentMessages(typed) ? wrapperHash(typed) : undefined
+  return agentMessage(typed) ? wrapperHash(typed) : undefined
 }
 
 // The transcript's time against the server's, as the app's LANDED_SKEW_MS.
@@ -43,20 +42,12 @@ export function ownSends(items: ChatItem[], sent: DeliveredRecord[], keep?: (r: 
   if (!items.some(i => i.raw !== undefined)) return items
   const waiting = [...sent]
   const out: ChatItem[] = []
-  let mine = false
   for (const it of items) {
-    if (it.raw === undefined) {
-      // The next messages of the same text.
-      if (mine && isAgentMessage(it)) continue
-      mine = false
-      out.push(it)
-      continue
-    }
+    if (it.raw === undefined) { out.push(it); continue }
     const { raw, ...rest } = it
     const same = sentAs(raw)
     const at = waiting.findIndex(r => same(r) && since(r, it.ts))
-    mine = at >= 0
-    if (!mine) { out.push(rest); continue }
+    if (at < 0) { out.push(rest); continue }
     const [r] = waiting.splice(at, 1)
     if (!r!.hc) keep?.(r!, wrapperHash(raw))
     const { name: _, from: __, ...own } = rest
@@ -65,8 +56,8 @@ export function ownSends(items: ChatItem[], sent: DeliveredRecord[], keep?: (r: 
   return out
 }
 
-// What a message found by the search was typed as: its first notice has it.
-export const rawOf = (items: ChatItem[], found: ChatItem) => (isAgentMessage(found) ? items.slice(0, items.indexOf(found) + 1).findLast(i => i.raw !== undefined)?.raw : undefined)
+// What a message found by the search was typed as.
+export const rawOf = (found: ChatItem) => (isAgentMessage(found) ? found.raw : undefined)
 
 // The same for one conversation's search hits, newest first: only whose they are.
 export function ownHits<T extends Pick<ChatItem, 'role' | 'ts' | 'raw'> & { offset: number }>(hits: T[], sent: DeliveredRecord[]): Omit<T, 'raw'>[] {

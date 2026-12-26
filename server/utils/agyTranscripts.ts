@@ -1024,7 +1024,7 @@ export function createAgyTranscripts({
       const parts = user ? saidItems(said, s.text) : [said], found = parts.find(i => matchAt(i.text, text) >= 0)
       if (!found) continue
       const { role, text: message } = found, at = matchAt(message, text)
-      hits.push({ raw: rawOf(parts, found), role, text: message.slice(0, 180), excerpt: excerpt(message, at, 120, text), ts: s.ts, offset: s.idx })
+      hits.push({ raw: rawOf(found), role, text: message.slice(0, 180), excerpt: excerpt(message, at, 120, text), ts: s.ts, offset: s.idx })
       if (hits.length === 8) return { hits, limited: i > 0, kind: 'agy' }
     }
     return { hits, limited: false, kind: 'agy' }

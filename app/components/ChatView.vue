@@ -2332,9 +2332,7 @@ defineExpose({ scrollToEnd, reload: () => setTimeout(loadChat, 400), focusSearch
                   </template>
                 </UChatMessage>
                 <div v-if="!b.endsTurn && (b.ts || !readOnly || readAloudEngine !== 'off')" class="msg-actions">
-                  <button v-if="!readOnly" type="button" class="msg-reply" @click="replyTo(b.key)">
-                    <UIcon name="i-lucide-reply" /><span>{{ t('Reply') }}</span>
-                  </button>
+                  <MsgCopyReply :reply="!readOnly" @reply="replyTo(b.key)" />
                   <ReadAloudButton :id="`${paneId}:${b.key}`" :text="b.text" />
                   <MsgStamp v-if="b.ts" :ts="b.ts" />
                 </div>
@@ -2399,26 +2397,21 @@ defineExpose({ scrollToEnd, reload: () => setTimeout(loadChat, 400), focusSearch
                 <template v-if="noticeShown(b)">
                   <ChatMarkdown v-if="b.text" class="msg-notice-body md" :html="b.html" :typing="null" />
                   <MsgAttachments v-if="b.from" :srcs="b.srcs!" :files="b.files!" text="" :offline="readOnly" @file="openPathMenu" />
-                  <NoticeActions v-if="b.from" :reply="!readOnly" @reply="replyTo(b.key)" @copy="copyText(b.text)" />
+                  <div v-if="b.from" class="msg-actions"><MsgCopyReply :copy-label="t('Copy message')" :reply="!readOnly" @reply="replyTo(b.key)" @copy="copyText(b.text)" /></div>
                 </template>
               </div>
               <div v-else-if="b.k === 'notice'" class="msg-notice" :class="{ long: b.long, open: isOpen(b.key), scheduled: b.scheduled }" :data-hit-key="b.from ? b.key : undefined">
                 <div class="msg-notice-head"><UIcon :name="b.icon" /><span>{{ b.label }}</span><span v-if="b.from" class="msg-notice-from">{{ b.from }}</span><MsgStamp v-if="b.ts" :ts="b.ts" /></div>
                 <ChatMarkdown v-if="b.text || !b.from" class="msg-notice-body md" :html="b.html" :typing="null" />
                 <MsgAttachments v-if="b.from" :srcs="b.srcs!" :files="b.files!" text="" :offline="readOnly" @file="openPathMenu" />
-                <NoticeActions v-if="b.from" :reply="!readOnly" @reply="replyTo(b.key)" @copy="copyText(b.text)" />
+                <div v-if="b.from" class="msg-actions"><MsgCopyReply :copy-label="t('Copy message')" :reply="!readOnly" @reply="replyTo(b.key)" @copy="copyText(b.text)" /></div>
                 <button v-if="b.long" type="button" class="msg-shell-more" :aria-expanded="isOpen(b.key)" @click="setOpen(b.key, !isOpen(b.key))">
                   <UIcon :name="isOpen(b.key) ? 'i-lucide-chevron-up' : 'i-lucide-chevron-down'" />
                   <span>{{ isOpen(b.key) ? t('Collapse') : t('Show all') }}</span>
                 </button>
               </div>
               <div v-else-if="b.k === 'turn'" class="turn-end">
-                <UTooltip v-if="b.copy" :text="t('Copy reply')" :disabled="!desk">
-                  <UButton icon="i-lucide-copy" color="neutral" variant="ghost" size="xs" class="turn-copy" :aria-label="t('Copy reply')" @click="copyText(b.copy)" />
-                </UTooltip>
-                <button v-if="b.reply && !readOnly" type="button" class="msg-reply" @click="replyTo(b.reply)">
-                  <UIcon name="i-lucide-reply" /><span>{{ t('Reply') }}</span>
-                </button>
+                <MsgCopyReply :copy-label="b.copy ? t('Copy reply') : undefined" :reply="Boolean(b.reply) && !readOnly" @copy="copyText(b.copy!)" @reply="replyTo(b.reply!)" />
                 <ReadAloudButton v-if="b.copy && b.reply" :id="`${paneId}:${b.reply}`" :text="b.copy" />
                 <span>{{ b.text }}</span>
                 <MsgStamp v-if="b.ts" :ts="b.ts" />

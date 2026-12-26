@@ -19,7 +19,7 @@ const isHitItem = (i: ChatItem) => i.role === 'user' || i.role === 'assistant' |
 export function hitsInLine(line: string, kind: string, base: number, query: string, home = '', items: ChatItem[] = parseLines(line + '\n', kind, base, home)): SearchHit[] {
   return items.filter(isHitItem).flatMap(item => {
     const at = matchAt(item.text, query)
-    const raw = rawOf(items, item)
+    const raw = rawOf(item)
     return at < 0 ? [] : [{ ...(raw === undefined ? {} : { raw }), role: item.role, text: item.text.slice(0, 180), excerpt: excerpt(item.text, at, 120, query), ts: item.ts, offset: base }]
   })
 }

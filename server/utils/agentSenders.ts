@@ -37,12 +37,31 @@ function holderAt(runs: Run[], coordinators: CoordinatorRecord[], address: strin
   return may.every(h => h.c === may[0]!.c) ? may[0] : undefined
 }
 
-// Where the reader's conversation ran then: a move to another machine carries it
-// along, and a bare address in it stays one of the first machine.
-function readerAt(runs: Run[], reader: Pick<Pane, 'coreAddress'>, at: number): Pick<Pane, 'coreAddress'> {
+// The runs of the reader's conversation: a restarted worker, or a task moved to
+// another machine, carries it along.
+function conversationRuns(runs: Run[], reader: Pick<Pane, 'coreAddress'>): Run[] {
   const now = newest(runs.filter(r => r.terminal && r.terminal === reader.coreAddress), r => r.startedAt)
-  const then = now && newest(runs.filter(r => r.terminal && r.task === now.task && r.role === now.role && r.startedAt <= at), r => r.startedAt)
+  return now ? runs.filter(r => r.terminal && r.task === now.task && r.role === now.role) : []
+}
+
+// Where the reader's conversation ran then: a bare address in it stays one of that machine.
+function readerAt(runs: Run[], reader: Pick<Pane, 'coreAddress'>, at: number): Pick<Pane, 'coreAddress'> {
+  const then = newest(conversationRuns(runs, reader).filter(r => r.startedAt <= at), r => r.startedAt)
   return then ? { coreAddress: then.terminal } : reader
+}
+
+// Every terminal the reader's conversation ran in, its own first: a coordinator's
+// earlier ones too. What the user sent there is still theirs (agentMessages.ts ownSends).
+export async function conversationTerminals(reader: Pick<Pane, 'coreAddress'>, store: PmStore): Promise<string[]> {
+  if (!reader.coreAddress) return []
+  const on = await store.enabled()
+  const [runs, coordinators] = await Promise.all([on ? store.runs() : [], store.coordinators()])
+  const c = coordinators.find(c => c.terminal === reader.coreAddress)
+  return [...new Set([
+    reader.coreAddress,
+    ...conversationRuns(runs, reader).map(r => r.terminal!),
+    ...(c?.past ?? []).map(p => (typeof p === 'string' ? p : p.terminal)),
+  ])]
 }
 
 // `from` as wherdr writes addresses: a bare one is on the reader's own machine,

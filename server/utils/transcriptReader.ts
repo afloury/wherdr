@@ -73,7 +73,7 @@ export function searchSteps(steps: PageStep[], text: string, deadline: number, k
       if (item.role !== 'user' && item.role !== 'assistant' && !isAgentMessage(item)) continue
       const at = matchAt(item.text || '', text)
       if (at < 0) continue
-      hits.push({ raw: rawOf(steps[i]!.items, item), role: item.role, text: item.text!.slice(0, 180), excerpt: excerpt(item.text!, at, 120, text), ts: item.ts ?? null, offset: steps[i]!.idx })
+      hits.push({ raw: rawOf(item), role: item.role, text: item.text!.slice(0, 180), excerpt: excerpt(item.text!, at, 120, text), ts: item.ts ?? null, offset: steps[i]!.idx })
       if (hits.length === 8) return { hits, limited: i > 0, kind }
     }
   }

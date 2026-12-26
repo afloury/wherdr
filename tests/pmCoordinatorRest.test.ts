@@ -266,7 +266,7 @@ describe('a wake of a stopped coordinator', () => {
     expect((await rec()).rested).toEqual({ terminal: 'host/t1', at: now + SEC, guessed: true })
   })
 
-  it('Stop during a tick\'s reads is kept when the tick, or an older copy, is saved', async () => {
+  it('Stop during a tick\'s reads is kept when the tick, or an older copy, is saved or restored', async () => {
     terminals['host/t1'] = { state: 'live' }
     pane = { status: 'idle' }
     const now = Date.now(), older = await rec(), d = deps()
@@ -279,9 +279,13 @@ describe('a wake of a stopped coordinator', () => {
     expect(await rec()).toMatchObject({ seen: {}, rested: { terminal: 'host/t1', at: now + 100 } })
     await store.saveCoordinator(older)
     expect((await rec()).rested).toEqual({ terminal: 'host/t1', at: now + 100 })
-    // Not once it runs in another terminal.
+    // A failed Make Home puts back the record it read before (pmHomeMove.ts).
+    await store.restoreCoordinator(older)
+    expect((await rec()).rested).toEqual({ terminal: 'host/t1', at: now + 100 })
+    // Not once it runs in another terminal; that one is kept as an earlier terminal (agentSenders.ts).
     await store.saveCoordinator({ ...older, terminal: 'host/t2' })
     expect(await rec()).not.toHaveProperty('rested')
+    expect((await rec()).past).toMatchObject([{ terminal: 'host/t1' }])
   })
 
   it('an older wake about one project counts from its last reason, about several from its first', () => {
