@@ -44,6 +44,7 @@ import { isNoChange, noChangeCmd, noChangeText, parseNoChange, skippedByNoChange
 import { isNeedsHuman } from '../../shared/pm/needsHuman'
 import { needsHumanReport } from './pmNeedsHuman'
 import { blockedOn } from './pmPark'
+import { endAttempt } from './pmAttemptStart'
 
 // The task's commit, its diff size since the branch started, the worker's note, the verdict file,
 // its branch, then its own commits (no merges) and files per line count since its fork from the base ($5), the report file before this round, then the uncommitted changes.
@@ -154,6 +155,11 @@ export async function advanceTick(deps: PmLaunchDeps, now = Date.now()) {
   await endGoneBeside(deps, alive, held).catch(() => {})
   for (const run of await store.runs()) {
     const said = alive(run)?.labels?.[LABEL.report]
+    // One of several attempts: it ends there, the task's step stays (a failure leaves the signal for the next tick).
+    if (run.variant && said && (said === 'done' || isNoChange(said) || isBlockedOn(said))) {
+      const task = await store.task(run.task)
+      if (task && racing(task)) { if (!task.stopped && await endAttempt(deps, run, said).then(() => true, () => false)) await clearSignal(deps, run.terminal!); continue }
+    }
     // Blocked on another task or repository: parked (park.ts), its signal cleared once handled.
     if (isBlockedOn(said)) { if (await blockedOn(deps, run, said!, now).then(() => true, () => false)) await clearSignal(deps, run.terminal!); continue }
     if (isNeedsHuman(said)) { if (await needsHumanReport(deps, run, said!, now).then(() => true, () => false)) await clearSignal(deps, run.terminal!); continue }
