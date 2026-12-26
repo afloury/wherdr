@@ -153,6 +153,11 @@ watch(() => draft.text, (now) => {
 .limit-dock-text small { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .limit-dock-actions { display: flex; flex: none; gap: 8px; margin-left: auto; }
 .limit-dock-actions :deep(button) { min-height: 44px; }
+/* Phone: the buttons take the row under the text and share it, wrapping rather than overflowing. */
+@media (max-width: 699px) {
+  .limit-dock-actions { flex: 1 1 100%; flex-wrap: wrap; }
+  .limit-dock-actions > :deep(button) { flex: 1 1 auto; justify-content: center; }
+}
 .limit-confirm { display: grid; gap: 12px; min-width: 0; }
 .limit-confirm .rename-actions { margin-top: 4px; }
 /* By touch: the window's choice and buttons reach 44 px too. */
