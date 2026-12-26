@@ -142,6 +142,10 @@ describe('Jobs a woken coordinator still waits for', () => {
     files['/s.jsonl'] += [use('c2', 'CronDelete', { id: 'j1' }), done('c2', 'Cancelled job j1.', {}),
       use('w2', 'ScheduleWakeup', { stop: true }), done('w2', 'Loop stopped — cancelled 1 pending wakeup(s).', { stopped: true }), ''].join('\n')
     expect(await openClaudeJobs(fs, '/s.jsonl', since, since + 1000)).toBe(0)
+    // Two one-shots with the same prompt: a fire ends one of them, never both.
+    const once = (id: string) => [use(id, 'CronCreate', { cron: '0 11 * * *', prompt: 'check CI', recurring: false }), done(id, `Scheduled one-shot job ${id}.`, { id })]
+    files['/s.jsonl'] += [...once('o1'), ...once('o2'), JSON.stringify({ type: 'system', subtype: 'scheduled_task_fire', prompt: 'check CI', timestamp: at(3) }), ''].join('\n')
+    expect(await openClaudeJobs(fs, '/s.jsonl', since, since + 1000)).toBe(1)
   })
 
   it('is not known while its last line is still being written', async () => {

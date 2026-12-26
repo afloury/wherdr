@@ -19,6 +19,8 @@
 //                    a later one replaces it, { stop: true } cancels it; pending until that time.
 //   CronCreate { cron, prompt, recurring? } → its id (toolUseResult.id, else "job <id>" in the result); pending until
 //                    CronDelete { id }, a one-shot's (recurring: false) until a scheduled_task_fire line with its prompt.
+//                    A fire names no schedule: it ends one one-shot with that prompt (the oldest), none while a
+//                    recurring one has it too (that one may be what fired).
 // A shell's or a monitor's output file is its plain output; an agent's is its own transcript
 // A teammate's: in-process, the spawn result's own toolUseResult.outputFile (else <dir>/tasks/<id>.output,
 // <session>/subagents/agent-<id>.jsonl); in its own pane (toolUseResult.is_splitpane), another Claude
@@ -90,7 +92,8 @@ export class JobScan {
       if (team) for (const [id, j] of this.jobs) if (j.kind === 'teammate' && j.names.includes(`@${team[1] || team[2]}`)) this.jobs.delete(id)
     }
     if (d.type === 'system' && d.subtype === 'scheduled_task_fire') {
-      for (const [id, c] of this.crons) if (c.once && c.prompt === String(d.prompt ?? '').trim()) this.crons.delete(id)
+      const prompt = String(d.prompt ?? '').trim(), same = [...this.crons].filter(([, c]) => c.prompt === prompt)
+      if (same.every(([, c]) => c.once) && same.length) this.crons.delete(same[0]![0])
       return
     }
     if (d.type === 'assistant' && Array.isArray(content)) {
