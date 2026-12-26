@@ -45,7 +45,7 @@ export async function needsHumanDone(deps: Pick<PmLaunchDeps, 'store' | 'call'>,
 type Notify = (task: Task, n: NeedsHuman, shown: string, again: boolean) => Promise<number>
 
 const pushNotify: Notify = async (task, n, shown, again) =>
-  await notificationAllowed('needs-you', { workspaces: [] }, undefined, { machine: task.machine ?? '', project: task.project, board: true })
+  await notificationAllowed('ask', { workspaces: [] }, undefined, { machine: task.machine ?? '', project: task.project, board: true })
     ? pushSend({
       title: `${shown} needs you now${again ? ' (again)' : ''}`, body: `${task.title}: ${n.kind}${n.url ? ` ${n.url}` : ''}`.slice(0, 200),
       tag: `pm-needs-human-${task.id}`, url: `/#/board?task=${encodeURIComponent(task.id)}`,
