@@ -61,6 +61,7 @@ export const transcripts = {
   locate: (p: TranscriptPane) => coreTranscriptsOf().locate(p),
   ompSession: (p: TranscriptPane) => coreTranscriptsOf().ompSession(p),
   jobs: (p: TranscriptPane) => coreTranscriptsOf().jobs(p),
+  openJobs: (p: TranscriptPane, since: number) => coreTranscriptsOf().openJobs(p, since),
   pendingTool: (p: TranscriptPane) => coreTranscriptsOf().pendingTool(p),
   pendingAsk: (p: TranscriptPane) => coreTranscriptsOf().pendingAsk(p),
   pendingClaudeQuestions: (p: TranscriptPane) => coreTranscriptsOf().pendingClaudeQuestions(p),

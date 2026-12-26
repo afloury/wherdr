@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { addAnswer, addQuote, answerEnd, answerOf, decisionRows, isClosedQuestion, isOpenQuestion, rowNumbers, rowRef, rowSettled, tableOf, tableRef, toggleOkAll, unansweredCount, isQuoted, questionsIn, quotesIn, removeQuote, tappedAnswer } from '../app/utils/questionReply'
+import { decisionRows } from '../shared/questions'
+import { addAnswer, addQuote, answerEnd, answerOf, isClosedQuestion, isOpenQuestion, rowNumbers, rowRef, rowSettled, tableOf, tableRef, toggleOkAll, unansweredCount, isQuoted, quotesIn, removeQuote, tappedAnswer } from '../app/utils/questionReply'
+import { questionsIn } from '../shared/questions'
 import { messageRef, parseRef, pointRef, refLine } from '../shared/reference'
 
 // A question or a point of the message of 11:37, as its button refers to it.
