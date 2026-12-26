@@ -209,8 +209,11 @@ const groupByItems = computed(() => (Object.keys(GROUP_BY) as HomeGroupBy[]).map
 const countGroup = (g: RowGroup): CountGroup => (g === 'unknown' ? 'ready' : g)
 // A task agent's row belongs to its task's project (project tabs); any other row to none.
 const rowProject = (r: Row) => (isIndividualAgentRow(r) ? taskProject(taskAgentOf(r.lead)?.task) : undefined)
-const countedRows = computed(() => standaloneRows(spaceRows(st.value)).filter(r => !paneStale(r.lead))
-  .map(r => ({ base: baseOfPane(r.lead), group: countGroup(rowGroup(r)), project: rowProject(r) })))
+// Every row the list could show; tabCounts keeps an offline machine's task agents and groups a task's agents per tab.
+const countedRows = computed(() => standaloneRows(spaceRows(st.value)).map(r => ({
+  base: baseOfPane(r.lead), group: countGroup(rowGroup(r)), project: rowProject(r),
+  task: isIndividualAgentRow(r) ? taskAgentOf(r.lead)?.task : undefined, urgency: urgency(r.lead), offline: paneStale(r.lead),
+})))
 const countedCoordinators = computed(() => [
   ...(alfredPane.value && !paneStale(alfredPane.value) ? [{ tabMachines: null, group: countGroup(paneGroup(alfredPane.value)), project: undefined }] : []),
   ...projectCoordinators.value.flatMap((c) => {
