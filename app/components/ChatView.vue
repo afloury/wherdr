@@ -280,6 +280,9 @@ function leaveEnd() {
 }
 function onUserScroll(e: Event) {
   onGesture()
+  // The path/command menu is anchored where the chip was: the reader scrolling
+  // closes it; the conversation scrolling by itself (following the end) does not.
+  codeMenu.open = false
   held = false
   if (e instanceof WheelEvent && e.deltaY < 0) stick = false
   interruptThought()
@@ -317,7 +320,6 @@ function onScroll() {
   const b = box.value
   if (!b) return
   lastScroll = Date.now()
-  codeMenu.open = false
   if (!held && Date.now() - jumpedAt >= JUMP_MS) {
     if (atEnd(b)) stick = true
     else if (b.scrollTop < lastTop - 1) {
