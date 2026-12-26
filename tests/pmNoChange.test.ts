@@ -109,6 +109,19 @@ describe('a no-change report', () => {
     expect(end.state).toMatchObject({ done: true, noChange: { reason: 'Fixed in 1a2b3c4' } })
   })
 
+  it('a user QA that sends it back drops the claim: the worker\'s fix then opens its PR and merges', () => {
+    const p = planSteps(flow({}, [{ id: 'todo' }, { ...work, evidence: undefined }, { id: 'qa', ends: 'user' }, { id: 'pr', ends: 'action', action: { kind: 'github.pr' } }, merge, { id: 'done' }]), { type: 'issue' })
+    const said = onEvent(p, start(p), nothing(), 2).state
+    expect(at(p, said)).toBe('qa')
+    const back = onEvent(p, said, { kind: 'back', note: 'Still broken on mobile' }, 3).state
+    expect(at(p, back)).toBe('work')
+    expect(back.noChange).toBeUndefined()
+    const fixed = onEvent(p, back, { kind: 'report', from: 'worker' }, 4).state
+    const passed = onEvent(p, fixed, { kind: 'user' }, 5)
+    expect(at(p, passed.state)).toBe('pr')
+    expect(passed.effects.some(e => e.kind === 'action')).toBe(true)
+  })
+
   it('with no review, the task is done at once', () => {
     const p = planSteps(flow({}, branchSteps.filter(s => s.id !== 'review')), { type: 'issue' })
     expect(onEvent(p, start(p), nothing(), 2).state.done).toBe(true)

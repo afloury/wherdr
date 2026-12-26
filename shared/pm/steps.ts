@@ -511,14 +511,14 @@ export function onEvent(plan: PlannedStep[], state: StepState, ev: StepEvent, no
       const review = ev.review ? plan.slice(0, state.at).findLastIndex(p => p.ends === 'verdict') : -1
       if (review >= 0) {
         effects.push({ kind: 'log', text: `${step.id}: ${ev.error ?? 'new commits'}, back to ${plan[review]!.id}` })
-        return { state: { ...enter(plan, { ...state, proofs }, review, now, []), rereview: ev.review }, effects }
+        return { state: { ...enter(plan, { ...state, proofs, noChange: undefined }, review, now, []), rereview: ev.review }, effects }
       }
       const back = plan.slice(0, state.at).findLastIndex(p => p.holder === 'worker')
       if (toAgent && back >= 0) {
         // One message: what to fix, not the step's text again.
         const fix = `${error}.${w && ev.detail ? `\n\n${ev.detail}\n\n` : ' '}Fix it, commit, then say you are done.`
         effects.push({ kind: 'instruct', step: plan[back]!.id, holder: 'worker', text: fix })
-        return { state: { ...enter(plan, { ...state, proofs }, back, now, []), fix }, effects }
+        return { state: { ...enter(plan, { ...state, proofs, noChange: undefined }, back, now, []), fix }, effects }
       }
       // The step stays open; the badge says what went wrong.
       const badge = failureText(step, error, proofLink(plan, state))
@@ -531,10 +531,11 @@ export function onEvent(plan: PlannedStep[], state: StepState, ev: StepEvent, no
       if (!ev.note.trim()) return refuse('Say what to change')
       const fix = `The user sent it back from "${step.id}": ${ev.note.trim()}\n${redoText(plan[back]!, ev.redo)}Fix it, commit, then say you are done.`
       effects.push({ kind: 'instruct', step: plan[back]!.id, holder: 'worker', text: fix }, { kind: 'log', text: `${step.id}: sent back by the user${state.approved ? ', approval dropped' : ''}. ${ev.note.trim()}` })
+      // A claim of nothing to change no longer holds: the worker's fix runs every step after it.
       // The screenshots stay: the worker redoes those pointed at (and those its new commits change)
       // in place (addShot's replaces). The reworked task waits for the user's look again: an earlier Merge click no longer counts.
       const lastBack = { note: ev.note.split(`\n\n${POINTED_SHOTS}`)[0]!.trim(), at: now }
-      return { state: { ...enter(plan, { ...state, approved: undefined, lastBack }, back, now, []), fix }, effects }
+      return { state: { ...enter(plan, { ...state, approved: undefined, lastBack, noChange: undefined }, back, now, []), fix }, effects }
     }
     case 'catch-up': {
       if (!waitsToMerge(step) || state.acting || state.catchUp) return refuse('No merge waits to be updated')
@@ -550,7 +551,7 @@ export function onEvent(plan: PlannedStep[], state: StepState, ev: StepEvent, no
       const review = ev.review ? plan.slice(0, state.at).findLastIndex(p => p.ends === 'verdict') : -1
       if (review >= 0) {
         effects.push({ kind: 'log', text: `${step.id}: updated with ${c.base}, back to ${plan[review]!.id} for the conflict resolution` })
-        return { state: { ...enter(plan, done, review, now, []), rereview: ev.review }, effects }
+        return { state: { ...enter(plan, { ...done, noChange: undefined }, review, now, []), rereview: ev.review }, effects }
       }
       // A clean merge of the base: nothing new to review, the reviewed commit moves with it.
       const r = plan.slice(0, state.at).findLast(p => p.ends === 'verdict')
