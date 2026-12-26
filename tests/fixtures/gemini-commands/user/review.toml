@@ -1,0 +1,6 @@
+# A user command with a multi-line prompt.
+description = "Review the staged changes"
+prompt = """
+Review the staged diff:
+!{git diff --staged}
+"""

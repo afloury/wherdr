@@ -5,7 +5,7 @@ import { hasTranscript } from '../../shared/agentKind'
 import type { ModelInfo, Pane } from '../../shared/types'
 import { transcripts } from './state'
 import { machineOfPane } from './machines'
-import { AGENT_MODEL_SETTINGS, codexConfigModel } from './models'
+import { AGENT_MODEL_SETTINGS, codexConfigModel, ompModelLabel } from './models'
 
 // OpenCode's config files, the first that names a `model` wins: the folder's own
 // (project config overrides the user's), then the user's.
@@ -21,12 +21,22 @@ export function opencodeModel(texts: string[]): ModelInfo | null {
   return null
 }
 
+// Gemini CLI: the folder's .gemini/settings.json overrides the user's; `model.name` (or an older
+// plain `model`). Labelled as a model read from its session is ("Gemini 2.5 pro").
+export function geminiModel(texts: string[]): ModelInfo | null {
+  for (const t of texts) {
+    const id = AGENT_MODEL_SETTINGS.gemini!.read(t)
+    if (id) return { id, label: ompModelLabel(id), effort: null, at: null }
+  }
+  return null
+}
+
 async function readAll(read: (p: string) => Promise<string>, files: string[]): Promise<string[]> {
   return Promise.all(files.map(f => read(f).catch(() => '')))
 }
 
 // Codex without a reply yet: the model from its config on the agent's machine.
-// OpenCode without a model read from its session: the one its config names.
+// OpenCode or Gemini without a model read from its session: the one its config names.
 async function fallbackModel(p: Pane): Promise<ModelInfo | null> {
   const m = machineOfPane(p.id)
   if (!m || !m.home) return null
@@ -36,6 +46,10 @@ async function fallbackModel(p: Pane): Promise<ModelInfo | null> {
       ...AGENT_MODEL_SETTINGS.opencode!.files.map(f => path.posix.join(m.home!, f)),
     ]
     return opencodeModel(await readAll(f => m.fs.readFile(f), files))
+  }
+  if (p.agent === 'gemini') {
+    const files = [...(p.cwd ? [p.cwd] : []), m.home].map(d => path.posix.join(d, AGENT_MODEL_SETTINGS.gemini!.files[0]!))
+    return geminiModel(await readAll(f => m.fs.readFile(f), files))
   }
   if (p.agent !== 'codex') return null
   try { return codexConfigModel(await m.fs.readFile(path.posix.join(m.home, '.codex/config.toml'))) }

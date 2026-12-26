@@ -1,9 +1,9 @@
 import { spawn } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { createAgentCommands, parseClaudeCommands, parseOmpCommands, parseOpencodeCommands, parsePiCommands } from '../server/utils/agentCommands'
+import { createAgentCommands, parseClaudeCommands, parseOmpCommands, parseGeminiCommands, parseOpencodeCommands, parsePiCommands } from '../server/utils/agentCommands'
 import { BUILTIN_COMMANDS, withBuiltins } from '../server/utils/agentBuiltins'
 import { CoreError } from '../server/utils/core'
 import { HerdrError } from '../server/utils/herdr'
@@ -652,6 +652,41 @@ exec sleep 15
     expect(core.calls).toHaveLength(0)
     await expect(commands.list('w9:p9')).rejects.toBeInstanceOf(HerdrError)
     await expect(commands.list('w9:p9')).rejects.toMatchObject({ code: 'bad_pane' })
+  })
+})
+
+// Gemini CLI 0.74.1 command files: user ones (one in a folder, one without a prompt) and the
+// project's, whose shared.toml hides the user's.
+describe('Gemini CLI command files', () => {
+  const fixtures = path.join(import.meta.dirname, 'fixtures/gemini-commands')
+  const GEMINI_BUILTINS = BUILTIN_COMMANDS.gemini.map(c => c.name)
+
+  it('lists the project’s commands, then the user’s, then the built-ins, never running a file', async () => {
+    const project = folder()
+    const { core, commands } = setup([pane('w1:p5', 't5', 'gemini', project), pane('w1:p6', 't6', 'gemini', null)])
+    core.install('gemini', '')
+    cpSync(path.join(fixtures, 'user'), path.join(core.home, '.gemini/commands'), { recursive: true })
+    cpSync(path.join(fixtures, 'project'), path.join(project, '.gemini/commands'), { recursive: true })
+    const list = await commands.list('w1:p5')
+    expect(list.agent).toBe('gemini')
+    expect(list.error).toBeUndefined()
+    expect(list.commands.slice(0, 4)).toEqual([
+      { name: 'my_notes', kind: 'command', desc: 'Custom command from my notes.toml', hint: undefined, aliases: undefined },
+      { name: 'shared', kind: 'command', desc: 'Deploy the project\'s version', hint: undefined, aliases: undefined },
+      { name: 'git:commit', kind: 'command', desc: 'Write a commit message for {{args}}', hint: undefined, aliases: undefined },
+      { name: 'review', kind: 'command', desc: 'Review the staged changes', hint: undefined, aliases: undefined },
+    ])
+    expect(list.commands.slice(4).map(c => c.name)).toEqual(GEMINI_BUILTINS)
+    expect(() => core.ran('gemini')).toThrow() // never started: `command -v` only
+    // In the home folder, its .gemini/commands is the user's, read once.
+    expect((await commands.list('w1:p6')).commands.map(c => c.name).slice(0, 3)).toEqual(['git:commit', 'review', 'shared'])
+  })
+
+  it('says when Gemini is not there, and has nothing from a cut output', async () => {
+    const { commands } = setup([pane('w1:p5', 't5', 'gemini', folder())])
+    expect(await commands.list('w1:p5')).toEqual({ agent: 'gemini', commands: [], error: 'not_installed' })
+    expect(parseGeminiCommands('\x1Euser a.toml\nprompt = "x"\n')).toBeNull()
+    expect(parseGeminiCommands('\x1Eend\n')).toEqual([])
   })
 })
 

@@ -1,5 +1,5 @@
-// The slash commands and skills an omp, Claude Code, OpenCode or pi terminal really has, asked of
-// the agent itself: which skills it loaded (user and project folders, imported Claude folders,
+// The slash commands and skills an omp, Claude Code, OpenCode, pi or Gemini terminal really has,
+// asked of the agent itself (Gemini: read from its files): which skills it loaded (user and project folders, imported Claude folders,
 // plugins), which commands, prompt templates, MCP prompts and built-ins it offers is only known
 // to the agent that runs.
 //  - omp: `omp --mode rpc` answers the `get_available_commands` request;
@@ -7,8 +7,10 @@
 //    request (the listing its SDK reads);
 //  - OpenCode: `opencode serve` started for a moment answers `GET /command` (its commands, MCP
 //    prompts and skills; a TUI without --port listens on nothing, so the running one cannot be asked);
-//  - pi: `pi --mode rpc --no-session --no-extensions --no-mcp` answers the `get_commands` request.
-// None is a model call: no turn, no cost, no conversation file. All four run on the terminal's
+//  - pi: `pi --mode rpc --no-session --no-extensions --no-mcp` answers the `get_commands` request;
+//  - Gemini CLI has no listing to ask: its custom commands are TOML files (~/.gemini/commands and
+//    the folder's .gemini/commands), printed by a shell loop and read here, never run.
+// None is a model call: no turn, no cost, no conversation file. All five run on the terminal's
 // machine (machine.exec, so a remote machine answers for itself), in the terminal's folder
 // (its project skills and commands count), with the PATH the machine's terminals have.
 // What the agent keeps to its own screen (omp's /new, /resume, /settings…, Claude's /resume,
@@ -51,6 +53,7 @@ const REQUEST: Record<Agent, string> = {
   claude: `{"type":"control_request","request_id":"${REQUEST_ID}","request":{"subtype":"initialize"}}\n`,
   opencode: '',
   pi: `{"id":"${REQUEST_ID}","type":"get_commands"}\n`,
+  gemini: '',
 }
 
 // The terminal's PATH (the one its agent was found on), mise's shims after it. The terminal's
@@ -87,6 +90,18 @@ while [ $i -lt 200 ]; do
 done
 [ -n "$url" ] && curl -s --max-time 15 -u "opencode:$pw" "$url/command"; echo
 kill $pid 2>/dev/null; rm -f "$out"`,
+  // Each file (under 64 KB, links followed as Gemini does) after a RS line naming its scope and
+  // path; the folder's own only outside the home folder (Gemini skips it there). RS "end" closes.
+  gemini: `${HEAD}command -v gemini >/dev/null 2>&1 || exit 127
+home=$(cd "$HOME" && pwd -P)
+for scope in user project; do
+  if [ $scope = user ]; then d="$home/.gemini/commands"; else [ "$(pwd -P)" = "$home" ] && continue; d="$(pwd -P)/.gemini/commands"; fi
+  [ -d "$d" ] || continue
+  (cd "$d" && find -L . -type f -name '*.toml' -size -64k 2>/dev/null | LC_ALL=C sort | head -n 500) | while IFS= read -r f; do
+    printf '\\036%s %s\\n' "$scope" "\${f#./}"; cat "$d/$f"; echo
+  done
+done
+printf '\\036end\\n'`,
   // pi stays alive if its stdin stays open across machine.exec, so stop it once the "cmds" line arrives.
   pi: `${HEAD}command -v pi >/dev/null 2>&1 || exit 127
 d=$(mktemp -d "\${TMPDIR:-/tmp}/pi-cmds.XXXXXX") || exit 1
@@ -227,7 +242,54 @@ export function parseOpencodeCommands(stdout: string): SlashCommand[] | null {
   return null
 }
 
-const PARSE: Record<Agent, (stdout: string) => SlashCommand[] | null> = { omp: parseOmpCommands, claude: parseClaudeCommands, opencode: parseOpencodeCommands, pi: parsePiCommands }
+const TOML_ESCAPES: Record<string, string> = { n: '\n', t: '\t', r: '\r', b: '\b', f: '\f', '"': '"', '\\': '\\' }
+
+// The string a TOML key holds at the top of a file (before any [table]): basic, literal or
+// multi-line. Enough for a command file's `prompt` and `description`; not a TOML parser.
+export function tomlString(src: string, key: string): string | null {
+  const top = src.split(/^\s*\[/m)[0]!
+  const m = new RegExp(`^[ \\t]*${key}[ \\t]*=[ \\t]*("""|'''|"|')`, 'm').exec(top)
+  if (!m) return null
+  const q = m[1]!
+  const rest = top.slice(m.index + m[0].length)
+  if (q[0] === '\'') {
+    const end = rest.indexOf(q)
+    if (end < 0 || (q.length === 1 && rest.slice(0, end).includes('\n'))) return null
+    return rest.slice(0, end).replace(/^\r?\n/, '')
+  }
+  // The closing quote(s): not preceded by an odd number of backslashes.
+  const end = new RegExp(`(?<!\\\\)(?:\\\\\\\\)*${q}`).exec(rest)
+  if (!end) return null
+  const raw = rest.slice(0, end.index + end[0].length - q.length)
+  if (q.length === 1 && raw.includes('\n')) return null
+  return raw.replace(/^\r?\n/, '').replace(/\\\r?\n\s*/g, '')
+    .replace(/\\(?:u([0-9a-fA-F]{4})|(.))/g, (_, u: string | undefined, c: string) => (u ? String.fromCharCode(parseInt(u, 16)) : TOML_ESCAPES[c] ?? ''))
+}
+
+// Gemini CLI 0.74: a file's path under its commands folder, without ".toml", is its name, folders
+// joined by ":" ("git/commit.toml" is /git:commit), each part sanitized as Gemini does. A file
+// without a `prompt` is skipped, as Gemini skips it; a project command hides the user's of the
+// same name. Extensions' commands are not read (which extensions are active is Gemini's).
+export function parseGeminiCommands(stdout: string): SlashCommand[] | null {
+  const parts = stdout.split('\x1E')
+  if (!parts.some(p => /^end\r?\n?$/.test(p))) return null
+  const found: Record<'user' | 'project', SlashCommand[]> = { user: [], project: [] }
+  for (const part of parts.slice(1)) {
+    const nl = part.indexOf('\n')
+    const head = /^(user|project) (.+)\.toml$/.exec(nl < 0 ? part : part.slice(0, nl))
+    const body = part.slice(nl + 1)
+    if (!head || tomlString(body, 'prompt') === null) continue
+    const name = head[2]!.split('/').map((s) => {
+      const c = s.replace(/[^\w\-.]/g, '_')
+      return c.length > 50 ? `${c.slice(0, 47)}...` : c
+    }).join(':')
+    const desc = text(tomlString(body, 'description') || `Custom command from ${head[2]!.split('/').pop()}.toml`)
+    found[head[1] as 'user' | 'project'].push({ name, kind: 'command', aliases: undefined, desc, hint: undefined })
+  }
+  return finish([...found.project, ...found.user])
+}
+
+const PARSE: Record<Agent, (stdout: string) => SlashCommand[] | null> = { omp: parseOmpCommands, claude: parseClaudeCommands, opencode: parseOpencodeCommands, pi: parsePiCommands, gemini: parseGeminiCommands }
 
 async function ask(exec: ShellExec, agent: Agent, cwd: string, agentDir = ''): Promise<SlashList> {
   const args = agent === 'pi' && agentDir ? [cwd, agentDir] : [cwd]
