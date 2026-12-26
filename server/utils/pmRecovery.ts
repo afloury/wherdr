@@ -13,13 +13,14 @@ import { isOpen, type Incident } from '../../shared/pm/incident'
 import { causeGone, interrupted, interruptedWhy, loginRestartText, resumeOrder, resumeText } from '../../shared/pm/recovery'
 import { handoverText } from '../../shared/pm/stop'
 import type { Run, Task } from '../../shared/pm/run'
+import { taskWorker } from '../../shared/pm/attempts'
 import { machineOn } from './coreCreate'
 import { HerdrError } from './herdr'
 import { limitOf, readAccounts, type IncidentDeps } from './pmIncidents'
-import { exec, sessionNow, startTask, type PmLaunchDeps } from './pmLaunch'
+import { RoomTaken, exec, sessionNow, startTask, type PmLaunchDeps } from './pmLaunch'
 import { killTerminal } from './pmProcs'
 import { paceOf, placeFor } from './pmPlace'
-import { forgetMemory } from './pmMemory'
+import { forgetMemory, placesTaken } from './pmMemory'
 import { keptHolds, resumedByCore, type KeptTerminal } from '../../shared/pm/programResume'
 import { LABEL } from '../../shared/pm/run'
 import { load } from './pmStop'
@@ -107,7 +108,7 @@ export async function resumeInterrupted(deps: IncidentDeps, now = Date.now()) {
   let live: KeptTerminal[] | undefined, install: string | undefined
   for (const t of resumeOrder(await store.tasks())) {
     const r = t.recovery!
-    const worker = runs.filter(x => x.task === t.id && x.role === 'worker').sort((a, b) => b.startedAt - a.startedAt)[0]
+    const worker = taskWorker(runs, t)
     const p = projects.find(x => x.key === t.project)
     // Never started (its first start found the machine out of reach): it starts there once it is back.
     const machine = r.run ? worker?.machine : r.machine
@@ -153,15 +154,17 @@ export async function resumeInterrupted(deps: IncidentDeps, now = Date.now()) {
       if (stuck.terminal) await killTerminal(deps, stuck.terminal).catch(() => {})
       await store.saveRun({ ...stuck, state: 'ended', endedBy: 'exit' })
     }
-    const placed = await placeFor(deps, t, { waits: (await paceOf(store, p, t, now)).waits })
+    const { waits } = await paceOf(store, p, t, now), room = placesTaken.attempts, placed = await placeFor(deps, t, { waits })
     if ('hold' in placed) { if (t.held !== placed.hold) await store.logTask({ ...t, held: placed.hold }, 'engine', `resumes once there is room: ${placed.hold}`); continue }
     machines.add(placed.machine)
     busy.add(r.incident)
     forgetMemory(placed.machine)
     // Not waiting any more: a failed start is the user's, never tried again in a loop.
     const fresh = await store.saveTask({ ...t, held: undefined, recovery: { ...r, waits: undefined, resumedAt: now } })
+    // Its place was taken meanwhile: as it was, for the next tick.
+    const again = async (e: Error) => { if (e instanceof RoomTaken) await store.saveTask(t); throw e }
     if (!r.run || !worker) {
-      const res = await startTask(deps, t.id, { on: placed.machine }).catch((e: Error) => (e instanceof HerdrError && e.code === 'busy' ? null : store.saveTask({ ...fresh, state: 'waiting', waiting: e.message })))
+      const res = await startTask(deps, t.id, { on: placed.machine, room }).catch(again).catch((e: Error) => (e instanceof HerdrError && e.code === 'busy' ? null : store.saveTask({ ...fresh, state: 'waiting', waiting: e.message })))
       if (!res) continue
       // Out of reach again: held by machineHold (its log says so).
       if (res.state !== 'working' && (res.recovery?.waits || res.machineWait)) continue
@@ -176,7 +179,7 @@ export async function resumeInterrupted(deps: IncidentDeps, now = Date.now()) {
     const session = id ? { session: id, text: said ?? resumeText(r, worker.instructions) } : undefined
     const handover = handoverText({ ...fresh, stopped: { by: 'the engine', why: interruptedWhy(r), at: now } }, plan, worker.branch)
       + (said && !session ? `\nWhat to do now:\n\n${said}\n` : '')
-    const res = await startTask(deps, t.id, { handover, ...(session ? { resume: session } : {}) }).catch(async (e: Error) => {
+    const res = await startTask(deps, t.id, { handover, room, ...(session ? { resume: session } : {}) }).catch(again).catch(async (e: Error) => {
       // Started another way meanwhile (the user, the coordinator): nothing to do.
       if (e instanceof HerdrError && e.code === 'busy') return null
       // Its machine out of reach again: not a failed resume, it waits for the engine still (no wake).

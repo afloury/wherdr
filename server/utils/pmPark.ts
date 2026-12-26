@@ -3,6 +3,7 @@
 // The rules are in shared/pm/park.ts.
 import { BLOCKED_ON_CMD, parkOf, parseBlockedOn, resumeText, roomResumeText } from '../../shared/pm/park'
 import type { Run, Task } from '../../shared/pm/run'
+import { taskWorker } from '../../shared/pm/attempts'
 import type { Project } from '../../shared/pm/project'
 import { boardOrder } from '../../shared/pm/boardOrder'
 import { showIds, shownTaskId } from '../../shared/pm/projectKey'
@@ -63,7 +64,7 @@ export async function resumeParked(deps: PmLaunchDeps, now = Date.now()) {
     const wait = `${shownTaskId(projects, task.id)}, paused for room there, starts first`
     const failed = roomFailed.get(task.id)
     if (failed && now - failed.at < ROOM_RETRY_MS) { waits.set(p.on, wait); continue }
-    const worker = (await store.runs()).filter(r => r.task === task.id && r.role === 'worker').sort((a, b) => b.startedAt - a.startedAt)[0]
+    const worker = taskWorker(await store.runs(), task)
     const text = roomResumeText(p)
     // A throw (busy: the user's Resume now meanwhile) keeps the machine this pass; the others go on.
     const t = await reviveWorker(deps, task.id, `there is room on ${p.room} again`, worker?.session ? undefined : text, undefined, ROOM_WHY, text).catch(() => 'threw' as const)
@@ -96,7 +97,7 @@ async function resumeOne(deps: PmLaunchDeps, task: Task, tasks: Task[], projects
   const { store } = deps
   const text = resumeText(task, tasks, projects)
   if (!text) return
-  const worker = (await store.runs()).filter(r => r.task === task.id && r.role === 'worker').sort((a, b) => b.startedAt - a.startedAt)[0]
+  const worker = taskWorker(await store.runs(), task)
   const why = `${task.parked!.on} is done, the parked task goes on`
   if (worker?.terminal && worker.state !== 'ended') {
     await deps.call('terminal.send', { terminal: worker.terminal, text: showIds(projects, text) }, 30000)
