@@ -10,7 +10,7 @@ import { noteSubmitting, type Submitting } from './submitting'
 import { clearKeys } from './unqueue'
 import { inTurn, typingInto } from './terminalTurns'
 import { CLIENT_ID, checkRepeat, deliveredMemory, matchesDeliveryText, type DeliveredMemory } from './delivered'
-import type { createHeld } from './coreHeld'
+import { mayHaveReached, type createHeld } from './coreHeld'
 import type { Pane, QueuedMessage } from '../../shared/types'
 
 type Call = <T>(method: string, params: object, timeout: number) => Promise<T>
@@ -159,6 +159,8 @@ export function suppliedClientId(raw: unknown): string | null {
 
 interface SendOptions {
   beforeSend?: () => Promise<void>
+  /** The message reached the terminal, or may have: never for one refused with nothing typed. */
+  typed?: () => Promise<unknown>
   holdWhileInstalling?: boolean
   /** Only the held worker can advance its queue entry to a send. */
   held?: QueuedMessage
@@ -200,11 +202,11 @@ export async function coreSend(deps: CoreInputDeps, b: { pane_id?: unknown, text
     deps.refresh()
     return { ok: true, queued }
   }
-  if (!id || !mem) return sendOnce(deps, p, text, b.pastes, options.beforeSend)
+  if (!id || !mem) return sendOnce(deps, p, text, b.pastes, options)
   const check = () => checkRepeat(mem, terminal, text, b.force)
   check()
   const at = Date.now()
-  const run = sendOnce(deps, p, text, b.pastes, options.beforeSend, {
+  const run = sendOnce(deps, p, text, b.pastes, options, {
     check,
     paste: () => mem.begin(terminal, id, text),
     none: () => mem.drop(id),
@@ -242,7 +244,7 @@ export function deliveryOutcome(deps: Pick<CoreInputDeps, 'pane' | 'delivered' |
 // `turn`: run in the terminal's turn, before typing (`check`), just before
 // the paste (`paste`), when that paste typed nothing (`none`) and once typed (`done`).
 type Turn = { check: () => void, paste: () => void, none: () => void, done: () => void }
-async function sendOnce(deps: CoreInputDeps, p: Pane, text: string, pastes: unknown, beforeSend?: () => Promise<void>, turn?: Turn) {
+async function sendOnce(deps: CoreInputDeps, p: Pane, text: string, pastes: unknown, { beforeSend, typed }: SendOptions, turn?: Turn) {
   if (beforeSend) await beforeSend()
   const waited = typingInto(p.coreAddress!)
   const queuedAt = Date.now()
@@ -261,7 +263,13 @@ async function sendOnce(deps: CoreInputDeps, p: Pane, text: string, pastes: unkn
     clearTimeout(timer)
     if (expired || Date.now() >= startBy) throw late()
     turn?.check()
-    return typeIn(deps, p, text, pastes, waited, startBy, queuedAt + SEND_BUDGET_MS, turn).then((r) => { turn?.done(); return r })
+    // Lost or timed out before the paste (a look at the field): nothing was typed.
+    let pasted = false
+    const noted = { paste: () => { pasted = true; turn?.paste() }, none: () => { pasted = false; turn?.none() } }
+    return typeIn(deps, p, text, pastes, waited, startBy, queuedAt + SEND_BUDGET_MS, noted).then(
+      async (r) => { turn?.done(); await typed?.().catch(() => {}); return r },
+      async (e) => { if (pasted && mayHaveReached(e)) await typed?.().catch(() => {}); throw e },
+    )
   }, deps.turnSettleMs)
   const deadline = new Promise<never>((_, reject) => {
     timer = setTimeout(() => { expired = true; reject(late()) }, Math.max(0, startBy - Date.now()))
@@ -582,11 +590,11 @@ async function submitLeftInput(deps: CoreInputDeps, p: Pane, field: (p: Pane) =>
 }
 
 // Raw route: text + Enter is a message, named keys go through terminal.keys.
-export async function coreInput(deps: CoreInputDeps, b: { pane_id?: unknown, text?: unknown, keys?: unknown, client_id?: unknown }) {
+export async function coreInput(deps: CoreInputDeps, b: { pane_id?: unknown, text?: unknown, keys?: unknown, client_id?: unknown }, options: SendOptions = {}) {
   const keys = Array.isArray(b.keys) ? b.keys : []
   if (typeof b.text === 'string' && b.text) {
     if (keys.length !== 1 || keys[0] !== 'enter') throw new HerdrError('unsupported', 'Type this text in the terminal')
-    return coreSend(deps, b)
+    return coreSend(deps, b, options)
   }
   const p = target(deps, b.pane_id)
   if (!keys.length || keys.length > 32 || !keys.every(k => typeof k === 'string' && KEY_RE.test(k))) throw new HerdrError('bad_keys', 'Invalid keys')

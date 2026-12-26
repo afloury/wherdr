@@ -10,6 +10,8 @@ import { shotUrl } from '../../shared/pm/shots'
 import { shownTaskId } from '../../shared/pm/projectKey'
 import { startCoordinator, type CoordinatorUrls } from './pmCoordinator'
 import { noteTurn } from './coordinatorTurn'
+import { mayHaveReached } from './coreHeld'
+import { userWroteTo } from './pmFinish'
 import { noteBack } from './pmStall'
 import type { CoreAdminDeps } from './coreCreate'
 import type { PmStore } from './pmStore'
@@ -85,7 +87,10 @@ async function toCoordinator(deps: Deps, project: string, msg: string, said: str
   const key = coordinatorKey(project, await deps.store.projects()), c = await deps.store.coordinator(key)
   // A shell kept across a herdr-core restart is no coordinator: started again (the shell killed).
   const live = c?.terminal && await deps.call<CoreTerminal>('terminal.get', { terminal: c.terminal }, 3000).then(programRuns, () => false)
-  if (live) await deps.call('terminal.send', { terminal: c!.terminal, text: msg }, 30000)
-  else await startCoordinator(deps, key, {}, urls, [msg])
+  if (live) {
+    const wrote = () => userWroteTo(deps.store, c!.terminal)
+    await deps.call('terminal.send', { terminal: c!.terminal, text: msg }, 30000).catch(async (e) => { if (mayHaveReached(e)) await wrote(); throw e })
+    await wrote()
+  } else await startCoordinator(deps, key, {}, urls, [msg], true)
   await noteTurn(deps.store, key, 'user', said)
 }
