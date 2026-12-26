@@ -15,6 +15,7 @@ import { handoverText } from '../../shared/pm/stop'
 import type { Run, Task } from '../../shared/pm/run'
 import { machineOn } from './coreCreate'
 import { HerdrError } from './herdr'
+import { hearsWakes } from './pmCoordinatorRest'
 import { limitOf, readAccounts, type IncidentDeps } from './pmIncidents'
 import { exec, sessionNow, startTask, type PmLaunchDeps } from './pmLaunch'
 import { killTerminal } from './pmProcs'
@@ -69,7 +70,8 @@ async function renewedAt(deps: PmLaunchDeps, i: Incident): Promise<number | unde
 }
 
 // One Incident wake per incident, once no resume of it is under way (busy):
-// to the coordinator of each project it hit, and to the main one with them all; running ones only.
+// to the coordinator of each project it hit, and to the main one with them all; running ones only,
+// or one a wake may start (hearsWakes: the setting On).
 export async function wakeIncidents(deps: PmLaunchDeps, busy: Set<string>, now = Date.now()) {
   const { store } = deps
   const told = toTell(await store.incidents(), busy, now)
@@ -78,7 +80,7 @@ export async function wakeIncidents(deps: PmLaunchDeps, busy: Set<string>, now =
   for (const i of told) {
     const keys = [...new Set(i.tasks.map(id => tasks.find(t => t.id === id)?.project).filter((k): k is string => !!k)), MAIN]
     for (const key of keys) {
-      if (!(await store.coordinator(key))?.terminal) continue
+      if (!(await hearsWakes(store, key))) continue
       const reasons = showIds(projects, incidentReasons(i, tasks, key === MAIN ? undefined : key))
       await store.saveWakes([enqueue(await store.wakes(), key, reasons, now, randomUUID().replace(/-/g, '').slice(0, 8), false, { kind: 'incident', about: i.id })])
     }

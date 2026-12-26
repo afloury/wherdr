@@ -1004,15 +1004,19 @@ export async function prepareCoordinator(deps: Deps, key: string, program: Coord
 // first: messages it gets once ready, after its own start prompt.
 // resume: its last conversation again (after its machine restarted, say), with
 // the agent that ran it, instead of a new one.
+// woken: a wake starts it, so it stops again after it (pmCoordinatorRest.ts).
 type StartAgent = { program?: unknown, model?: unknown, resume?: unknown }
 export async function startCoordinator(deps: Deps, key: unknown, agent: StartAgent, urls: CoordinatorUrls, first: string[] = []) {
   if (typeof key !== 'string') throw new HerdrError('not_found', 'Unknown project')
   return coordinatorLock(key, () => startCoordinatorHeld(deps, key, agent, urls, first))
 }
+type Woken = Omit<WokenBy, 'terminal' | 'userAt'>
 
 // One coordinator operation at a time per project (a start, a restart, Make Home):
 // each waits for the one before, ended or failed. A holder calls the *Held functions.
 const locks = new Map<string, Promise<unknown>>()
+export const isStarting = (key: string) => locks.has(key)
+export const launchSettled = async (key: string) => { await locks.get(key) }
 export function coordinatorLock<T>(key: string, run: () => Promise<T>): Promise<T> {
   const mine = (locks.get(key) ?? Promise.resolve()).then(run)
   const done = mine.catch(() => {})
@@ -1022,7 +1026,7 @@ export function coordinatorLock<T>(key: string, run: () => Promise<T>): Promise<
 }
 
 // startCoordinator, its project's lock already held.
-export async function startCoordinatorHeld(deps: Deps, key: string, agent: StartAgent, urls: CoordinatorUrls, first: string[] = []) {
+export async function startCoordinatorHeld(deps: Deps, key: string, agent: StartAgent, urls: CoordinatorUrls, first: string[] = [], woken?: Woken) {
   const projects = await deps.store.projects()
   const ws = coordinatorKey(key, projects)
   if (ws !== key) throw new HerdrError('refused', `${key} is a member of workspace ${ws}, whose coordinator handles its tasks: it has none of its own`)
@@ -1072,12 +1076,24 @@ export async function startCoordinatorHeld(deps: Deps, key: string, agent: Start
   // Alfred keeps the agent the user picked as its own (a project coordinator keeps its default).
   // version: what this session knows (takeUpdateNotice tells it of an update).
   // Typed messages stay queued on its record until each is sent (a restart delivers the rest).
-  const { told: _told, cardNotes: _said, undelivered: _lost, ...rec } = (await deps.store.coordinator(key))!
-  await deps.store.saveCoordinator({ ...rec, terminal: address, ran: a, version: wherdrVersion(), ...(key === MAIN ? { agent: a } : {}), ...(!asArg && prompt.length ? { undelivered: queuedFirst(prompt) } : {}) })
+  const current: CoordinatorRecord = (await deps.store.coordinator(key)) ?? { project: key, tokenHash: '' }
+  const { told: _told, cardNotes: _said, undelivered: _lost, wokenBy: _woken, rested: _rested, ...rec } = current
+  await deps.store.saveCoordinator({
+    ...rec, terminal: address, ran: a, version: wherdrVersion(),
+    ...(key === MAIN ? { agent: a } : {}),
+    ...(!asArg && prompt.length ? { undelivered: queuedFirst(prompt) } : {}),
+    // userAt as before this start: the user who wrote meanwhile keeps it up.
+    ...(woken ? { wokenBy: { ...woken, terminal: address, ...(before?.userAt !== undefined ? { userAt: before.userAt } : {}) } } : {}),
+  })
   // Its turn follows the user's clicks (issueToken cleared it): it may propose the next card.
   // Its first reply's workflow proposal follows the user's start (firstTurnKind).
   const said = [...proposes, ...pending, ...notes]
-  if (said.length) await noteTurn(deps.store, key, firstTurnKind([...proposes, ...pending]), said.join('\n\n'))
+  if (said.length) {
+    const came = (await deps.store.coordinator(key))?.userAt !== before?.userAt
+    await noteTurn(deps.store, key, firstTurnKind([...proposes, ...pending]), said.join('\n\n'))
+    // That turn is the start's own, not the user coming to it.
+    if (woken && !came) await deps.store.updateCoordinator(key, f => (f?.wokenBy?.terminal === address ? { ...f, wokenBy: { ...f.wokenBy, userAt: f.userAt } } : null))
+  }
   // Typed one after another once the program is ready (in the background: it may wait
   // on a dialog), each outcome logged; saved first, so that a failure stays on its record.
   // The start queue (startTurn) moves on once its session is up.
