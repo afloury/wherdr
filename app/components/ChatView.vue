@@ -34,6 +34,7 @@ import { OMP_CONSOLE_SHOWN, isOmpGroup, ompConsoleRows, ompTotalMs, ompWall, she
 import { keepIfSame, keyedMemo, weakMemo } from '~/utils/keepIfSame'
 import { duplicateImages } from '#shared/imageDupes'
 import { PLACE_LABELS, stripPosition, type PathFound } from '#shared/filePaths'
+import { pathDisplayName } from '#shared/attachments'
 import { resolveWritten, writtenFound } from '~/composables/useWrittenPaths'
 import { turnOpens as openCards } from '#shared/uiOpen'
 import { readAloudEngine, stopSpeaking } from '~/composables/useReadAloud'
@@ -1373,7 +1374,6 @@ provide<QuestionsHost>(QUESTIONS_HOST, {
 const wordsOf = (btn: HTMLElement) => btn.closest('.md-body')?.querySelectorAll<HTMLElement>(`.q-text[data-n="${btn.dataset.n}"]`) || []
 const draftText = computed(() => useDraft(props.pane.id).text)
 watch(draftText, (text) => { if (!text) held = false; clearFresh() })
-watch([() => useDraft(props.pane.id).text, visibleBlocks], () => nextTick(syncQuoted), { flush: 'post' })
 const selReply = ref<{ text: string, time: string | null, id: string | null, sig: string, top: number, left: number } | null>(null)
 // "New agent" beside "Reply" where this pane can be split (machine online, folder known).
 const canAskNew = computed(() => canSplit(props.pane))
@@ -1564,11 +1564,13 @@ async function runOutside(cmd: string, where: 'terminal' | 'right' | 'down') {
     } catch (err) { toast((err as Error).message, true) }
   } else splitPane(props.pane, where, undefined, cmd)
 }
+// Run… goes through the agent's own shell mode (`runnable`); the others open a new
+// shell, so they are there for every agent, like a folder chip's (WHR-913).
 function cmdMenuItems(cmd: string, runnable: boolean): MenuItem[] {
   const items: MenuItem[] = []
   if (runnable) items.push({ label: tl('Run…', 'Lancer…'), icon: 'i-lucide-play', run: () => runCommand(cmd) })
-  if (runnable && !props.pane.machine && canOpenTerminal.value) items.push({ label: tl('Run in my terminal'), icon: 'i-lucide-square-terminal', run: () => runOutside(cmd, 'terminal') })
-  if (runnable && splitPaneItems.value) {
+  if (canOpenTerminal.value) items.push({ label: tl('Run in my terminal'), icon: 'i-lucide-square-terminal', run: () => runOutside(cmd, 'terminal') })
+  if (splitPaneItems.value) {
     items.push(
       { label: tl('Run in split right'), icon: 'i-lucide-columns-2', run: () => runOutside(cmd, 'right') },
       { label: tl('Run in split down'), icon: 'i-lucide-rows-2', run: () => runOutside(cmd, 'down') },
@@ -1617,7 +1619,7 @@ async function openFolderOn(route: string, path: string, done: string) {
 }
 const openInTerminal = (path: string) => openFolderOn('/api/open-terminal', path, tl('Opened in your terminal'))
 const openInFileManager = (path: string) => openFolderOn('/api/open-folder', path, tl('Opened in your file manager'))
-const fileName = (p: string) => p.replace(/\/+$/, '').split('/').pop() || p
+const fileName = pathDisplayName
 // Where the server found it (useWrittenPaths.ts): its absolute path, one set
 // of actions per folder when it is in several; found nowhere, muted.
 const MISSING_PATH = tl('Not found in the agent’s folder, the repository or the notes')
@@ -1692,7 +1694,6 @@ async function markPaths() {
   const guesses = chips.filter(c => writtenFound(props.pane.id, c.p)?.length === 0).flatMap(c => c.guesses)
   if (await resolveWritten(props.pane.id, guesses)) paintPaths()
 }
-watch(visibleBlocks, () => nextTick(markPaths), { flush: 'post', immediate: true })
 function openPathMenu(el: HTMLElement, path?: string) {
   const p = path || el.dataset.path || (el.textContent || '').trim()
   if (p) openCodeMenu(el, pathMenuItems(p), fileName(p))
@@ -1915,6 +1916,11 @@ watch(() => props.pane.status, () => nextTick(() => scrollToEnd(false)))
 // Highlight API: nothing is modified in the DOM rendered by Vue) and lets
 // you step through them.
 const search = reactive({ q: '', hits: [] as Range[], cur: -1, loading: false })
+// (Here, after `search`, which the list reads.) The DOM passes follow what the list
+// renders, empty while the skeleton is up (WHR-913): the path chips once the conversation
+// is live, the cards' answered state on each draft change.
+watch([listBlocks, offlineView], () => nextTick(markPaths), { flush: 'post', immediate: true })
+watch([() => useDraft(props.pane.id).text, listBlocks, readOnly], () => nextTick(syncQuoted), { flush: 'post' })
 let jumping = false
 const searchInput = ref<{ inputRef?: HTMLInputElement } | null>(null)
 const fold = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
@@ -2482,7 +2488,7 @@ defineExpose({ scrollToEnd, reload: () => setTimeout(loadChat, 400), focusSearch
         <ChatStatusLine :get="readStatus" :pane-id="paneId" @jobs="jobsOpen = true" />
       </UChatMessages>
     </div>
-    <UDropdownMenu v-if="!sheetMenus" v-model:open="codeMenu.open" :items="codeMenuDropdown" :content="{ align: 'start', side: 'bottom', sideOffset: 4 }" :ui="{ content: 'hw-dropdown' }">
+    <UDropdownMenu v-if="!sheetMenus" v-model:open="codeMenu.open" :items="codeMenuDropdown" :content="{ align: 'start', side: 'bottom', sideOffset: 4 }" :ui="{ content: 'hw-dropdown code-menu' }">
       <span class="path-anchor" :style="{ left: `${codeMenu.x}px`, top: `${codeMenu.y}px`, width: `${codeMenu.w}px`, height: `${codeMenu.h}px` }" aria-hidden="true" />
     </UDropdownMenu>
     <BackgroundJobsSheet v-if="pane.agent === 'claude'" v-model:open="jobsOpen" :pane-id="pane.id" />

@@ -121,6 +121,13 @@ export function attachmentDisplayName(stored: string): string {
   return base.replace(/^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z-[0-9a-f]{6}-/, '')
 }
 
+// Last segment of a path, a stored attachment's under its original name
+// (`report.log`): a sent file's menu title and download name.
+export function pathDisplayName(p: string): string {
+  const base = p.replace(/\/+$/, '').split('/').pop() || p
+  return isStoredAttachmentName(base) ? attachmentDisplayName(base) : base
+}
+
 // Reference written in the message: `@<path>` puts a text file's content in
 // Claude's context; anything else goes as a plain path the agent opens.
 export function attachmentRef(agent: string | null | undefined, kind: AttachKind, path: string): string {

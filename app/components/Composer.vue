@@ -604,13 +604,13 @@ async function pasteFromClipboard() {
     const found: File[] = []
     for (const item of await navigator.clipboard.read()) {
       const type = item.types.find(x => x.startsWith('image/'))
-      if (type) found.push(new File([await item.getType(type)], `presse-papiers.${type.split('/')[1]}`, { type }))
+      if (type) found.push(new File([await item.getType(type)], `clipboard.${type.split('/')[1]}`, { type }))
     }
     if (!found.length) return toast(t('No image in the clipboard'), true)
     addImages(found)
   } catch (err) {
     const e = err as Error
-    toast(e.name === 'NotAllowedError' ? t('Paste denied') : `${t('Paste failed')} : ${e.message}`, true)
+    toast(e.name === 'NotAllowedError' ? t('Paste denied') : `${t('Paste failed')}: ${e.message}`, true)
   }
 }
 

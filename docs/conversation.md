@@ -28,7 +28,7 @@ Claude Code, Codex, omp, Devin, Command Code, Antigravity, Hermes Agent, OpenCod
   ends; until then it shows only as its queued bubble, and the card starts when Claude runs it.
   An inline command (`~/tools/update.sh 3.2.2`, `./script --flag`) is a command, not a path: an
   executable path followed by arguments opens the command menu, while a bare path stays a path.
-  A command in an agent's reply also has **Run in split right**, **Run in split down** (a new shell
+  A command in any agent's reply (with or without **▷ Run**) also has **Run in split right**, **Run in split down** (a new shell
   pane beside the conversation) and, in a browser on the agent's own computer, **Run in my terminal**:
   each asks you to confirm, runs the command in the agent's folder, and stays open when it ends
   (**Run in my terminal** is refused when that folder is outside the folders chat files may use).
