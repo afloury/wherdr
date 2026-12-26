@@ -1,8 +1,8 @@
 # Environment recipes
 
 A recipe says how to make and remove a disposable environment, such as a container, for one task.
-**wherdr only reads, checks and has you approve recipes: it runs none, and no task can use one.** The
-scripts' contract below may still change until it does.
+**wherdr runs one only when you click *Check recipe*, and no task can use one yet.** The scripts'
+contract below may still change until one can.
 
 ## Where a recipe lives
 
@@ -32,8 +32,6 @@ together, a file that is there twice counted twice. A link must point directly t
 
 - `version`: `1`.
 - `description`: optional, 200 characters at most.
-- `env`: optional, the names of the variables the scripts need from the wherdr host. Names only,
-  never a value; none starts with `WHERDR_`.
 
 ## Check and approve a project's recipes
 
@@ -42,7 +40,7 @@ branch and shows each recipe's errors, or its files and **Approve**. It is read 
 you approved a recipe of the project.
 
 - The approval covers the content, name and mode of every file, not what a script downloads. wherdr
-  keeps the approved copy in its data folder; only that copy will ever run. When a file changes on
+  keeps the approved copy in its data folder; only that copy ever runs. When a file changes on
   the base branch, before or after your yes, the recipe shows what changed and asks again.
 - A character that does not show (a control or direction mark, a space at the end of a line) is
   written out, as `⟨U+202E⟩` or `⟨U+0020 ×3⟩`, and so are tabs in a changed line. A `⟨` of the file
@@ -52,25 +50,54 @@ you approved a recipe of the project.
 - If the base branch is not on origin (a workspace's member takes its workspace's), nothing can be
   read: the card leads to the **Base branch** setting.
 
-## What the scripts will get and answer
+## Check recipe
 
-They get no secret, and these variables:
+First choose the computer: Settings › Projects › **Environments run on** (none by default; one that
+cannot be reached says so). Then **Check recipe**, on an approved recipe, runs on that computer
+`list`, `create`, `list`, `destroy` and `list` again, and says what failed. A computer that cannot run
+the recipe fails at the first `list`, with its reason, before anything is made.
+
+- Only your click runs it, signed in: the [passkey lock](security.md) must be on. An agent's token is
+  refused, and no wake, automation or task runs one. It runs on the computer you see, or not at all.
+- A record is saved before anything runs, with the approved files. It stays open until `list` ran well
+  on the computer that made the environment and no longer shows it. A new computer with the same name
+  is not taken for it: wherdr keeps a folder there, `~/.local/state/wherdr-env/<id>`, until then.
+- `destroy` gets the id of a record, never another one. What `list` shows without a record is named,
+  left alone, and counted below; if a check leaves a new one, it fails. It counts until the same recipe's
+  `list` ran again on that computer without it: remove it by hand, then check that recipe again. If the
+  recipe changed since or the computer is gone, delete `projects/env-strays.json` in wherdr's data folder.
+- wherdr restarted, the link lost, or `destroy` failed: the environment is removed as soon as it can
+  be, tried again after 30 seconds, then less often, up to every 10 minutes, and the card says why it
+  is still there, with the command that removes it by hand. A script still running there is waited for.
+- A computer that never comes back keeps its record open. Once you know the environment is gone, delete
+  `projects/envs/<id>.json` in wherdr's data folder.
+- Two environments at most exist at once, over all projects, until each is proven gone.
+
+## What the scripts get and answer
+
+They run in a copy of the approved folder, with a clean environment: `HOME`, `PATH`, `LANG`,
+`XDG_RUNTIME_DIR` and these, no other variable of the computer. No login is passed on, but they run as
+your user, so they can read your files.
 
 | Variable | |
 | --- | --- |
 | `WHERDR_INSTALL_ID` | This wherdr |
 | `WHERDR_ENV_ID`, `WHERDR_ENV_NAME` | The environment, and its machine name |
-| `WHERDR_TASK_ID` | Its task |
-| `WHERDR_ENV_MEMORY_MB`, `WHERDR_ENV_CPUS`, `WHERDR_ENV_DISK_GB` | Its limits |
+| `WHERDR_TASK_ID` | Its task; empty for a check |
+| `WHERDR_ENV_MEMORY_MB`, `WHERDR_ENV_CPUS`, `WHERDR_ENV_DISK_GB` | Its limits: 6144, 2 and 20 |
 
-- `create` prints one JSON object: `via`, the command that reaches the environment, and `limits`,
-  those it really applies (`memory`, `cpus`, `disk`). `via` is saved in plain text: never a secret in it.
-- `destroy` gets only `WHERDR_INSTALL_ID` and `WHERDR_ENV_ID`, and succeeds when the environment is
-  already gone.
-- `list` prints the ids of this wherdr's environments, one per line.
+- `create` has 10 minutes and prints one JSON object: `via`, the command that reaches the environment
+  from that computer, and `limits`, those it really applies (`memory`, `cpus`, `disk`); the card names
+  the others. Never a secret in `via`: it will be saved in plain text.
+- `destroy` has 2 minutes, gets only `WHERDR_INSTALL_ID` and `WHERDR_ENV_ID`, and succeeds when the
+  environment is already gone.
+- `list` has 2 minutes, gets only `WHERDR_INSTALL_ID`, and prints the ids of this wherdr's
+  environments, one per line, and nothing else (letters, digits, `_`, `.`, `-`).
+- Past its time, a script and all it started are ended. More than 64 KB printed is a failure; of its
+  errors, the end is kept.
 
-## Example: Docker
+## Example: a container
 
-[examples/environments/docker](examples/environments/docker/recipe.json) makes one container per
-task. Copy the folder to `.wherdr/environments/docker/`. It passes the check, but has not been run
-with a real Docker yet.
+[examples/environments/container](examples/environments/container/recipe.json) makes one container per
+task, with Docker or Podman (rootless too): the file `engine` names the command. Copy the folder to
+`.wherdr/environments/container/`. `destroy` keeps the image, for the next one.
