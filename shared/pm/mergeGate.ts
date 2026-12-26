@@ -35,6 +35,19 @@ ${ORIGINAL}
 printf '%s\\n' "$input" | "$h" "$@"
 `
 
+// An attempt (attempts.ts) pushes nothing until it is the one picked: a `picked` file beside
+// this hook then lets its pushes through, to an agent already running too.
+export const ATTEMPT_PUSH = `#!/bin/sh
+# wherdr: an attempt pushes nothing before the user picks it.
+if [ ! -e "$(dirname "$0")/picked" ]; then
+  echo "wherdr: this is one of several attempts at its task: nothing is pushed before the user picks one. Commit here and report; the push comes after the pick." >&2
+  exit 1
+fi
+${ORIGINAL}
+[ -x "$h" ] || exit 0
+exec "$h" "$@"
+`
+
 // Writes the folder ($1): pre-push from the input, the others delegating.
 export const GATE_SCRIPT = `d=$1; mkdir -p "$d" && cat > "$d/pre-push" || exit 1
 for n in ${HOOKS.join(' ')}; do printf '%s' "$2" > "$d/$n" || exit 1; done

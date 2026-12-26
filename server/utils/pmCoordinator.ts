@@ -26,6 +26,7 @@ import type { Template } from '../../shared/pm/workflow'
 import { allowedMachines, machineNamed, taskMachine, type Project } from '../../shared/pm/project'
 import { projectOf, showIds, shownKey, shownTaskId, storedTaskId } from '../../shared/pm/projectKey'
 import { effortText, modelRefusal, reviewerPlan, workerPlan, taskPlan, trustKeys, waitOf, type Task } from '../../shared/pm/run'
+import { attemptsText, taskRun } from '../../shared/pm/attempts'
 import { HerdrError } from './herdr'
 import { firstTurnKind, noteTurn } from './coordinatorTurn'
 import { AGENT_MODEL_SETTINGS, settingsModel } from './models'
@@ -34,7 +35,7 @@ import { answeredTask, clearQuestion } from './pmAnswer'
 import { PATH_SETUP, homeOf, machineOn, runTerminal, type CoreAdminDeps } from './coreCreate'
 import { startFailure } from './coreInput'
 import { deliverFirst, queuedFirst, startTurn } from './coordinatorFirst'
-import { CREATE_SCRIPT, WRITE_SCRIPT, exec, launched, startTask } from './pmLaunch'
+import { CREATE_SCRIPT, RoomTaken, WRITE_SCRIPT, exec, launched, startTask } from './pmLaunch'
 import { actionShell } from './pmActions'
 import { SCRIPT } from '../../shared/pm/actions'
 import { PR_FIELDS, prMergeAskRefusal, prMergeRefusal, type ContributorPr } from '../../shared/pm/contributorPr'
@@ -43,6 +44,7 @@ import { ensureVisibility } from './pmVisibility'
 import { refreshGit } from './pmFolder'
 import { boardOrder, orderTasks } from '../../shared/pm/boardOrder'
 import { endAgents, pauseForRoom, archiveTask, removeTask, resumeTask, stopTask } from './pmStop'
+import { startAttempts } from './pmAttemptStart'
 import { checkOnGithub } from './pmGhCheck'
 import { noteBack } from './pmStall'
 import { reviveWorker } from './pmRelease'
@@ -156,7 +158,7 @@ const workingBranch = (p?: Project) => p?.base || 'not set: tasks start from the
 const planOf = (t: Template, task: Task, p?: Project) => taskPlan(t, task, p)
 const summary = (t: Template | null, task: Task, p?: Project) => {
   const step = t ? currentStep(planOf(t, task, p), task.step ?? initialState()) : undefined
-  return { id: p ? shownTaskId([p], task.id) : task.id, title: task.title, type: task.type, state: task.step?.abandoned ? 'abandoned' : task.step?.done ? 'done' : task.stopped ? 'stopped' : task.state, ...(task.stopped ? { stopped: task.stopped } : {}), step: step?.id, holder: step?.holder, yourTurn: task.step?.yourTurn?.badge, tags: task.tags, links: task.links, ...(task.after ? { after: task.after } : {}), ...(task.parked ? { parked: { on: task.parked.on, need: task.parked.need } } : {}), ...(task.mergeAfter ? { mergeAfter: task.mergeAfter } : {}), ...(task.files ? { files: task.files } : {}), ...(task.sameFiles ? { sameFiles: task.sameFiles } : {}), ...(task.plan?.file ? { planFile: task.plan.file } : {}), ...(task.refs ? { refs: task.refs } : {}), ...(task.planTick ? { planTick: task.planTick } : {}) }
+  return { id: p ? shownTaskId([p], task.id) : task.id, title: task.title, type: task.type, state: task.step?.abandoned ? 'abandoned' : task.step?.done ? 'done' : task.stopped ? 'stopped' : task.state, ...(task.stopped ? { stopped: task.stopped } : {}), step: step?.id, holder: step?.holder, yourTurn: task.step?.yourTurn?.badge, ...(task.attempts ? { attempts: attemptsText(task) } : {}), tags: task.tags, links: task.links, ...(task.after ? { after: task.after } : {}), ...(task.parked ? { parked: { on: task.parked.on, need: task.parked.need } } : {}), ...(task.mergeAfter ? { mergeAfter: task.mergeAfter } : {}), ...(task.files ? { files: task.files } : {}), ...(task.sameFiles ? { sameFiles: task.sameFiles } : {}), ...(task.plan?.file ? { planFile: task.plan.file } : {}), ...(task.refs ? { refs: task.refs } : {}), ...(task.planTick ? { planTick: task.planTick } : {}) }
 }
 
 // The reasoning effort of a task's worker and reviewer, when one is set: its
@@ -283,7 +285,11 @@ async function command(deps: Deps, token: unknown, body: CliBody, visit: { on?: 
       const split = await splitFeature(deps, p, await taskOf(cmd.task), body.input, { by, origin: wake ? 'coordinator' : 'user', ...(self ? { actor: self } : {}), ...(cmd.from ? { from: cmd.from } : {}) }, async (t) => {
         const refused = wake ? coordinatorStartRefusal(pilot, t, await mineOf(), await store.runs(), Date.now(), true, { holds: await slotsOf(store, held), every: await store.tasks() }) : undefined
         if (refused) throw new Error(refused)
-        await store.logTask(await startTask(deps, t.id, { by }), by, 'started the task')
+        const started = await startTask(deps, t.id, { by, force: !wake }).catch(async (e) => {
+          if (e instanceof RoomTaken) await store.logTask({ ...t, autopilot: true, held: e.message }, by, e.message) // startHeld's
+          throw e
+        })
+        await store.logTask(started, by, 'started the task')
       })
       if (split.adopted) await writeRoleFiles(deps, pk).catch(() => {})
       return split
@@ -458,7 +464,7 @@ async function command(deps: Deps, token: unknown, body: CliBody, visit: { on?: 
       // --spec: the message is also a spec note, for the reviewer's next round.
       const noted = (x: Task) => (cmd.spec ? store.logTask({ ...x, specNotes: [...(x.specNotes ?? []), { at: Date.now(), by, text: cmd.text }] }, by, `spec change: ${cmd.text.slice(0, 300)}`) : x)
       const holder = t && !task.step?.done ? currentStep(planOf(t, task, p), task.step ?? initialState())?.holder : undefined
-      const { role, run, released, review } = tellTarget(await store.runs(), task.id, holder, cmd.to, !!cmd.fix, !task.cleanup?.done)
+      const { role, run, released, review } = tellTarget(await store.runs(), task, holder, cmd.to, !!cmd.fix, !task.cleanup?.done)
       // A failed step action handed over with a fix: the worker reports it done, then the engine tries it again.
       const fixesAction = !!(cmd.fix && t && handFix(planOf(t, task, p), task.step, cmd.fix, Date.now()))
       const said = `From the ${main ? 'main' : inScope(projects, scope, key) ? 'project' : `${shown(scope)} project`} coordinator: ${cmd.text}${fixesAction ? `\n\nWhen done: ${DONE_CMD}` : ''}`
@@ -503,8 +509,8 @@ async function command(deps: Deps, token: unknown, body: CliBody, visit: { on?: 
       // The agent tell reaches (or the one asked), its latest run, ended or not.
       const runs = await store.runs()
       const holder = t && !task.step?.done ? currentStep(planOf(t, task, p), task.step ?? initialState())?.holder : undefined
-      const { role } = tellTarget(runs, task.id, holder, cmd.to)
-      const run = runs.filter(r => r.task === task.id && r.role === role && r.terminal).sort((a, b) => b.startedAt - a.startedAt)[0]
+      const { role } = tellTarget(runs, task, holder, cmd.to)
+      const run = taskRun(runs.filter(r => r.terminal), task, role)
       if (!run) throw new HerdrError('not_found', `The task has no ${role} yet`)
       const said = await lastWords(deps, run.terminal!, cmd.lines ?? READ_LINES)
       if (!said) throw new HerdrError('unreachable', `Nothing to read from the task's ${run.role}: its conversation and its terminal are out of reach`)
@@ -526,16 +532,22 @@ async function command(deps: Deps, token: unknown, body: CliBody, visit: { on?: 
       if (why) throw new HerdrError('refused', why)
       // The user's start goes past the autopilot's limits, and says so.
       const past = wake ? undefined : pastLimit(pilot, mine, runs, now, holds)
+      if (cmd.attempts !== undefined) {
+        const started = await startAttempts(deps, task.id, who, by, cmd.attempts, cmd.with)
+        return { task: started, attempts: attemptsText(started), ...(past ? { note: `started; ${past}` } : {}) }
+      }
       // No room on any allowed machine: a wake's start waits for it (the engine starts it then); the user's goes, with a word.
       const { on, short } = goesTo(await placeFor(deps, task, { asked: placed?.machine, waits: pace?.waits }))
       // A failed task a wake starts again goes back to do, where the engine starts held tasks.
-      if (short && wake && !task.stopped) return { task: await store.logTask({ ...task, state: 'todo', waiting: undefined, waitKind: undefined, autopilot: true, held: short }, by, short), held: `${short}. It starts by itself once there is room` }
+      const wait = async (held: string) => ({ task: await store.logTask({ ...task, state: 'todo', waiting: undefined, waitKind: undefined, autopilot: true, held }, by, held), held: `${held}. It starts by itself once there is room` })
+      if (short && wake && !task.stopped) return await wait(short)
       // Started in a wake: the autopilot's own task, which it may stop in a wake.
       if (wake && !task.autopilot) await store.saveTask({ ...(await store.task(task.id) ?? task), autopilot: true })
       const said = { ...(short ? { memory: `${short}: started anyway, as the user asked` } : {}), ...(past ? { note: `started; ${past}` } : {}) }
       if (task.stopped) return { task: await resumeTask(deps, task.id, 'continue', who, by), ...said }
       if (on !== undefined) forgetMemory(on)
-      const started = await startTask(deps, task.id, { by, ...(on !== undefined ? { on } : {}) })
+      const started = await startTask(deps, task.id, { by, force: !wake, ...(on !== undefined ? { on } : {}) }).catch((e) => { if (e instanceof RoomTaken) return e; throw e })
+      if (started instanceof RoomTaken) return await wait(started.message)
       if (started.sameFiles) return { task: started, held: `${sameFilesText(started.sameFiles)}: it starts by itself once that task no longer touches them` }
       return { task: await store.logTask(started, by, started.state === 'working' ? (!wake ? 'started the task' : await launched(store, started) ? AUTOPILOT_STARTED.wake : UNCONFIRMED) : `could not start the task: ${started.waiting ?? ''}`), ...said }
     }

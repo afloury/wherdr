@@ -15,7 +15,7 @@ export default defineApi(async (event, body) => {
   const deps = { ...coreAdminDeps(), store: pmStore(), origin: getRequestURL(event).origin }
   const before = await deps.store.task(body.id)
   const { on, short } = before && before.state !== 'working' ? goesTo(await placeFor(deps, before, typeof body.machine === 'string' ? { asked: body.machine } : {})) : { on: undefined, short: undefined }
-  let task = await startTask(deps, body.id, { by: 'user', ...(on !== undefined ? { on } : {}), ...(body.anyway === true ? { anyway: true } : {}) })
+  let task = await startTask(deps, body.id, { by: 'user', force: true, ...(on !== undefined ? { on } : {}), ...(body.anyway === true ? { anyway: true } : {}) })
   if (on !== undefined) forgetMemory(on)
   if (body.anyway === true && before?.sameFiles && task.state === 'working') task = await deps.store.logTask(task, 'user', `started anyway, beside ${before.sameFiles} (same files)`)
   if (short && task.state === 'working') task = await deps.store.logTask(task, 'user', `${short}: started anyway, as the user asked`)
