@@ -333,6 +333,8 @@ body.short-bottom { --safe-bottom: 0px; }
    the buttons never overflow (secondary ones fold into "…", see utils/headerFold.ts). */
 .home-title-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; }
 .home-title-row .eyebrow { flex: 1; }
+/* The letter spacing after the last letter takes no room: "Connecting…" fits the list's default width. */
+.home-title-row .eyebrow > span:last-child { margin-right: -.16em; }
 /* Logo = connection light: text color if connected, pink if Herdr is unreachable. */
 .home-logo { width: 32px; height: 14px; color: var(--dim); flex: none; margin-right: 2px; }
 .home-logo.ok { color: var(--text); }
