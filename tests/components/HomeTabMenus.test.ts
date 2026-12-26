@@ -104,7 +104,7 @@ it('the picker\'s right click opens the current tab\'s menu, the local machine (
   const entries = [{ id: '*', label: 'All', n: 1, status: null, group: false }, { id: '', label: 'Server', n: 1, status: 'online', group: false }]
   const w = await mountSuspended(HomeTabRow, {
     props: { entries, pick: '', barStyle: 'picker', label: 'Machines', testid: 'machine-bar', menu: (id: string) => homeTabMenu('machines', id) },
-    global: { stubs: { UContextMenu } },
+    global: { stubs: { UContextMenu, UTooltip: { template: '<slot />' } } },
   })
   expect(seen[0]!.disabled).toBe(false)
   expect(seen[0]!.items!.length).toBeGreaterThan(0)
@@ -121,7 +121,7 @@ it('the tabs and the picker take no text selection nor iOS callout (.press-row, 
     el.dispatchEvent(ev)
     return ev.defaultPrevented
   }
-  const tabs = await mountSuspended(HomeTabRow, { props: { ...props, barStyle: 'tabs' } })
+  const tabs = await mountSuspended(HomeTabRow, { props: { ...props, barStyle: 'tabs' }, global: { stubs: { UTooltip: { template: '<slot />' } } } })
   expect(tabs.find('[data-testid="project-bar"]').classes()).toContain('press-row')
   expect(selectStart(tabs.find('[data-bar-id="WEB"] .machine-bar-label').element)).toBe(true)
   tabs.unmount()

@@ -20,7 +20,7 @@ import { onceEvery } from '~/utils/onceEvery'
 import { listMode } from '~/utils/layoutMode'
 import { byProject, stateMachines } from '~/utils/homeGrouping'
 import { orderKeys } from '#shared/pm/coordinatorOrder'
-import { BAR_ALL, barMachineSelection } from '~/utils/machineBar'
+import { BAR_ALL, barMachineSelection, machineCodes } from '~/utils/machineBar'
 import { type CountGroup, countsTotal, projectFocusKeys, tabCounts, taskProject } from '~/utils/projectTabs'
 import type { TabEntry } from '~/components/HomeTabRow.vue'
 import { individualAgentRows, individualAgentTitle, isIndividualAgentRow } from '~/utils/homeAgentRows'
@@ -225,6 +225,12 @@ const counted = (keys: Set<string> | null) => {
   const only = <T extends { project?: string }>(list: T[]) => (keys ? list.filter(x => !!x.project && keys.has(x.project)) : list)
   return [only(countedRows.value), only(countedCoordinators.value)] as const
 }
+// A machine's tab shows its initials; every known machine counts, shown or not,
+// so that a code stays the same when a tab is hidden or a machine goes offline.
+// Herdr's state may list no machine: then it is the one shown in the session row.
+const barCodes = computed(() => machineCodes(machineBaseKeys.value.length
+  ? machineBaseKeys.value.map(id => ({ id, name: barItemLabel(id) }))
+  : [{ id: soloMachine.value.key, name: soloMachine.value.label }]))
 // Machine tabs: with a project picked, they count its work and dim where it has none.
 const barEntries = computed<TabEntry[]>(() => machineBarShown.value.map((id) => {
   const n = countsTotal(tabCounts(...counted(projectFocus.value), barMachineSelection(id, machineGroups.value)))
@@ -237,7 +243,7 @@ const barEntries = computed<TabEntry[]>(() => machineBarShown.value.map((id) => 
   const mine = listed.length ? listed : id === soloMachine.value.key ? [soloMachine.value] : []
   const status: MachineInfo['status'] = mine.some(m => m.status === 'online') ? 'online' : mine.some(m => m.status === 'connecting') ? 'connecting' : 'offline'
   const label = (listed.length ? machineName(listed[0]!.key) : mine[0]?.label) || id || t('This machine')
-  return { id, label, status, title: `${label} · ${t(STATE_LABEL[status])}`, n, group: false, none }
+  return { id, label, code: barCodes.value.get(id), status, title: `${label} · ${t(STATE_LABEL[status])}`, n, group: false, none }
 }))
 // Project tabs (useProjectBar.ts), above the coordinators: each counts its work on the machine tab.
 const projectEntries = computed<TabEntry[]>(() => projectBarShown.value.map((id) => {
