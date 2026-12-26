@@ -412,13 +412,20 @@ describe('a wake of a stopped coordinator', () => {
     expect((await log()).filter(t => t.includes('times today'))).toHaveLength(1)
   })
 
-  it('off: an incident wakes only the running coordinators of the projects it hit, as before the setting', async () => {
+  it('off: a member\'s incident wakes its workspace coordinator only while it runs, once', async () => {
     settings.value = {}
     await member()
+    const { terminal: _, ...stopped } = await rec()
+    await store.saveCoordinator(stopped)
     const task = await store.addTask({ project: 'API', title: 'Fix', type: 'feature' })
-    await store.addIncidents([{ at: Date.now(), machine: '', label: 'here', cause: 'killed', evidence: ['x'], tasks: [task.id], runs: [] }])
+    const hit = async () => store.addIncidents([{ at: Date.now(), machine: '', label: 'here', cause: 'killed', evidence: ['x'], tasks: [task.id], runs: [] }])
+    await hit()
     await wakeIncidents(deps() as never, new Set())
     expect(await store.wakes()).toEqual([])
+    await store.saveCoordinator({ ...stopped, terminal: 'host/t1' })
+    const [i] = await hit()
+    await wakeIncidents(deps() as never, new Set())
+    expect(await store.wakes()).toMatchObject([{ coordinator: 'CO', kind: 'incident', about: i!.id, asked: { API: expect.any(Number) }, reasons: expect.arrayContaining([expect.stringContaining('Resumed: none')]) }])
   })
 
   it('a member\'s own choice wakes its workspace, never started, for its task\'s events', async () => {
