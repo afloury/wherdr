@@ -1,11 +1,13 @@
 // Transcripts: Claude (real lines from a test session + a few synthetic
 // lines) and Codex (reduced test rollout + synthetic tool calls).
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { createChatDelta } from '../server/utils/chatDelta'
 import { chatSince } from '../server/utils/chatSince'
+import { createShellFs, type ShellExec } from '../server/utils/fsx'
 import { claudeParser, createTranscripts, extractImage, ompTerminalName, parseLines, stripBlobs } from '../server/utils/transcripts'
 
 const fx = (name: string) => readFileSync(new URL(`./fixtures/${name}`, import.meta.url), 'utf8')
@@ -751,6 +753,89 @@ describe('omp', () => {
     // A pane whose birth is unknown has nothing to be compared with: the file is read as before.
     argv = ['omp']
     expect(await t.locate({ id: 'wS:nb', agent: 'omp', cwd: '/x' })).toEqual(found)
+  })
+
+  it('the session a terminal\'s omp is in: read each time, only from a record written since the terminal started', async () => {
+    const home = mkdtempSync(path.join(tmpdir(), 'hw-omp-now-'))
+    const dir = path.join(home, '.omp/agent/sessions/--x--'), record = path.join(home, '.omp/agent/terminal-sessions/pts-3')
+    mkdirSync(dir, { recursive: true })
+    mkdirSync(path.dirname(record), { recursive: true })
+    const [a, b] = ['a', 'b'].map(n => path.join(dir, `${n}.jsonl`)) as [string, string]
+    writeFileSync(a, lines)
+    writeFileSync(b, lines)
+    const crumb = (session: string, ago = 0) => {
+      writeFileSync(record, `/x\n${session}\ncwdstat 1 2\n`)
+      const at = new Date(Date.now() - ago)
+      utimesSync(record, at, at)
+    }
+    const herdr = async () => ({ process_info: { foreground_processes: [{ pid: 7, name: 'omp', argv: ['omp', `--resume=${a}`] }] } })
+    const t = createTranscripts({ home, herdr, ttyOf: async () => 'pts/3' })
+    const omp = { id: 'wN:p1', agent: 'omp', cwd: '/x', bornAt: Date.now() - 15_000 }
+    // The tty's previous omp wrote it, be it in the very second this terminal started: it says nothing of this one.
+    crumb(b, 60_000)
+    expect(await t.ompSession(omp)).toBeNull()
+    for (const [written, born, known] of [[10_200, 10_800, false], [10_000, 10_800, false], [10_800, 10_800, true], [10_900, 10_800, true]] as const) {
+      utimesSync(record, written / 1000, written / 1000)
+      expect(await t.ompSession({ ...omp, bornAt: born }), `${written} for ${born}`).toEqual(known ? { file: b } : null)
+    }
+    crumb(a)
+    expect(await t.ompSession(omp)).toEqual({ file: a })
+    // /new or /resume right after: seen at once, where locate still keeps the one before.
+    await t.locate(omp)
+    crumb(b)
+    expect(await t.locate(omp)).toMatchObject({ file: a })
+    expect(await t.ompSession(omp)).toEqual({ file: b })
+    crumb(path.join(dir, 'absent.jsonl'))
+    expect(await t.ompSession(omp)).toEqual({ file: null })
+    expect(await t.ompSession({ ...omp, bornAt: undefined })).toBeNull()
+    // Only in omp's folder for the terminal's directory, reached through no link.
+    const other = path.join(home, '.omp/agent/sessions/--y--'), out = mkdtempSync(path.join(tmpdir(), 'hw-omp-out-'))
+    mkdirSync(other)
+    writeFileSync(path.join(other, 'c.jsonl'), lines)
+    writeFileSync(path.join(out, 'c.jsonl'), lines)
+    symlinkSync(path.join(out, 'c.jsonl'), path.join(dir, 'link.jsonl'))
+    for (const f of [path.join(other, 'c.jsonl'), path.join(dir, 'link.jsonl')]) {
+      crumb(f)
+      expect(await t.ompSession(omp), f).toEqual({ file: null })
+    }
+    rmSync(dir, { recursive: true })
+    symlinkSync(out, dir)
+    crumb(path.join(dir, 'c.jsonl'))
+    expect(await t.ompSession(omp)).toEqual({ file: null })
+    // A directory under home: `-<path under home>`.
+    const under = path.join(home, '.omp/agent/sessions/-w-t')
+    mkdirSync(under)
+    writeFileSync(path.join(under, 'd.jsonl'), lines)
+    crumb(path.join(under, 'd.jsonl'))
+    expect(await t.ompSession({ ...omp, cwd: path.join(home, 'w/t') })).toEqual({ file: path.join(under, 'd.jsonl') })
+  })
+
+  it('the session a remote terminal\'s omp is in is read past the cache of file dates', async () => {
+    const home = mkdtempSync(path.join(tmpdir(), 'hw-omp-remote-'))
+    const dir = path.join(home, '.omp/agent/sessions/--x--'), record = path.join(home, '.omp/agent/terminal-sessions/pts-3')
+    mkdirSync(dir, { recursive: true })
+    mkdirSync(path.dirname(record), { recursive: true })
+    const [a, b] = ['a', 'b'].map(n => path.join(dir, `${n}.jsonl`)) as [string, string]
+    writeFileSync(a, lines)
+    const born = Date.now() - 5_000
+    const crumb = (session: string, at: number) => {
+      writeFileSync(record, `/x\n${session}\ncwdstat 1 2\n`)
+      utimesSync(record, at / 1000, at / 1000)
+    }
+    const herdr = async () => ({ process_info: { foreground_processes: [{ pid: 7, name: 'omp', argv: ['omp', `--resume=${a}`] }] } })
+    const shell: ShellExec = async (script, args = []) => {
+      const r = spawnSync('sh', ['-c', script, 'sh', ...args])
+      return { code: r.status, stdout: r.stdout, stderr: String(r.stderr) }
+    }
+    const t = createTranscripts({ home, herdr, fs: createShellFs(shell, { statTtlMs: 60_000 }), ttyOf: async () => 'pts/3' })
+    const omp = { id: 'wR:p1', agent: 'omp', cwd: '/x', bornAt: born }
+    // Cached: the previous omp's date, and no file b.
+    crumb(a, born - 600)
+    expect(await t.ompSession(omp)).toBeNull()
+    crumb(b, born + 600)
+    expect(await t.ompSession(omp)).toEqual({ file: null })
+    writeFileSync(b, lines)
+    expect(await t.ompSession(omp)).toEqual({ file: b })
   })
 
   it('keeps reading an omp session as omp while the pane reports another agent', async () => {
