@@ -507,7 +507,8 @@ describe('advanceTick (store and a fake herdr-core)', () => {
     } finally { await fs.rm(dir, { recursive: true, force: true }) }
   })
 
-  it('two workers gone in the same crash: the one that had the task is taken up again, not the newer', async () => {
+  // The newer one killed with the other (137), or ended on its own beside it (0): exit, not lost.
+  it.each([[137, 'lost', 'is gone'], [0, 'exit', 'exited']])('two workers gone at once, the newer with code %i: the one that had the task is taken up again, the newer ends %s', async (code, endedBy, said) => {
     const { createPmStore } = await import('../server/utils/pmStore')
     const { advanceTick } = await import('../server/utils/pmAdvance')
     const { taskWorker } = await import('../shared/pm/attempts')
@@ -523,10 +524,12 @@ describe('advanceTick (store and a fake herdr-core)', () => {
       const first = onEvent(planSteps(github, { type: 'simple' }), initialState(), { kind: 'start' }, 1).state
       await store.saveTask({ ...t, state: 'working', run: 'r1', step: { ...first, told: first.since } })
       const install = await store.install()
-      const terminals = ['r1', 'r2'].map((id, i) => ({ address: `t${i + 1}`, state: 'finished', exit_code: 137, labels: { 'wherdr.install': install, 'wherdr.task': t.id, 'wherdr.run': id, 'wherdr.role': 'worker' } }))
+      const terminals = ['r1', 'r2'].map((id, i) => ({ address: `t${i + 1}`, state: 'finished', exit_code: i ? code : 137, labels: { 'wherdr.install': install, 'wherdr.task': t.id, 'wherdr.run': id, 'wherdr.role': 'worker' } }))
       const call = async (method: string) => method === 'terminal.list' ? { terminals } : method === 'machine.exec' ? { code: 0, stdout: '' } : {}
       await advanceTick({ store, call, machines: () => [{ key: '', local: true, label: 'host' }], launchWatchMs: 0 } as unknown as Parameters<typeof advanceTick>[0])
       expect((await store.runs()).find(r => r.id === 'r2')).toMatchObject({ state: 'ended', spare: true })
+      expect((await store.runs()).find(r => r.id === 'r2')).toMatchObject({ endedBy })
+      expect((await store.task(t.id))!.log?.map(l => l.text)).toContain(`ended a second worker (run r2): its agent ${said}, run r1 has the task`)
       const own = (await store.runs()).find(r => r.id === 'r1')!
       if (own.state !== 'ended') await store.saveRun({ ...own, state: 'ended', endedBy: 'exit' })
       expect(taskWorker(await store.runs(), (await store.task(t.id))!)?.id).toBe('r1')

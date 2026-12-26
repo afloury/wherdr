@@ -7,6 +7,7 @@ import { HerdrError } from './herdr'
 import type { PmLaunchDeps } from './pmLaunch'
 import { currentStep } from '../../shared/pm/steps'
 import { modelRefusal, taskPlan, type Run, type Task } from '../../shared/pm/run'
+import { taskRun } from '../../shared/pm/attempts'
 import type { NamedAgent } from '../../shared/pm/namedAgents'
 
 export const LIMIT_WHY = 'usage limit'
@@ -32,7 +33,7 @@ export async function switchAgent(deps: SwitchDeps, id: unknown, role: unknown, 
   if (typeof agent !== 'string' || !agent.trim()) throw new HerdrError('bad_input', 'agent: a program or a named agent')
   if (moving.has(task.id) || task.step?.acting) throw new HerdrError('refused', `${task.id} is moving: try again in a moment`)
   if (!task.step?.started || task.step.done) throw new HerdrError('refused', `${task.id} is not at a step`)
-  const run: Run | undefined = (await store.runs()).filter(r => r.task === task.id && r.role === role).sort((a, b) => b.startedAt - a.startedAt)[0]
+  const run: Run | undefined = taskRun(await store.runs(), task, role)
   const live = run && run.state !== 'ended' && run.terminal ? run.terminal : undefined
   if (!(live && deps.limited(live)) && task.stopped?.why !== LIMIT_WHY) throw new HerdrError('refused', `${task.id}'s ${role} is not on a usage limit`)
   const p = (await store.projects()).find(x => x.key === task.project)

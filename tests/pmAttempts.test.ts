@@ -81,7 +81,8 @@ describe('which worker is the task\'s', () => {
 it('no file picks a task\'s newest worker by itself', () => {
   const files = ['server', 'shared', 'app'].flatMap(d => fs.readdirSync(d, { recursive: true, encoding: 'utf8' }).map(f => path.join(d, f)))
     .filter(f => /\.(?:ts|vue)$/.test(f) && f !== path.join('shared', 'pm', 'attempts.ts'))
-  const own = /role === [^\n]*\n?[^\n]*sort\(\((\w+), (\w+)\) => \2\.startedAt - \1\.startedAt\)/g
+  // A filter by role then a sort by start, or a sort by start then a find of the worker (a few lines on).
+  const own = /role === [^\n]*\n?[^\n]*sort\(\((\w+), (\w+)\) => \2\.startedAt - \1\.startedAt\)|sort\(\((\w+), (\w+)\) => \4\.startedAt - \3\.startedAt\)[\s\S]{0,400}?\.find\(\(?(\w+)\)? => \5\.role === 'worker'\)/g
   const found = files.flatMap(f => [...fs.readFileSync(f, 'utf8').matchAll(own)].map(m => `${f}: ${m[0].replace(/\s+/g, ' ')}`))
   expect(found).toEqual([])
 })
