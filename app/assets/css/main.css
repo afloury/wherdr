@@ -577,7 +577,7 @@ body.short-bottom { --safe-bottom: 0px; }
   box-shadow: inset 0 -2px 0 transparent; white-space: nowrap; cursor: pointer;
   -webkit-tap-highlight-color: transparent; touch-action: manipulation;
 }
-.machine-bar-item:last-child { border-right: 0; }
+.machine-bar-item:last-of-type { border-right: 0; } /* the swipe indicator comes after the tabs */
 .machine-bar-item:hover { color: var(--text); background: var(--surface); }
 .machine-bar-item:focus-visible { outline: 1px solid var(--accent); outline-offset: -3px; }
 .machine-bar-item.on { color: var(--accent); background: color-mix(in srgb, var(--accent) 9%, transparent); }
