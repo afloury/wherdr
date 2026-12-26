@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { BAR_ALL, groupedBarItems, readMachineGroups, readProjectGroups, barMachineSelection, barItems, barPick, moveBarItem, readBarList, readBarPick, readBarStyle, setBarItemShown } from '../app/utils/machineBar'
+import { BAR_ALL, groupedBarItems, machineCodes, readMachineGroups, readProjectGroups, barMachineSelection, barItems, barPick, moveBarItem, readBarList, readBarPick, readBarStyle, setBarItemShown } from '../app/utils/machineBar'
 import { tabsFit } from '../app/utils/fitTabs'
 
 // The local machine's key is ''.
@@ -23,6 +23,40 @@ describe('machine bar items', () => {
     expect(barItems(['laptop', 'laptop', BAR_ALL], ['laptop'])).toEqual(['laptop', BAR_ALL])
   })
 
+})
+
+describe('machine tab codes', () => {
+  const codes = (...names: string[]) => Object.fromEntries(machineCodes(names.map(name => ({ id: name, name }))))
+
+  it('takes the first letter of each part, upper case', () => {
+    expect(codes('acme-lab-alice', 'notebook-pro-alice', 'bob_pc.home', 'Build Box (2)'))
+      .toEqual({ 'acme-lab-alice': 'ALA', 'notebook-pro-alice': 'NPA', 'bob_pc.home': 'BPH', 'Build Box (2)': 'BB2' })
+  })
+
+  it('leaves a name of one part as it is', () => {
+    expect(codes('laptop', 'devbox-', '')).toEqual({})
+  })
+
+  it('tells machines with the same initials apart with more letters of one part', () => {
+    expect(codes('acme-lab-alice', 'acme-lab-anna')).toEqual({ 'acme-lab-alice': 'ALAL', 'acme-lab-anna': 'ALAN' })
+    expect(codes('home-pc', 'hotel-pc')).toEqual({ 'home-pc': 'HOMP', 'hotel-pc': 'HOTP' })
+    expect(codes('web-10', 'web-11')).toEqual({ 'web-10': 'W10', 'web-11': 'W11' })
+  })
+
+  it('numbers them when letters do not help', () => {
+    expect([...machineCodes([{ id: 'b', name: 'build-box' }, { id: 'a', name: 'build-box' }])].sort()).toEqual([['a', 'BB1'], ['b', 'BB2']])
+  })
+
+  it('never repeats another machine\'s code or one-part name', () => {
+    expect(codes('build-box', 'bb')).toEqual({ 'build-box': 'BBO' })
+    const all = Object.values(codes('a-bc', 'a-bd', 'a-b-c', 'a-b-d', 'abc'))
+    expect(new Set([...all, 'ABC']).size).toBe(5)
+  })
+
+  it('gives the same codes whatever the order of the machines', () => {
+    const names = ['acme-lab-alice', 'acme-lab-anna', 'a-l-a', 'build-box', 'big-bus', 'laptop']
+    expect(codes(...[...names].reverse())).toEqual(codes(...names))
+  })
 })
 
 describe('machine bar choice', () => {
