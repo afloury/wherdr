@@ -28,13 +28,15 @@ async function setup() {
   await store.saveTemplate({ ...wherdr, prefs: { ...wherdr.prefs, agent: 'omp', model: 'x/large' } })
   await store.addProject({ key: 'WH', machine: 'm1', path: '/home/u/wh', template: 'wherdr' }, async (_m, p) => p)
   await store.addTask({ project: 'WH', title: 'Client', type: 'simple' })
-  const env = { found: { file: FILE } as { file: string | null } | null, gone: false, outside: false, ends: undefined as Record<string, unknown> | undefined, onLook: undefined as (() => Promise<void>) | undefined }
+  const env = { found: { file: FILE } as { file: string | null } | null, gone: false, outside: false, check: undefined as 'timeout' | 'error' | undefined, ends: undefined as Record<string, unknown> | undefined, onLook: undefined as (() => Promise<void>) | undefined }
   const lines: string[] = [], files: Record<string, string> = {}
   const call = async (method: string, p: Record<string, unknown>) => {
     if (method === 'machine.exec') {
       const [, , script, , ...args] = p.argv as string[]
       if (p.input) files[args[0]!] = Buffer.from(p.input as string, 'base64').toString()
       if (script!.includes('exit 3')) await env.onLook?.()
+      if (script!.includes('exit 4') && env.check === 'error') throw new Error('machine unreachable')
+      if (script!.includes('exit 4') && env.check === 'timeout') return { code: null, stdout: '' }
       const out = script!.includes('command -v') ? 'claude\nomp' : script!.includes('$HOME') ? '/home/u' : ''
       return { code: script!.includes('exit 3') && env.gone ? 3 : script!.includes('exit 4') && env.outside ? 4 : 0, stdout: Buffer.from(out).toString('base64') }
     }
@@ -145,6 +147,15 @@ it('an omp session file reached through a link out of omp\'s sessions folder is 
   await resumeParked(deps)
   expect(lines[1]).not.toContain('--resume')
   expect(await log()).toContain('its conversation could not be taken up again (its omp session file is not in omp\'s sessions folder)')
+})
+
+it.each(['timeout', 'error'] as const)('an omp session file whose check did not pass (%s) is not taken up', async (kind) => {
+  const { deps, env, lines, log } = await setup()
+  await pauseForRoom(deps, 'WH-1', 'full', 'c')
+  env.check = kind
+  await resumeParked(deps)
+  expect(lines[1]).not.toContain('--resume')
+  expect(await log()).toContain('its conversation could not be taken up again (its omp session file could not be checked on its machine)')
 })
 
 it('a parked omp task whose model changed meanwhile: a new agent, never the old model\'s session', async () => {

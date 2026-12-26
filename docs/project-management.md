@@ -669,7 +669,7 @@ because it [stalled](#a-stalled-task) starts anew, also when the watchdog starts
 The file is the one omp names for its own terminal, never a guess between two
 sessions of the folder, and only one in omp's folder for the worktree, reached through no
 symbolic link (checked again on its machine right before the resume). With none recorded,
-the file gone or reached through a link, or the task's agent or
+the file gone, reached through a link or not checked (its machine did not answer), or the task's agent or
 model changed since, a new agent starts
 with a handover note and the task's Log says why. omp has
 no quota reading, so its account is never *out* and the [pace](quotas.md#pace)

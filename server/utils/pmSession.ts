@@ -36,7 +36,7 @@ dir=\${1%/*}
 
 // What a start needs to take an ended worker's conversation up again; for omp, why
 // it cannot (`lost`): another agent or model starts now (checked again at the launch, pmLaunch.ts),
-// none recorded, its file gone from its machine, or reached through a link (SESSION_CHECK).
+// none recorded, its file gone from its machine, reached through a link, or not checked (SESSION_CHECK).
 export async function keptSession(deps: PmLaunchDeps, worker: Run): Promise<{ session?: string, lost?: string }> {
   if (worker.program !== 'omp') return { session: await sessionNow(deps, worker) }
   const task = await deps.store.task(worker.task), t = task && await deps.store.workflow(task.project)
@@ -46,8 +46,8 @@ export async function keptSession(deps: PmLaunchDeps, worker: Run): Promise<{ se
   const seen = await Promise.resolve().then(() => exec(deps, runOn(deps, worker), SESSION_CHECK, [worker.session!])).catch(() => null)
   if (seen?.code === 3) return { lost: 'its omp session file is gone' }
   if (seen?.code === 4) return { lost: 'its omp session file is not in omp\'s sessions folder' }
-  // Not read (its machine is slow to answer): tried, a failed start falls back by itself.
-  return { session: worker.session }
+  // Only a check that passed: one that timed out or failed proves nothing of where the file is.
+  return seen?.code === 0 ? { session: worker.session } : { lost: 'its omp session file could not be checked on its machine' }
 }
 
 // Added to the log line of the start that could not take it up.
