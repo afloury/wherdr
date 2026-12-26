@@ -11,6 +11,7 @@ import { DONE_CMD, READ_SEP, appendLine, dueText, parseRead, reviewFile, runFile
 import { landed, onEvent, type PlannedStep } from '../../shared/pm/steps'
 import { followedBranch } from '../../shared/pm/branchName'
 import { LABEL, agentEnv, agentLine, opencodeAllow, duplicateAgents, prefOf, programName, quotaOut, reviewerPlan, runLabels, startBase, taskPlan, tmpDirs, type LabelledTerminal, type Run, type Task } from '../../shared/pm/run'
+import { racing, taskRun, taskWorker } from '../../shared/pm/attempts'
 import { accountOut } from '../../shared/pm/pace'
 import { codexError } from '../../shared/codexError'
 import { codexLimitReset } from './quotas'
@@ -26,8 +27,8 @@ import { HerdrError } from './herdr'
 import { startAction } from './pmBoard'
 import { cleanTask } from './pmCleanup'
 import { tickPlanFile } from './pmPlan'
-import { readLeakCheck } from './pmVisibility'
-import { isPublic, leakText, scanDiff } from '../../shared/pm/visibility'
+import { branchLeaks } from './pmVisibility'
+import { isPublic, leakText } from '../../shared/pm/visibility'
 import type { Project } from '../../shared/pm/project'
 import { agentBack, retriesAction, wasReleased } from '../../shared/pm/release'
 import { reviveWorker } from './pmRelease'
@@ -43,6 +44,7 @@ import { isNoChange, noChangeCmd, noChangeText, parseNoChange, skippedByNoChange
 import { isNeedsHuman } from '../../shared/pm/needsHuman'
 import { needsHumanReport } from './pmNeedsHuman'
 import { blockedOn } from './pmPark'
+import { endAttempt } from './pmAttemptStart'
 
 // The task's commit, its diff size since the branch started, the worker's note, the verdict file,
 // its branch, then its own commits (no merges) and files per line count since its fork from the base ($5), the report file before this round, then the uncommitted changes.
@@ -90,14 +92,12 @@ async function context(deps: PmLaunchDeps, id: string): Promise<Ctx | null> {
   const t = p ? await deps.store.workflow(p.key) : null
   if (!task?.step?.started || !p || !t) return null
   // The worker's machine (its reviewer runs there too); no worker yet: the project's.
-  const worker = latest(await deps.store.runs(), id, 'worker')
+  const worker = taskWorker(await deps.store.runs(), task)
   let on: string | undefined
   try { on = runOn(deps, worker ?? p) } catch { return null }
   return { task, p, on, t, plan: taskPlan(t, task, p) }
 }
 
-const latest = (runs: Run[], task: string, role: Run['role']) =>
-  runs.filter(r => r.task === task && r.role === role).sort((a, b) => b.startedAt - a.startedAt)[0]
 const clearSignal = (deps: PmLaunchDeps, terminal: string) =>
   deps.call('terminal.label', { terminal, labels: { [LABEL.report]: '' } }, 8000).catch(() => {})
 // Reviewer accounts a Codex reviewer's screen showed out ("You've hit your usage
@@ -152,8 +152,14 @@ export async function advanceTick(deps: PmLaunchDeps, now = Date.now()) {
   const held = lost.length ? await heldRuns(deps, lost, list).catch(() => new Set<string>()) : new Set<string>()
   const gone = lost.filter(r => !held.has(r.id))
   const why = gone.length ? await recordGone(deps, gone, list, now).catch(() => new Map<string, Incident>()) : new Map<string, Incident>()
+  await endGoneBeside(deps, alive, held).catch(() => {})
   for (const run of await store.runs()) {
     const said = alive(run)?.labels?.[LABEL.report]
+    // One of several attempts: it ends there, the task's step stays (a failure leaves the signal for the next tick).
+    if (run.variant && said && (said === 'done' || isNoChange(said) || isBlockedOn(said))) {
+      const task = await store.task(run.task)
+      if (task && racing(task)) { if (!task.stopped && await endAttempt(deps, run, said).then(() => true, () => false)) await clearSignal(deps, run.terminal!); continue }
+    }
     // Blocked on another task or repository: parked (park.ts), its signal cleared once handled.
     if (isBlockedOn(said)) { if (await blockedOn(deps, run, said!, now).then(() => true, () => false)) await clearSignal(deps, run.terminal!); continue }
     if (isNeedsHuman(said)) { if (await needsHumanReport(deps, run, said!, now).then(() => true, () => false)) await clearSignal(deps, run.terminal!); continue }
@@ -172,7 +178,7 @@ async function signal(deps: PmLaunchDeps, run: Run, now: number, noChange?: stri
   // Stopped: its agent's report moves nothing (it is taken up again by the user or the coordinator).
   if (!c || c.task.step!.done || c.task.stopped) return
   const step = c.plan[c.task.step!.at]
-  const files = runFiles(latest(await deps.store.runs(), run.task, 'worker')?.instructions ?? run.instructions)
+  const files = runFiles(taskWorker(await deps.store.runs(), c.task)?.instructions ?? run.instructions)
   const sep = `${READ_SEP}-${randomUUID()}`
   const r = await exec(deps, c.on, SIGNAL_READ_SCRIPT, [run.worktree, run.branch, files.note, files.verdict, c.task.base ?? '', files.before, sep])
   const read = parseRead(r.out, sep)
@@ -197,8 +203,7 @@ async function signal(deps: PmLaunchDeps, run: Run, now: number, noChange?: stri
   if ('fix' in ev) return void await tell(ev.fix)
   // A public repository with no leak check of its own: the engine scans the diff first.
   if (run.role === 'worker' && isPublic(c.p)) {
-    const own = await readLeakCheck(deps, c.on, run, true)
-    const leaks = own.check === undefined ? scanDiff(own.diff) : []
+    const leaks = await branchLeaks(deps, c.on, run)
     if (leaks.length) return void await Promise.all([tell(`${leakText(leaks)}\n\nWhen done: ${DONE_CMD}`), deps.store.logTask(c.task, 'engine', `${step!.id}: leak scan, ${leaks.length} finding(s)`)])
   }
   const res = onEvent(c.plan, c.task.step!, ev, now)
@@ -265,11 +270,21 @@ async function endDuplicates(deps: PmLaunchDeps, terminals: LabelledTerminal[]) 
   }
 }
 
+// A second one whose agent is gone while the task's own still has its run: its run ends first, so that it is never taken up again (attempts.ts).
+async function endGoneBeside({ store }: PmLaunchDeps, alive: (r?: Run) => LabelledTerminal | undefined, held: Set<string>) {
+  const live = (await store.runs()).filter(r => r.state !== 'ended')
+  for (const r of live.filter(r => r.terminal && !alive(r) && !held.has(r.id))) {
+    const task = await store.task(r.task)
+    if (task && !racing(task) && taskRun(live, task, r.role) !== r) await store.saveRun({ ...r, state: 'ended', endedBy: 'lost' })
+  }
+}
+
 // The task's current step, carried on: its action run, its holder told, or its agents stopped.
 async function advance(deps: PmLaunchDeps, id: string, alive: (r?: Run) => LabelledTerminal | undefined, why = new Map<string, Incident>(), limited = new Set<string>(), held = new Set<string>()) {
   const c = await context(deps, id)
   if (!c) return
   const { task, plan } = c, s = task.step!
+  if (racing(task)) return
   const runs = await deps.store.runs()
   if (s.done) {
     for (const r of runs.filter(x => x.task === id && x.state !== 'ended')) {
@@ -290,7 +305,7 @@ async function advance(deps: PmLaunchDeps, id: string, alive: (r?: Run) => Label
   // The review agent hit its account limit during the review (it ended on it, or
   // sits idle on Codex's usage-limit message): with a fallback set, the fallback
   // takes the review over from the start, at once.
-  const rv = latest(runs, id, 'reviewer'), main = reviewerPlan(c.t, task, undefined, await namedAgents())
+  const rv = taskRun(runs, task, 'reviewer'), main = reviewerPlan(c.t, task, undefined, await namedAgents())
   const hit = rv && (limited.has(rv.id) || (!alive(rv) && why.get(rv.id)?.cause === 'limit'))
   if (plan[s.at]?.holder === 'reviewer' && s.told === s.since && rv && rv.state !== 'ended' && hit
     && prefOf(c.t, task, 'reviewFallbackAgent') && 'program' in main && main.program === rv.program && main.model === rv.model) {
@@ -302,11 +317,11 @@ async function advance(deps: PmLaunchDeps, id: string, alive: (r?: Run) => Label
   }
   const due = dueText(plan, s)
   if (!due) return
+  const worker = taskWorker(runs, task)
   // Its agent held this tick (terminal not listed, the agent still there): neither told, ended nor started again.
-  if (held.has((due.holder === 'reviewer' ? rv : latest(runs, id, 'worker'))?.id ?? '')) return
+  if (held.has((due.holder === 'reviewer' ? rv : worker)?.id ?? '')) return
   const told = { ...s, told: s.since }
   if (due.holder === 'reviewer') return oneStart(id, 'reviewer', () => reviewer(deps, c, due.text, alive(rv) && rv)).catch(busy)
-  const worker = latest(runs, id, 'worker')
   // The report file is kept, a copy of it too, before the worker is told or revived:
   // this round's section, added at its end, alone gives this step's proofs (parseRead).
   const files = runFiles(worker?.instructions ?? '')
@@ -338,7 +353,7 @@ async function advance(deps: PmLaunchDeps, id: string, alive: (r?: Run) => Label
 // out: the review agent is known to be out of quota (it hit its limit during the review).
 async function reviewer(deps: PmLaunchDeps, { task, p, t, on }: Ctx, text: string, live: Run | undefined | false, out?: string) {
   const { store } = deps
-  const worker = latest(await store.runs(), task.id, 'worker')
+  const worker = taskWorker(await store.runs(), task)
   const named = await namedAgents()
   const main = reviewerPlan(t, task, undefined, named), now = Date.now(), q = await readAccounts(deps)
   let handover = !!out
@@ -403,7 +418,7 @@ async function reviewer(deps: PmLaunchDeps, { task, p, t, on }: Ctx, text: strin
   let run: Run = { id: randomUUID().replace(/-/g, '').slice(0, 12), task: task.id, role: 'reviewer', ...who, machine: worker.machine, worktree: worker.worktree, branch: worker.branch, instructions: files.review, attempt: 1, state: 'starting', startedAt: Date.now(), ...(ctx.folders.length ? { context: ctx.folders } : {}) }
   // The receipt first: an unconfirmed start is found again by its labels, never started twice.
   await store.saveRun(run)
-  const again = wasReleased(latest(await store.runs(), task.id, 'reviewer')) ? ' again in its worktree' : ''
+  const again = wasReleased(taskRun(await store.runs(), task, 'reviewer')) ? ' again in its worktree' : ''
   // Restarted after a login incident: told once to go on, in its first message.
   const said = task.recovery?.say ? loginRestartText('reviewer') : undefined
   await store.logTask({ ...task, step: told, run: run.id, ...(said ? { recovery: { ...task.recovery!, say: undefined } } : {}) }, 'engine',

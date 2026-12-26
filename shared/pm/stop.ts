@@ -4,6 +4,7 @@
 // agents and saves the task.
 import type { Task } from './run'
 import { afterIds, dueText, mergeAfterIds } from './advance'
+import { racingRefusal } from './attempts'
 import type { PlannedStep, StepState } from './steps'
 
 export interface Stopped { by: string, why: string, at: number }
@@ -59,6 +60,8 @@ export function resumeRefusal(task: Task, how: Resume, by: Stopper, step: Planne
   // Paused for room (park.ts): continued now, past its machine's cap.
   if (!task.stopped) return task.parked?.room && how === 'continue' ? undefined : `${task.id} is not stopped`
   if (!RESUMES.includes(how)) return `How to go on: ${RESUMES.join(', ')}`
+  const race = how === 'archive' ? undefined : racingRefusal(task)
+  if (race) return race
   if (by.who === 'coordinator' && how !== 'continue') return 'Taking a stopped task as it is, or archiving it, is the user\'s'
   if (by.who === 'coordinator' && by.wake && (!autopilots(task) || task.stopped.by === 'the user')) return `${task.id} was stopped by ${task.stopped.by}: going on is the user's call`
   if (how === 'as-is' && !step?.ends) return 'This step has no end to skip'
