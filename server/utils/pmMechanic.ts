@@ -253,7 +253,7 @@ export async function startHeld(deps: PmLaunchDeps, now = Date.now()) {
     // An engine start its machine was out of reach for: already decided, it only waits for a machine.
     // A webhook's task: the engine's own start, held by the autopilot's limits and pace, its autopilot on or not.
     const hooked = originOf(t) === 'webhook'
-    const why = t.machineWait ? undefined : originOf(t) === 'automation' ? paceRefusal(pace?.verdict)
+    const why = t.machineWait !== undefined ? undefined : originOf(t) === 'automation' ? paceRefusal(pace?.verdict)
       : await pilotOf(store, projects, p.key).then(o => coordinatorStartRefusal(o.ap, t, o.all, runs, now, !hooked, { pace: pace?.verdict, engine: hooked, holds: o.holds, every: o.every }))
     if (why && /autopilot on/.test(why)) { await store.logTask({ ...t, held: undefined }, 'engine', `no longer held: ${why}`); return }
     const room = placesTaken.attempts, placed = why ? { hold: `Waits: ${why}` } : await placeFor(deps, t, { waits: pace?.waits })

@@ -365,11 +365,28 @@ export function createPmStore(dir = path.join(DATA_DIR, 'projects')) {
         if (racing(task) && (kept?.holder !== 'worker' || kept.ends !== 'report')) throw new HerdrError('refused', `This workflow has no worker's step "${at}" that ends with its report any more, where ${task.id} runs its attempts: stop and archive ${task.id} first`)
         continue
       }
-      const moved = replan(old, plan, task.step!, Date.now())
+      const moved = plan.length ? replan(old, plan, task.step!, Date.now()) : undefined // its type is gone: it stays where it is
       if (!moved) continue
       const text = moved.from === moved.to ? `workflow changed: still at ${moved.to}` : `workflow changed: ${moved.from} is gone, on to ${moved.to}`
       await writeTask({ ...task, step: moved.state, log: [...(task.log ?? []), { at: Date.now(), by: 'engine', text }].slice(-200) })
     }
+  }
+  // Every replacement of a project's workflow goes through here: refused before `save` when a task's
+  // attempts would lose their step, and the started tasks moved to theirs after it.
+  async function replacing(p: Project, list: Project[], old: Template | null, shared: Template | null, next: Template, save: () => Promise<unknown>) {
+    const { key } = p, id = key.toLowerCase()
+    const replanAll = async (check?: boolean) => {
+      // Before the first one, the tasks followed the workspace's or the default workflow.
+      await replanTasks(key, old ?? (shared && { ...shared, id }) ?? defaultWorkflow(key), next, check)
+      // A workspace's: the tasks of its members without their own follow it too.
+      if (!isWorkspace(p)) return
+      for (const m of list.filter(x => x.workspace === key)) {
+        if (!await readJson(workflowFile(m.key))) await replanTasks(m.key, { ...(old ?? defaultWorkflow(m.key)), id: m.key.toLowerCase() }, { ...next, id: m.key.toLowerCase() }, check)
+      }
+    }
+    await replanAll(true)
+    await save()
+    await replanAll()
   }
   // A member's overrides recomputed from its stored form (no change: nothing written).
   async function keepOverrides(i: number, of: (p: Project) => Pick<Project, 'overrides'>, list: Project[]) {
@@ -408,8 +425,9 @@ export function createPmStore(dir = path.join(DATA_DIR, 'projects')) {
     }),
     enabled,
     tasks,
-    // The tasks once every write asked for before is done: what one of those wrote is in them.
-    settledTasks: () => write(tasks),
+    // Reads made between two writes, once every one asked for before is done: never a workflow
+    // saved whose tasks are not moved yet. Not from within a write, and `fn` writes nothing.
+    settled: serial,
     // The projects as stored, for a read that must write nothing: `projects` first runs the migrations, which save files.
     storedProjects: readProjects,
     // Each member with its workspace's settings in force (effectiveProject).
@@ -447,19 +465,11 @@ export function createPmStore(dir = path.join(DATA_DIR, 'projects')) {
       if (errors.length) throw badInput(errors)
       const old = await readJson<Template>(workflowFile(key)), ws = workspaceOf(list[i]!, list)
       const shared = ws ? await readJson<Template>(workflowFile(ws.key)) : null
-      const replanAll = async (check?: boolean) => {
-        // Before the first one, the tasks followed the workspace's or the default workflow.
-        await replanTasks(key, old ?? (shared && { ...shared, id: key.toLowerCase() }) ?? defaultWorkflow(key), t as Template, check)
-        // A workspace's: the tasks of its members without their own follow it too.
-        if (!isWorkspace(list[i])) return
-        for (const m of list.filter(x => x.workspace === key)) {
-          if (!await readJson(workflowFile(m.key))) await replanTasks(m.key, { ...(old ?? defaultWorkflow(m.key)), id: m.key.toLowerCase() }, { ...(t as Template), id: m.key.toLowerCase() }, check)
-        }
-      }
-      await replanAll(true)
-      const version = await saveVersioned(workflowFile(key), workflowLogFile(key), { ...(t as Template), id: key.toLowerCase() }, old, by, said)
-      await keepOverrides(i, p => workflowOverrides(p, ws, t as Template, shared), list)
-      await replanAll()
+      let version = 0
+      await replacing(list[i]!, list, old, shared, t as Template, async () => {
+        version = await saveVersioned(workflowFile(key), workflowLogFile(key), { ...(t as Template), id: key.toLowerCase() }, old, by, said)
+        await keepOverrides(i, p => workflowOverrides(p, ws, t as Template, shared), list)
+      })
       return { id: key.toLowerCase(), version }
     }),
     runs,
@@ -676,15 +686,17 @@ export function createPmStore(dir = path.join(DATA_DIR, 'projects')) {
       const { list, i } = await findProject(key)
       const { from: _old, ...rest } = list[i]!
       // No workflow yet: nothing to keep, the template's guards come with it.
-      if (source && keepGuards) source = startOverFrom(source, await readJson<Template>(workflowFile(rest.key)))
-      const ws = workspaceOf(rest, list), old = !source && ws ? await readJson<Template>(workflowFile(rest.key)) : null
-      if (old && ws) await replanTasks(rest.key, old, effectiveWorkflow(rest.key, null, backToWorkspace(rest), ws, await readJson<Template>(workflowFile(ws.key))), true)
-      if (source) list[i] = { ...rest, from: (await copyTemplate(rest.key, source, by)).from }
-      else { await fs.rm(workflowFile(rest.key), { force: true }); list[i] = ws ? backToWorkspace(rest) : rest }
-      await saveProjects(list)
+      const old = await readJson<Template>(workflowFile(rest.key)), ws = workspaceOf(rest, list)
+      const shared = ws ? await readJson<Template>(workflowFile(ws.key)) : null
+      if (source && keepGuards) source = startOverFrom(source, old)
+      const next = source ?? (ws ? effectiveWorkflow(rest.key, null, backToWorkspace(rest), ws, shared) : defaultWorkflow(rest.key))
+      await replacing(rest, list, old, shared, next, async () => {
+        if (source) list[i] = { ...rest, from: (await copyTemplate(rest.key, source, by)).from }
+        else { await fs.rm(workflowFile(rest.key), { force: true }); list[i] = ws ? backToWorkspace(rest) : rest }
+        await saveProjects(list)
+      })
       // A member without its own: it follows its workspace's again, said in its log.
-      if (old && ws) {
-        await replanTasks(rest.key, old, effectiveWorkflow(rest.key, null, list[i], ws, await readJson<Template>(workflowFile(ws.key))))
+      if (!source && old && ws) {
         await writeJson(path.join(files.projectLog, `${rest.key}.json`), { v: 1, entries: [...await projectLog(rest.key), { at: Date.now(), by, text: `its own workflow removed: it follows workspace ${ws.key}'s again` }].slice(-500) })
       }
       return list[i]!
