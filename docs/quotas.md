@@ -243,7 +243,7 @@ switch, and the row, say until when it burns (**Burning until Sun 19:00**); it t
 reset. It needs a quota reading, which gives the reset.
 
 A reviewer account near its limit or held by its pace takes no new review:
-the project's [reviewer fallback](project-management.md#reviewer-fallback) does it.
+the project's [fallback agents](project-management.md#fallback-agents) does it.
 
 ## Codex updates
 

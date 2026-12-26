@@ -102,7 +102,7 @@ A workspace holds the settings its members take:
 - the paused machines and the placement;
 - the base branch, the branch name template and the commit message template;
 - the On state change command and its events;
-- the agents, models and [reviewer fallback](project-management.md#reviewer-fallback);
+- the agents, models and [fallback agents](project-management.md#fallback-agents);
 - the worktree setup;
 - the [workspace instructions files](#workspace-instructions-files);
 - *Archive done tasks after* and *Delete the task's branch after its merge*.
