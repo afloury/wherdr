@@ -9,7 +9,7 @@
 // incidents.json (why agents were gone, newest last: shared/pm/incident.ts),
 // maps/<WS>.json (a workspace's map: shared/pm/workspaceMap.ts),
 // env-trust/<KEY>/<recipe>.json, envs/<id>.json, env-strays.json (approved recipes, environments made, unknown ones: pmEnvTrust.ts, pmEnvironment.ts).
-// env-files/<KEY>/ (what the user puts there for the project's environments: pmEnvLink.ts).
+// env-files/<KEY>-<addedAt>/ (what the user puts there for the project's environments: pmEnvLink.ts).
 // Atomic writes (temp file + rename), one at a time. Switched off, every
 // write is refused except turning it back on.
 import { namedAgents } from './settings'
@@ -51,7 +51,7 @@ import { DATA_DIR } from './env'
 import { writeFileAtomic, writeJsonAtomic } from './atomicWrite'
 import type { EnvApproval } from './pmEnvTrust'
 import type { EnvRecord, EnvStrays } from './pmEnvironment'
-import { MAX_ENVS } from '../../shared/pm/environment'
+import { MAX_ENVS, envFolder } from '../../shared/pm/environment'
 
 // A project coordinator: the sha256 of its token, its terminal (herdr-core
 // address), where its current turn comes from (said: the user's message), the
@@ -827,9 +827,9 @@ export function createPmStore(dir = path.join(DATA_DIR, 'projects')) {
       const why = removeRefusal(list[i]!.key, list, await tasks())
       if (why) throw new HerdrError('refused', why)
       const [gone] = list.splice(i, 1)
+      await fs.rm(path.join(files.envFiles, envFolder(gone!)), { recursive: true, force: true }) // first: cut here, no login stays behind
       await saveProjects(list)
       await dropEnvApprovals(gone!.key)
-      await fs.rm(path.join(files.envFiles, gone!.key), { recursive: true, force: true }) // never for another project under this key
     }),
 
     // name: a valid recipe's (envRecipe.ts). As it is on disk, null when it cannot be read: pmEnvTrust.ts checks it.

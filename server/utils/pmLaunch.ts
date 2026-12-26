@@ -9,7 +9,7 @@ import { projectPlace } from '../../shared/pm/places'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { CoreError } from './core'
 import { HerdrError } from './herdr'
-import { PATH_SETUP, coreCaps, homeOf, kindsOf, launchFailure, machineOn, runTerminal, type CoreAdminDeps } from './coreCreate'
+import { PATH_SETUP, coreCaps, homeOf, kindsOf, launchFailure, machineOn, noTemporary, runTerminal, type CoreAdminDeps } from './coreCreate'
 import { CLAUDE_HOOK, ID, SESSION_VAR, idArg, resumable, withResume } from '../../shared/pm/programResume'
 import { CLAUDE_GATED, GATE_SCRIPT, gateArgs, gateEnv, prePush } from '../../shared/pm/mergeGate'
 import { taskGuards } from '../../shared/pm/actions'
@@ -498,7 +498,7 @@ async function startOnce(deps: PmLaunchDeps, id: unknown, { handover, revive, on
   if (live) throw new HerdrError('busy', `This task's worker is still running (${live.program} ${live.model}): stop the task first`)
   const { machine } = placed
   let on: string | undefined, label = ''
-  try { ({ on, m: { label } } = machineOn(deps, machine)) } catch (e) {
+  try { noTemporary(deps, [machine]); ({ on, m: { label } } = machineOn(deps, machine)) } catch (e) {
     if (by === 'engine' && !revive && !asRead.step?.started && outOfReach(e)) throw e // startTask holds it
     return wait(store, task, (e as Error).message)
   }
