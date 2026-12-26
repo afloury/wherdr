@@ -77,7 +77,8 @@ export function pathCandidate(code: string): string | null {
   const last = segs[segs.length - 1]!
   const ext = /\.([A-Za-z0-9]{1,10})$/.exec(last)?.[1]?.toLowerCase()
   const known = KNOWN_NAMES.has(last) || Boolean(ext && FILE_EXTS.has(ext))
-  if (segs.length === 1) return known && !/^\d/.test(last) ? p : null
+  // One segment: a known file name or extension (`README.md`), or a folder (`src/`).
+  if (segs.length === 1) return (known && !/^\d/.test(last)) || (p.endsWith('/') && /[A-Za-z_]/.test(last)) ? p : null
   // `dir/file.ext`, `dir/` or at least three segments (`a/b/c`); `and/or` is not one.
   if (known || p.endsWith('/') || segs.length >= 3) return segs.every(s => /[A-Za-z_]/.test(s)) ? p : null
   return null

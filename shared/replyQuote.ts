@@ -12,14 +12,19 @@ export interface ReplyTarget {
 }
 
 // Readable text of a markdown message: without code tags, links, headings,
-// emphasis, and on a single line.
+// emphasis (markers at a word's edge only: `max_retry_count` stays), table
+// rules and cell bars, and on a single line.
 export function plainText(md: string): string {
   return String(md || '')
     .replace(/```[^\n]*\n?/g, ' ')
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
     .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
     .replace(/^\s{0,3}(#{1,6}\s+|>\s?|[-*+]\s+|\d+[.)]\s+)/gm, '')
-    .replace(/(\*\*|__|\*|_|`|~~)/g, '')
+    .replace(/^[ \t]*\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)+\|?[ \t]*$/gm, ' ')
+    .replace(/\|/g, ' ')
+    .replace(/`/g, '')
+    .replace(/(^|[^\w*~])(\*\*|__|\*|_|~~)(?=[^\s*_~])/g, '$1')
+    .replace(/([^\s*_~])(\*\*|__|\*|_|~~)(?=$|[^\w*~])/g, '$1')
     .replace(/[«»“”"]/g, '\'')
     .replace(/\s+/g, ' ')
     .trim()

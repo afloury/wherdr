@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   ATTACH_LIMITS, agentReads, closeTrailingMention, attachmentDisplayName, attachmentIcon, attachmentRef, checkAttachment,
-  classifyAttachment, isStoredAttachmentName, looksLikeText, parseAttachmentLine, safeAttachmentName, storedAttachmentName,
+  classifyAttachment, isStoredAttachmentName, looksLikeText, parseAttachmentLine, pathDisplayName, safeAttachmentName, storedAttachmentName,
 } from '../shared/attachments'
 
 const enc = (s: string) => new TextEncoder().encode(s)
@@ -90,6 +90,9 @@ describe('stored names', () => {
     expect(n).toBe('2026-10-02T10-20-30-456Z-a1b2c3-my_notes.md')
     expect(isStoredAttachmentName(n)).toBe(true)
     expect(attachmentDisplayName(n)).toBe('my_notes.md')
+    // A sent file's menu title and download name (WHR-913); any other path keeps its own.
+    expect(pathDisplayName(`/state/files/t1/${n}`)).toBe('my_notes.md')
+    expect(pathDisplayName('~/project/src/')).toBe('src')
     expect(isStoredAttachmentName('../x')).toBe(false)
     expect(isStoredAttachmentName('2026-10-02T10-20-30-456Z-a1b2c3-..')).toBe(false)
     expect(isStoredAttachmentName('2026-10-02T10-20-30-456Z-a1b2c3-a/b')).toBe(false)
