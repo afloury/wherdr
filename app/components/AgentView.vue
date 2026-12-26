@@ -298,7 +298,7 @@ const filesOpen = ref(false)
 const termShown = computed(() => mode.value === 'term')
 const interactionWindow = interactionWindowFor(props.paneId)
 const interactionOpen = ref(interactionWindow.resume(pane.value?.interaction || 'unknown'))
-const interactionAvailable = computed(() => mode.value === 'chat' && linkShown.value && !offlineView.value && !machineDown.value && !paneStale(pane.value))
+const interactionAvailable = computed(() => mode.value === 'chat' && liveNow.value && !machineDown.value && !paneStale(pane.value))
 const interactive = computed(() => pane.value?.interaction === 'terminal')
 // No polling: the window only changes with an observation (watchers below) or
 // when a debounce ends, which gets a single timeout. A hidden page arms none
@@ -357,7 +357,7 @@ async function sendFiles(files: File[]) {
 // the browser from opening the file.
 const dropTarget = computed<'chat' | 'term' | null>(() => {
   if (canAttachTerminal.value) return 'term'
-  if (composerShown.value && !offlineView.value) return 'chat'
+  if (composerShown.value && liveNow.value) return 'chat'
   return null
 })
 const dropDepth = ref(0)
@@ -477,7 +477,7 @@ function openAgentMenu() { openMenu(agentMenu.value) }
 
 // Terminal keys: under the terminal, and in the active side-by-side cell on a
 // touch screen (iPad without a hardware keyboard: Esc, arrows, ^C).
-const keysAvailable = computed(() => Boolean(pane.value) && live.value && linkShown.value && !offlineView.value && !machineDown.value)
+const keysAvailable = computed(() => Boolean(pane.value) && live.value && liveNow.value && !machineDown.value)
 const keybarToggleShown = computed(() => compactPhone.value && keysAvailable.value && !interactionShown.value)
 const keybarId = computed(() => `pane-keys-${encodeURIComponent(props.paneId)}`)
 const keybarShown = computed(() => keysAvailable.value && (compactPhone.value ? phoneKeysOpen.value
@@ -655,7 +655,7 @@ const viewStyle = computed(() => (kbOpen.value ? { height: `${vvHeight.value}px`
           <ViewToggle v-if="controls.selector === 'header'" :mode="mode" @toggle="toggleMode('term')" />
           <UButton
             v-if="headerAdd && pane && !compactPhone" icon="i-lucide-plus" color="neutral" variant="ghost" size="lg" class="icon-btn"
-            :aria-label="t('New tab')" :title="t('New tab')" :disabled="offlineView" @click="newTab(pane.workspace)"
+            :aria-label="t('New tab')" :title="t('New tab')" :disabled="!liveNow" @click="newTab(pane.workspace)"
           />
           <button v-if="spaceMap" type="button" class="map-btn" data-testid="space-map" :aria-label="t('Tab map')" :title="t('Tab map')" @click="openSpaceMap">
             <TabMap :layout="spaceMap.layout" :panes="spaceMap.panes" :current="paneId" />

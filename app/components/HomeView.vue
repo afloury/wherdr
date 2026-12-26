@@ -99,8 +99,12 @@ watch([linkShown, socketWake], ([up]) => {
 const homeSkeleton = useDelayedFlag(computed(() => !listShown.value && !homeLoadError.value && !(linkShown.value && !st.value.ok && !!st.value.error)))
 const counts = computed(() => tabCounts(...counted(projectFocus.value), machineBarSelection.value))
 
+// Coming back: the last known state shows while the live one is awaited, with the
+// same "Connecting…" as the other views (ConnectingTag), once it lasts.
+const connectingShown = useDelayedFlag(connecting, CONNECTING_TAG_MS)
 const conn = computed(() => {
   if (offlineView.value) return { ok: false, text: t('offline'), idle: false }
+  if (connectingShown.value || (connecting.value && !linkShown.value)) return { ok: false, text: t('Connecting…'), idle: true }
   if (!linkShown.value) return { ok: false, text: everOpen.value ? t('offline — reconnecting…') : t('connecting…'), idle: !everOpen.value }
   if (!st.value.ok) return { ok: false, text: t('herdr-core unavailable'), idle: false }
   return { ok: true, text: 'wherdr v3', idle: false }
@@ -518,7 +522,7 @@ function resetListWidth() {
         <UButton icon="i-lucide-search" color="neutral" variant="ghost" size="lg" class="icon-btn" :aria-label="tl('Search conversations, tasks, settings and actions')" @click="openSearch" />
       </UTooltip>
       <UTooltip :text="t('New')" :kbds="shortcutKbds('new-space')" :content="{ side: 'right' }">
-        <UButton icon="i-lucide-plus" color="neutral" variant="ghost" size="lg" class="icon-btn" :aria-label="t('New')" :disabled="!linkShown || offlineView" @click="newAgent" />
+        <UButton icon="i-lucide-plus" color="neutral" variant="ghost" size="lg" class="icon-btn" :aria-label="t('New')" :disabled="!liveNow" @click="newAgent" />
       </UTooltip>
       <UTooltip :text="tl('Board', 'Tableau')" :content="{ side: 'right' }">
         <UButton icon="i-lucide-square-kanban" color="neutral" variant="ghost" size="lg" class="icon-btn" :aria-label="tl('Board', 'Tableau')" @click="openBoard" />
@@ -670,7 +674,7 @@ function resetListWidth() {
     </div>
 
     <div class="fab-wrap">
-      <UButton class="fab hw-cta" icon="i-lucide-plus" color="primary" variant="solid" size="xl" :disabled="!linkShown || offlineView" @click="newAgent">
+      <UButton class="fab hw-cta" icon="i-lucide-plus" color="primary" variant="solid" size="xl" :disabled="!liveNow" @click="newAgent">
         {{ t('New') }}
       </UButton>
     </div>
