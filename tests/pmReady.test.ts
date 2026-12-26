@@ -85,6 +85,23 @@ describe('READY_SCRIPT', () => {
   })
 })
 
+describe('READY_SCRIPT Gemini auto-update', () => {
+  it('warns while Gemini updates itself, with the setting to change; quiet once the user turned it off', () => {
+    const root = mkdtempSync(join(tmpdir(), 'ready-'))
+    try {
+      const bin = join(root, 'bin')
+      mkdirSync(bin); mkdirSync(join(root, '.gemini'))
+      writeFileSync(join(bin, 'gemini'), '#!/bin/sh\n'); chmodSync(join(bin, 'gemini'), 0o755)
+      const run = () => execFileSync('sh', ['-c', READY_SCRIPT, 'sh', root, '', '', '0', '0', '0', 'gemini'], {
+        cwd: root, encoding: 'utf8', env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, HOME: root, GEMINI_API_KEY: 'x', GIT_CEILING_DIRECTORIES: root },
+      }).split('\n').filter(l => l.startsWith('gemini-update '))
+      expect(run()).toEqual(['gemini-update warn Gemini updates itself: set "general": { "enableAutoUpdate": false } in ~/.gemini/settings.json'])
+      writeFileSync(join(root, '.gemini', 'settings.json'), '{ "general": { "enableAutoUpdate": false } }')
+      expect(run()).toEqual([])
+    } finally { rmSync(root, { recursive: true, force: true }) }
+  }, 30_000)
+})
+
 describe('READY_SCRIPT browsers check', () => {
   // A visual task's check in a clone with these files, no Playwright anywhere (HOME and PATH bare but node).
   function browsers(files: Record<string, string>) {

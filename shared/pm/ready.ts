@@ -43,6 +43,9 @@ gemini_auth() {
   if [ -n "$GEMINI_API_KEY$GOOGLE_API_KEY$GOOGLE_APPLICATION_CREDENTIALS" ] || grep -qsE '^(export )?(GEMINI_API_KEY|GOOGLE_API_KEY)=.' "$g/.env" \\
     || [ -s "$g/oauth_creds.json" ] || [ -s "$g/gemini-credentials.json" ] || security find-generic-password -s gemini-cli-oauth >/dev/null 2>&1; then say agent:gemini ok ""
   else say agent:gemini warn "no Gemini login found: run gemini once and sign in, or set GEMINI_API_KEY (a sign-in kept in a Linux keyring is not seen)"; fi
+  # Its own auto-update, on unless turned off (wherdr never changes the user's settings).
+  grep -qsE '"enableAutoUpdate"[[:space:]]*:[[:space:]]*false|"disableAutoUpdate"[[:space:]]*:[[:space:]]*true' "$g/settings.json" \\
+    || say gemini-update warn 'Gemini updates itself: set "general": { "enableAutoUpdate": false } in ~/.gemini/settings.json'
 }
 for p in "$@"; do
   if ! command -v "$p" >/dev/null 2>&1; then say "agent:$p" fail "$p is not installed"
@@ -73,7 +76,7 @@ export interface Readiness { items: ReadyItem[], at: number }
 
 const NAMES: Record<string, string> = {
   clone: 'clone', fetch: 'git fetch', push: 'push rights', gh: 'gh login', node: 'node', npm: 'npm', deps: 'dependencies',
-  pm: 'wherdr folders', disk: 'disk space', reach: 'reaching wherdr', browsers: 'browsers', relay: 'browser relay',
+  pm: 'wherdr folders', disk: 'disk space', reach: 'reaching wherdr', browsers: 'browsers', relay: 'browser relay', 'gemini-update': 'Gemini auto-update',
 }
 export const readyName = (id: string) => NAMES[id] ?? (id.startsWith('agent:') ? `${id.slice(6)} login` : id)
 
