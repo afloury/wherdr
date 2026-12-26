@@ -31,6 +31,7 @@ export interface CoreAdminDeps {
   recent: (m: MachineInfo) => Promise<string[]>
   remember: (dir: string, m: MachineInfo) => Promise<unknown>
   chat?: (pane: Pane) => Promise<ChatItem[] | null> // an agent's conversation, on any machine (pmRead.ts)
+  ompSession?: (pane: Pane) => Promise<{ file: string | null } | null> // the session its omp is in now, on any machine (file null: not on disk); null: not known (pmSession.ts)
   launchWatchMs?: number // how long a new agent is watched for an immediate failure (default 2 s)
   queueWatchMs?: number // how long a first message waits for a dialog to be answered (default 10 min)
   onQueued?: (watch: Promise<unknown>) => void // test hook: the background wait of a queued first message
@@ -140,7 +141,8 @@ interface CoreFacts { state?: string, exit_code?: number | null, signal?: string
 
 // An agent that ends with a failure within a couple of seconds did not start: say so with
 // the exit code and the last lines it printed, rather than leaving a dead entry to find.
-export async function launchFailure(deps: CoreAdminDeps, address: string, ms: number): Promise<{ code: string, lines: string } | null> {
+// killed: a signal ended it (or its shell says so, 128 + the signal), it did not exit by itself.
+export async function launchFailure(deps: CoreAdminDeps, address: string, ms: number): Promise<{ code: string, lines: string, killed: boolean } | null> {
   const end = Date.now() + ms
   do {
     const t = await deps.call<CoreFacts>('terminal.get', { terminal: address }, 3000).catch(() => null)
@@ -148,7 +150,7 @@ export async function launchFailure(deps: CoreAdminDeps, address: string, ms: nu
       if (t.exit_code === 0) return null
       const out = await deps.call<{ text?: string }>('terminal.read', { terminal: address, lines: 20 }, 3000).catch(() => null)
       const lines = String(out?.text || '').split('\n').map(l => l.trimEnd()).filter(Boolean).slice(-8).join('\n')
-      return { code: t.exit_code == null ? String(t.signal || t.reason || '?') : String(t.exit_code), lines }
+      return { code: t.exit_code == null ? String(t.signal || t.reason || '?') : String(t.exit_code), lines, killed: t.exit_code == null || (t.exit_code > 128 && t.exit_code < 160) }
     }
     if (Date.now() < end) await new Promise(r => setTimeout(r, 250))
   } while (Date.now() < end)
