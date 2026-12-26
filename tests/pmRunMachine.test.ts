@@ -8,6 +8,7 @@ import { actionsSettled } from '../server/utils/pmBoard'
 import { mechanicTick } from '../server/utils/pmMechanic'
 import { cleanTask } from '../server/utils/pmCleanup'
 import { startTask } from '../server/utils/pmLaunch'
+import { placeFor } from '../server/utils/pmPlace'
 import { github } from '../shared/pm/examples'
 import { initialState, onEvent, planSteps } from '../shared/pm/steps'
 import type { Run } from '../shared/pm/run'
@@ -15,9 +16,10 @@ import type { Run } from '../shared/pm/run'
 // A project on the wherdr host whose task runs on machine B: everything done
 // for that run (signal read, actions, reviewer, login check, cleanup) goes to B.
 let dir = '', calls: [string, Record<string, unknown>][] = []
-let ready = 'clone ok https://github.com/o/r\npush ok\nagent:claude ok\ndisk ok 9999999'
+let ready = 'clone ok https://github.com/o/r\npush ok\nagent:claude ok\ndisk ok 9999999\nend'
+let bTemporary = false
 const terms: Record<string, Record<string, string>> = {}
-const machines = () => [{ key: '', local: true, label: 'host' }, { key: 'b', local: false, status: 'online', label: 'machine-b' }]
+const machines = () => [{ key: '', local: true, label: 'host' }, { key: 'b', local: false, status: 'online', label: 'machine-b', ...(bTemporary ? { temporary: true } : {}) }]
 const call = async (method: string, p: Record<string, unknown>) => {
   calls.push([method, p])
   if (method === 'terminal.list') return { terminals: Object.entries(terms).map(([address, labels]) => ({ address, labels })) }
@@ -55,16 +57,29 @@ async function setup(machine = '') {
 const allowB = () => store().updateProject('CO', { machines: ['b'], clones: { b: '~/src-b' } })
 const worktreeCall = () => calls.find(([m, p]) => m === 'machine.exec' && (p.argv as string[])[2]!.includes('worktree add'))?.[1]
 
+it('starts nothing on a temporary machine, though a project was given it, pinned or not', async () => {
+  const t = await setup()
+  await allowB()
+  bTemporary = true
+  expect(await startTask(deps(), t.id, { on: 'b' })).toMatchObject({ state: 'waiting', waiting: expect.stringContaining('machine-b is a temporary machine') })
+  await store().saveTask({ ...(await store().task(t.id))!, machine: 'b' }) // started there before
+  expect(await placeFor(deps(), (await store().task(t.id))!)).toMatchObject({ hold: expect.stringContaining('a temporary machine') })
+  await startTask(deps(), t.id).catch(() => {})
+  expect([calls.filter(([m]) => m === 'terminal.run'), worktreeCall()]).toEqual([[], undefined])
+  bTemporary = false
+  expect(await placeFor(deps(), (await store().task(t.id))!)).toMatchObject({ machine: 'b' })
+})
+
 it('starts a task of a two-machine project on either; a started task goes back to its own', async () => {
   const t = await setup()
   await allowB()
   await expect(startTask(deps(), t.id, { on: 'c' })).rejects.toThrow('not allowed for the project')
   // B not ready: refused with each failed check, the task left to do, no worktree made.
-  ready = 'clone ok https://github.com/o/r\npush fail fatal: Authentication failed\nagent:claude fail Not logged in'
+  ready = 'clone ok https://github.com/o/r\npush fail fatal: Authentication failed\nagent:claude fail Not logged in\nend'
   await expect(startTask(deps(), t.id, { on: 'b' })).rejects.toThrow('machine-b is not ready for this project: push rights: fatal: Authentication failed; claude login: not logged in')
   expect(await store().task(t.id)).toMatchObject({ state: 'todo' })
   expect(worktreeCall()).toBeUndefined()
-  ready = 'clone ok https://github.com/o/r\npush ok\nagent:claude ok\ndisk ok 9999999'
+  ready = 'clone ok https://github.com/o/r\npush ok\nagent:claude ok\ndisk ok 9999999\nend'
   const started = await startTask(deps(), t.id, { on: 'b' })
   expect(started).toMatchObject({ state: 'working', machine: 'b' })
   expect(worktreeCall()).toMatchObject({ on: 'machine-b', argv: expect.arrayContaining(['/h/src-b']) })

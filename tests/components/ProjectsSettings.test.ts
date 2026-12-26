@@ -3,6 +3,8 @@ import { mountSuspended, registerEndpoint } from '@nuxt/test-utils/runtime'
 import { getQuery, readBody, setResponseStatus } from 'h3'
 import { nextTick } from 'vue'
 import ProjectsSettings from '~/components/ProjectsSettings.vue'
+import { envMachine } from '~/composables/useEnvironments'
+import { herdrState } from '~/composables/useHerdr'
 import type { PmOverview, Project } from '#shared/pm/project'
 import { pick, selectValue, selectLabels } from '../helpers/select'
 
@@ -436,4 +438,18 @@ it('the General tab\'s release row: 10 minutes unset, saves a pick alone, keeps 
   mounted = await mountSuspended(ProjectsSettings, { props: { active: true }, route: '/settings?section=projects&project=WEB&tab=general' })
   await vi.waitFor(() => expect((inSheet('pm-name')!.querySelector('input') ?? inSheet('pm-name') as HTMLInputElement as HTMLInputElement).value).toBe('Web'), { timeout: 5000 })
   expect(selectValue(mounted as never, 'pm-release-idle')).toBe('never')
+})
+
+it('Environments run on: none by default, a computer that cannot be reached says so and cannot be chosen', async () => {
+  const before = herdrState.value
+  herdrState.value = { ...before, machines: [{ key: '', label: 'host-a', local: true, status: 'online', error: null }, { key: 'aa', label: 'laptop', local: false, status: 'offline', error: null }] }
+  state = { ...state, enabled: true }
+  const w = await mountSuspended(ProjectsSettings, { props: { active: true } })
+  mounted = w
+  const options = () => w.get('[data-testid="pm-env-machine"]').findAll('button').map(b => [b.text(), b.attributes('aria-checked') ?? b.attributes('aria-pressed'), b.attributes('disabled') !== undefined])
+  await vi.waitFor(() => expect(options()).toEqual([['None', 'true', false], ['host-a', 'false', false], ['laptop: cannot be reached', 'false', true]]))
+  await w.get('[data-testid="pm-env-machine"]').findAll('button')[1]!.trigger('click')
+  expect(envMachine.value).toBe('')
+  envMachine.value = undefined
+  herdrState.value = before
 })

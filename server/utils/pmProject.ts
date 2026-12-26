@@ -11,7 +11,7 @@ import { ownWorkflow } from '../../shared/pm/workspace'
 import { PREF_KEYS, checkSetup, isDefaultWorkflow, type Guards, type Prefs, type Template, type WorkflowError, type WorktreeSetup } from '../../shared/pm/workflow'
 import { HerdrError } from './herdr'
 import { alfredTokenOk, scopeOf } from './pmCoordinator'
-import type { CoreAdminDeps } from './coreCreate'
+import { noTemporary, type CoreAdminDeps } from './coreCreate'
 import { archiveDone, startAction } from './pmBoard'
 import { lastReadiness } from './pmReady'
 import type { PmStore } from './pmStore'
@@ -51,14 +51,14 @@ export async function projectView(store: PmStore, key: string) {
   const shared = !saved && p.workspace ? await store.workflow(p.key) : null
   const inherited = shared && !isDefaultWorkflow(shared) ? ownWorkflow(shared) : null
   return {
-    project: p, workflow: saved ?? inherited, ...(inherited ? { inherited: p.workspace } : {}), log: await store.workflowLog(p.key), ready,
+    project: p, workflow: saved ?? inherited, ...(inherited ? { inherited: p.workspace } : {}), log: await store.workflowLog(p.key), ready, ...(await store.envApproved(p.key) ? { envApproved: true } : {}),
     ...(proposal ? { proposal: { diff: proposal.diff, at: proposal.at, base: proposal.base, ...(proposal.said ? { said: proposal.said } : {}) } } : {}),
   }
 }
 
 // { name?, base?, prefs? }: prefs (worker and reviewer agents) live in the workflow.
 // authorization: the request's; with a token (a coordinator, Alfred) the On state change command is refused.
-export async function updateProject(store: PmStore, key: unknown, body: Record<string, unknown>, authorization?: unknown) {
+export async function updateProject(store: PmStore, key: unknown, body: Record<string, unknown>, authorization?: unknown, deps?: Pick<CoreAdminDeps, 'machines'>) {
   if (body.releaseIdleMinutes !== undefined && bearer(authorization)) throw new HerdrError('forbidden', 'Only the user sets when idle agents are released, in the project\'s settings')
   if ((body.onStateChange !== undefined || body.follow === 'onStateChange') && bearer(authorization)) throw new HerdrError('forbidden', 'Only the user sets the On state change command, in the project\'s settings')
   // { follow: <field> }: a member takes its workspace's value of that field again.
@@ -69,6 +69,7 @@ export async function updateProject(store: PmStore, key: unknown, body: Record<s
   }
   const { update, errors } = cleanProjectUpdate(body)
   if (!update) throw new HerdrError('bad_input', errors.map(e => `${e.path}: ${e.message}`).join('; '))
+  if (deps) noTemporary(deps, update.machines ?? [])
   // A member without a workflow of its own: its agents and worktree setup are
   // kept on it (overrides), never a copy of its workspace's workflow.
   const p = await store.project(key)
