@@ -43,6 +43,7 @@ import { isNoChange, noChangeCmd, noChangeText, parseNoChange, skippedByNoChange
 import { isNeedsHuman } from '../../shared/pm/needsHuman'
 import { needsHumanReport } from './pmNeedsHuman'
 import { blockedOn } from './pmPark'
+import { movingNow } from '../../shared/pm/move'
 
 // The task's commit, its diff size since the branch started, the worker's note, the verdict file,
 // its branch, then its own commits (no merges) and files per line count since its fork from the base ($5), the report file before this round, then the uncommitted changes.
@@ -152,7 +153,10 @@ export async function advanceTick(deps: PmLaunchDeps, now = Date.now()) {
   const held = lost.length ? await heldRuns(deps, lost, list).catch(() => new Set<string>()) : new Set<string>()
   const gone = lost.filter(r => !held.has(r.id))
   const why = gone.length ? await recordGone(deps, gone, list, now).catch(() => new Map<string, Incident>()) : new Map<string, Incident>()
+  const moving = new Set((await store.tasks()).filter(movingNow).map(t => t.id))
   for (const run of await store.runs()) {
+    // A task on the move: its agent's report stays where it is, read once the move is over (pmMove.ts carries it along).
+    if (moving.has(run.task)) continue
     const said = alive(run)?.labels?.[LABEL.report]
     // Blocked on another task or repository: parked (park.ts), its signal cleared once handled.
     if (isBlockedOn(said)) { if (await blockedOn(deps, run, said!, now).then(() => true, () => false)) await clearSignal(deps, run.terminal!); continue }
@@ -171,6 +175,7 @@ async function signal(deps: PmLaunchDeps, run: Run, now: number, noChange?: stri
   const c = await context(deps, run.task)
   // Stopped: its agent's report moves nothing (it is taken up again by the user or the coordinator).
   if (!c || c.task.step!.done || c.task.stopped) return
+  if (movingNow(c.task)) throw new Error('it is moving') // its report is kept for after the move
   const step = c.plan[c.task.step!.at]
   const files = runFiles(latest(await deps.store.runs(), run.task, 'worker')?.instructions ?? run.instructions)
   const sep = `${READ_SEP}-${randomUUID()}`
@@ -233,8 +238,8 @@ async function noChangeClaim(deps: PmLaunchDeps, c: Ctx, run: Run, read: SignalR
   return { reason, ...(ahead !== undefined ? { ahead } : {}) }
 }
 
-// The task's step, state, stop and run are still those a copy read before its awaits.
-const sameTurn = (fresh: Task, read: Task) => JSON.stringify(fresh.step) === JSON.stringify(read.step)
+// The task's step, state, stop and run are still those a copy read before its awaits; not on the move since.
+const sameTurn = (fresh: Task, read: Task) => !movingNow(fresh) && JSON.stringify(fresh.step) === JSON.stringify(read.step)
   && fresh.state === read.state && fresh.stopped?.at === read.stopped?.at && fresh.run === read.run
 // Not written (the task moved meanwhile): the signal stays for the next pass, which reads the task again.
 const unmoved = (saved: Task | null) => { if (!saved) throw new Error('the task changed while its signal was read') }
@@ -268,7 +273,7 @@ async function endDuplicates(deps: PmLaunchDeps, terminals: LabelledTerminal[]) 
 // The task's current step, carried on: its action run, its holder told, or its agents stopped.
 async function advance(deps: PmLaunchDeps, id: string, alive: (r?: Run) => LabelledTerminal | undefined, why = new Map<string, Incident>(), limited = new Set<string>(), held = new Set<string>()) {
   const c = await context(deps, id)
-  if (!c) return
+  if (!c || movingNow(c.task)) return // its workflow waits for the move to end
   const { task, plan } = c, s = task.step!
   const runs = await deps.store.runs()
   if (s.done) {

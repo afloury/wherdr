@@ -39,6 +39,13 @@ export const stopTaskApi = (id: string, why = '') => api('/api/pm/task-stop', { 
 // talk: the user was told that its conversation goes with it.
 export const moveTask = (id: string, machine: string, talk: boolean) => api<{ task: Task }>('/api/pm/task-move', { id, machine, talk })
 
+// Go back to the source: a move stuck on its target ends, its agent there taken as gone. false: the user cancelled.
+export async function moveBackApi(c: Card) {
+  if (!(await askConfirm(tl(`Go back to ${c.goBack}? Use it only if the agent on the other machine is gone: the task goes on here, never with two agents.`), tl('Go back')))) return false
+  await api('/api/pm/task-move', { id: c.id, back: true })
+  return true
+}
+
 // What a machine to pick says of itself (Start on…, Move to…). unchecked: none never checked.
 export const machineNote = (m: BoardMachine, unchecked: string) => (!m.online ? tl('Offline') : m.unready ? `${tl('Not ready')}: ${m.unready}` : m.unready === '' ? tl('Ready') : unchecked)
 

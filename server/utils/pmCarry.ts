@@ -3,7 +3,7 @@
 import { homeOf, type CoreAdminDeps } from './coreCreate'
 import { EXEC_TIMEOUT_SECS, runOn, sessionSaid, type PmLaunchDeps } from './pmLaunch'
 import { keptSession } from './pmSession'
-import { CARRIED, CONVERSATION_FILES_SCRIPT, IMAGES_SCRIPT, PRIVATE_FILES_SCRIPT, PRIVATE_TEXT, READ_PIECES_SCRIPT, WRITE_PIECES_SCRIPT, carried, conversationFile, imagesOf, isImage, movedLine, parseFiles, type Folders } from '../../shared/pm/carry'
+import { CARRIED, CONVERSATION_FILES_SCRIPT, IMAGES_SCRIPT, PRIVATE_FILES_SCRIPT, PRIVATE_TEXT, READ_PIECES_SCRIPT, WRITE_PIECES_SCRIPT, carried, conversationFile, conversationRoot, imagesOf, isImage, movedLine, parseFiles, type Folders } from '../../shared/pm/carry'
 import type { Run } from '../../shared/pm/run'
 
 const PIECE = 3_000_000
@@ -36,13 +36,15 @@ async function privateOf(deps: Call, on: string | undefined, files: SourceFile[]
 export async function conversationOf(deps: PmLaunchDeps, worker: Run, next: string): Promise<{ files: SourceFile[], stays: string[], session: string } | { lost: string }> {
   if (!(CARRIED as readonly string[]).includes(worker.program)) return { lost: `${worker.program} cannot take its conversation up on another machine` }
   if (next !== worker.program) return { lost: `${next} works on it from now on` }
+  if (worker.program === 'omp' && worker.stalled) return { lost: 'it stalled: its conversation is never taken up again' }
   // Never the one pinned at launch in its place: it may have left that one.
   const { session, lost } = worker.program === 'claude' ? { session: await sessionSaid(deps, worker), lost: 'which conversation it was in is not known for certain' } : await keptSession(deps, worker)
   if (!session) return { lost: lost ?? 'its session is not known' }
-  const on = runOn(deps, worker)
-  const file = worker.program === 'omp' ? session : conversationFile('claude', await homeOf(deps, on), worker.worktree, session)
-  const r = await sh(deps, on, CONVERSATION_FILES_SCRIPT, [file])
+  const on = runOn(deps, worker), home = await homeOf(deps, on)
+  const file = worker.program === 'omp' ? session : conversationFile('claude', home, worker.worktree, session)
+  const r = await sh(deps, on, CONVERSATION_FILES_SCRIPT, [file, conversationRoot(worker.program, home)])
   if (r.code === 4) return { lost: 'its session file is gone' }
+  if (r.code === 5) return { lost: 'its session file is a link, or not in its program\'s folder' }
   if (r.code !== 0) throw new Error(`its conversation could not be read: ${r.err || 'no answer in time'}`)
   const beside = `${file.slice(0, -'.jsonl'.length)}/`
   const out = r.out.toString('utf8')
@@ -67,11 +69,11 @@ export async function readWhole(deps: Call, on: string | undefined, { path, size
 
 // Copies files (the conversation first) to where `to` says; the lines of the .jsonl ones with
 // the folders as they are there. Returns the images they name.
-async function copy(deps: Call, source: string | undefined, target: string | undefined, files: SourceFile[], to: (path: string) => string, folders: Folders) {
+async function copy(deps: Call, source: string | undefined, target: string | undefined, root: string, files: SourceFile[], to: (path: string) => string, folders: Folders) {
   const images = new Set<string>()
   let out: { args: string[], data: Buffer }[] = [], held = 0
   const flush = async () => {
-    if (out.length) await must(deps, target, WRITE_PIECES_SCRIPT, out.flatMap(o => o.args), Buffer.concat(out.map(o => o.data)))
+    if (out.length) await must(deps, target, WRITE_PIECES_SCRIPT, [root, ...out.flatMap(o => o.args)], Buffer.concat(out.map(o => o.data)))
     out = []
     held = 0
   }
@@ -110,11 +112,11 @@ async function copy(deps: Call, source: string | undefined, target: string | und
   return [...images]
 }
 
-// The conversation, copied to `to` (its file there). Overwritten: what a machine the task left kept
-// of it. Returns the names of the images that stay: not an image, or with a key in it.
-export async function carryConversation(deps: Call, source: string | undefined, target: string | undefined, files: SourceFile[], to: string, folders: Folders) {
+// The conversation, copied to `to` (its file there, under root: conversationRoot). Overwritten: what a machine
+// the task left kept of it. Returns the names of the images that stay: not an image, or with a key in it.
+export async function carryConversation(deps: Call, source: string | undefined, target: string | undefined, files: SourceFile[], to: string, root: string, folders: Folders) {
   const from = files[0]!.path, base = (p: string) => p.replace(/\.jsonl$/, '')
-  const images = await copy(deps, source, target, files, p => (p === from ? to : base(to) + p.slice(base(from).length)), folders)
+  const images = await copy(deps, source, target, root, files, p => (p === from ? to : base(to) + p.slice(base(from).length)), folders)
   const stays: string[] = []
   if (!from.includes('/sessions/')) return stays
   // omp's images are named by their content: those already there are the same.
@@ -126,7 +128,7 @@ export async function carryConversation(deps: Call, source: string | undefined, 
     const missing = (await list(source, from)).filter(f => !there.has(`${f.size} ${f.path.split('/').pop()}`))
     const keys = await privateOf(deps, source, missing), go = missing.filter(f => isImage(f.path) && !keys.has(f.path))
     stays.push(...missing.filter(f => !go.includes(f)).map(f => `blobs/${f.path.split('/').pop()}`))
-    if (go.length) await copy(deps, source, target, go, p => `${dir(to)}/${p.split('/').pop()}`, [])
+    if (go.length) await copy(deps, source, target, root, go, p => `${dir(to)}/${p.split('/').pop()}`, [])
   }
   return stays
 }

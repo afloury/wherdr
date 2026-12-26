@@ -69,6 +69,7 @@ export interface Card {
   sameFiles?: string // to do behind this started task, which touches its files (files.ts)
   machine?: string // the machine it went to, named, when its project allows several
   move?: CardMove // "Move to…": started, its project allows several machines (move.ts)
+  goBack?: string // its move waits (its target out of reach): "Go back to" this machine, the source, is offered
   queue?: number // its place in its project's merge queue (mergeQueue.ts)
   queueOut?: string // why it stepped out of the queue's line
   // its agent waits on a question, a permission or a login; a question's whole message and its summary (summary.ts)
@@ -191,6 +192,7 @@ export function cardOf(task: Task, plan: PlannedStep[], runs: Run[], now = Date.
     ...(task.tldrHeld ? { tldrWaits: true as const } : task.tldr?.text ? { tldr: task.tldr.text } : {}),
     ...(notStarted(task, runs) && !waited.has(task.id) ? { removable: true as const } : {}),
     ...(task.after ? { after: afterIds(task) } : {}),
+    ...(move?.waits ? { goBack: move.fromLabel } : {}),
     ...(task.parked && !s?.done && !move ? { parked: { on: task.parked.on, need: task.parked.need, ...(task.parked.room ? { room: task.parked.room } : {}) } } : {}),
     ...(task.mergeAfter ? { mergeAfter: mergeAfterIds(task) } : {}),
     ...(s?.started ? { times: timesOf(task, plan, runs, now) } : {}),

@@ -10,6 +10,7 @@ import type { PlannedStep } from './steps'
 import type { Stopped } from './stop'
 import { canTakeUp } from './park'
 import { recovering } from './incident'
+import { privateName } from './carry'
 
 // A move under way, or (failed) the last one that did not go through.
 export interface Move {
@@ -21,11 +22,14 @@ export interface Move {
   why?: string // a coordinator's reason
   at: number
   run?: string // the source's worker run, taken up again when the move fails
+  since?: number // its step's since when the move began: checked again before it ends
+  report?: string // its worker's report label when it was ended (said during the move): handled once the move is over
   was?: Stopped // it was stopped when the move began: stopped again when it fails
   base?: string // its branch's last commit before this move: only a commit made on it is this move's
   wip?: string // the commit that holds the work not committed at the source
   made?: { repo: string, worktree: string, head: string } // the worktree this move makes on the target, at that commit: removed when it fails
   left?: string[] // ignored files that stay at the source
+  keys?: string[] // new files that stay there too, as their names say they hold a key or a login (privateName)
   stays?: string[] // files beside its conversation that stay there: not part of it, or with a key or a login
   fresh?: string // why its conversation does not go across: a new agent reads a handover note
   talk?: { file: string, session: string } // its conversation's copy on the target, and its Run.session there
@@ -89,23 +93,26 @@ exit 0`
 // The work not committed becomes one commit, the repository's own hooks included.
 // Prints \`left <path>\` per ignored file or folder, \`wip <sha>\` when it committed, then
 // \`start <sha>\` and \`taken <sha>\` (WORKTREE_SCRIPT's records) and \`head <sha>\`.
-// Refused, the changes are as they were, only unstaged. $3: the message, $4: the agents' temp folder.
+// Refused, the changes are as they were, only unstaged. $3: the message, $4: the agents' temp folder,
+// $5…: new files left out (their names say they hold a key or a login: privateName).
 // The agent may have changed branch before it ended: checked again.
 export const MOVE_COMMIT_SCRIPT = `${HEAD}cd "$1" || exit 1
-dir=$1 b=$2 wip=
+dir=$1 b=$2 msg=$3 tmp=$4 wip=
+shift 4
+n=$#; while [ "$n" -gt 0 ]; do set -- "$@" ":(exclude,literal)$1"; shift; n=$((n - 1)); done
 ${STILL}
 git -c core.quotePath=false ls-files -o -i --exclude-standard --directory | while IFS= read -r f; do
-  [ "$f" = "$4/" ] || [ -L "\${f%/}" ] || echo "left $f"
+  [ "$f" = "$tmp/" ] || [ -L "\${f%/}" ] || echo "left $f"
 done
 back() { git reset -q; no "$1"; }
-git add -A 2>/dev/null || back "git could not add its changes"
+git add -A -- . "$@" 2>/dev/null || back "git could not add its changes"
 if ! git diff --cached --quiet; then
   sub=$(git diff --cached --raw --abbrev | awk -F'\\t' '{ split($1, m, " "); if (m[2] == "160000") { print $2; exit } }')
   [ -z "$sub" ] || back "$sub is another git repository inside the worktree: its content would not travel"
-  out=$(git -c commit.gpgsign=false commit -q -m "$3" 2>&1) || back "git commit was refused: $(printf %s "$out" | tail -n 3 | tr '\\n' ' ')"
+  out=$(git -c commit.gpgsign=false commit -q -m "$msg" 2>&1) || back "git commit was refused: $(printf %s "$out" | tail -n 3 | tr '\\n' ' ')"
   wip=$(git rev-parse HEAD)
 fi
-rest=$(git status --porcelain --ignore-submodules=none) || no "git status failed"
+rest=$(git status --porcelain --ignore-submodules=none -- . "$@") || no "git status failed"
 [ -z "$rest" ] || { [ -z "$wip" ] || git reset -q "$wip^"; no "changes were left out of the commit (a hook, or a submodule)"; }
 [ -z "$wip" ] || echo "wip $wip"
 for k in start taken; do v=$(git config "branch.$b.wherdr$k") && echo "$k $v"; done
@@ -165,12 +172,13 @@ git reset -q "$5" && echo undone`
 
 // The worktree on the target ($1 its clone, $2 the folder, $3 the branch, $4 the pushed
 // commit, $5 and $6 the source's wherdrstart and wherdrtaken). One already there (the task was
-// here before) or a local branch is only moved forward, to that very commit.
+// here before) or a local branch is only moved forward, to that very commit; its new files (keys the
+// move left there) stay, and git refuses a merge that would overwrite one.
 export const MOVE_WORKTREE_SCRIPT = `${HEAD}repo=$1 dir=$2 b=$3 sha=$4
 out=$(git -C "$repo" fetch -q origin "+refs/heads/$b:refs/remotes/origin/$b" 2>&1) || no "git fetch failed there: $(printf %s "$out" | tail -n 2 | tr '\\n' ' ')"
 [ "$(git -C "$repo" rev-parse "refs/remotes/origin/$b")" = "$sha" ] || no "origin's $b is not at the commit just pushed"
 if [ -e "$dir/.git" ]; then
-  [ "$(git -C "$dir" symbolic-ref -q --short HEAD)" = "$b" ] && [ -z "$(git -C "$dir" status --porcelain)" ] || no "an older worktree of the task there has changes or another branch: $dir"
+  [ "$(git -C "$dir" symbolic-ref -q --short HEAD)" = "$b" ] && [ -z "$(git -C "$dir" status --porcelain --untracked-files=no)" ] || no "an older worktree of the task there has changes or another branch: $dir"
   git -C "$dir" merge-base --is-ancestor HEAD "$sha" && git -C "$dir" merge -q --ff-only "$sha" >/dev/null 2>&1 || no "an older worktree of the task there has commits of its own: $dir"
 else
   mkdir -p "$(dirname "$dir")" || exit 1
@@ -199,6 +207,9 @@ export function parseCommit(out: string) {
 // Paths only, the first ones: a large project ignores many (all of them: leftLines).
 const IGNORED = 'ignored files left behind'
 export const BESIDE = 'files beside its conversation left behind'
+export const KEYS = 'new files named like keys or logins left behind'
+// The new files (untracked, not ignored: one path per line) the WIP commit leaves out.
+export const keyFiles = (untracked: string) => untracked.split('\n').filter(f => f && privateName(f.split('/').pop()!))
 export const leftText = (left: string[] | undefined, what = IGNORED) =>
   left?.length ? `${what} on it: ${left.slice(0, 20).join(', ')}${left.length > 20 ? ` and ${left.length - 20} more` : ''}` : ''
 
@@ -220,12 +231,15 @@ export function leftLines(left: string[] | undefined, what = IGNORED): string[] 
 
 const workLine = (m: Move) => (m.wip ? `The work that was not committed is in the commit ${m.wip.slice(0, 10)} (WIP), already pushed: go on from it, never amend it.` : 'Everything was committed.')
 
+const keysLine = (m: Move) => (m.keys?.length ? [`Not carried, because their names say they may hold a key or a login: ${m.keys.slice(0, 20).join(', ')}. Say so if you need one.`] : [])
+
 // Added to the handover note of the agent that starts on the target.
 export const movedNote = (m: Move, was: string, now: string) => [
   '## Moved to another machine', '',
   `This task was moved from ${m.fromLabel} to ${m.toLabel}. ${workLine(m)}`,
   ...(was !== now ? [`Its worktree was \`${was}\`; it is now \`${now}\`.`] : []),
-  ...(m.left?.length ? [`Not carried, because git ignores them: ${m.left.slice(0, 20).join(', ')}. Say so if you need one.`] : []), '',
+  ...(m.left?.length ? [`Not carried, because git ignores them: ${m.left.slice(0, 20).join(', ')}. Say so if you need one.`] : []),
+  ...keysLine(m), '',
 ].join('\n')
 
 // The first message of its conversation, taken up again on the target.
@@ -233,6 +247,7 @@ export const movedText = (m: Move, was: string, now: string) => [
   `This task was moved from ${m.fromLabel} to ${m.toLabel}, another machine: you go on there, in the same conversation. ${workLine(m)}`,
   ...(was !== now ? [`Your worktree was ${was}; it is now ${now}: use the new path from now on.`] : []),
   ...(m.left?.length ? [`Not carried, because git ignores them: ${m.left.slice(0, 20).join(', ')}. Say so if you need one.`] : []),
+  ...keysLine(m),
   ...(m.stays?.length ? [`Not carried from your session folder, as they are not part of the conversation or may hold a key or a login: ${m.stays.slice(0, 20).join(', ')}${m.stays.length > 20 ? ` and ${m.stays.length - 20} more` : ''}.`] : []),
   'Programs you left running did not follow. Check git status, then go on with your task where you left it.',
 ].join('\n')

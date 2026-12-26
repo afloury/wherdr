@@ -1702,7 +1702,10 @@ project without a remote (`origin`) cannot move tasks.
    messages and changes of every commit the push would publish are first checked
    for tokens, home paths and e-mail addresses (what is published already is asked
    of the remote itself, at that moment); a finding, or more than 60 MB to
-   check, fails the move.
+   check, fails the move. The WIP commit carries the machine's git identity, as
+   any push does: GitHub's account setting **Block command line pushes that
+   expose my email** (Settings › Emails) refuses a push with a personal address,
+   wherdr's included.
 3. The task's worktree is made on the target from the pushed branch, and the
    agent's conversation is copied there (Claude and omp workers). Only the
    folders it records as its own are changed to the ones there; what was said
@@ -1720,6 +1723,8 @@ project without a remote (`origin`) cannot move tasks.
 What does not travel:
 
 - the files git ignores (`.env`…): their paths are listed in the task's log;
+- new files named after a key or a login (`id_rsa`, `credentials.json`…): they
+  stay out of the WIP commit, in the old worktree, and the log names them;
 - credentials and settings: the agent uses the target's own logins and
   configuration;
 - files an agent put itself beside its conversation: only what Claude and omp
@@ -1742,6 +1747,15 @@ agent on the other has ended, and a move or a way back is over only once its
 agent is seen at work. While it cannot tell (a machine went offline, an
 answer was lost, herdr-core restarted there), the task stays *Moving to…* or *Going back to…*, its card
 and log say what it waits for, and wherdr looks again every 30 seconds.
+When the machine it waits for may never come back, **Go back to** *the source*
+in the task's ⋯ menu ends it: you confirm that the agent on the target is gone
+(its run ends as gone), and the task goes back to the source as after a failed
+step, still never beside an agent wherdr sees there.
+
+The workflow waits during a move: a "done" the worker reports meanwhile moves no
+step; the agent that goes on, on the target or back at the source, carries it,
+and the engine reads it then. A step that changed during the move is told by
+the engine afterwards, as usual.
 
 A coordinator makes the same move, with the same checks and refusals, with
 `wherdr pm task move <task> --to <machine> --reason "<one sentence>"`: in your
@@ -1750,7 +1764,9 @@ on, only a task at work that waits for nobody (never one that waits for your
 answer, a permission or an approval, nor a stopped one), only with its
 conversation, only to a machine that has room for it, and at most twice per
 task and step.
-The task's log names the coordinator and gives its reason.
+The task's log names the coordinator and gives its reason. In your turn, once
+you say the target's agent is gone, `wherdr pm task move <task> --back --reason
+"<one sentence>"` is the sheet's **Go back to**.
 
 ### A task waiting for you
 

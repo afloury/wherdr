@@ -110,6 +110,12 @@ describe('leak checks', () => {
     ])
     expect(scanDiff('+++ b/a.ts\n+const ok = "/home/user/src"\n-/home/jdoe')).toEqual([])
   })
+
+  it('in binary content, only an address between bytes that are not text is taken for chance', () => {
+    const scan = (line: string) => scanDiff(`+++ b/f.bin\n@@ -0,0 +1 @@\n${line}`)
+    expect(scan('+\u0000\u0007ab@cd9.ef\u0003�')).toEqual([])
+    for (const line of ['+\u0000\u0001contact jane.roe@corp.io', '+caf� jane.roe@corp.io']) expect(scan(line)).toEqual([{ file: 'f.bin', what: 'e-mail address' }])
+  })
 })
 
 describe('instructions of a public repository', () => {

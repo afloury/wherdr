@@ -136,9 +136,10 @@ const moved = () => { moving.value = false; emit('changed') }
 const more = (): MenuItem[] => [
   ...(canCheckGithub(props.card) ? [{ label: tl('Check on GitHub'), icon: 'i-lucide-refresh-cw', run: checkGithub }] : []),
   ...(canReport.value && !reportOpen.value ? [{ label: tl('Report a problem'), icon: 'i-lucide-flag', run: () => { reportOpen.value = true } }] : []),
+  ...(props.card.goBack ? [{ label: tl(`Go back to ${props.card.goBack}`), icon: 'i-lucide-undo-2', run: () => run(() => moveBackApi(props.card)) }] : []),
   ...(props.card.move ? [{ label: tl('Move to…'), icon: 'i-lucide-server', desc: props.card.move.refused, disabled: !!props.card.move.refused, run: () => { moving.value = true } }] : []),
 ]
-const hasMore = computed(() => canCheckGithub(props.card) || (canReport.value && !reportOpen.value) || !!props.card.move)
+const hasMore = computed(() => canCheckGithub(props.card) || (canReport.value && !reportOpen.value) || !!props.card.move || !!props.card.goBack)
 // Archived (off the board, done for its project's delay): back in Done.
 const unarchive = () => run(() => api('/api/pm/task-unarchive', { id: props.card.id }))
 // Removed: the sheet closes, the board reloads without it.

@@ -28,9 +28,9 @@ import { taskGuards } from '../../shared/pm/actions'
 import { afterIds, runFiles } from '../../shared/pm/advance'
 import { countMove, wakeMoveRefusal, type Autopilot } from '../../shared/pm/autopilot'
 import { lostToRestart } from '../../shared/coreInventory'
-import { DROP_CONVERSATION_SCRIPT, conversationFile, parseFiles, type Folders } from '../../shared/pm/carry'
+import { DROP_CONVERSATION_SCRIPT, conversationFile, conversationRoot, parseFiles, type Folders } from '../../shared/pm/carry'
 import { agentsMissing } from '../../shared/pm/namedAgents'
-import { BESIDE, MOVE_CHECK_SCRIPT, MOVE_COMMIT_SCRIPT, MOVE_OUTGOING_SCRIPT, MOVE_PUSH_SCRIPT, MOVE_UNDO_SCRIPT, MOVE_UNMAKE_SCRIPT, MOVE_WORKTREE_SCRIPT, leftLines, leftText, moveFailedText, moveRefusal, movedNote, movedText, movingNow, movingText, parseCommit, type Move } from '../../shared/pm/move'
+import { BESIDE, KEYS, MOVE_CHECK_SCRIPT, MOVE_COMMIT_SCRIPT, MOVE_OUTGOING_SCRIPT, MOVE_PUSH_SCRIPT, MOVE_UNDO_SCRIPT, MOVE_UNMAKE_SCRIPT, MOVE_WORKTREE_SCRIPT, keyFiles, leftLines, leftText, moveFailedText, moveRefusal, movedNote, movedText, movingNow, movingText, parseCommit, type Move } from '../../shared/pm/move'
 import { isNeedsHuman, parseNeedsHuman } from '../../shared/pm/needsHuman'
 import { keptHolds, type KeptTerminal } from '../../shared/pm/programResume'
 import { cloneOn, taskMachine } from '../../shared/pm/project'
@@ -59,7 +59,8 @@ async function run(deps: PmLaunchDeps, on: string | undefined, script: string, a
 // A run's agent as it really is, whatever the run says: its terminal, or (a start never
 // confirmed) the one with its label. 'unknown': no proof either way. shell: that terminal
 // lives, but holds no agent (herdr-core kept it over a restart).
-interface Seen { life: 'live' | 'ended' | 'unknown', terminal?: string, shell?: boolean }
+// report: its terminal's report label (a worker's "done" said during the move), carried to the agent that goes on.
+interface Seen { life: 'live' | 'ended' | 'unknown', terminal?: string, shell?: boolean, report?: string }
 async function agentOf(deps: PmLaunchDeps, r: Run): Promise<Seen> {
   for (let i = 0; ; i++) {
     const found = await lookAt(deps, r).catch((): Seen => ({ life: 'unknown' }))
@@ -86,15 +87,21 @@ async function lookAt(deps: PmLaunchDeps, r: Run): Promise<Seen> {
   if (!t.state) return { life: 'unknown' }
   // Another run's: the address was given again since.
   if (t.state === 'finished' || t.labels?.[LABEL.run] !== r.id) return { life: 'ended' }
-  return { life: 'live', terminal, shell: (lostToRestart(t) || !!t.foreground?.argv?.length) && keptHolds(r, t) !== 'agent' }
+  return { life: 'live', terminal, shell: (lostToRestart(t) || !!t.foreground?.argv?.length) && keptHolds(r, t) !== 'agent', report: t.labels?.[LABEL.report] || undefined }
 }
 
 // Its agent, killed when there (keep: unless its last answer says so). Only 'ended' is a proof; err: what the kill answered.
-async function endRun(deps: PmLaunchDeps, r: Run, keep?: (t: Terminal) => string | undefined): Promise<{ life: Seen['life'], err?: string }> {
-  const { life, terminal } = await agentOf(deps, r)
+async function endRun(deps: PmLaunchDeps, r: Run, keep?: (t: Terminal) => string | undefined): Promise<{ life: Seen['life'], err?: string, report?: string }> {
+  const { life, terminal, report } = await agentOf(deps, r)
   if (life === 'ended' || !terminal) return { life }
   const err = await killTerminal(deps, terminal, keep).then(() => undefined, (e: Error) => e.message)
-  return { life: (await agentOf(deps, r)).life, err }
+  return { life: (await agentOf(deps, r)).life, err, report }
+}
+
+// The report its worker made during the move (the engine leaves it alone meanwhile, pmAdvance.ts), on the
+// terminal of the agent that goes on: the engine reads it at its next pass, as if said there.
+async function carryReport(deps: PmLaunchDeps, m: Move, terminal: string | undefined) {
+  if (m.report && terminal) await deps.call('terminal.label', { terminal, labels: { [LABEL.report]: m.report } }, 8000).catch(() => {})
 }
 
 // Is a worker a start left behind at work now? run: it is, on its terminal; waits: not known yet;
@@ -176,7 +183,7 @@ export async function moveTask(deps: PmLaunchDeps, id: unknown, to: string, { by
     const asking = await asks() // again
     let changed: string | undefined
     const at = Date.now()
-    const move: Move = { to, toLabel: label(to), from: worker.machine, fromLabel: label(worker.machine), by, ...(why ? { why } : {}), at, run: worker.id, ...('lost' in talk ? { fresh: talk.lost } : {}), ...(task.stopped ? { was: task.stopped } : {}) }
+    const move: Move = { to, toLabel: label(to), from: worker.machine, fromLabel: label(worker.machine), by, ...(why ? { why } : {}), at, run: worker.id, ...(task.step ? { since: task.step.since } : {}), ...('lost' in talk ? { fresh: talk.lost } : {}), ...(task.stopped ? { was: task.stopped } : {}) }
     // On the task as it is now.
     const marked = await store.updateTask(task.id, (now) => {
       changed = wake && wakeMoveRefusal(now, wake.autopilot, asking)
@@ -200,8 +207,9 @@ async function carry(deps: PmLaunchDeps, task: Task, move: Move, worker: Run, cl
     step = 'committing its work'
     const source = runOn(deps, worker)
     await note({ base: await run(deps, source, 'git -C "$1" rev-parse -q --verify "refs/heads/$2"', [worker.worktree, worker.branch]) })
-    const work = parseCommit(await run(deps, source, MOVE_COMMIT_SCRIPT, [worker.worktree, worker.branch, wipText(task.id), TMP_DIR], LONG))
-    await note({ ...(work.wip ? { wip: work.wip } : {}), ...(work.left.length ? { left: work.left } : {}) })
+    const keys = keyFiles(await run(deps, source, 'git -C "$1" -c core.quotePath=false ls-files -o --exclude-standard', [worker.worktree]))
+    const work = parseCommit(await run(deps, source, MOVE_COMMIT_SCRIPT, [worker.worktree, worker.branch, wipText(task.id), TMP_DIR, ...keys], LONG))
+    await note({ ...(work.wip ? { wip: work.wip } : {}), ...(work.left.length ? { left: work.left } : {}), ...(keys.length ? { keys } : {}) })
     if (!/^[0-9a-f]{40,}$/.test(work.head)) throw new Error('its last commit could not be read')
     const p = (await store.projects()).find(x => x.key === task.project)
     if (p && isPublic(p)) await checkOutgoing(deps, source, worker.worktree, work.head)
@@ -229,7 +237,7 @@ async function carry(deps: PmLaunchDeps, task: Task, move: Move, worker: Run, cl
       const file = conversationFile(last.program, home, paths.worktree, talk.session)
       await note({ talk: { file, session: last.program === 'omp' ? file : talk.session }, stays: talk.stays })
       const folders: Folders = [[worker.worktree, paths.worktree], [`${await homeOf(deps, source)}/${pmDir()}`, `${home}/${pmDir()}`]]
-      const images = await carryConversation(deps, source, on, talk.files, file, folders)
+      const images = await carryConversation(deps, source, on, talk.files, file, conversationRoot(last.program, home), folders)
       if (images.length) await note({ stays: [...talk.stays, ...images] })
     }
     step = `starting its agent on ${move.toLabel}`
@@ -301,7 +309,11 @@ async function endSource(deps: PmLaunchDeps, task: Task, m: Move, wake: boolean)
     }
     if (r.state !== 'ended') await store.saveRun({ ...r, state: 'ended', endedBy: 'stopped' })
     if (before === 'ended') continue
-    const { life, err } = await endRun(deps, r, r.id === m.run && wake ? t => (asksUser(t) ? 'its agent waits for the user' : undefined) : undefined)
+    const { life, err, report } = await endRun(deps, r, r.id === m.run && wake ? t => (asksUser(t) ? 'its agent waits for the user' : undefined) : undefined)
+    if (r.id === m.run && report) {
+      m.report = report
+      await store.updateTask(task.id, t => ({ ...t, move: { ...m } }))
+    }
     if (life === 'ended') continue
     if (life === 'live') await store.saveRun(r)
     throw new Error(`the ${r.role} could not be ended${err ? ` (${err})` : ''}`)
@@ -311,13 +323,16 @@ async function endSource(deps: PmLaunchDeps, task: Task, m: Move, wake: boolean)
 async function finish(deps: PmLaunchDeps, id: string, m: Move, worker: Run) {
   await deps.store.saveRun(worker)
   forgetMemory(m.to)
-  const left = [leftText(m.left), leftText(m.stays, BESIDE)].filter(Boolean).join('; ')
-  const all = [...leftLines(m.left), ...leftLines(m.stays, BESIDE)].map(text => ({ at: Date.now(), by: m.by, text }))
+  // Its step as the move found it: the handover gave that step's text. Another step since: told by the engine, as usual.
+  const same = (t: Task) => m.since === undefined || t.step?.since === m.since
+  const left = [leftText(m.left), leftText(m.keys, KEYS), leftText(m.stays, BESIDE)].filter(Boolean).join('; ')
+  const all = [...leftLines(m.left), ...leftLines(m.keys, KEYS), ...leftLines(m.stays, BESIDE)].map(text => ({ at: Date.now(), by: m.by, text }))
   await deps.store.updateTask(id, t => ({
     ...t, state: 'working', waiting: undefined, waitKind: undefined, stopped: undefined, machine: m.to, run: worker.id,
     move: undefined, parked: t.parked?.at === m.at ? undefined : t.parked, log: [...(t.log ?? []), ...all],
-    ...(t.step ? { step: { ...t.step, told: t.step.since } } : {}), // the handover gave the step's text
+    ...(t.step && same(t) ? { step: { ...t.step, told: t.step.since } } : {}),
   }), { by: m.by, text: `moved it from ${m.fromLabel} to ${m.toLabel}${m.why ? ` (${m.why})` : ''}: ${m.wip ? `its uncommitted work is in the commit ${m.wip.slice(0, 10)} (WIP)` : 'nothing was uncommitted'}; ${m.talk ? 'it goes on there in its conversation' : `its conversation stays on ${m.fromLabel}${m.fresh ? ` (${m.fresh})` : ''}, a new agent read a handover note`}${left ? `; ${left}` : ''}` })
+  await carryReport(deps, m, worker.terminal)
 }
 
 // The task goes on at the source: its agent still there, or its conversation taken up again
@@ -366,7 +381,7 @@ async function back(deps: PmLaunchDeps, id: string, m: Move, why: string) {
     if (r?.code !== 0) rest = `; its worktree on ${m.toLabel} stays (${made.worktree})`
   }
   const text = `could not move to ${m.toLabel}, at ${failed}${kept ? `; its uncommitted work is now the commit ${m.wip!.slice(0, 10)} (WIP)` : ''}${rest}`
-  const over = (t: Task): Task => ({ ...t, move: { ...m, base: undefined, made: undefined, left: undefined, stays: undefined, talk: undefined, back: undefined, waits: undefined, failed }, parked: t.parked?.at === m.at ? undefined : t.parked })
+  const over = (t: Task): Task => ({ ...t, move: { ...m, base: undefined, made: undefined, left: undefined, keys: undefined, stays: undefined, talk: undefined, back: undefined, waits: undefined, report: undefined, since: undefined, failed }, parked: t.parked?.at === m.at ? undefined : t.parked })
   const home = (t: Task): Task => ({ ...t, machine: m.from, run: there?.id ?? source.id, branch: source.branch, waiting: undefined, waitKind: undefined, recovery: undefined, held: undefined })
   if (m.was) {
     const was = m.was
@@ -374,12 +389,13 @@ async function back(deps: PmLaunchDeps, id: string, m: Move, why: string) {
   }
   if (there) {
     await store.saveRun(there)
+    if (there.id !== source.id) await carryReport(deps, m, there.terminal)
     return void await store.updateTask(id, t => ({ ...over(home(t)), state: 'working', stopped: undefined }), { by: 'engine', text: `${text}; its agent goes on, on ${m.fromLabel}` })
   }
   await store.updateTask(id, t => ({ ...home(t), state: 'working', stopped: undefined }))
   const { task, plan } = await load(deps, id)
   const say = moveFailedText({ ...m, failed }, kept)
-  const { session = undefined, lost = undefined } = source.program === 'codex' ? { session: source.session ?? await codexSession(deps, source) } : await keptSession(deps, source).catch(() => ({ session: source.session }))
+  const { session = undefined, lost = undefined } = source.program === 'codex' ? { session: source.session ?? await codexSession(deps, source) } : source.program === 'omp' && source.stalled ? {} : await keptSession(deps, source).catch(() => ({ session: source.session }))
   const handover = handoverText({ ...task, stopped: { by: 'the engine', why: say, at: Date.now() } }, plan, source.branch, session ? undefined : source)
   const started = await startTask(deps, id, { handover, revive: true, moving: true, ...(session ? { resume: { session, text: say, program: source.program, agent: source.agent, model: source.model } } : {}) })
     .catch((e: Error) => e)
@@ -396,9 +412,29 @@ async function back(deps: PmLaunchDeps, id: string, m: Move, why: string) {
     return waitFor(deps, id, m, waits)
   }
   const refused = started instanceof Error ? started.message : ended ? `its agent stopped right after starting, ${tried} times` : begun ? undefined : started.waiting ?? 'unknown'
+  if (refused === undefined) await carryReport(deps, m, now.run?.terminal)
   // Refused there too, its second start was a new conversation.
   const same = !!session && last?.session === session
   await store.updateTask(id, t => ({ ...over(t), ...(started instanceof Error || ended ? { state: 'waiting' as const, waiting: refused } : {}) }), { by: 'engine', text: `${text}; ${refused === undefined ? `it goes on on ${m.fromLabel}${same ? ', in its conversation' : ''}${lostNote(lost)}` : `and it could not start again on ${m.fromLabel}: ${refused}`}` })
+}
+
+// "Go back to the source": a move that waits (its target out of reach, or an answer from it lost) is ended by the
+// user, who takes its agent on the target for gone: that run ends as gone, and the task goes back as after a failed
+// step (back: nothing starts at the source while its own agent may still run there).
+export async function moveBack(deps: PmLaunchDeps, id: unknown, by: string, why?: string): Promise<Task> {
+  const first = await deps.store.task(id)
+  if (!first) throw new HerdrError('not_found', 'Unknown task')
+  const release = moving.take(first.id, 'its move')
+  if (!release) throw new HerdrError('busy', `${first.id}'s move is under way: try again in a minute`)
+  try {
+    const task = await deps.store.task(first.id), m = task && movingNow(task)
+    if (!task || !m) throw refuse(`${first.id} is not moving`)
+    if (!m.waits) throw refuse(`${task.id}'s move is under way: it can be sent back only while it waits`)
+    for (const r of await startedThere(deps, task.id, m)) if (!r.gone) await deps.store.saveRun({ ...r, state: 'ended', endedBy: 'lost', gone: true })
+    await deps.store.logTask(task, by, `sent it back to ${m.fromLabel}: its agent on ${m.toLabel} is taken as gone${why ? ` (${why})` : ''}`)
+    await back(deps, task.id, m, m.back ?? `${m.toLabel} did not answer, sent back by ${by === 'user' ? 'the user' : by}`)
+    return (await deps.store.task(task.id))!
+  } finally { release() }
 }
 
 // Moves no one carries on: cut by a restart, or waiting for a machine or an answer (server/plugins/pm.ts, every 30 s).

@@ -42,7 +42,7 @@ import { countedCards, userEvent, userStep } from './pmBoard'
 import { ensureVisibility } from './pmVisibility'
 import { refreshGit } from './pmFolder'
 import { boardOrder, orderTasks } from '../../shared/pm/boardOrder'
-import { moveTask } from './pmMove'
+import { moveBack, moveTask } from './pmMove'
 import { endAgents, pauseForRoom, archiveTask, removeTask, resumeTask, stopTask } from './pmStop'
 import { checkOnGithub } from './pmGhCheck'
 import { noteBack } from './pmStall'
@@ -621,6 +621,10 @@ async function command(deps: Deps, token: unknown, body: CliBody, visit: { on?: 
       return { task: await stopTask(deps, task.id, { who: 'coordinator', wake: turn !== 'user' }, cmd.reason, by) }
     }
     case 'task move': {
+      if ('back' in cmd) {
+        if (turn !== 'user') throw new HerdrError('refused', 'Only in a turn of the user: they say that the agent on the other machine is gone')
+        return { task: await moveBack(deps, (await taskOf(cmd.task)).id, by, cmd.reason) }
+      }
       const task = await taskOf(cmd.task), to = machineNamed(needProject(), deps.machines(), cmd.to)
       if ('refused' in to) throw new HerdrError('refused', to.refused)
       const { task: moving, move } = await moveTask(deps, task.id, to.machine, { by, why: cmd.reason, ...(turn !== 'user' ? { wake: { autopilot: pilot } } : {}) })

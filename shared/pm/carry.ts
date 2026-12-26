@@ -5,15 +5,18 @@
 // images it names (blob:sha256:<hash>) in ~/.omp/agent/blobs. Of that folder, only what
 // `carried` knows as the conversation's. Pure: server/utils/pmCarry.ts copies.
 
+import { ompDirName } from '../agentKind'
+
 // The programs whose conversation goes across.
 export const CARRIED = ['claude', 'omp'] as const
 
+// The folder a program's conversations are in (omp's images too): nothing is read or written out of it.
+export const conversationRoot = (program: string, home: string) => (program === 'claude' ? `${home}/.claude/projects` : `${home}/.omp/agent`)
+
 // Where the conversation of a worktree is on a machine (session: Run.session at the source).
 export function conversationFile(program: string, home: string, worktree: string, session: string): string {
-  if (program === 'claude') return `${home}/.claude/projects/${worktree.replace(/[^A-Za-z0-9]/g, '-')}/${session}.jsonl`
-  const flat = (p: string) => p.replace(/[/\\:]/g, '-')
-  const folder = worktree.startsWith(`${home}/`) ? `-${flat(worktree.slice(home.length + 1))}` : `--${flat(worktree.replace(/^\/+/, ''))}--`
-  return `${home}/.omp/agent/sessions/${folder}/${session.split('/').pop()}`
+  if (program === 'claude') return `${conversationRoot(program, home)}/${worktree.replace(/[^A-Za-z0-9]/g, '-')}/${session}.jsonl`
+  return `${conversationRoot(program, home)}/sessions/${ompDirName(home, worktree)}/${session.split('/').pop()}`
 }
 
 // [folder at the source, the same one there], the longest first.
@@ -86,8 +89,13 @@ tr '\\n' '\\0' | xargs -0 grep -laE -e "$1" /dev/null
 exit 0`
 
 // `<bytes> <path>` per file: the conversation ($1) and the folder beside it, without links.
-// `agent <path>` for each .jsonl there that is an omp conversation itself. Exit 4: there is no such conversation.
-export const CONVERSATION_FILES_SCRIPT = `[ -s "$1" ] || exit 4
+// `agent <path>` for each .jsonl there that is an omp conversation itself. Exit 4: there is no such conversation;
+// 5: it is a link, or its folder, resolved, is not where it says under $2 (conversationRoot, resolved too).
+export const CONVERSATION_FILES_SCRIPT = `[ -L "$1" ] && exit 5
+[ -s "$1" ] || exit 4
+dir=\${1%/*}
+case $dir in "$2"/*) ;; *) exit 5;; esac
+d=$(cd -P -- "$dir" 2>/dev/null && pwd) && r=$(cd -P -- "$2" 2>/dev/null && pwd) && [ "$d" = "$r/\${dir#"$2"/}" ] || exit 5
 size() { while IFS= read -r f; do echo "$(($(wc -c < "$f"))) $f"; done; }
 echo "$1" | size
 [ -d "\${1%.jsonl}" ] || exit 0
@@ -95,23 +103,43 @@ find "\${1%.jsonl}" -type f | size
 find "\${1%.jsonl}" -type f -name '*.jsonl' | while IFS= read -r f; do head -n 5 "$f" | LC_ALL=C grep -aq '^{"type":"session",' && echo "agent $f"; done
 exit 0`
 
-// The same for the images $2… (hashes) of the folder $1: each may have a copy with its extension.
+// The same for the images $2… (hashes) of the folder $1, links left out: each may have a copy with its extension.
 export const IMAGES_SCRIPT = `d=$1; shift
-for h; do for f in "$d/$h" "$d/$h".*; do [ -f "$f" ] && echo "$(($(wc -c < "$f"))) $f"; done; done
+for h; do for f in "$d/$h" "$d/$h".*; do [ -f "$f" ] && [ ! -L "$f" ] && echo "$(($(wc -c < "$f"))) $f"; done; done
 exit 0`
 
-// Prints pieces of files: <path> <offset> <bytes>, again and again.
-export const READ_PIECES_SCRIPT = `while [ $# -gt 0 ]; do tail -c "+$(($2 + 1))" "$1" | head -c "$3"; shift 3; done`
+// Prints pieces of files: <path> <offset> <bytes>, again and again; never through a link. An empty
+// piece is skipped: BSD head refuses -c 0.
+export const READ_PIECES_SCRIPT = `while [ $# -gt 0 ]; do
+  [ ! -L "$1" ] || { echo "$1 is a link" >&2; exit 1; }
+  [ "$3" -eq 0 ] || tail -c "+$(($2 + 1))" "$1" | head -c "$3"; shift 3
+done`
 
-// Its input cut into files: <path> <new or more> <bytes>, again and again.
+// Its input cut into files under the folder $1 (conversationRoot): <path> <new or more> <bytes>, again and
+// again. Each folder below $1 is made one by one, none may be a link, nor the file: its folder, resolved,
+// must be the same one under $1 resolved.
 export const WRITE_PIECES_SCRIPT = `umask 077
+root=$1; shift
+mkdir -p "$root" && real=$(cd -P -- "$root" && pwd) || exit 1
+place() {
+  case $1 in "$root"/*) ;; *) echo "$1 is not in $root" >&2; return 1;; esac
+  case /$1/ in */../*|*/./*) echo "$1 is not in $root" >&2; return 1;; esac
+  rest=\${1#"$root"/} d=$root
+  while case $rest in */*) true;; *) false;; esac; do
+    d=$d/\${rest%%/*} rest=\${rest#*/}
+    [ ! -L "$d" ] || { echo "$d is a link" >&2; return 1; }
+    [ -d "$d" ] || mkdir "$d" || return 1
+  done
+  [ ! -L "$1" ] && [ "$(cd -P -- "$d" && pwd)" = "$real\${d#"$root"}" ] || { echo "$1 is not in $root" >&2; return 1; }
+}
 t=$(mktemp) || exit 1
 trap 'rm -f "$t"' EXIT
 cat > "$t" || exit 1
 o=1
 while [ $# -gt 0 ]; do
-  if [ "$2" = new ]; then mkdir -p "$(dirname "$1")" && : > "$1" || exit 1; fi
-  tail -c "+$o" "$t" | head -c "$3" >> "$1" || exit 1
+  place "$1" || exit 1
+  if [ "$2" = new ]; then : > "$1" || exit 1; fi
+  [ "$3" -eq 0 ] || tail -c "+$o" "$t" | head -c "$3" >> "$1" || exit 1
   o=$((o + $3)); shift 3
 done`
 

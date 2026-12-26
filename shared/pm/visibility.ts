@@ -86,6 +86,9 @@ const LEAKS: { what: string, re: RegExp, ok?: (m: RegExpExecArray) => boolean }[
 ]
 export interface Leak { file: string, what: string }
 
+// eslint-disable-next-line no-control-regex
+const noText = (c: string | undefined) => c === undefined || /[\u0000-\u001F\u007F\uFFFD]/.test(c)
+
 // The lines a diff (git diff -U0) adds that look like a leak: one per file and kind.
 export function scanDiff(diff: string): Leak[] {
   const out: Leak[] = []
@@ -97,14 +100,16 @@ export function scanDiff(diff: string): Leak[] {
     const header = !hunk && line.startsWith('+++ ')
     if (header) file = line.slice(4).replace(/^b\//, '')
     if (!line.startsWith('+')) continue
-    // A binary file's bytes, or a file's name (icon@2x.png), make up addresses by chance.
+    // A file's name (icon@2x.png) makes up an address by chance, and so do a binary file's bytes: only one
+    // between bytes that are not text there (control bytes, U+FFFD, the line's ends), never one in a sentence.
     // eslint-disable-next-line no-control-regex
-    const chance = header || /[\u0000\uFFFD]/.test(line)
+    const binary = /[\u0000\uFFFD]/.test(line)
     for (const l of LEAKS) {
-      if (chance && l.what === 'e-mail address') continue
+      if (header && l.what === 'e-mail address') continue
       const re = new RegExp(l.re.source, 'g')
       for (let m = re.exec(line); m; m = re.exec(line)) {
         if (l.ok?.(m)) continue
+        if (binary && l.what === 'e-mail address' && noText(line[m.index - 1]) && noText(line[m.index + m[0].length])) continue
         if (!out.some(x => x.file === file && x.what === l.what)) out.push({ file, what: l.what })
         break
       }

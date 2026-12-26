@@ -9,13 +9,15 @@ import { cleanTask } from '../server/utils/pmCleanup'
 import { startTask, type PmLaunchDeps } from '../server/utils/pmLaunch'
 import { forgetMemory } from '../server/utils/pmMemory'
 import { issueToken, runCommand } from '../server/utils/pmCoordinator'
-import { moveTask, recoverMoves } from '../server/utils/pmMove'
+import { moveBack, moveTask, recoverMoves } from '../server/utils/pmMove'
 import { board } from '../server/utils/pmBoard'
 import { reviveWorker } from '../server/utils/pmRelease'
 import { createPmStore } from '../server/utils/pmStore'
 import { resumeTask, stopTask } from '../server/utils/pmStop'
 import { DEFAULT_AUTOPILOT } from '../shared/pm/autopilot'
-import { PRIVATE_FILES_SCRIPT, PRIVATE_TEXT, carried, conversationFile, movedLine } from '../shared/pm/carry'
+import { CONVERSATION_FILES_SCRIPT, PRIVATE_FILES_SCRIPT, PRIVATE_TEXT, READ_PIECES_SCRIPT, WRITE_PIECES_SCRIPT, carried, conversationFile, movedLine } from '../shared/pm/carry'
+import { conversationOf } from '../server/utils/pmCarry'
+import { advanceTick } from '../server/utils/pmAdvance'
 import { github } from '../shared/pm/examples'
 import { SESSION_VAR } from '../shared/pm/programResume'
 import type { MachineInfo } from '../shared/types'
@@ -117,10 +119,14 @@ afterEach(() => {
   fs.rmSync(root, { recursive: true, force: true })
 })
 
-it('goes on there from its work not committed, the ignored file left and named, then comes back', async () => {
+it('goes on there from its work not committed, the ignored file and a key left and named, then comes back', async () => {
   const branch = (await task()).branch!
+  fs.writeFileSync(path.join(hostTree, 'id_rsa'), 'k\n') // new, not ignored, named like a key
   await move()
   const there = wt(homes.b)
+  expect([fs.existsSync(path.join(there, 'id_rsa')), fs.existsSync(path.join(hostTree, 'id_rsa'))]).toEqual([false, true])
+  expect(git(hostTree, 'ls-tree', '-r', '--name-only', branch)).not.toContain('id_rsa')
+  expect(await log()).toContain('new files named like keys or logins left behind on it: id_rsa')
   expect(await task()).toMatchObject({ state: 'working', machine: 'b', branch })
   expect((await task()).move).toBeUndefined()
   expect((await task()).parked).toBeUndefined()
@@ -139,13 +145,14 @@ it('goes on there from its work not committed, the ignored file left and named, 
   expect(await task()).toMatchObject({ state: 'working', machine: '' })
   expect(live()).toEqual(['t3'])
   expect(fs.readFileSync(path.join(hostTree, 'b.txt'), 'utf8')).toBe('from b\n')
-  // Done: both worktrees go.
+  // Done: both worktrees go (the key left there is the user's: git keeps a worktree with a file it does not know).
+  fs.rmSync(path.join(hostTree, 'id_rsa'))
   await stopTask(deps(), ID, { who: 'user' }, 'enough', 'user')
   await resumeTask(deps(), ID, 'archive', { who: 'user' }, 'user')
   await cleanTask(deps(), ID)
-  await expect.poll(async () => (await task()).cleanup?.done).toBe(true)
+  await expect.poll(async () => (await task()).cleanup, { timeout: 20_000 }).toMatchObject({ done: true })
   expect([fs.existsSync(hostTree), fs.existsSync(there)]).toEqual([false, false])
-})
+}, 20_000)
 
 const write = (file: string, text: string) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, text) }
 const talks = async () => { const r = (await store.runs())[0]!; write(conversationFile('claude', homes.host, r.worktree, r.session!), `${JSON.stringify({ cwd: r.worktree })}\n`) }
@@ -187,7 +194,7 @@ it('Claude: its conversation goes across, only its own folder fields changed, an
   expect(lines(here).at(-1)).toEqual({ cwd: hostTree, n: 2 })
   expect(lines(here)[0]).toEqual(said)
   expect(live()).toEqual(['t3'])
-})
+}, 20_000)
 
 it('omp: its session, what is beside it and its images go across; a start that fails there leaves none', async () => {
   const name = '2026-01-01T00-00-00-000Z_0a.jsonl', image = 'ab'.repeat(32)
@@ -231,7 +238,7 @@ it('omp: its session, what is beside it and its images go across; a start that f
   expect((fs.readdirSync(there.replace('.jsonl', ''), { recursive: true }) as string[]).filter(f => path.extname(f) || f.includes('blobs/')).sort()).toEqual(own)
   expect(fs.readdirSync(path.join(homes.b, '.omp/agent')).sort()).toEqual(['blobs', 'sessions'])
   expect(fs.readdirSync(path.join(homes.b, '.omp/agent/blobs')).sort()).toEqual([image, `${image}.png`])
-})
+}, 20_000)
 
 it('a note about a subject is no key: only a name that says it holds one stays', () => {
   const go = (name: string) => carried('omp', `local/${name}.md`)
@@ -251,6 +258,41 @@ it.each([['Darwin', 'perl'], ['Linux', 'grep']] as const)('keys and logins found
   expect([r.status, r.stdout.trim().split('\n').sort()]).toEqual([0, Object.keys(holds).map(at)])
 })
 
+// BSD head (macOS) refuses -c 0: an empty piece is skipped, never asked of it.
+it('an empty file beside the conversation goes across on a head that refuses -c 0', () => {
+  const bin = path.join(root, 'bin'), real = execFileSync('sh', ['-c', 'command -v head'], { encoding: 'utf8' }).trim()
+  fs.mkdirSync(bin)
+  fs.writeFileSync(path.join(bin, 'head'), `#!/bin/sh\n[ "$1 $2" = "-c 0" ] && { echo "head: illegal byte count -- 0" >&2; exit 1; }\nexec ${real} "$@"\n`, { mode: 0o755 })
+  const env = { PATH: `${bin}:${process.env.PATH}` }, from = path.join(root, 'from'), to = path.join(root, 'to')
+  write(path.join(from, 'a.jsonl'), 'abc')
+  write(path.join(from, 'a/empty.json'), '')
+  const read = spawnSync('sh', ['-c', READ_PIECES_SCRIPT, 'sh', path.join(from, 'a.jsonl'), '0', '3', path.join(from, 'a/empty.json'), '0', '0'], { env, encoding: 'utf8' })
+  expect([read.status, read.stdout, read.stderr]).toEqual([0, 'abc', ''])
+  const put = spawnSync('sh', ['-c', WRITE_PIECES_SCRIPT, 'sh', to, `${to}/x/a.jsonl`, 'new', '3', `${to}/x/a/empty.json`, 'new', '0'], { env, input: 'abc', encoding: 'utf8' })
+  expect([put.status, put.stderr]).toEqual([0, ''])
+  expect([fs.readFileSync(`${to}/x/a.jsonl`, 'utf8'), fs.readFileSync(`${to}/x/a/empty.json`, 'utf8')]).toEqual(['abc', ''])
+})
+
+it('never through a link: neither the conversation read, nor a folder or a file it is written to', () => {
+  const at = path.join(root, 'h/.claude/projects'), outside = path.join(root, 'outside')
+  write(path.join(outside, 'x.jsonl'), 'secret\n')
+  write(`${at}/-w/ok.jsonl`, 'x\n')
+  fs.symlinkSync(path.join(outside, 'x.jsonl'), `${at}/-w/s.jsonl`)
+  fs.symlinkSync(outside, `${at}/-l`)
+  const files = (file: string) => spawnSync('sh', ['-c', CONVERSATION_FILES_SCRIPT, 'sh', file, at]).status
+  expect([files(`${at}/-w/s.jsonl`), files(`${at}/-l/x.jsonl`), files(`${at}/-w/ok.jsonl`)]).toEqual([5, 5, 0])
+  expect(spawnSync('sh', ['-c', READ_PIECES_SCRIPT, 'sh', `${at}/-w/s.jsonl`, '0', '7'], { encoding: 'utf8' }).stdout).toBe('')
+  const put = (file: string) => spawnSync('sh', ['-c', WRITE_PIECES_SCRIPT, 'sh', at, file, 'new', '3'], { input: 'abc' }).status
+  expect([put(`${at}/-l/new.jsonl`), put(`${at}/-l/sub/new.jsonl`), put(`${at}/-w/s.jsonl`), put(`${at}/../up.jsonl`)].map(c => c !== 0)).toEqual([true, true, true, true])
+  expect([fs.readdirSync(outside), fs.readFileSync(path.join(outside, 'x.jsonl'), 'utf8'), fs.existsSync(path.join(root, 'h/.claude/up.jsonl'))]).toEqual([['x.jsonl'], 'secret\n', false])
+  expect(put(`${at}/-n/sub/a.jsonl`)).toBe(0)
+})
+
+it('a stalled omp worker: its conversation never goes across', async () => {
+  const r = (await store.runs())[0]!
+  expect(await conversationOf(deps(), { ...r, program: 'omp', session: path.join(homes.host, '.omp/agent/sessions/-x/a.jsonl'), stalled: true }, 'omp')).toEqual({ lost: expect.stringContaining('stalled') })
+})
+
 it('a folder that only starts like the worktree is another one', () => {
   const at = (cwd: string) => JSON.parse(movedLine(JSON.stringify({ cwd }), [['/h/w/A-1', '/m/w/A-1']])).cwd
   expect([at('/h/w/A-1'), at('/h/w/A-1/x'), at('/h/w/A-12')]).toEqual(['/m/w/A-1', '/m/w/A-1/x', '/h/w/A-12'])
@@ -260,7 +302,7 @@ describe('wherdr pm task move', () => {
   let token = ''
   const cli = (to: string) => runCommand(deps(), token, { argv: ['task', 'move', ID, '--to', to, '--reason', 'the host goes offline'] }) as Promise<{ moving: string, conversation: string }>
   const turn = async (kind: 'user' | 'wake', on = false) => store.saveCoordinator({ ...(await store.coordinator('CO'))!, autopilot: { ...DEFAULT_AUTOPILOT, on }, turn: { kind, at: Date.now() } })
-  const moved = () => expect.poll(async () => !!(await task()).move && !(await task()).move!.failed).toBe(false)
+  const moved = () => expect.poll(async () => !!(await task()).move && !(await task()).move!.failed, { timeout: 20_000 }).toBe(false)
   beforeEach(async () => { token = await issueToken(store, 'CO') })
 
   it('in a turn of the user: the same move, logged with who and why; the answer says a new agent reads a note', async () => {
@@ -436,7 +478,7 @@ it.each([
   expect((await task()).move?.failed).toContain(why)
   expect(git(path.join(root, 'origin.git'), 'branch', '--list')).toBe('* main')
   expect(live()).toEqual(['t2'])
-})
+}, 20_000)
 
 it('a stopped task starts there; when that fails it stays stopped here', async () => {
   await stopTask(deps(), ID, { who: 'user' }, 'later', 'user')
@@ -491,6 +533,27 @@ it('cut by a restart: back to the source, or ended there when its agent runs the
 })
 
 const settled = async () => { await recoverMoves(deps()); return task() }
+
+it('its worker\'s "done" during the move moves no step: the agent that goes on carries it; a step changed meanwhile is not taken as told', async () => {
+  terms.t1!.labels['wherdr.report'] = 'done'
+  const labelled: unknown[] = []
+  meet['terminal.label'] = p => labelled.push(p)
+  const { promise, resolve: go } = Promise.withResolvers<void>()
+  hold = promise
+  const { promise: reached, resolve } = Promise.withResolvers<void>()
+  slowKill = resolve
+  const step = (await task()).step!
+  const { done } = await moveTask(deps(), ID, 'b')
+  await reached
+  await advanceTick(deps())
+  expect((await task()).step).toEqual(step)
+  await store.updateTask(ID, t => ({ ...t, step: { ...t.step!, since: step.since + 1 } }))
+  go()
+  await done
+  expect(live()).toEqual(['machine-b/t2'])
+  expect(labelled).toContainEqual({ terminal: 'machine-b/t2', labels: { 'wherdr.report': 'done' } })
+  expect((await task()).step).toMatchObject({ at: step.at, since: step.since + 1, told: step.told })
+})
 
 it('stopped, its agent still alive: ended for certain before anything else, else it does not move', async () => {
   killFails = true
@@ -728,6 +791,20 @@ it('the target missing from herdr-core\'s list: nothing starts at the source unt
   unlisted = false
   expect(await settled()).toMatchObject({ machine: 'b', state: 'working' })
   expect(live()).toEqual(['machine-b/t9'])
+}, 20_000)
+
+it('stuck on a target out of reach: Go back ends its run there as gone, and the task goes on at the source', async () => {
+  meet['terminal.run'] = (p) => { if (p.on) { terms['machine-b/t9'] = { state: 'running', on: 'machine-b', line: '', labels: p.labels as Record<string, string> }; unlisted = true; lostAnswer() } }
+  await move()
+  await later()
+  expect((await settled()).move?.waits).toContain('not known yet')
+  expect((await board(store, machines)).cards[0]!.goBack).toBe('host')
+  await moveBack(deps(), ID, 'user')
+  expect(await task()).toMatchObject({ machine: '', state: 'working', move: { failed: expect.any(String) } })
+  expect((await store.runs()).find(r => r.id === terms['machine-b/t9']!.labels['wherdr.run'])).toMatchObject({ state: 'ended', gone: true })
+  expect(live().filter(t => !t.startsWith('machine-b/'))).toHaveLength(1)
+  expect(await log()).toContain('sent it back to host')
+  await expect(moveBack(deps(), ID, 'user')).rejects.toThrow('not moving')
 }, 20_000)
 
 it('back on a remote source, its start taken for lost by a restart: found again, no second one', async () => {

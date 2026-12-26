@@ -11,7 +11,7 @@ import { machinePath } from './machinePath'
 import { fingerprintRefs, type CommandCodeResultRef } from './commandCodeWatch'
 import { createCommandCodeState, type CommandCodeFileHandle, type CommandCodeObservation } from './commandCodeState'
 import { searchFile } from './conversationSearch'
-import { hasTranscript, transcriptKind } from '../../shared/agentKind'
+import { hasTranscript, ompDirName as ompDir, transcriptKind } from '../../shared/agentKind'
 import { type CommandTemplate, ompCommandTemplates } from './slash'
 import { fmt } from '../../shared/message'
 import { pastedBlocks } from '../../shared/pastedText'
@@ -1882,14 +1882,10 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
     return best && { file: best.file, session: best.id, ...(best.id !== resumed ? { guessed: true } : {}) }
   }
 
-  // omp keeps a session folder per working directory: `-<path under home>` or
-  // `--<absolute path>--`, separators and drive colons as dashes. herdr-core reports no
+  // omp keeps a session folder per working directory (ompDirName). herdr-core reports no
   // omp session, so the newest file there is the conversation, once it is no older than
   // the terminal; `--continue` / `--resume` take up an older one.
-  const ompDirName = (cwd: string) => {
-    const rel = cwd === home || cwd.startsWith(`${home}/`) ? cwd.slice(home.length).replace(/^\/+/, '') : null
-    return rel !== null ? `-${rel.replace(/[/\\:]/g, '-')}` : `--${cwd.replace(/^\/+/, '').replace(/[/\\:]/g, '-')}--`
-  }
+  const ompDirName = (cwd: string) => ompDir(home, cwd)
   async function locateOmp(pane: TranscriptPane): Promise<Loc | null> {
     if (!pane.cwd) return null
     const dir = path.join(home, '.omp/agent/sessions', ompDirName(pane.cwd.replace(/\/+$/, '')))
