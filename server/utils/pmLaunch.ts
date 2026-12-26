@@ -23,7 +23,7 @@ import { cloneOn, taskMachine } from '../../shared/pm/project'
 import { ensureVisibility, readLeakCheck } from './pmVisibility'
 import { prepareWorktree } from './pmDeps'
 import { ensureReady } from './pmReady'
-import { startingOn } from './pmMemory'
+import { placesTaken, startingOn } from './pmMemory'
 import { refreshGit } from './pmFolder'
 import { fileConflict, filesSection, pastAgents } from '../../shared/pm/files'
 import { branchFor } from '../../shared/pm/branchName'
@@ -446,14 +446,19 @@ async function machineHold(deps: PmLaunchDeps, task: Task, machine: string, now 
 // that first message, or none (no text: the user opens a released worker);
 // a Codex worker's too, when its session was found (program: the session's,
 // never handed to another program); failing at once, a new conversation reads the instructions.
+// room: placesTaken.attempts as it was before the machine was read, for a start that waits when there is no
+// room: an attempt placed since refuses it (RoomTaken, nothing changed) and the caller places it again.
 // attempt: one of the task's attempts (pmAttemptStart.ts), whose `deps` show it as the task's only
 // worker: its letter, whether it still has to work, what makes its worktree and gives its env, and its part of the instructions.
-export type StartOpts = { attempt?: { key: AttemptKey, atWork: () => Promise<boolean>, place: (on: string | undefined, repo: string, paths: ReturnType<typeof taskPaths>) => Promise<{ env: Record<string, string> } | { why: string }>, text: (instructions: string) => string[] }, handover?: string, revive?: true, on?: string, by?: string, anyway?: true, resume?: { session: string, text?: string, program?: string } }
+export type StartOpts = { attempt?: { key: AttemptKey, atWork: () => Promise<boolean>, place: (on: string | undefined, repo: string, paths: ReturnType<typeof taskPaths>) => Promise<{ env: Record<string, string> } | { why: string }>, text: (instructions: string) => string[] }, handover?: string, revive?: true, on?: string, room?: number, by?: string, anyway?: true, resume?: { session: string, text?: string, program?: string } }
+export class RoomTaken extends HerdrError {
+  constructor() { super('busy', 'Waits for room: an attempt at another task took its place') }
+}
 export async function startTask(deps: PmLaunchDeps, id: unknown, opts: StartOpts = {}): Promise<Task> {
   return oneStart(String(id), 'worker', async () => {
     const before = await deps.store.task(id)
     let started: (() => void) | undefined
-    try { return await startOnce(deps, id, opts, (machine, agent) => { started = startingOn({ task: before!.id, machine, agent }) }) } catch (e) {
+    try { return await startOnce(deps, id, opts, (machine) => { started = startingOn({ task: before!.id, machine, agent: before!.prefs?.agent ?? 'worker' }) }) } catch (e) {
       // The engine's first start, its machine out of reach: the task as it was before, held for it.
       if (!before || !outOfReach(e) || opts.attempt || (opts.by ?? 'engine') !== 'engine' || opts.revive || before.step?.started || before.state === 'working') throw e
       const p = (await deps.store.projects()).find(x => x.key === before.project)
@@ -465,7 +470,7 @@ export async function startTask(deps: PmLaunchDeps, id: unknown, opts: StartOpts
   })
 }
 
-async function startOnce(deps: PmLaunchDeps, id: unknown, { handover, revive, on: asked, by = 'engine', anyway, resume, attempt }: StartOpts, goesOn: (machine: string, agent: string) => void): Promise<Task> {
+async function startOnce(deps: PmLaunchDeps, id: unknown, { handover, revive, on: asked, room, by = 'engine', anyway, resume, attempt }: StartOpts, goesOn: (machine: string) => void): Promise<Task> {
   const { store } = deps
   const asRead = await store.task(id)
   if (!asRead) throw new HerdrError('not_found', 'Unknown task')
@@ -478,7 +483,10 @@ async function startOnce(deps: PmLaunchDeps, id: unknown, { handover, revive, on
   if (!found) throw new HerdrError('not_found', 'Unknown project')
   const placed = taskMachine(task, found, asked)
   if ('refused' in placed) throw new HerdrError('refused', placed.refused)
-  const same = task.step?.started || revive || anyway ? undefined : fileConflict(task, await store.tasks(), await mergingOf(store))
+  // Its place and its files are taken here, before anything is made for it; an attempt's place was, where it was placed.
+  if (room !== undefined && room !== placesTaken.attempts) throw new RoomTaken()
+  if (!attempt) goesOn(placed.machine)
+  const same = task.step?.started || revive || anyway ? undefined : fileConflict(task, await store.settledTasks(), await mergingOf(store))
   if (same) {
     if (task.state === 'todo' && task.sameFiles === same.task) return task
     return store.logTask({ ...task, state: 'todo', waiting: undefined, waitKind: undefined, sameFiles: same.task }, 'engine', `waits for ${same.task}: same files (${same.files.join(', ')})`)
@@ -510,7 +518,6 @@ async function startOnce(deps: PmLaunchDeps, id: unknown, { handover, revive, on
   const live = await liveWorker(deps, task.id, attempt?.key)
   if (live) throw new HerdrError('busy', `This task's worker is still running (${live.program} ${live.model}): stop the task first`)
   const { machine } = placed
-  if (!attempt) goesOn(machine, plan.agent ?? plan.program) // an attempt's place is taken already, where it was placed
   let on: string | undefined, label = ''
   try { ({ on, m: { label } } = machineOn(deps, machine)) } catch (e) {
     if (by === 'engine' && !revive && !asRead.step?.started && outOfReach(e)) throw e // startTask holds it

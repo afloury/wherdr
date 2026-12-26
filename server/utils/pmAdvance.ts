@@ -44,7 +44,7 @@ import { isNoChange, noChangeCmd, noChangeText, parseNoChange, skippedByNoChange
 import { isNeedsHuman } from '../../shared/pm/needsHuman'
 import { needsHumanReport } from './pmNeedsHuman'
 import { blockedOn } from './pmPark'
-import { endAttempt } from './pmAttemptStart'
+import { endAttempt, endLateAttempts } from './pmAttemptStart'
 
 // The task's commit, its diff size since the branch started, the worker's note, the verdict file,
 // its branch, then its own commits (no merges) and files per line count since its fork from the base ($5), the report file before this round, then the uncommitted changes.
@@ -145,6 +145,7 @@ export async function advanceTick(deps: PmLaunchDeps, now = Date.now()) {
   // Machines out of reach and back (WHR-863): a DarkWake in a Mac's power log keeps it away.
   noteReach(list, now)
   await readPower(deps, now).catch(() => {})
+  await endLateAttempts(deps, terminals).catch(() => {})
   await endDuplicates(deps, terminals).catch(() => {})
   // An agent killed, crashed or gone with its machine while wherdr runs: an incident (an agent that exited with 0 ended on its own).
   const lost = (await store.runs()).filter(r => r.terminal && r.state !== 'ended' && !alive(r) && terminals.find(x => x.address === r.terminal)?.exit_code !== 0)

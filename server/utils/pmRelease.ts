@@ -13,10 +13,10 @@ import { HerdrError } from './herdr'
 import { talkOf } from './pmTalk'
 import { errorText } from '../../shared/pm/actions'
 import { handoverText } from '../../shared/pm/stop'
-import { runOn, sessionNow, startTask, type PmLaunchDeps } from './pmLaunch'
+import { RoomTaken, runOn, sessionNow, startTask, type PmLaunchDeps } from './pmLaunch'
 import { actionShell } from './pmActions'
 import { endAgents, load } from './pmStop'
-import { forgetMemory } from './pmMemory'
+import { forgetMemory, placesTaken } from './pmMemory'
 import { placeFor } from './pmPlace'
 import { reviveWeight, weightOf } from '../../shared/pm/weight'
 
@@ -100,7 +100,7 @@ export async function reviveWorker(deps: PmLaunchDeps, id: string, why: string, 
   const t = await store.workflow(task.project).catch(() => null)
   stopped ??= releasedWhy(worker.idleLimit)
   const weight = reviveWeight(weightOf(t, task).weight, task.step && plan[task.step.at], task.step?.shots)
-  const placed = await placeFor(deps, task, { weight })
+  const room = placesTaken.attempts, placed = await placeFor(deps, task, { weight })
   if ('hold' in placed) {
     onHold?.(placed.hold)
     if (!heldLogged.has(id)) await store.logTask(task, 'engine', `the worker starts again once there is room (${why}): ${placed.hold}`)
@@ -111,7 +111,9 @@ export async function reviveWorker(deps: PmLaunchDeps, id: string, why: string, 
   const handover = handoverText({ ...task, stopped: { by: 'the engine', why: stopped, at: Date.now() } }, plan, worker.branch)
     + (now ? `\nWhat to do now:\n\n${now}\n` : '')
   const session = resume === undefined ? undefined : (await sessionNow(deps, worker)) ?? (worker.program === 'codex' ? await codexSession(deps, worker) : undefined)
-  const started = await startTask(deps, id, { handover, revive: true, ...(session ? { resume: { session, ...(resume ? { text: resume } : {}), ...(worker.program !== 'claude' ? { program: worker.program } : {}) } } : {}) })
+  const started = await startTask(deps, id, { handover, revive: true, room, ...(session ? { resume: { session, ...(resume ? { text: resume } : {}), ...(worker.program !== 'claude' ? { program: worker.program } : {}) } } : {}) })
+    .catch((e) => { if (e instanceof RoomTaken) return undefined; throw e })
+  if (!started) return reviveWorker(deps, id, why, now, onHold, stopped, resume) // an attempt took its place: placed again
   if (started.state !== 'working') return store.logTask(started, 'engine', `could not start the worker again (${why}): ${started.waiting ?? ''}`)
   // The handover gives the step's text: not sent again.
   const step = started.step && { ...started.step, told: started.step.since }

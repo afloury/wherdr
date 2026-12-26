@@ -32,7 +32,7 @@ import { CHAIN_WAIT, chainState } from '../../shared/pm/advance'
 import { isResumeWait, resumeWait } from '../../shared/pm/recovery'
 import { loginExpired, resumeInterrupted, wakeIncidents } from './pmRecovery'
 import { advanceTick } from './pmAdvance'
-import { forgetMemory } from './pmMemory'
+import { forgetMemory, placesTaken } from './pmMemory'
 import { samplePeaks } from './pmPeaks'
 import { releaseIdle, reviveWorker } from './pmRelease'
 import { resumeParked } from './pmPark'
@@ -224,12 +224,12 @@ export async function startChained(deps: PmLaunchDeps, now = Date.now()) {
     }
     if (!next) return
     // No room on any allowed machine: held, with why on its card, until a later tick finds room.
-    const placed = await placeFor(deps, next, { waits: pace?.waits })
+    const room = placesTaken.attempts, placed = await placeFor(deps, next, { waits: pace?.waits })
     if ('hold' in placed) { if (next.held !== placed.hold) await store.logTask({ ...next, held: placed.hold }, 'engine', placed.hold); return }
     if (machines.has(placed.machine)) return
     machines.add(placed.machine)
     forgetMemory(placed.machine)
-    const r = await startTask(deps, next.id, { on: placed.machine }).catch((e: Error) => startedElsewhere(e) ? null : ({ ...next, state: 'waiting' as const, waiting: e.message }))
+    const r = await startTask(deps, next.id, { on: placed.machine, room }).catch((e: Error) => startedElsewhere(e) ? null : ({ ...next, state: 'waiting' as const, waiting: e.message }))
     if (!r) return
     if (!r.sameFiles) await store.logTask((await store.task(next.id))!, 'engine', r.state === 'working' ? `started: ${next.after} done` : `could not start after ${next.after}: ${r.waiting ?? r.held ?? ''}`)
     started.push(next.id)
@@ -256,12 +256,12 @@ export async function startHeld(deps: PmLaunchDeps, now = Date.now()) {
     const why = t.machineWait ? undefined : originOf(t) === 'automation' ? paceRefusal(pace?.verdict)
       : await pilotOf(store, projects, p.key).then(o => coordinatorStartRefusal(o.ap, t, o.all, runs, now, !hooked, { pace: pace?.verdict, engine: hooked, holds: o.holds, every: o.every }))
     if (why && /autopilot on/.test(why)) { await store.logTask({ ...t, held: undefined }, 'engine', `no longer held: ${why}`); return }
-    const placed = why ? { hold: `Waits: ${why}` } : await placeFor(deps, t, { waits: pace?.waits })
+    const room = placesTaken.attempts, placed = why ? { hold: `Waits: ${why}` } : await placeFor(deps, t, { waits: pace?.waits })
     if ('hold' in placed) { if (placed.hold !== t.held) await store.saveTask({ ...t, held: placed.hold }); return }
     if (machines.has(placed.machine)) return
     machines.add(placed.machine)
     forgetMemory(placed.machine)
-    const r = await startTask(deps, t.id, { on: placed.machine }).catch((e: Error) => startedElsewhere(e) ? null : ({ ...t, state: 'waiting' as const, waiting: e.message }))
+    const r = await startTask(deps, t.id, { on: placed.machine, room }).catch((e: Error) => startedElsewhere(e) ? null : ({ ...t, state: 'waiting' as const, waiting: e.message }))
     if (!r) return
     if (!r.sameFiles) await store.logTask((await store.task(t.id))!, 'engine', r.state === 'working' ? (t.machineWait ? 'started: a machine is back' : t.autopilot && !(await launched(store, r)) ? UNCONFIRMED : AUTOPILOT_STARTED.room) : `could not start: ${r.waiting ?? r.held ?? ''}`)
     started.push(t.id)
@@ -411,11 +411,11 @@ export async function startNext(deps: PmLaunchDeps, now = Date.now()) {
     const pace = await paceOf(store, held.find(x => x.key === first.project)!, first, now)
     const next = busyNext(ap, mine, runs, now, { pace: pace.verdict, holds })
     if (!('task' in next)) return
-    const placed = await placeFor(deps, first, { waits: pace.waits })
+    const room = placesTaken.attempts, placed = await placeFor(deps, first, { waits: pace.waits })
     if ('hold' in placed || machines.has(placed.machine)) return
     machines.add(placed.machine)
     forgetMemory(placed.machine)
-    const r = await startTask(deps, first.id, { on: placed.machine })
+    const r = await startTask(deps, first.id, { on: placed.machine, room })
       .catch((e: Error) => (startedElsewhere(e) ? null : { ...first, state: 'waiting' as const, waiting: e.message }))
     if (!r || r.sameFiles) return
     const label = deps.machines().find(m => m.key === placed.machine)?.label ?? placed.machine
