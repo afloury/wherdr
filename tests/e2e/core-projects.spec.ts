@@ -122,7 +122,10 @@ test('a wake starts a stopped coordinator, and opening its conversation makes it
 
     await page.goto(core.url)
     await page.reload()
-    await page.getByRole('button', { name: /web-coordinator|Web/ }).first().click()
+    // Its row reads "Stopped" until the live state lists the new terminal: a tap then offers to resume it.
+    const row = page.getByTestId('coordinator-row')
+    await expect(row.getByTestId('coordinator-state')).toHaveClass(/\b(idle|done)\b/)
+    await row.click()
     await expect.poll(async () => (await saved()).wokenBy).toBeUndefined()
     expect((await saved()).terminal).toBe(woken.address)
     expect(core.calls.filter(c => c.method === 'terminal.kill' && c.params.terminal === woken.address)).toEqual([])
