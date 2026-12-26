@@ -79,6 +79,7 @@ export interface CoordinatorRecord {
   openTab?: string // Alfred's: the home tab the user had open at their last message (a note scope: all, *group:…, machine:…)
   briefs?: Record<string, number> // Alfred's: when it last ran `brief` for each scope
   wokenBy?: WokenBy // started by a wake while stopped: stops again once at rest (pmCoordinatorRest.ts)
+  wakeStarts?: DayCount & { full?: true } // those starts that day; full: the log said the cap (WAKE.STARTS_PER_DAY) was reached
   rested?: { terminal: string, at: number, guessed?: true } // its terminal ended (the user's Stop, or stopped again after a wake): only a wake that came since `at` starts it again. guessed: only seen ended (noteStopped), when is not known
 }
 

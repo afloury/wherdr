@@ -46,7 +46,8 @@ export interface Wake {
   started?: true // its coordinator was stopped and this wake tried to start it (pmCoordinatorRest.ts): once per wake
 }
 
-export const WAKE = { QUIET_MS: 60_000, ACK_MS: 15 * 60_000, IDLE_MS: 2 * 60_000, TIMEOUT_MS: 3_600_000, TRIES: 2 } as const
+// STARTS_PER_DAY: the starts of a stopped coordinator by its wakes, a day (pmCoordinatorRest.ts); past them, its wakes wait.
+export const WAKE = { QUIET_MS: 60_000, ACK_MS: 15 * 60_000, IDLE_MS: 2 * 60_000, TIMEOUT_MS: 3_600_000, TRIES: 2, STARTS_PER_DAY: 12 } as const
 
 const mine = (q: Wake[], c: string) => q.filter(w => w.coordinator === c)
 const same = (a: Pick<Wake, 'kind' | 'about' | 'hook'>, b: Pick<Wake, 'kind' | 'about' | 'hook'>) => (a.kind ?? 'autopilot') === (b.kind ?? 'autopilot') && a.about === b.about && a.hook === b.hook

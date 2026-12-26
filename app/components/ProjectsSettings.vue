@@ -18,6 +18,7 @@
 // any workspace. A member the filter or search keeps shows under its workspace,
 // the workspace's row shown with it. Rows are compact (ProjectsSettingsRow).
 import type { PmOverview } from '#shared/pm/project'
+import { WAKE } from '#shared/pm/wakes'
 import { projectTab, projectsMatching, type ProjectTab } from '~/utils/projectTabs'
 
 const props = defineProps<{ active: boolean }>()
@@ -144,7 +145,7 @@ const noneText = (what: 'project' | 'workspace') => (searching.value ? tl(`No ${
       <label class="settings-toggle">
         <span>
           <b>{{ tl('Wake stopped coordinators') }}</b>
-          <small>{{ tl('A wake starts a stopped coordinator with its last conversation, then stops it again once there is nothing to coordinate, unless you opened it. Each start uses tokens to read the conversation again. Off, its wakes do not start it. A project can choose otherwise in its Autopilot tab.') }}</small>
+          <small>{{ tl(`A wake starts a stopped coordinator with its last conversation, then stops it again once there is nothing to coordinate, unless you opened it. A background job, a pull request it watches or a check it scheduled keeps it up. Each start uses tokens to read the conversation again: ${WAKE.STARTS_PER_DAY} starts a day at most, then its wakes wait for it. Off, its wakes do not start it. A project can choose otherwise in its Autopilot tab.`) }}</small>
         </span>
         <SettingsSkeleton v-if="!settingsLoaded" kind="switch" />
         <USwitch v-else :model-value="stopWokenCoordinators" size="xl" data-testid="pm-stop-woken" @update:model-value="setStopWoken" />

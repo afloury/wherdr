@@ -203,7 +203,8 @@ function starts(watched: Set<string>, p: Part) {
 
 // How many are open, among those started since `since` (older ones ended with
 // the program that ran them). null: not known, the text (cut: not the file's
-// start) begins after `since`, or none of it can be read.
+// start) begins after `since`, none of it can be read, or a line is not whole
+// JSON (one still being written may open a job).
 export function openOmpJobs(text: string, since: number, cut: boolean): number | null {
   const open = new Set<string>()
   const watched = new Set<string>()
@@ -215,7 +216,7 @@ export function openOmpJobs(text: string, since: number, cut: boolean): number |
   for (const line of cut ? lines.slice(1) : lines) {
     if (!line) continue
     let e: Entry
-    try { e = JSON.parse(line) as Entry } catch { continue }
+    try { e = JSON.parse(line) as Entry } catch { return null }
     const at = Date.parse(e?.timestamp ?? '')
     if (Number.isNaN(at)) continue
     first ??= at

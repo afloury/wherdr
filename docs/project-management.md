@@ -1150,15 +1150,22 @@ once there is nothing to coordinate. A wake that was already waiting when you
 stopped it does not start it again. One never started is started too, with its
 own agent, once you have chosen that agent or turned its autopilot on. Each
 start uses tokens to read the
-conversation again. *When it is stopped, wake it*, in the project's Autopilot
+conversation again: wakes start it 12 times a day at most. Past that, its wakes
+wait for it as with the setting off, and the project's log says so once that
+day. *When it is stopped, wake it*, in the project's Autopilot
 settings, is that project's own choice: *Default*, *On* or *Off*. A workspace's
 choice covers its members; a member's own choice, in its Autopilot tab, decides
 for the wakes about its tasks.
 
 It stops, as with *Stop the coordinator*, after about 2 minutes at rest: its
 wakes acked, no turn, background job or wait of its own (a pull request it
-watches with omp's `pr_monitor` counts), no question, card or
-proposal waiting for you. A question anywhere in its messages since the wake
+watches with omp's `pr_monitor` counts, and so does a later check Claude Code
+scheduled with `ScheduleWakeup`, `CronCreate` or `/loop`, until it fires or is
+deleted), no question, card or
+proposal waiting for you. Only Claude Code and omp write their background work
+where wherdr reads it: a coordinator on any other program (Codex, whose command
+may run on after its call answered) stays up once a wake started it, and so does
+one whose conversation cannot be read to the end (a line still being written). A question anywhere in its messages since the wake
 counts, as those the conversation gives a Reply button. The project's log says *started the stopped
 coordinator for wake* and *stopped again after wake … : nothing to coordinate*.
 It stays up once you open its conversation or write to it (through Alfred

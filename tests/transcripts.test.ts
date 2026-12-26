@@ -276,6 +276,15 @@ describe('createTranscripts', () => {
     expect(img!.type).toBe('image/png')
   })
 
+  it('a woken Codex coordinator\'s background work is not known: a command may run on after its call answered', async () => {
+    const id = '00000000-0000-4000-8000-0000000c0de7'
+    writeFileSync(path.join(codexDir, `rollout-2026-09-25T22-00-00-${id}.jsonl`), [
+      { type: 'response_item', payload: { type: 'function_call', name: 'exec_command', arguments: '{"cmd":"sleep 600"}', call_id: 'c1' } },
+      { type: 'response_item', payload: { type: 'function_call_output', call_id: 'c1', output: 'Process running with session ID 7' } },
+    ].map(o => JSON.stringify({ timestamp: '2026-09-25T22:00:01Z', ...o })).join('\n') + '\n')
+    expect(await t.openJobs({ id: 'w3:p1', agent: 'codex', cwd: '/x', agentSession: id }, 0)).toBeNull()
+  })
+
   it.each(['initial', 'older'] as const)('matches Codex tool results across read windows on the %s page', async page => {
     const id = page === 'initial' ? '00000000-0000-4000-8000-0000000000a1' : '00000000-0000-4000-8000-0000000000b2'
     const codex = { id: `codex:${page}`, agent: 'codex', cwd: '/x', agentSession: id }

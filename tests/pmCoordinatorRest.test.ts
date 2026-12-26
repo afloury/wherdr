@@ -13,9 +13,9 @@ import { startCoordinator } from '../server/utils/pmCoordinator'
 import { noteTurn } from '../server/utils/coordinatorTurn'
 import { chatPolled, forgetTalk, onFirstVisit, userWrote } from '../server/utils/pmTalk'
 import { HerdrError } from '../server/utils/herdr'
-import { DEFAULT_AUTOPILOT } from '../shared/pm/autopilot'
+import { DEFAULT_AUTOPILOT, dayKey } from '../shared/pm/autopilot'
 import { MAIN } from '../shared/pm/coordinator'
-import { ackWakes, enqueue, startingWake } from '../shared/pm/wakes'
+import { WAKE, ackWakes, enqueue, startingWake } from '../shared/pm/wakes'
 import { company as example } from '../shared/pm/examples'
 import type { ChatItem, Pane } from '../shared/types'
 
@@ -402,7 +402,26 @@ describe('a wake of a stopped coordinator', () => {
     expect(await rec()).toMatchObject({ ran: { program: 'codex' } })
   })
 
-  it('a member\'s own choice wakes its workspace, never started, for its task\'s events and incidents', async () => {
+  it('past its starts of the day, the wake waits and the log says so once', async () => {
+    await store.saveCoordinator({ ...(await rec()), wakeStarts: { day: dayKey(Date.now()), n: WAKE.STARTS_PER_DAY } })
+    await wake()
+    await wakeTick(deps())
+    await wakeTick(deps())
+    expect(runs).toEqual([])
+    expect((await store.wakes())[0]).not.toHaveProperty('started')
+    expect((await log()).filter(t => t.includes('times today'))).toHaveLength(1)
+  })
+
+  it('off: an incident wakes only the running coordinators of the projects it hit, as before the setting', async () => {
+    settings.value = {}
+    await member()
+    const task = await store.addTask({ project: 'API', title: 'Fix', type: 'feature' })
+    await store.addIncidents([{ at: Date.now(), machine: '', label: 'here', cause: 'killed', evidence: ['x'], tasks: [task.id], runs: [] }])
+    await wakeIncidents(deps() as never, new Set())
+    expect(await store.wakes()).toEqual([])
+  })
+
+  it('a member\'s own choice wakes its workspace, never started, for its task\'s events', async () => {
     const now = Date.now()
     await member(true)
     await store.saveCoordinator({ project: 'CO', tokenHash: '', quiet: true, oneWake: true, autopilot: { ...DEFAULT_AUTOPILOT, on: true, keepBusy: false, stopWoken: false } })
@@ -413,11 +432,6 @@ describe('a wake of a stopped coordinator', () => {
     await store.saveTask({ ...(await store.task(task.id))!, state: 'waiting', waitKind: 'question', waiting: 'Which one?' })
     await wakeTick(deps(), now + SEC)
     expect(await store.wakes()).toMatchObject([{ coordinator: 'CO', asked: { API: now + SEC }, reasons: [expect.stringContaining(task.id)] }])
-    const [incident] = await store.addIncidents([{ at: now, machine: '', label: 'here', cause: 'killed', evidence: ['x'], tasks: [task.id], runs: [] }])
-    await wakeIncidents(deps() as never, new Set(), now + SEC)
-    const told = (await store.wakes()).find(w => w.about === incident!.id)
-    expect(told).toMatchObject({ coordinator: 'CO', kind: 'incident', asked: { API: now + SEC } })
-    expect(told!.reasons.join('\n')).toContain(task.id)
   })
 
   it('a workspace member chooses for the wakes about its tasks, over its workspace', async () => {

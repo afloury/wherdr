@@ -2484,10 +2484,11 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
     return loc && transcriptKind(loc.file) !== 'cmd' ? readParsedJobs(fs, loc.file) : []
   }
 
-  // Background jobs and PR watches started since `since` and still open; null: not known. Claude
-  // Code and omp write theirs in the conversation; the other programs have none that outlive a turn.
+  // Background jobs, PR watches and (Claude) schedules started since `since` and still open; null: not
+  // known. Claude Code and omp write theirs in the conversation; any other program's are not read (a
+  // Codex command may run on after its call answered "Process running with session ID …"): not known.
   async function openJobs(pane: TranscriptPane, since: number): Promise<number | null> {
-    if (pane.agent !== 'claude' && pane.agent !== 'omp') return 0
+    if (pane.agent !== 'claude' && pane.agent !== 'omp') return null
     const loc = await locate(pane)
     if (!loc) return null
     return (pane.agent === 'claude' ? openClaudeJobs : readOmpJobs)(fs, loc.file, since)

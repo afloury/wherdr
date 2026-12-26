@@ -25,6 +25,8 @@ it('is not known when the text read starts after then', () => {
   expect(open(['tail of a cut line', started(12, 'a')], true)).toBeNull()
   expect(open(['tail of a cut line', line(9, {}), started(12, 'a')], true)).toBe(1)
   expect(open([''])).toBeNull()
+  // A record still being written may open a job.
+  expect(open([line(11, { type: 'message' }), started(12, 'a').slice(0, -20)])).toBeNull()
 })
 
 const report = (s: number, key: string, body = '- CI: running') => line(s, { type: 'custom_message', customType: 'pr-monitor', content: `[PR Monitor] [${key}](https://github.com/acme/shop/pull/1) — "Fix the cart"\n${body}` })

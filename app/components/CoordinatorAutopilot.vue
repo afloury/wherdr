@@ -15,6 +15,7 @@
 import { DEFAULT_AUTOPILOT, LOOK_PER_DAY, MAX_PER_DAY, MAX_ROUTINES, oldDefaults, routinesOf, type Autopilot, type AutopilotEvent, type Routine } from '#shared/pm/autopilot'
 import type { CoordinatorProgram, CoordinatorView } from '#shared/pm/coordinator'
 import { uiTarget } from '#shared/uiTargets'
+import { WAKE } from '#shared/pm/wakes'
 
 const props = defineProps<{ c: CoordinatorView, withAgent?: boolean }>()
 const ap = computed<Autopilot>(() => props.c.autopilot ?? DEFAULT_AUTOPILOT)
@@ -63,7 +64,7 @@ const EVENT_LINE: Record<AutopilotEvent, [string, string]> = {
 // What a wake does when this coordinator is stopped: wherdr's setting, or its own choice.
 const STOP_WOKEN = computed(() => [
   { value: 'default' as const, label: tl(settingsLoaded.value ? `Default (${stopWokenCoordinators.value ? 'On' : 'Off'})` : 'Default'), description: tl('As in Settings › Projects.') },
-  { value: 'on' as const, label: tl('On'), description: tl('A wake starts it, then it stops again once there is nothing to coordinate, unless you opened it. Each start uses tokens to read its conversation again.') },
+  { value: 'on' as const, label: tl('On'), description: tl(`A wake starts it, then it stops again once there is nothing to coordinate, unless you opened it. Each start uses tokens to read its conversation again: ${WAKE.STARTS_PER_DAY} starts a day at most.`) },
   { value: 'off' as const, label: tl('Off'), description: tl('Its wakes do not start it.') },
 ])
 type Tab = 'activity' | 'settings'

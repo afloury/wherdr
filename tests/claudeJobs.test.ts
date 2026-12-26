@@ -131,6 +131,19 @@ describe('Jobs a woken coordinator still waits for', () => {
     expect(await openClaudeJobs(fs, '/t.jsonl', since)).toBeNull()
   })
 
+  it('counts a check it scheduled until it fires, is stopped or deleted', async () => {
+    const done = (id: string, text: string, toolUseResult: object) => JSON.stringify({ ...JSON.parse(result(id, text)), toolUseResult })
+    const due = since + 600_000
+    const files: Record<string, string> = { '/s.jsonl': [use('w1', 'ScheduleWakeup', { delaySeconds: 600, prompt: 'check the PR' }), done('w1', 'Next wakeup scheduled for 00:10:02 (in 600s).', { scheduledFor: due }),
+      use('c1', 'CronCreate', { cron: '*/10 * * * *', prompt: 'check CI' }), done('c1', 'Scheduled recurring job j1.', { id: 'j1' }), ''].join('\n') }
+    const fs = machine(files)
+    expect(await openClaudeJobs(fs, '/s.jsonl', since, since + 1000)).toBe(2)
+    expect(await openClaudeJobs(fs, '/s.jsonl', since, due)).toBe(1)
+    files['/s.jsonl'] += [use('c2', 'CronDelete', { id: 'j1' }), done('c2', 'Cancelled job j1.', {}),
+      use('w2', 'ScheduleWakeup', { stop: true }), done('w2', 'Loop stopped — cancelled 1 pending wakeup(s).', { stopped: true }), ''].join('\n')
+    expect(await openClaudeJobs(fs, '/s.jsonl', since, since + 1000)).toBe(0)
+  })
+
   it('is not known while its last line is still being written', async () => {
     const files = { '/cut.jsonl': shell('b1', 'npm run build').join('\n') }
     const fs = machine(files)
