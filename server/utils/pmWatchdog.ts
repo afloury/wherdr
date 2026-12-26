@@ -4,7 +4,8 @@
 // the next advance pass). Its machine offline or paused, no room, or the start
 // refused: the status line says why; at the second failure the coordinator is
 // woken once. The rules are in shared/pm/watchdog.ts.
-import { LABEL, staleStarts, taskPlan, type LabelledTerminal, type Run, type Task } from '../../shared/pm/run'
+import { LABEL, staleStarts, taskPlan, type LabelledTerminal, type Task } from '../../shared/pm/run'
+import { taskRun, taskWorker } from '../../shared/pm/attempts'
 import { MACHINE_OFFLINE, MACHINE_PAUSED } from '../../shared/pm/release'
 import { isReadHold } from '../../shared/pm/sentinel'
 import { AGENTLESS_WHY, agentNeeded, reviewRestartRefusal, reviewRestarted, watchAgent, watchFailed, type AgentWatch } from '../../shared/pm/watchdog'
@@ -18,9 +19,6 @@ import type { PmLaunchDeps } from './pmLaunch'
 // Task id → its missing agent's watch. In memory: a restart starts the minutes again.
 const watches = new Map<string, AgentWatch>()
 
-const latest = (runs: Run[], task: string, role: Run['role']) =>
-  runs.filter(r => r.task === task && r.role === role).sort((a, b) => b.startedAt - a.startedAt)[0]
-
 // The review started again (the user's Restart the review, a coordinator's
 // tell --fix, the watchdog): its reviewer ends, killed if still there, and the
 // next advance pass starts a new one on the branch's current head.
@@ -32,7 +30,7 @@ export async function restartReview(deps: PmLaunchDeps, id: string, by: string, 
   const plan = taskPlan(t, task, p)
   const why = reviewRestartRefusal(task, plan)
   if (why) throw new HerdrError('refused', why)
-  const run = latest(await store.runs(), id, 'reviewer')
+  const run = taskRun(await store.runs(), task, 'reviewer')
   if (run && run.state !== 'ended') {
     if (run.terminal) await killTerminal(deps, run.terminal).catch(() => {})
     await store.saveRun({ ...run, state: 'ended', endedBy: 'stopped' })
@@ -59,10 +57,10 @@ export async function watchAgents(deps: PmLaunchDeps, wake: (task: Task, why: st
     const p = projects.find(x => x.key === task.project)
     const t = p ? await store.workflow(p.key).catch(() => null) : null
     const role = p && t ? agentNeeded(task, taskPlan(t, task, p)) : undefined
-    const run = role && latest(runs, task.id, role)
+    const run = role && taskRun(runs, task, role)
     // A run still starting has no terminal yet: there (for STARTING_MS, staleStarts above).
     const there = !!run && run.state !== 'ended' && (!run.terminal || terminals.some(x => x.address === run.terminal && x.state !== 'finished'))
-    const worker = latest(runs, task.id, 'worker')
+    const worker = taskWorker(runs, task)
     const { watch, due } = watchAgent(watches.get(task.id), !!role && !there && !!worker, now)
     if (!watch) {
       watches.delete(task.id)
