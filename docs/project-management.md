@@ -1644,7 +1644,9 @@ Every task also has a **⋯** menu after these buttons, with the other actions o
 elsewhere, or nothing left to do), *Resume now* and *Stop*, plus *Open the task*,
 always there. *Mark done* and *Stop* ask first, as on the sheet, and the list goes
 on from there. A pipeline watch past its time limit has its own *Mark done*: it
-asks the same, then the task is done and leaves the list.
+asks the same, then the task is done and leaves the list. On a phone each button takes a full row (*Approve* and *Reject*
+share one), and the **⋯** is a framed square at the right of the last row, beside
+*Open the agent*, which alone gives it room.
 
 An agent's question shows its [summary](#tldr), the options of the agent's
 `choices` line as buttons and *Another answer* with *Send*: either goes to the

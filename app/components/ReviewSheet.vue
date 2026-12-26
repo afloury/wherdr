@@ -441,8 +441,8 @@ function onKey(e: KeyboardEvent) {
         <div class="review-buttons">
           <div class="review-choices" aria-live="polite">
             <template v-if="acts || unseen">
-              <UButton color="primary" size="xl" :icon="done === 'approved' ? 'i-lucide-check-check' : 'i-lucide-check'" :class="{ confirmed: done === 'approved' }" :loading="unseen ? seeing : busy && !rejecting && !ending" :disabled="rejecting || !!ending || done === 'sent' || (unseen && !!gone)" data-testid="review-approve" @click="approve">{{ done === 'approved' ? tl('Approved') : tl('Approve') }}</UButton>
-              <UButton v-if="!unseen" color="error" variant="outline" size="xl" :icon="done === 'sent' ? 'i-lucide-check' : 'i-lucide-undo-2'" :class="{ confirmed: done === 'sent' }" :disabled="busy || rejecting || !!ending || done === 'approved'" data-testid="review-reject-open" @click="!done && (rejecting = true)">{{ done === 'sent' ? tl('Sent back') : tl('Reject') }}</UButton>
+              <UButton color="primary" size="xl" :icon="done === 'approved' ? 'i-lucide-check-check' : 'i-lucide-check'" :class="{ confirmed: done === 'approved' }" :loading="unseen ? seeing : busy && !rejecting && !ending" :disabled="rejecting || !!ending || done === 'sent' || (unseen && !!gone)" class="review-approve" data-testid="review-approve" @click="approve">{{ done === 'approved' ? tl('Approved') : tl('Approve') }}</UButton>
+              <UButton v-if="!unseen" color="error" variant="outline" size="xl" :icon="done === 'sent' ? 'i-lucide-check' : 'i-lucide-undo-2'" class="review-reject" :class="{ confirmed: done === 'sent' }" :disabled="busy || rejecting || !!ending || done === 'approved'" data-testid="review-reject-open" @click="!done && (rejecting = true)">{{ done === 'sent' ? tl('Sent back') : tl('Reject') }}</UButton>
             </template>
             <template v-else>
               <UButton color="neutral" variant="outline" size="xl" icon="i-lucide-square-arrow-out-up-right" data-testid="review-answer" @click="answer()">{{ tl('Open the task') }}</UButton>
@@ -514,8 +514,18 @@ function onKey(e: KeyboardEvent) {
 .review-fixing { margin: 0; }
 .review-nav { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 @media (max-width: 699px) {
-  .review-choices > * { flex: 1 1 auto; justify-content: center; }
-  .review-buttons > .review-choices { flex: 1; }
+  /* Phone: a grid. Each button gets a full row, Approve and Reject share one in
+     halves; the last button (Open the agent) shares its row with the ⋯, a framed
+     square as tall as the xl buttons, so the ⋯ never narrows a row above it.
+     Reject spans the ⋯ column: both halves stay equal. */
+  .review-buttons { display: grid; grid-template-columns: calc(50% - 4px) 1fr 2.5rem; align-items: start; }
+  .review-choices { display: contents; }
+  .review-choices > * { grid-column: 1 / -1; justify-content: center; }
+  .review-choices > .review-approve:has(+ .review-reject) { grid-column: 1; }
+  .review-choices > .review-reject { grid-column: 2 / -1; }
+  .review-choices > :last-child:not(:first-child, .review-reject) { grid-column: 1 / 3; }
+  .review-actions { grid-column: 3; display: grid; place-items: center; width: 2.5rem; height: 2.5rem; }
+  .review-actions :deep(.space-menu) { width: 2.5rem; height: 2.5rem; border-color: var(--ui-border-accented); }
   /* A field typed in (Reject's note, AppSheet `.typing`): the pinned choices
      hide, so they never cover the text; Send back stays under its field. */
   :global(.hw-sheet:has(> .typing) > [data-slot="footer"]:has(.review-foot)) { display: none; }
