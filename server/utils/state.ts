@@ -27,7 +27,7 @@ import { machineOfPane } from './machines'
 import { createCodexStatus, dirWritable } from './codexStatus'
 import { runLocal, setCodexKnownWeek } from './quotas'
 import { pmStore } from './pmStore'
-import { asksNotTold, finishOf, userWroteTo, type Finish } from './pmFinish'
+import { asksNotTold, finishOf, holdFinish, userWroteTo, type Finish } from './pmFinish'
 import { projectCoordinatorName } from '../../shared/pm/project'
 import { createHeld, heldFile } from './coreHeld'
 import { writeFileAtomic } from './atomicWrite'
@@ -263,7 +263,7 @@ export function startPolling() {
   onSubmittingChange(scheduleCorePoll)
   const endpoint = process.env.HC_SOCKET
   if (endpoint) {
-    coreAlerts = createCoreAlerts({ settleMs: NOTIFY_SETTLE_MS, current: a => coreSession?.get(a), send: (a, k) => { notifyCorePane(a, k).catch(e => log('notification:', e.message)) } })
+    coreAlerts = createCoreAlerts({ settleMs: NOTIFY_SETTLE_MS, current: a => coreSession?.get(a), send: (a, k, since) => { notifyCorePane(a, k, since).catch(e => log('notification:', e.message)) } })
     coreSession = new CoreSession({ endpoint,
       onEvent: (e, before, after) => coreAlerts?.onEvent(e, before, after),
       onChange: (what) => { if (what !== 'terminal') staleCoreDocs(); scheduleCorePoll() },
@@ -337,7 +337,7 @@ function notifyScreenQuestions(coreStatus: Map<string, string | null | undefined
 // The agent's last message, whole.
 const lastSaid = async (p: Pane) => (await transcripts.chat(p)).items?.findLast(i => i.role === 'assistant' && i.text.trim())?.text ?? ''
 
-async function notifyCorePane(address: string, kind: CoreAlertKind) {
+async function notifyCorePane(address: string, kind: CoreAlertKind, since?: number) {
   const p = state.panes.find(x => x.coreAddress === address)
   if (!p) return
   // Before anything is left out: a turn seen on screen is told too.
@@ -345,7 +345,7 @@ async function notifyCorePane(address: string, kind: CoreAlertKind) {
   if (!about || isViewed(p.id)) return
   // A project task's agent waiting for the user goes into the grouped push of what waits for the user (pmDecisions.ts).
   if (kind === 'needs-you' && await isTaskAgent(address)) return
-  const { event, or, asks } = about
+  const { event, or, task, asks } = about
   const coordinator = await coordinatorAt(address)
   const allowed = (e: NotificationEvent) => notificationAllowed(e, state, p, { machine: p.machine ?? '', ...(coordinator ? { coordinator: coordinator.target } : {}) })
   const ws = state.workspaces.find(w => w.id === p.workspace)
@@ -360,5 +360,7 @@ async function notifyCorePane(address: string, kind: CoreAlertKind) {
     const sent = await pushSend({ title, titleFr, body: where || p.id, tag: `pane-${p.id}`, url: `/#/a/${encodeURIComponent(p.id)}`, badge })
     return sent ? as : undefined
   }
-  if (await send() !== 'ask' && asks) await asksNotTold(pmStore(), address, asks)
+  // Held: the switches and exceptions as they are when it goes.
+  if (task) holdFinish(task, async () => { if (!isViewed(p.id)) await send() }, undefined, since)
+  else if (await send() !== 'ask' && asks) await asksNotTold(pmStore(), address, asks)
 }
