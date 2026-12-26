@@ -7,7 +7,8 @@
 // wakes.jsonl (the coordinators' wake queue, append-only: the last line of an id wins),
 // automations/<KEY>.json (the project's automations and where its tasks stood at the last tick),
 // incidents.json (why agents were gone, newest last: shared/pm/incident.ts),
-// maps/<WS>.json (a workspace's map: shared/pm/workspaceMap.ts).
+// maps/<WS>.json (a workspace's map: shared/pm/workspaceMap.ts),
+// env-trust/<KEY>/<recipe>.json, envs/<id>.json, env-strays.json (approved recipes, environments made, unknown ones: pmEnvTrust.ts, pmEnvironment.ts).
 // Atomic writes (temp file + rename), one at a time. Switched off, every
 // write is refused except turning it back on.
 import { namedAgents } from './settings'
@@ -48,6 +49,8 @@ import type { MapFile } from '../../shared/pm/workspaceMap'
 import { DATA_DIR } from './env'
 import { writeFileAtomic, writeJsonAtomic } from './atomicWrite'
 import type { EnvApproval } from './pmEnvTrust'
+import type { EnvRecord, EnvStrays } from './pmEnvironment'
+import { MAX_ENVS } from '../../shared/pm/environment'
 
 // A project coordinator: the sha256 of its token, its terminal (herdr-core
 // address), where its current turn comes from (said: the user's message), the
@@ -112,7 +115,7 @@ export function createPmStore(dir = path.join(DATA_DIR, 'projects')) {
     tasks: path.join(dir, 'tasks'), runs: path.join(dir, 'runs'), receipts: path.join(dir, 'receipts'), shots: path.join(dir, 'shots'),
     workflows: path.join(dir, 'workflows'), workflowLog: path.join(dir, 'workflow-log'),
     coordinators: path.join(dir, 'coordinators'), replies: path.join(dir, 'replies'), wakes: path.join(dir, 'wakes.jsonl'), automations: path.join(dir, 'automations'),
-    incidents: path.join(dir, 'incidents.json'), maps: path.join(dir, 'maps'), envTrust: path.join(dir, 'env-trust'),
+    incidents: path.join(dir, 'incidents.json'), maps: path.join(dir, 'maps'), envTrust: path.join(dir, 'env-trust'), envs: path.join(dir, 'envs'), envStrays: path.join(dir, 'env-strays.json'),
   }
   let queue: Promise<unknown> = Promise.resolve()
   // Told each task's state changes once saved (pmOnState.ts runs the project's command).
@@ -836,6 +839,28 @@ export function createPmStore(dir = path.join(DATA_DIR, 'projects')) {
       if (list[i]!.addedAt !== project.addedAt) throw new HerdrError('changed', 'The project changed since the recipe was shown: nothing was approved')
       await writeJson(path.join(files.envTrust, list[i]!.key, `${name}.json`), { v: 1, ...a })
     }),
+
+    // The environments made by a recipe, an open one's record until it is proven gone (pmEnvironment.ts).
+    envs: () => readAll<EnvRecord>(files.envs),
+    // Before anything is made. Its recipe's last check, gone, makes room for it.
+    openEnv: (r: EnvRecord) => write(async () => {
+      const all = await readAll<EnvRecord>(files.envs), mine = all.filter(x => x.project === r.project && x.recipe === r.recipe)
+      if ((await fs.readdir(files.envs).catch(() => [])).filter(n => n.endsWith('.json')).length !== all.length) throw new HerdrError('refused', 'The record of an environment cannot be read: no other is made')
+      if (all.some(x => x.id === r.id)) throw new HerdrError('refused', 'Try again')
+      if (mine.some(x => x.state !== 'gone')) throw new HerdrError('refused', 'This recipe\'s last environment is not gone yet')
+      const open = all.filter(x => x.state !== 'gone')
+      if (open.length >= MAX_ENVS) throw new HerdrError('refused', `${MAX_ENVS} environments exist already (${open.map(x => `${x.id}, ${x.recipe} of ${x.project}`).join('; ')}): no other is made until one is gone`)
+      await writeJson(path.join(files.envs, `${r.id}.json`), r)
+      await Promise.all(mine.map(x => fs.rm(path.join(files.envs, `${x.id}.json`), { force: true })))
+    }),
+    // What lists showed that no record names, by where and by which list. A damaged file throws: it is not empty.
+    envStrays: async () => Object.values(await readJson<Record<string, EnvStrays>>(files.envStrays) ?? {}),
+    saveEnvStrays: (key: string, s: EnvStrays) => serial(async () => {
+      const { [key]: was, ...others } = await readJson<Record<string, EnvStrays>>(files.envStrays) ?? {}
+      if (was || s.ids.length) await writeJson(files.envStrays, s.ids.length ? { ...others, [key]: s } : others)
+    }),
+    // Also with projects switched off: what exists is still removed.
+    saveEnv: (r: EnvRecord) => serial(() => writeJson(path.join(files.envs, `${r.id}.json`), r)),
 
     // replace: the caller opened this template and means to change it. Without
     // it, an id already taken is refused: nothing is overwritten by mistake.
