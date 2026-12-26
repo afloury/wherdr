@@ -92,6 +92,7 @@ export interface Task {
   held?: string // an automatic start waits for memory on its machine (memory.ts): the engine starts it once memory is back
   machineWait?: string // the engine's start found this machine (key) unreachable: held, it starts once a machine that fits is back (startHeld, startChained)
   sentinel?: Sentinel // the liveness sentinel's tries at its current step (sentinel.ts)
+  fellBack?: number // the step (its since) at which its worker hit its usage limit and the fallback worker took over: once per step
   reviewWait?: string // the reviewer account its review waits on, in that account's queue (reviewQueue.ts)
   files?: string[] // the files or folders it plans to change (files.ts)
   context?: ContextSpec // read-only context folders of the workspace's other members for its agents (context.ts); wins over its task type's
@@ -428,7 +429,25 @@ export const sameAgent = (a: Who, b: Who) => a.program === b.program && a.agent 
 // Why a task's prefs give its worker or its reviewer a model of another
 // program's family (task add, task edit), or undefined.
 export function modelRefusal(t: Template, task: Pick<Task, 'type' | 'prefs'>, named: readonly NamedAgent[] = []): string | undefined {
-  for (const p of [workerPlan(t, task, named), reviewerPlan(t, task, undefined, named)]) if ('misfit' in p) return p.reason
+  const worker = workerPlan(t, task, named)
+  for (const p of [worker, reviewerPlan(t, task, undefined, named)]) if ('misfit' in p) return p.reason
+  // The task's own fallback (task add --fallback-agent): checked as the workflow's at its save.
+  const fallback = 'program' in worker && (task.prefs?.fallbackAgent || task.prefs?.fallbackModel) ? workerFallback(t, task, named) : undefined
+  if (fallback && 'reason' in fallback) return fallback.reason
+}
+
+// The worker started instead when the worker's account is at its limit (at a
+// start, or mid-step): fallbackAgent and fallbackModel, nearest level first,
+// under the reviewer's rules against the worker ("same": its model). It thinks
+// as hard as the worker. undefined: none set.
+export function workerFallback(t: Template, task: Pick<Task, 'type' | 'prefs'>, named: readonly NamedAgent[] = []): AgentRef & { model: string, effort?: string } | { reason: string, misfit?: true } | undefined {
+  const agent = prefOf(t, task, 'fallbackAgent'), model = prefOf(t, task, 'fallbackModel')
+  if (!agent && !model) return
+  if (!agent || !model) return { reason: 'fallbackAgent and fallbackModel go together' }
+  const worker = workerPlan(t, task, named)
+  if ('reason' in worker) return worker
+  const r = reviewerCheck(worker, agent, model, 'fallbackModel', named)
+  return 'reason' in r || !worker.effort ? r : { ...r, effort: worker.effort }
 }
 
 // Program and model of the reviewer: reviewAgent and reviewModel, nearest

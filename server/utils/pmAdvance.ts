@@ -10,7 +10,7 @@ import { randomUUID } from 'node:crypto'
 import { DONE_CMD, READ_SEP, appendLine, dueText, parseRead, reviewFile, runFiles, runsNow, signalEvent, signalKept, type SignalRead } from '../../shared/pm/advance'
 import { landed, onEvent, type PlannedStep } from '../../shared/pm/steps'
 import { followedBranch } from '../../shared/pm/branchName'
-import { LABEL, agentEnv, agentLine, outsideDirs, duplicateAgents, prefOf, programName, quotaOut, reviewerPlan, runLabels, startBase, taskPlan, tmpDirs, type LabelledTerminal, type Run, type Task } from '../../shared/pm/run'
+import { LABEL, agentEnv, agentLine, outsideDirs, duplicateAgents, prefOf, programName, quotaOut, reviewerPlan, sameAgent, workerFallback, workerPlan, runLabels, startBase, taskPlan, tmpDirs, type LabelledTerminal, type Run, type Task } from '../../shared/pm/run'
 import { taskRun, taskWorker } from '../../shared/pm/attempts'
 import { accountOut } from '../../shared/pm/pace'
 import { codexError } from '../../shared/codexError'
@@ -20,7 +20,8 @@ import { reviewAccount, reviewCap, reviewTurn, reviewerOut, runningReviews } fro
 import { policyIn, readPolicies } from './pacingPolicies'
 import { showIds } from '../../shared/pm/projectKey'
 import { PATH_SETUP, launchFailure, runTerminal } from './coreCreate'
-import { WRITE_SCRIPT, contextFolders, exec, linkSkills, oneStart, prepareGemini, prepareTmp, runOn, saveSession, unconfirmed, workspaceFiles, type PmLaunchDeps } from './pmLaunch'
+import { WRITE_SCRIPT, contextFolders, exec, linkSkills, oneStart, prepareGemini, prepareTmp, runOn, saveSession, startTask, unconfirmed, workspaceFiles, type PmLaunchDeps } from './pmLaunch'
+import { handoverText } from '../../shared/pm/stop'
 import { bindOpencodeTerminal, newOpencodeAccess, trackOpencodeSession } from './opencodeApi'
 import { contextSection } from '../../shared/pm/context'
 import { HerdrError } from './herdr'
@@ -318,6 +319,14 @@ async function advance(deps: PmLaunchDeps, id: string, alive: (r?: Run) => Label
     const out = outOnScreen(q, rv.program, rv.machine, now) ?? accountOut(q, rv.program, rv.machine, now) ?? `${programName(rv.program)} hit its account limit during the review`
     return oneStart(id, 'reviewer', () => reviewer(deps, c, again.text, false, out)).catch(busy)
   }
+  // The worker hit its usage limit at its step (its pane shows it, or it ended on
+  // it): with a fallback set, once per step, the fallback takes the step over.
+  const wk = taskWorker(runs, task)
+  if (plan[s.at]?.holder === 'worker' && wk && wk.state !== 'ended' && task.fellBack !== s.since && !task.stopped
+    && (!!deps.panes?.().find(x => x.coreAddress === wk.terminal)?.usageLimit || (!alive(wk) && why.get(wk.id)?.cause === 'limit'))) {
+    const named = await namedAgents(), fb = workerFallback(c.t, task, named), cur = workerPlan(c.t, task, named)
+    if (fb && 'program' in fb && 'program' in cur && sameAgent(cur, wk) && !sameAgent(fb, wk)) return void await fallBack(deps, c, wk, !!alive(wk))
+  }
   const due = dueText(plan, s)
   if (!due) return
   const worker = taskWorker(runs, task)
@@ -349,6 +358,19 @@ async function advance(deps: PmLaunchDeps, id: string, alive: (r?: Run) => Label
   const again = ws.changed ? ['', '', 'The workspace\'s instructions files changed: follow them from now on.', '', ...ws.lines].join('\n') : ''
   await deps.call('terminal.send', { terminal: worker!.terminal, text: showIds([c.p], `${due.text}\n\n${appendLine(files.note)}${again}`) }, 30000)
   await deps.store.logTask({ ...ws.task, step: told, run: worker!.id }, 'engine', `${plan[s.at]!.id}: sent to the worker`)
+}
+
+// The worker on its usage limit ends; its fallback starts in the same worktree,
+// told the earlier agent's work is there (pmLaunch.ts picks it by task.fellBack).
+async function fallBack(deps: PmLaunchDeps, { task, plan }: Ctx, wk: Run, live: boolean) {
+  const s = task.step!, why = `${programName(wk.program)} hit its usage limit`
+  if (live) await killTerminal(deps, wk.terminal!).catch(() => {})
+  await deps.store.saveRun({ ...wk, state: 'ended', endedBy: 'stopped' })
+  const noted = await deps.store.logTask({ ...task, fellBack: s.since }, 'engine', `${plan[s.at]!.id}: ${why} (${wk.program} ${wk.model}): the fallback worker takes the step over in the same worktree`)
+  const handover = handoverText({ ...noted, stopped: { by: 'the engine', why, at: Date.now() } }, plan, wk.branch, wk)
+  const started = await startTask(deps, task.id, { handover, revive: true })
+  // The handover gives the step's text: not sent again.
+  if (started.state === 'working' && started.step) await deps.store.saveTask({ ...started, step: { ...started.step, told: started.step.since } })
 }
 
 // The reviewer's turn: its file written, then the running reviewer told, or a

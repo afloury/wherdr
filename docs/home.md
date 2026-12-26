@@ -262,7 +262,7 @@ account of the same program (a subscription and an API key) or launch options su
 `--thinking medium`. Each one has a name (`omp-sub`), the program it runs (claude, codex,
 omp, opencode or gemini: wherdr reads its conversation, choices and status as that program's), the command
 (`omp-sub --thinking medium`) and the machines that have it; *Add named agent*, then edit or
-remove a row. A workflow names it in `prefs.agent`, `reviewAgent` or `reviewFallbackAgent`
+remove a row. A workflow names it in `prefs.agent`, `reviewAgent`, `fallbackAgent` or `reviewFallbackAgent`
 ([Worker and reviewer agents](project-management.md#worker-and-reviewer-agents)). The list
 follows you on every device and is read by the engine.
 

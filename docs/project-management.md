@@ -304,8 +304,8 @@ its message under the field and keeps what you typed.
   the task's log (*deleted the remote branch task/WHR-12*). Off: branches stay,
   for teams that keep them. See [Workflow](#workflow) for when a branch stays.
 - **Agents**: the worker and the reviewer its tasks start with, each with an
-  optional model (empty: the agent's default), and the reviewer's optional
-  **Fallback** (see [Reviewer fallback](#reviewer-fallback)).
+  optional model (empty: the agent's default), and an optional **Fallback**
+  for each (see [Fallback agents](#fallback-agents)).
 - **Worktree setup**: what wherdr prepares in a new task's worktree before its
   worker first starts, so the worker does not rebuild it. Short help lines sit
   above its fields, laid out in two columns on a computer and one on the phone.
@@ -655,7 +655,7 @@ answered says *Replaced*.
 
 #### Worker and reviewer agents
 
-`agent` and `reviewAgent` (and `reviewFallbackAgent`) are `claude`, `codex`,
+`agent` and `reviewAgent` (and `fallbackAgent`, `reviewFallbackAgent`) are `claude`, `codex`,
 `omp`, `opencode` or `gemini`: the programs the engine starts with a pinned model and a first message
 (`exec omp --model <model> '<message>'`; an omp model may be a fuzzy name or
 `provider/model`). wherdr records an omp worker's session file once omp has
@@ -792,7 +792,7 @@ workflow chart shows it after the model (*Claude · opus · effort high*); an
 agent whose program takes no effort setting is started without one, and both
 say *effort not supported by <program>*.
 
-#### Reviewer fallback
+#### Fallback agents
 
 The workflow's `prefs` (template, task type or task, the nearest wins) say
 which agents a task uses: `agent` and `model` for the worker, `reviewAgent`
@@ -833,6 +833,28 @@ and on the review step of the task sheet's Plan. The next review uses the
 review agent again once its quota is back. Leave both out (as in the example
 templates) for no fallback: nothing changes, the review waits for the review
 agent.
+
+`fallbackAgent` and `fallbackModel`, always set together, do the same for the
+worker, under the same rules (another model than the worker's, or `"same"`)
+and the same checks at save; set them under the project sheet's Agents (the
+**Fallback** next to the worker) or for one task with
+`task add`/`task edit --fallback-agent <agent> --fallback-model <model>`:
+
+- **At its start**: when the worker's account is out of quota on the task's
+  machine, the fallback starts instead (*Claude out of quota until 14:52: the
+  fallback worker starts instead (codex gpt-6.1-sol)*). The pace of automatic
+  starts then reads the fallback's account.
+- **Mid-step**: when a running worker hits its usage limit (its card shows
+  *Usage limit reached*, or it ended on an *account limit* incident), the
+  engine ends it and starts the fallback in the same worktree, with a handover
+  note saying the earlier agent's work is there, as a stopped task's agent
+  change does (*work: Claude hit its usage limit (claude claude-opus-5-5): the
+  fallback worker takes the step over in the same worktree*). At most once per
+  step: a fallback that hits its own limit waits for the reset.
+
+With no worker fallback set, nothing changes: the worker waits for its reset
+(and *Resume at reset*). omp has no quota reading, so no fallback ever starts
+because of omp's quota.
 
 #### Review queue and re-reviews
 
