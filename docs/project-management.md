@@ -763,6 +763,11 @@ the line where it starts (*started the task · Worker omp-api*, *review: started
 the reviewer · Reviewer codex*). `autopilot show` gives each machine's agents at
 work by name (*agents omp-api, 2 claude*).
 
+A task's worker or reviewer that hits its account's usage limit can be handed to another agent
+from its limit card, its Home row's menu or the task sheet's ⋯: **Continue with…** stops it,
+changes the task's `agent` (or `reviewAgent`) as `task edit --agent` does, and continues the task,
+said in its History ([Continue with another agent](quotas.md#continue-with-another-agent)).
+
 #### Reasoning effort
 
 `prefs.effort` and `prefs.reviewEffort` (template, task type or task, the
