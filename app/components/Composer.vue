@@ -173,7 +173,7 @@ function guardSend() {
   justSentTimer = setTimeout(() => { justSent.value = false }, SEND_GUARD_MS)
 }
 onBeforeUnmount(() => clearTimeout(justSentTimer))
-const stopMode = computed(() => Boolean(!readOnly.value && !justSent.value && props.pane && props.pane.agent && (props.pane.status === 'working' || shellRun.value) && fieldEmpty.value))
+const stopMode = computed(() => Boolean(!readOnly.value && !connecting.value && !justSent.value && props.pane && props.pane.agent && (props.pane.status === 'working' || shellRun.value) && fieldEmpty.value))
 // Claude Code's grayed-out suggestion (see parseClaudeSuggestion): placeholder of the
 // empty field; Tab puts it in the field, without sending it. A touch screen has no Tab:
 // a "Use" button inside the field, on the right, does the same (`suggestTap`).
@@ -280,6 +280,7 @@ const hint = computed(() => desk.value && !stopMode.value)
 
 // A task's agent told something: if it waited on a question, its task leaves Tasks to review at once (POST /api/pm/answer).
 const answered = (p?: Pane) => { if (p?.task && p.coreAddress) api('/api/pm/answer', { id: p.task, terminal: p.coreAddress }).then(taskChanged, () => {}) }
+const CONNECTING_WAIT = 'Still connecting: try again in a moment'
 async function submit() {
   if (readOnly.value) return toast(t('Sending unavailable offline'), true)
   if (stopMode.value) return interrupt()
@@ -293,6 +294,7 @@ async function submit() {
   const typed = typedText.value
   const body = messageBody(typed, pastes, paths)
   if (!body || sending.value) return
+  if (connecting.value) return toast(t(CONNECTING_WAIT), true)
   // The ticks since the last message go after it, never after a slash command.
   const block = isSlashCommand(body) ? null : checklist.takeBlock()
   const msg = block ? `${body}\n\n${block.text}` : body
@@ -361,6 +363,7 @@ async function submit() {
 // ChatView.vue): the same route as a typed one; the draft stays as it is.
 async function sendText(msg: string) {
   if (readOnly.value) return toast(t('Sending unavailable offline'), true)
+  if (connecting.value) return toast(t(CONNECTING_WAIT), true)
   if (!claimSend(props.paneId, msg)) return toast(t('Already sent'))
   const p = props.pane
   if (p?.status === 'working') sentWhileWorking.value = true
@@ -692,6 +695,7 @@ const SLASH: Record<string, [string, string][]> = {
 function openPlus() {
   const p = props.pane
   if (!p) return
+  if (connecting.value) return toast(t(CONNECTING_WAIT), true)
   const items: MenuItem[] = [
     { label: t('Photo or screenshot'), icon: 'i-lucide-image', run: () => fileInput.value?.click() },
     { label: p.agent === 'claude' ? t('File (PDF, text, code)') : t('File (text, code)'), icon: 'i-lucide-paperclip', run: () => anyFileInput.value?.click() },
@@ -766,7 +770,7 @@ defineExpose({
     <div v-if="pane?.agent === 'codex' && pane.codexField && !interrupting" class="composer-notice codex-field" role="status">
       <UIcon name="i-lucide-text-cursor-input" class="notice-icon" />
       <span class="restart-text" :title="codexFieldHint">{{ tl('In Codex’s field:', 'Dans le champ de Codex :') }} <code>{{ pane.codexField }}</code></span>
-      <button type="button" class="notice-btn" :disabled="readOnly || clearingField" :title="codexFieldHint" @click="clearCodexField">{{ tl('Clear', 'Vider') }}</button>
+      <button type="button" class="notice-btn" :disabled="readOnly || connecting || clearingField" :title="codexFieldHint" @click="clearCodexField">{{ tl('Clear', 'Vider') }}</button>
       <button v-if="!termShown" type="button" class="notice-btn" @click="emit('showTerminal')"><UIcon name="i-lucide-terminal" /><span class="notice-label">{{ t('View terminal') }}</span></button>
     </div>
     <!-- Questions of the agent's last message the draft does not answer yet
