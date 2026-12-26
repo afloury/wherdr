@@ -47,7 +47,8 @@ their cwd, else a new one. A tab of one terminal not named in herdr-app's layout
 through that terminal's `herdr.title`; closing a tab or a space kills each of its terminals.
 **Split right**, **Split down** and **Split with agent…** start the new terminal with its tab's `herdr.space` / `herdr.tab` (from the labels or
 the layout); a folder tab gets a wherdr-own `wherdr.tab` label on both terminals, which herdr-app
-ignores (a terminal's `cwd` stays its start folder, so the space holds). The split layout is
+ignores; the new terminal also gets `wherdr.folder` (its source's folder), so a split started in
+another folder (**Open in split** on a folder path) stays in the source's tab. The split layout is
 wherdr's own: a tree per tab (leaves are core addresses) in the synced setting `tabSplits`, never
 written to herdr-app's document; a pane missing from it goes at the bottom. Move and renaming a tab
 named in the layout stay in herdr-app.
