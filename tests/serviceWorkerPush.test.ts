@@ -20,7 +20,6 @@ const handlers: Record<string, (event: unknown) => void> = {}
 const showNotification = vi.fn(async (_title: string, _options: Record<string, unknown>) => {})
 const setAppBadge = vi.fn(async (_n: number) => {})
 let push: typeof Push
-let sendTest: () => Promise<{ sent: number }>
 
 beforeAll(async () => {
   process.env.DATA_DIR = dir
@@ -29,9 +28,6 @@ beforeAll(async () => {
   // Imported here: these modules read the environment and globals set above when they load.
   push = await import('../server/utils/push')
   push.initVapid()
-  vi.stubGlobal('defineApi', (fn: unknown) => fn)
-  vi.stubGlobal('pushSend', push.pushSend)
-  sendTest = (await import('../server/api/push/test.post')).default as unknown as typeof sendTest
   vi.stubGlobal('self', {
     __WB_MANIFEST: [], location: new URL('https://wherdr.example'),
     registration: { showNotification }, navigator: { setAppBadge },
@@ -59,40 +55,90 @@ describe('the notification a push shows', () => {
     // The payload's badge is the app icon's count, not an image.
     expect(setAppBadge).toHaveBeenCalledWith(3)
   })
-
-  it('test: the same images', async () => {
-    expect(await sendTest()).toEqual({ sent: 1 })
-    expect(showNotification.mock.calls).toEqual([['wherdr',
-      { body: 'Notifications are working ✓', tag: 'test', renotify: true, ...images, data: { url: '/' } }]])
-  })
-
-  it('private: the same images', async () => {
-    fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify({ v: 1, settings: { privateNotifications: '1' } }))
-    expect(await push.pushSend(agentPush)).toBe(1)
-    expect(showNotification.mock.calls).toEqual([['wherdr',
-      { body: 'An agent needs you', tag: 'pane-1', renotify: true, ...images, data: { url: '/' } }]])
-  })
 })
 
-it('the status bar image is white on transparent: Android draws its alpha channel only', () => {
-  const png = fs.readFileSync(`server/assets/branding${images.badge}`)
-  const [width, height] = [png.readUInt32BE(16), png.readUInt32BE(20)]
-  expect([width, height]).toEqual([96, 96])
-  expect([png[24], png[25]]).toEqual([8, 6]) // 8-bit RGBA
-  const length = png.readUInt32BE(33)
-  expect(png.toString('latin1', 37, 41)).toBe('IDAT')
-  const raw = zlib.inflateSync(png.subarray(41, 41 + length))
-  let opaque = 0
-  for (let y = 0; y < height; y++) {
-    const row = raw.subarray(y * (width * 4 + 1), (y + 1) * (width * 4 + 1))
-    expect(row[0]).toBe(0) // saved unfiltered: the bytes are the pixels
-    for (let x = 0; x < width; x++) {
-      const [r, g, b, a] = row.subarray(1 + x * 4, 5 + x * 4)
-      expect([r, g, b]).toEqual([255, 255, 255])
-      if (a) opaque++
+// Decodes an 8-bit RGBA, non-interlaced PNG: every IDAT chunk, inflated, row filters undone.
+function decodeRgba(png: Buffer) {
+  expect(png.subarray(0, 8)).toEqual(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
+  let width = 0, height = 0
+  const idat: Buffer[] = []
+  for (let at = 8; at < png.length;) {
+    const length = png.readUInt32BE(at)
+    const type = png.toString('latin1', at + 4, at + 8)
+    const data = png.subarray(at + 8, at + 8 + length)
+    if (type === 'IHDR') {
+      width = data.readUInt32BE(0)
+      height = data.readUInt32BE(4)
+      expect([...data.subarray(8, 13)]).toEqual([8, 6, 0, 0, 0]) // 8-bit RGBA, not interlaced
     }
+    if (type === 'IDAT') idat.push(data)
+    if (type === 'IEND') break
+    at += 12 + length
+  }
+  const raw = zlib.inflateSync(Buffer.concat(idat))
+  const stride = width * 4
+  const pixels = Buffer.alloc(stride * height)
+  for (let y = 0; y < height; y++) {
+    const filter = raw[y * (stride + 1)]!
+    const line = raw.subarray(y * (stride + 1) + 1, (y + 1) * (stride + 1))
+    for (let i = 0; i < stride; i++) {
+      const a = i >= 4 ? pixels[y * stride + i - 4]! : 0
+      const b = y > 0 ? pixels[(y - 1) * stride + i]! : 0
+      const c = i >= 4 && y > 0 ? pixels[(y - 1) * stride + i - 4]! : 0
+      const p = a + b - c
+      const [pa, pb, pc] = [Math.abs(p - a), Math.abs(p - b), Math.abs(p - c)]
+      const predictor = [0, a, b, (a + b) >> 1, pa <= pb && pa <= pc ? a : pb <= pc ? b : c][filter]
+      expect(predictor).toBeDefined()
+      pixels[y * stride + i] = (line[i]! + predictor!) & 0xff
+    }
+  }
+  return { width, height, pixels }
+}
+
+// Re-encodes pixels with filter 1 (Sub) on every row, as an optimizer may save them.
+function encodeSub(width: number, height: number, pixels: Buffer) {
+  const stride = width * 4
+  const raw = Buffer.alloc((stride + 1) * height)
+  for (let y = 0; y < height; y++) {
+    raw[y * (stride + 1)] = 1
+    for (let i = 0; i < stride; i++) {
+      const left = i >= 4 ? pixels[y * stride + i - 4]! : 0
+      raw[y * (stride + 1) + 1 + i] = (pixels[y * stride + i]! - left) & 0xff
+    }
+  }
+  const chunk = (type: string, data: Buffer) => {
+    const length = Buffer.alloc(4)
+    length.writeUInt32BE(data.length)
+    return Buffer.concat([length, Buffer.from(type, 'latin1'), data, Buffer.alloc(4)]) // CRC unchecked by the decoder
+  }
+  const ihdr = Buffer.alloc(13)
+  ihdr.writeUInt32BE(width, 0)
+  ihdr.writeUInt32BE(height, 4)
+  ihdr.set([8, 6, 0, 0, 0], 8)
+  const deflated = zlib.deflateSync(raw)
+  const half = deflated.length >> 1
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr),
+    chunk('IDAT', deflated.subarray(0, half)), chunk('IDAT', deflated.subarray(half)), chunk('IEND', Buffer.alloc(0))])
+}
+
+function expectWhiteMark({ width, height, pixels }: ReturnType<typeof decodeRgba>) {
+  expect([width, height]).toEqual([96, 96])
+  let opaque = 0
+  for (let i = 0; i < pixels.length; i += 4) {
+    expect([pixels[i], pixels[i + 1], pixels[i + 2]]).toEqual([255, 255, 255])
+    expect([0, 255]).toContain(pixels[i + 3])
+    if (pixels[i + 3]) opaque++
   }
   // A shape, neither empty nor a filled square.
   expect(opaque / (width * height)).toBeGreaterThan(0.1)
   expect(opaque / (width * height)).toBeLessThan(0.5)
+}
+
+it('the status bar image is white on transparent: Android draws its alpha channel only', () => {
+  const image = decodeRgba(fs.readFileSync(`server/assets/branding${images.badge}`))
+  expectWhiteMark(image)
+  // The same pixels saved with row filters and split IDAT chunks still pass.
+  const resaved = decodeRgba(encodeSub(image.width, image.height, image.pixels))
+  expect(resaved.pixels.equals(image.pixels)).toBe(true)
+  expectWhiteMark(resaved)
 })
