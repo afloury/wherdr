@@ -73,12 +73,19 @@ const armHomeDeadline = () => { clearTimeout(homeDeadline); homeLate.value = fal
 // Counted from when the sections can read: herdr-core in, the list shown (its pollers mounted).
 watch([() => st.value.ok, homeShown], ([ok, shown]) => { if (ok && shown && !homeListReady.value) armHomeDeadline() }, { immediate: true })
 onBeforeUnmount(() => clearTimeout(homeDeadline))
-const listShown = computed(() => homeListReady.value || (offlineView.value && netDown.value))
+// Or once connecting lasts long enough to be said: the agents alone, the other
+// sections joining in one paint when their reads have ended.
+const connectingShown = useDelayedFlag(connecting, CONNECTING_TAG_MS)
+const savedShown = ref(false)
+watch(connectingShown, (v) => { if (v && cachedAt.value !== null) savedShown.value = true })
+const keptShown = computed(() => offlineView.value && netDown.value)
+const agentsOnly = computed(() => !homeListReady.value && !keptShown.value && savedShown.value)
+const listShown = computed(() => homeListReady.value || keptShown.value || agentsOnly.value)
 // Only with the live link up: a read failed while the network was still down
 // (a reloaded page, the state kept offline) keeps the skeletons, not the error.
 // Shown while a section never loaded; its next successful read (a poll, a wake) clears it.
-const homeLoadError = computed(() => linkShown.value && st.value.ok && !homeSectionsLoaded() && (homeLoadEnded() || homeLate.value))
-watchEffect(() => { if (!homeListReady.value && st.value.ok && !offlineView.value && (homeSectionsLoaded() || homeLoadError.value)) homeListReady.value = true })
+const homeLoadError = computed(() => linkShown.value && !connecting.value && st.value.ok && !homeSectionsLoaded() && (homeLoadEnded() || homeLate.value))
+watchEffect(() => { if (!homeListReady.value && st.value.ok && !offlineView.value && !connecting.value && (homeSectionsLoaded() || homeLoadError.value)) homeListReady.value = true })
 function retryHomeLoad() {
   resetHomeLoad()
   armHomeDeadline()
@@ -93,15 +100,19 @@ function retryHomeLoad() {
 // fail only later) reads again when the live link comes up and on every wake
 // (visible, pageshow, online, focus): no Try again and no wait for the next
 // poll once the network is back.
-watch([linkShown, socketWake], ([up]) => {
+watch([() => linkShown.value && !connecting.value, socketWake], ([up]) => {
   if (up && homeShown.value && !homeSectionsLoaded()) retryHomeLoad()
 })
 const homeSkeleton = useDelayedFlag(computed(() => !listShown.value && !homeLoadError.value && !(linkShown.value && !st.value.ok && !!st.value.error)))
 const counts = computed(() => tabCounts(...counted(projectFocus.value), machineBarSelection.value))
 
+// No state yet and no failure either: neither offline nor unavailable is said.
+const stateUnknown = computed(() => !st.value.ok && !st.value.error && !netDown.value)
 const conn = computed(() => {
   if (offlineView.value) return { ok: false, text: t('offline'), idle: false }
-  if (!linkShown.value) return { ok: false, text: everOpen.value ? t('offline — reconnecting…') : t('connecting…'), idle: !everOpen.value }
+  if (connectingShown.value) return { ok: false, text: t('connecting…'), idle: true }
+  if (stateUnknown.value) return { ok: false, text: 'wherdr v3', idle: true }
+  if (!linkShown.value) return { ok: false, text: t('offline — reconnecting…'), idle: false }
   if (!st.value.ok) return { ok: false, text: t('herdr-core unavailable'), idle: false }
   return { ok: true, text: 'wherdr v3', idle: false }
 })
@@ -163,7 +174,7 @@ const onlineMachines = computed(() => stateShown.value.online.map(m => ({
   quotas: showQuotas.value ? machineQuotaRows(homeQuotas.value, baseKeyOf(m), hiddenAgents.value) : [],
   api: machineApi(baseKeyOf(m)),
 })))
-const stateAway = computed(() => stateShown.value.away.map(m => ({
+const stateAway = computed(() => (stateUnknown.value ? [] : stateShown.value.away).map(m => ({
   m, name: machineName(m.key) || m.label || t('This machine'), state: t(STATE_LABEL[m.status]),
   known: agents.value.filter(p => (p.machine || '') === m.key && !isCoordinatorPane(p)).length,
 })))
@@ -240,6 +251,7 @@ const barEntries = computed<TabEntry[]>(() => machineBarShown.value.map((id) => 
   const mine = listed.length ? listed : id === soloMachine.value.key ? [soloMachine.value] : []
   const status: MachineInfo['status'] = mine.some(m => m.status === 'online') ? 'online' : mine.some(m => m.status === 'connecting') ? 'connecting' : 'offline'
   const label = (listed.length ? machineName(listed[0]!.key) : mine[0]?.label) || id || t('This machine')
+  if (stateUnknown.value) return { id, label, status: null, title: label, n, group: false, none }
   return { id, label, status, title: `${label} · ${t(STATE_LABEL[status])}`, n, group: false, none }
 }))
 // Project tabs (useProjectBar.ts), above the coordinators: each counts its work on the machine tab.
@@ -567,17 +579,17 @@ function resetListWidth() {
     <Transition :name="swipeDirection < 0 ? 'home-next' : 'home-prev'" @before-leave="retireHomeContent">
     <div :key="machineBarPick ?? BAR_ALL" ref="homeScroll" class="scroll home-pane">
       <OfflineNote v-if="(offlineView && cachedAt) || netDown" class="home-offline" :label="offlineView && cachedAt ? t('Last known state') : undefined" :at="cachedAt" date-style="medium" />
-      <div v-if="linkShown && !st.ok" class="notice">
+      <div v-if="linkShown && !st.ok && !stateUnknown" class="notice">
         {{ t('herdr-core is not responding') }}{{ st.error ? tl(`: ${t(st.error)}`, ` : ${t(st.error)}`) : '' }}.<br>
         {{ t(coreHint.text) }}<template v-if="coreHint.link"> <a :href="FIRST_LAUNCH_URL" target="_blank" rel="noopener">{{ t(coreHint.link) }}</a>.</template>
       </div>
       <div v-if="showCounters && agents.length" class="stats">
         <div v-for="c in stats" :key="c.s" class="stat" :class="[c.s, { zero: !c.n }]">
-          <b v-if="listShown"><StatNumber :id="c.s" :value="c.n" /></b><USkeleton v-else as="b" class="stat-skel" aria-hidden="true" />
+          <b v-if="listShown && !agentsOnly"><StatNumber :id="c.s" :value="c.n" /></b><USkeleton v-else as="b" class="stat-skel" aria-hidden="true" />
           <span><i />{{ c.label }}</span>
         </div>
       </div>
-      <template v-if="listShown">
+      <template v-if="listShown && !agentsOnly">
       <QuotaStrip :rows="listQuotas" :api="listApi" :class="{ 'after-stats': showCounters && agents.length }" />
       <MachineQuotaBlocks v-if="!oneMachine" :blocks="machineQuotaBlocks" />
       </template>
@@ -587,21 +599,23 @@ function resetListWidth() {
       <!-- Mounted while hidden: each section reads its data, shown once all have. -->
       <div v-show="listShown && !homeSkeleton" data-testid="home-sections">
       <!-- Reviews first: right under Alfred, above a long Coordinators section. -->
-      <AlfredRow v-if="st.ok" />
+      <div v-show="!agentsOnly"><AlfredRow v-if="st.ok" /></div>
       <!-- Project tabs: a tap focuses everything under them on that project. -->
-      <HomeTabRow v-if="st.ok && projectRowShown" :entries="projectEntries" :pick="projectBarPick" :bar-style="projectBarStyle" :label="tl('Projects shown')" testid="project-bar" :menu="projectMenuItems" @pick="pickProject" />
+      <HomeTabRow v-if="st.ok && projectRowShown && !agentsOnly" :entries="projectEntries" :pick="projectBarPick" :bar-style="projectBarStyle" :label="tl('Projects shown')" testid="project-bar" :menu="projectMenuItems" @pick="pickProject" />
       <div class="project-panes">
       <Transition :name="swipeDirection < 0 ? 'home-next' : 'home-prev'" @before-leave="retireHomeContent">
       <div :key="projectBarPick ?? BAR_ALL" class="home-pane">
-      <div v-if="focusEmpty" class="focus-empty" data-testid="project-focus-empty">
+      <div v-if="focusEmpty && !agentsOnly" class="focus-empty" data-testid="project-focus-empty">
         <p>{{ focusMessage }}</p>
         <div class="focus-empty-acts">
           <UButton v-for="b in [{ id: BAR_ALL, label: tl('All machines') }, ...focusPlaces]" :key="b.id" color="neutral" variant="outline" size="lg" @click="pickBar(b.id)">{{ b.label }}</UButton>
         </div>
       </div>
-      <NeedsYouCard v-if="st.ok" />
-      <ReviewCard v-if="st.ok" />
-      <CoordinatorsSection v-if="st.ok" />
+      <div v-show="!agentsOnly" data-testid="home-read-sections">
+        <NeedsYouCard v-if="st.ok" />
+        <ReviewCard v-if="st.ok" />
+        <CoordinatorsSection v-if="st.ok" />
+      </div>
 
       <LoginIncidentBanner v-if="st.ok" />
       <OpenNetworkBanner />
@@ -642,7 +656,7 @@ function resetListWidth() {
       </div>
       <p v-else-if="onlineMachines.length && !stateGroups.length && !focusEmpty" class="machine-empty state-empty">{{ t('No agents yet.') }}</p>
       <!-- No agent row (Alfred and coordinators have their own): the first project's setup, while there is none. -->
-      <HomeSetupHint v-if="st.ok && !stateGroups.length" />
+      <HomeSetupHint v-if="st.ok && !stateGroups.length && !agentsOnly" />
       </div>
       </Transition>
       </div>

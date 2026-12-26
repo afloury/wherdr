@@ -1819,7 +1819,7 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
   // no conversation yet, not the folder's guess, which may be that one too.
   // Where the tty cannot be read or has no such file, that guess (locateOmp)
   // is all there is.
-  async function locateOmpPane(pane: TranscriptPane): Promise<Loc | null> {
+  async function locateOmpPane(pane: TranscriptPane, fresh = false): Promise<Loc | null> {
     if (!ttyOf) return locateOmp(pane)
     const proc = await paneProcess(pane.id, 'omp')
     if (!proc || !Number.isSafeInteger(proc.pid) || proc.pid <= 0) return locateOmp(pane)
@@ -1830,7 +1830,9 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
     try {
       // Dated before it is read: a file rewritten in between reads as too old
       // (the next look finds it), never as the previous omp's.
-      const written = (await fs.stat(crumbFile)).mtimeMs
+      const written = (await fs.stat(crumbFile, { fresh })).mtimeMs
+      // An older binding, even with --continue, cannot verify a waiting message.
+      if (fresh && (!pane.bornAt || written < pane.bornAt)) return null
       const continues = Array.isArray(proc.argv) && proc.argv.some((a: unknown) => OMP_CONTINUES.test(String(a)))
       if (pane.bornAt && written < pane.bornAt - OMP_STALE_SLACK && !continues) return null
       crumb = await fs.readFile(crumbFile)
@@ -1903,7 +1905,8 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
   // `fresh`: a cached "no file" is not trusted (a brand new Claude writes its
   // transcript with its first message, within those 8 s). An omp pane's "no file"
   // is kept OMP_MISS_MS only, `fresh` or not: omp's file comes with its first reply.
-  async function locate(pane: TranscriptPane, fresh = false): Promise<Loc | null> {
+  // `exact`: looked for now, whatever was found before; a failed look is no location.
+  async function locate(pane: TranscriptPane, fresh = false, exact = false): Promise<Loc | null> {
     // Command Code resolves through the machine's census-backed helper —
     // never the pane-id/session caches, and never agentSession. Any earlier
     // legacy entry for this pane is dropped so a later agent transition
@@ -1920,18 +1923,19 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
       return l
     }
     const hit = locCache.get(pane.id)
-    if (hit && (hit.loc || !fresh) && Date.now() - hit.at < (hit.loc || (pane.agent !== 'omp' && pane.agent !== 'pi') ? 8000 : OMP_MISS_MS) && hit.session === pane.agentSession) return hit.loc
+    if (!exact && hit && (hit.loc || !fresh) && Date.now() - hit.at < (hit.loc || (pane.agent !== 'omp' && pane.agent !== 'pi') ? 8000 : OMP_MISS_MS) && hit.session === pane.agentSession) return hit.loc
     let loc: Loc | null = null
     let failed = false
     try {
       if (pane.agent === 'devin') {
         const proc = await paneProcess(pane.id, 'devin')
-        const id = proc ? await devinSession(fs, home, proc, fs === localFs) : pane.agentSession
+        // Exact: held locks and descriptors only, never the launch arguments.
+        const id = proc ? await devinSession(fs, home, exact ? { ...proc, argvExact: false } : proc, fs === localFs) : pane.agentSession
         const file = id && devin.pathOf(id)
         if (file) loc = { file, session: id! }
       } else if (pane.agent === 'agy') {
         const proc = await paneProcess(pane.id, 'agy')
-        const guess = proc ? await agySession(fs, home, proc, fs === localFs) : null
+        const guess = proc ? await agySession(fs, home, exact ? { ...proc, argvExact: false } : proc, fs === localFs) : null
         const id = guess ? guess.id : pane.agentSession
         const file = id && agy.pathOf(id)
         if (file) loc = { file, session: id! }
@@ -1972,8 +1976,10 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
         const proc = await paneProcess(pane.id, 'claude')
         if (proc) loc = await locateClaude(proc)
       }
-      if (!loc && pane.agent === 'omp') loc = await locateOmpPane(pane)
+      if (!loc && pane.agent === 'omp') loc = await locateOmpPane(pane, exact)
     } catch { failed = true }
+    // Only a verified conversation can refresh the display cache during this check.
+    if (exact && (!loc || loc.guessed)) return null
     // Failed read (SSH, timeout): we keep the last known file rather
     // than conclude "no conversation" (the view would empty for a second).
     if (failed) {
@@ -2363,15 +2369,18 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
   // opts.from  : re-read the bottom from this byte (continuity with older pages)
   // opts.before: load the older slice ending at this byte
   // opts.fresh : look for the file again if none was found lately (see locate)
+  // opts.exact : look for the file now, no cached place trusted (see locate)
   // opts.anchor: token as the client sent it, for the join check (anchorOf),
   //              when `since` was dropped (list the server no longer knows)
-  async function chatOnce(pane: TranscriptPane, opts: { since?: string, from?: number | null, before?: number | null, fresh?: boolean, anchor?: string } = {}): Promise<ChatResponse> {
+  async function chatOnce(pane: TranscriptPane, opts: { since?: string, from?: number | null, before?: number | null, fresh?: boolean, exact?: boolean, anchor?: string } = {}): Promise<ChatResponse> {
     if (!hasTranscript(pane.agent)) return { available: false, reason: 'unsupported' }
+    // A daemon pin, launch arguments or a folder match do not identify the active session.
+    if (opts.exact && !pane.agentSession && ['codex', 'pi', 'opencode', 'gemini'].includes(pane.agent!)) return { available: false, reason: 'not_found' }
     if (pane.agent === 'codex' && codexHistory) {
       const history = await codexHistory.chat(pane, opts)
       if (history) return history
     }
-    const loc = await locate(pane, Boolean(opts.fresh))
+    const loc = await locate(pane, Boolean(opts.fresh), Boolean(opts.exact))
     if (!loc) return { available: false, reason: pane.agent === 'opencode' && opencodeUnsupported.has(pane.id) ? 'unsupported' : 'not_found' }
     if (pane.agent === 'devin') {
       const r = await devin.chat({ ...pane, agentSession: loc.session }, opts)
@@ -2496,7 +2505,7 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
 
   // Command Code post-read currency & generation check: at most one internal
   // re-attempt if the generation detached mid-read, or not_found when gone.
-  async function chat(pane: TranscriptPane, opts: { since?: string, from?: number | null, before?: number | null, fresh?: boolean, anchor?: string } = {}): Promise<ChatResponse> {
+  async function chat(pane: TranscriptPane, opts: { since?: string, from?: number | null, before?: number | null, fresh?: boolean, exact?: boolean, anchor?: string } = {}): Promise<ChatResponse> {
     if (pane.agent !== 'cmd') return await chatOnce(pane, opts)
     for (let attempt = 0; ; attempt++) {
       const r = await chatOnce(pane, opts)
