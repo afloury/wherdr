@@ -31,6 +31,8 @@ export function useTaskActions(card: () => Card | undefined, changed: (id: strin
   const error = computed({ get: () => now().error ?? '', set: (v: string) => { if (card()) set(card()!.id, { error: v }) } })
   // An action's outcome on a task, whichever is on screen now.
   const failed = (id: string) => !!(of.value[id]?.error || of.value[id]?.refused)
+  // An error kept on the task it happened on (a request the sheet runs itself: an answer, Seen, Snooze).
+  const setError = (id: string, v: string) => set(id, { error: v })
   // Forget a task's state (it left the list).
   const forget = (id: string) => { if (of.value[id]) { const { [id]: _, ...rest } = of.value; of.value = rest } }
   let runs = 0
@@ -83,7 +85,7 @@ export function useTaskActions(card: () => Card | undefined, changed: (id: strin
   watch(() => card()?.yourTurn, (b) => { const c = card(); if (c && of.value[c.id]?.refused && b !== of.value[c.id]!.refused) set(c.id, { refused: '' }) })
   const id = () => card()!.id
   return {
-    busy, error, pressing, refused, failed, forget, moved, run, press,
+    busy, error, pressing, refused, failed, setError, forget, moved, run, press,
     start: () => run(() => startTaskApi(id(), undefined, card()!.sameFiles ? true : undefined)),
     resume: (how: Resume) => run(() => resumeTaskApi(id(), how)),
     decide: (choice: Choice) => run(() => api('/api/pm/decide', { id: id(), choice })),
