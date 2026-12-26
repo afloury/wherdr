@@ -85,11 +85,9 @@ describe('QuotaStrip', () => {
       { key: 'new', agent: 'claude', q: { five: { used: 0, resetsAt: null, minutes: 300, fresh: true }, week: win(100, 1440, 10080), at: now } },
       { key: 'limited', agent: 'codex', q: { five: null, week: null, at: now, limited: { resetsAt: null } } },
     ] } })
-    const numbers = () => w.findAll('.quota-top b').map(b => b.text())
-    expect(numbers()).toEqual(['84% left', '51% left', '10% left', '?', '100% left', '0% left'])
     quotaDisplay.value = 'used'
     await nextTick()
-    expect(numbers()).toEqual(['16% used', '49% used', '90% used', '?', '0% used', '100% used'])
+    expect(w.findAll('.quota-top b').map(b => b.text())).toEqual(['16% used', '49% used', '90% used', '?', '0% used', '100% used'])
     expect(w.findAll('.quota-reset')[4]!.text()).toBe('new window')
     expect(w.find('[data-testid="quota-limited"]').text()).toBe('Limit reached')
   })

@@ -104,7 +104,7 @@ function ago(at: number) {
         <div v-else-if="w" class="quota" :class="[level(w), { 'quota-wide': !(r.q.five && r.q.week) }]">
           <div class="quota-top">
             <span class="quota-label">{{ k === 'five' ? '5 h' : t('Week') }}</span>
-            <b>{{ shown(w) }}<small>% {{ t(quotaDisplay) }}</small></b>
+            <b>{{ shown(w) }}<small>% {{ quotaDisplay === 'used' ? t('used') : t('left') }}</small></b>
           </div>
           <div class="quota-bar"><i :style="{ width: `${shown(w)}%` }" /></div>
           <div class="quota-reset"><UIcon name="i-lucide-rotate-cw" />{{ resetLabel(w) }}</div>
