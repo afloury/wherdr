@@ -10,6 +10,7 @@
 // maps/<WS>.json (a workspace's map: shared/pm/workspaceMap.ts).
 // Atomic writes (temp file + rename), one at a time. Switched off, every
 // write is refused except turning it back on.
+import type { Pushed } from './pmFinish'
 import { namedAgents } from './settings'
 import fs from 'node:fs/promises'
 import path from 'node:path'
@@ -59,6 +60,8 @@ export interface CoordinatorRecord {
   // kept before there were several).
   agent?: CoordinatorAgent, ran?: CoordinatorAgent, proposal?: Proposal, answers?: ProposalAnswer[], answered?: ProposalAnswer
   // userAt: the user's last message. seen: each task's status at the last tick; ranAt: the last interval wake.
+  // wroteAt: when the user's own last message reached it (userWroteTo); relayedAt: a relay's or a card's. pushed: what was told of its turns (pmFinish.ts).
+  wroteAt?: number, relayedAt?: number, pushed?: Pushed
   userAt?: number, autopilot?: Autopilot, seen?: Record<string, TaskStatus>, ranAt?: number
   atRan?: number // before routines: the last wake at autopilot.at, read as routine 'at''s
   routineRan?: Record<string, number> // each routine's last slot (run or skipped), or when its time was set
@@ -74,7 +77,7 @@ export interface CoordinatorRecord {
   cards?: UiCard[] // the action buttons it put in its replies (shared/uiActions.ts), newest first
   cardNotes?: string[] // what the user did with its cards while it did not run, said at its next start (cardOutcome.ts)
   visits?: { at: number, by: string, what: string }[] // what other coordinators did on its project since its last wake (reach.ts)
-  undelivered?: { texts: string[], why: string, at: number, queued?: true } // first messages its session never got; queued: still being typed (coordinatorFirst.ts)
+  undelivered?: { texts: string[], why: string, at: number, queued?: true, user?: true } // first messages its session never got; queued: still being typed; user: the user's own among them (coordinatorFirst.ts)
   openTab?: string // Alfred's: the home tab the user had open at their last message (a note scope: all, *group:…, machine:…)
   briefs?: Record<string, number> // Alfred's: when it last ran `brief` for each scope
 }
@@ -482,7 +485,10 @@ export function createPmStore(dir = path.join(DATA_DIR, 'projects')) {
     coordinator: (key: string) => readJson<CoordinatorRecord>(path.join(files.coordinators, `${key}.json`)),
     coordinators: () => readAll<CoordinatorRecord>(files.coordinators),
     // Alfred (the main coordinator) also runs with projects off: its record is saved then too.
-    saveCoordinator: (c: CoordinatorRecord) => (c.project === MAIN ? serial : write)(() => writeJson(path.join(files.coordinators, `${c.project}.json`), c)),
+    saveCoordinator: (c: CoordinatorRecord) => (c.project === MAIN ? serial : write)(async () => {
+      const file = path.join(files.coordinators, `${c.project}.json`), now = await readJson<CoordinatorRecord>(file)
+      await writeJson(file, { ...c, pushed: now?.pushed, wroteAt: now?.wroteAt })
+    }),
     // A change of a coordinator's record as it is on disk, in the store's queue: two changes at once both stay. null: none.
     updateCoordinator: (key: string, change: (c: CoordinatorRecord) => CoordinatorRecord | null) => (key === MAIN ? serial : write)(async () => {
       const file = path.join(files.coordinators, `${key}.json`), c = await readJson<CoordinatorRecord>(file)

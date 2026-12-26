@@ -26,6 +26,8 @@ Every push goes through the same rules: the grouped *decisions wait for you* pus
 the types switched off and the projects whose coordinator is muted, and *the coordinator is not
 answering* follows that coordinator's exception, like an agent's push.
 
+The server's log has a line for each push, with its tag, title and number of devices.
+
 ## A default and exceptions
 
 Settings → Notifications stores one policy, synchronized across devices
@@ -39,10 +41,10 @@ exceptions to that default**. Each is one of three:
 
 | Type | Sent when | Custom, at first |
 |---|---|---|
-| **An agent asks you something** | a question, a permission or a login; a coordinator's proposal; a usage limit lifted, or a resume at the reset that did not go through | on |
+| **An agent asks you something** | a question, a permission or a login; a coordinator's proposal; a coordinator, woken or not, whose last message has a card to answer (once while that question stays open, until you write to it); a usage limit lifted, or a resume at the reset that did not go through | on |
 | **A task is ready for you** | a step waits for your button (review, approve, merge), or for your choice after failed reviews; a webhook's task is set aside for you | on |
 | **A task is stuck** | it stopped, stalled, failed an action or passed its time limit; its plan lines were not ticked; its coordinator does not answer | on |
-| **An agent you talk to finished** | your own agents; Alfred or a coordinator, in a turn your message started; your message sent at the reset | on |
+| **An agent you talk to finished** | your own agents; Alfred or a coordinator, once per message you send it; your message sent at the reset | on |
 | **A task's worker or reviewer finished** | each time one ends its turn | off |
 | **An automation or scheduled run finished** | an agent of a task an automation added; a coordinator's turn started by wherdr or another agent | off |
 

@@ -1,5 +1,6 @@
 import { userMessageTo } from '../utils/pmCoordinator'
 import { pmStore } from '../utils/pmStore'
+import { userWroteTo } from '../utils/pmFinish'
 import { userWrote } from '../utils/pmTalk'
 import { resumeAtReset } from '../utils/resumeAtReset'
 import { replyTarget, sendThenLog, userRepliedTo, type ReplyTarget } from '../utils/pmReply'
@@ -21,7 +22,7 @@ export default defineApi(async (_event, b) => {
   // Its run and the agent's response noted before the send: a report accepted meanwhile keeps the mark off.
   let target: ReplyTarget | undefined
   return sendThenLog(
-    beforeSend => coreSend(deps, b, { holdWhileInstalling: true, beforeSend }),
+    beforeSend => coreSend(deps, b, { holdWhileInstalling: true, beforeSend, typed: () => userWroteTo(pmStore(), p?.coreAddress) }),
     async () => {
       userWrote(p?.coreAddress)
       if (p?.coreAddress) resumeAtReset().cancel(p.coreAddress, 'wrote')

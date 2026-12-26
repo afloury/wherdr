@@ -1,12 +1,46 @@
-// The notification type of an agent that ended its turn (state.ts notifyCorePane).
+// What an agent that ended its turn tells the user (state.ts notifyCorePane): one
+// notification type (shared/notificationRules.ts), or nothing.
+import { askedLines } from '../../shared/askedLines'
 import type { NotificationEvent } from '../../shared/notificationRules'
 import { LABEL } from '../../shared/pm/run'
 import type { PmStore } from './pmStore'
 
-export async function finishOf(store: Pick<PmStore, 'coordinators' | 'task'>, address: string, labels: Record<string, string> | undefined): Promise<NotificationEvent> {
+// On a coordinator's record. turn: the user's message (wroteAt) whose answer was told.
+// asks: the questions told since the user, or Alfred or a card for them (relayedAt), last wrote.
+export interface Pushed { turn?: number, relayedAt?: number, asks: string[] }
+// or: what it counts as for someone who switched `event` off.
+// asks: the questions it is the first to tell.
+export interface Finish { event: NotificationEvent, or?: NotificationEvent, asks?: string[] }
+
+// The user's message reached this terminal (or may have): a coordinator's next finish answers it.
+// Apart from its turn (noteTurn), which is noted before the send, for what the user allows.
+export async function userWroteTo(store: Pick<PmStore, 'coordinators' | 'updateCoordinator'>, terminal: string | undefined, at = Date.now()) {
+  const c = terminal && (await store.coordinators()).find(x => x.terminal === terminal)
+  if (c) await store.updateCoordinator(c.project, f => f.terminal === terminal ? { ...f, wroteAt: at } : null)
+}
+
+type Store = Pick<PmStore, 'coordinators' | 'updateCoordinator' | 'task'>
+// said: the agent's last message.
+export async function finishOf(store: Store, address: string, labels: Record<string, string> | undefined, said: () => Promise<string>): Promise<Finish | null> {
   const id = labels?.[LABEL.task]
-  if (id) return (await store.task(id).catch(() => null))?.auto ? 'scheduled' : 'task-finished'
+  if (id) return { event: (await store.task(id).catch(() => null))?.auto ? 'scheduled' : 'task-finished' }
   const c = (await store.coordinators().catch(() => [])).find(x => x.terminal === address)
-  // A coordinator's turn that the user did not start: wherdr, a relay or another agent did.
-  return c && c.turn?.kind !== 'user' ? 'scheduled' : 'finished'
+  let finish: Finish | null = { event: 'finished' }
+  if (!c) return finish
+  const questions = askedLines(await said().catch(() => ''))
+  await store.updateCoordinator(c.project, (f) => {
+    const open = f.pushed && f.pushed.turn === f.wroteAt && f.pushed.relayedAt === f.relayedAt ? f.pushed.asks : []
+    const fresh = questions.filter(q => !open.includes(q))
+    // One answer per message of the user: a turn that ends later was started by wherdr or another agent.
+    const kind = f.wroteAt !== f.pushed?.turn ? 'finished' : 'scheduled'
+    finish = fresh.length ? { event: 'ask', or: kind, asks: fresh } : questions.length && kind === 'scheduled' ? null : { event: kind }
+    return { ...f, pushed: { turn: f.wroteAt, relayedAt: f.relayedAt, asks: [...open, ...fresh].slice(-20) } }
+  }).catch(() => {}) // projects switched off: nothing is saved
+  return finish
+}
+
+// Questions no push told after all (switched off, muted, no device reached): told when it repeats them.
+export const asksNotTold = async (store: Pick<PmStore, 'coordinators' | 'updateCoordinator'>, terminal: string, asks: string[]) => {
+  const c = (await store.coordinators()).find(x => x.terminal === terminal)
+  if (c) await store.updateCoordinator(c.project, f => f?.pushed ? { ...f, pushed: { ...f.pushed, asks: f.pushed.asks.filter(q => !asks.includes(q)) } } : null)
 }

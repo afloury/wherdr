@@ -27,7 +27,7 @@ import { machineOfPane } from './machines'
 import { createCodexStatus, dirWritable } from './codexStatus'
 import { runLocal, setCodexKnownWeek } from './quotas'
 import { pmStore } from './pmStore'
-import { finishOf } from './pmFinish'
+import { asksNotTold, finishOf, userWroteTo, type Finish } from './pmFinish'
 import { projectCoordinatorName } from '../../shared/pm/project'
 import { createHeld, heldFile } from './coreHeld'
 import { writeFileAtomic } from './atomicWrite'
@@ -181,7 +181,7 @@ export function takeBackFromClaude(p: Pane, io: { screen: () => Promise<string>,
 // With the app's id (delivered.ts): typed once, listed as delivered. Checked
 // as a repeat when held (prompt.post.ts), never again when typed: the user chose.
 export const heldMessages: ReturnType<typeof createHeld> = createHeld((p, q) => coreSend(
-  coreInputDeps(heldMessages), { pane_id: p.id, text: q.text, client_id: q.id, force: true }, { held: q },
+  coreInputDeps(heldMessages), { pane_id: p.id, text: q.text, client_id: q.id, force: true }, { held: q, typed: () => userWroteTo(pmStore(), p.coreAddress) },
 ), Date.now, heldFile(path.join(DATA_DIR, 'held.json')))
 
 // OpenCode panes' model (paneModels.ts); modelctl imports this file, so it is loaded on use.
@@ -334,19 +334,31 @@ function notifyScreenQuestions(coreStatus: Map<string, string | null | undefined
   for (const id of screenAsked.keys()) if (!state.panes.some(p => p.id === id)) screenAsked.delete(id)
 }
 
+// The agent's last message, whole.
+const lastSaid = async (p: Pane) => (await transcripts.chat(p)).items?.findLast(i => i.role === 'assistant' && i.text.trim())?.text ?? ''
+
 async function notifyCorePane(address: string, kind: CoreAlertKind) {
   const p = state.panes.find(x => x.coreAddress === address)
-  if (!p || isViewed(p.id)) return
+  if (!p) return
+  // Before anything is left out: a turn seen on screen is told too.
+  const about: Finish | null = kind === 'finished' ? await finishOf(pmStore(), address, coreSession?.get(address)?.labels, () => lastSaid(p)) : { event: 'ask' }
+  if (!about || isViewed(p.id)) return
   // A project task's agent waiting for the user goes into the grouped push of what waits for the user (pmDecisions.ts).
   if (kind === 'needs-you' && await isTaskAgent(address)) return
-  const event: NotificationEvent = kind === 'needs-you' ? 'ask' : await finishOf(pmStore(), address, coreSession?.get(address)?.labels)
+  const { event, or, asks } = about
   const coordinator = await coordinatorAt(address)
-  if (!await notificationAllowed(event, state, p, { machine: p.machine ?? '', ...(coordinator ? { coordinator: coordinator.target } : {}) })) return
+  const allowed = (e: NotificationEvent) => notificationAllowed(e, state, p, { machine: p.machine ?? '', ...(coordinator ? { coordinator: coordinator.target } : {}) })
   const ws = state.workspaces.find(w => w.id === p.workspace)
   const where = [ws && ws.label, notificationTitle(p.title)].filter(Boolean).join(' · ')
   const on = state.machines && state.machines.length > 1 && p.machine ? `${state.machines.find(m => m.key === p.machine)?.label ?? p.machine} · ` : ''
-  const { title, titleFr } = agentNotificationTitle(kind === 'needs-you' ? 'blocked' : 'done', `${on}${coordinator?.name || agentLabel(p.agent)}`)
-  const badge = state.panes.filter(x => x.status === 'blocked' || x.status === 'done').length
-  const sent = await pushSend({ title, titleFr, body: where || p.id, tag: `pane-${p.id}`, url: `/#/a/${encodeURIComponent(p.id)}`, badge })
-  log(`notification ${p.id} ${kind} "${title}" -> ${sent} device(s)`)
+  const send = async () => {
+    // What it counts as says what it is told as: a question switched off is a plain finish.
+    const as = await allowed(event) ? event : or && await allowed(or) ? or : null
+    if (!as) return
+    const { title, titleFr } = agentNotificationTitle(as === 'ask' ? 'blocked' : 'done', `${on}${coordinator?.name || agentLabel(p.agent)}`)
+    const badge = state.panes.filter(x => x.status === 'blocked' || x.status === 'done').length
+    const sent = await pushSend({ title, titleFr, body: where || p.id, tag: `pane-${p.id}`, url: `/#/a/${encodeURIComponent(p.id)}`, badge })
+    return sent ? as : undefined
+  }
+  if (await send() !== 'ask' && asks) await asksNotTold(pmStore(), address, asks)
 }
