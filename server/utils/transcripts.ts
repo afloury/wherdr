@@ -1650,8 +1650,8 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
 
   const encodeCwd = (cwd: string) => cwd.replace(/[^A-Za-z0-9]/g, '-')
 
-  async function exists(f: string, fresh = false) {
-    try { return (await fs.stat(f, { fresh })).isFile }
+  async function exists(f: string) {
+    try { return (await fs.stat(f)).isFile }
     catch (e) {
       if (isMissing(e)) return false
       throw e
@@ -1852,13 +1852,19 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
   }
 
   // The session this terminal's own omp says it is in, read now (never cached); file null: one that
-  // is not on disk. null: not known, also when the tty's file was written before this terminal
-  // (omp leaves it as it is when it takes up the session the file already names).
+  // cannot be kept: not on disk, not in omp's folder for the terminal's directory (ompDirName), or
+  // reached through a link (the file or its folder: it could lead out of omp's sessions). null: not
+  // known, also when the tty's file was written before this terminal (omp leaves it as it is when it
+  // takes up the session the file already names).
   async function ompSession(pane: TranscriptPane): Promise<{ file: string | null } | null> {
     const crumb = await ompCrumb(pane, true)
     // No margin: a date in whole seconds (a disk that keeps no finer one) in the terminal's first second is not known.
-    if (!crumb || !pane.bornAt || crumb.written < pane.bornAt) return null
-    return { file: crumb.file && await exists(crumb.file, true) ? crumb.file : null }
+    if (!crumb || !pane.bornAt || crumb.written < pane.bornAt || !pane.cwd || !fs.lstat) return null
+    const folder = path.join(home, '.omp/agent/sessions', ompDirName(pane.cwd.replace(/\/+$/, '')))
+    if (!crumb.file || path.dirname(crumb.file) !== folder) return { file: null }
+    // Neither a link: the file is then in the folder under omp's real sessions root.
+    const [dir, file] = await Promise.all([folder, crumb.file].map(p => fs.lstat!(p).catch((e) => { if (isMissing(e)) return null; throw e })))
+    return { file: dir?.isDir && !dir.isSymbolicLink && file?.isFile && !file.isSymbolicLink ? crumb.file : null }
   }
 
   // Codex panes of the machine (kept up to date by the state): for the claims.

@@ -665,9 +665,11 @@ Claude worker's: after a pause for room, a park, a release or
 [an incident](#the-engine-resumes-the-work). It also does when its agent ended
 in the middle of a step, when a released one gets a step or a message, and when
 you or the coordinator continue a stopped omp task. Only an agent restarted
-because it [stalled](#a-stalled-task) starts anew.
+because it [stalled](#a-stalled-task) starts anew, also when the watchdog starts it later.
 The file is the one omp names for its own terminal, never a guess between two
-sessions of the folder. With none recorded, the file gone, or the task's agent or
+sessions of the folder, and only one in omp's folder for the worktree, reached through no
+symbolic link (checked again on its machine right before the resume). With none recorded,
+the file gone or reached through a link, or the task's agent or
 model changed since, a new agent starts
 with a handover note and the task's Log says why. omp has
 no quota reading, so its account is never *out* and the [pace](quotas.md#pace)

@@ -166,6 +166,7 @@ export interface Run {
   endedBy?: 'exit' | 'lost' | 'stopped' | 'released' // released: idle while its task waited for the user (release.ts)
   startedAt: number
   endedAt?: number // when the engine released it (release.ts)
+  stalled?: true // ended by the stall restart (pmStall.ts): its conversation is never taken up again
   idleLimit?: ReleaseIdle // the limit it was released at (release.ts); absent: the default 10 minutes
   peakMb?: number // the most its worktree's processes took, sampled each tick (peaks.ts)
   session?: string // its conversation, which a resume takes up again: Claude's id, pinned at launch; omp's session file on its machine, once known (pmSession.ts); Codex's and OpenCode's id, once found

@@ -1,7 +1,7 @@
 // Transcripts: Claude (real lines from a test session + a few synthetic
 // lines) and Codex (reduced test rollout + synthetic tool calls).
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
@@ -595,7 +595,7 @@ describe('omp', () => {
 
   it('the session a terminal\'s omp is in: read each time, only from a record written since the terminal started', async () => {
     const home = mkdtempSync(path.join(tmpdir(), 'hw-omp-now-'))
-    const dir = path.join(home, '.omp/agent/sessions/-x'), record = path.join(home, '.omp/agent/terminal-sessions/pts-3')
+    const dir = path.join(home, '.omp/agent/sessions/--x--'), record = path.join(home, '.omp/agent/terminal-sessions/pts-3')
     mkdirSync(dir, { recursive: true })
     mkdirSync(path.dirname(record), { recursive: true })
     const [a, b] = ['a', 'b'].map(n => path.join(dir, `${n}.jsonl`)) as [string, string]
@@ -626,11 +626,31 @@ describe('omp', () => {
     crumb(path.join(dir, 'absent.jsonl'))
     expect(await t.ompSession(omp)).toEqual({ file: null })
     expect(await t.ompSession({ ...omp, bornAt: undefined })).toBeNull()
+    // Only in omp's folder for the terminal's directory, reached through no link.
+    const other = path.join(home, '.omp/agent/sessions/--y--'), out = mkdtempSync(path.join(tmpdir(), 'hw-omp-out-'))
+    mkdirSync(other)
+    writeFileSync(path.join(other, 'c.jsonl'), lines)
+    writeFileSync(path.join(out, 'c.jsonl'), lines)
+    symlinkSync(path.join(out, 'c.jsonl'), path.join(dir, 'link.jsonl'))
+    for (const f of [path.join(other, 'c.jsonl'), path.join(dir, 'link.jsonl')]) {
+      crumb(f)
+      expect(await t.ompSession(omp), f).toEqual({ file: null })
+    }
+    rmSync(dir, { recursive: true })
+    symlinkSync(out, dir)
+    crumb(path.join(dir, 'c.jsonl'))
+    expect(await t.ompSession(omp)).toEqual({ file: null })
+    // A directory under home: `-<path under home>`.
+    const under = path.join(home, '.omp/agent/sessions/-w-t')
+    mkdirSync(under)
+    writeFileSync(path.join(under, 'd.jsonl'), lines)
+    crumb(path.join(under, 'd.jsonl'))
+    expect(await t.ompSession({ ...omp, cwd: path.join(home, 'w/t') })).toEqual({ file: path.join(under, 'd.jsonl') })
   })
 
   it('the session a remote terminal\'s omp is in is read past the cache of file dates', async () => {
     const home = mkdtempSync(path.join(tmpdir(), 'hw-omp-remote-'))
-    const dir = path.join(home, '.omp/agent/sessions/-x'), record = path.join(home, '.omp/agent/terminal-sessions/pts-3')
+    const dir = path.join(home, '.omp/agent/sessions/--x--'), record = path.join(home, '.omp/agent/terminal-sessions/pts-3')
     mkdirSync(dir, { recursive: true })
     mkdirSync(path.dirname(record), { recursive: true })
     const [a, b] = ['a', 'b'].map(n => path.join(dir, `${n}.jsonl`)) as [string, string]

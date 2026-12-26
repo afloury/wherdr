@@ -1,13 +1,14 @@
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { spawnSync } from 'node:child_process'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import { createPmStore } from '../server/utils/pmStore'
 import { startTask, type PmLaunchDeps } from '../server/utils/pmLaunch'
 import { resumeParked } from '../server/utils/pmPark'
 import { interruptTask, resumeInterrupted } from '../server/utils/pmRecovery'
 import { reviveWorker, wakeReleased } from '../server/utils/pmRelease'
-import { inSessionFolder, noteSession, noteSessions } from '../server/utils/pmSession'
+import { noteSession, noteSessions, SESSION_CHECK } from '../server/utils/pmSession'
 import { endAgents, pauseForRoom, resumeTask, stopTask } from '../server/utils/pmStop'
 import { watchAgents } from '../server/utils/pmWatchdog'
 import { AGENTLESS_MS } from '../shared/pm/watchdog'
@@ -27,7 +28,7 @@ async function setup() {
   await store.saveTemplate({ ...wherdr, prefs: { ...wherdr.prefs, agent: 'omp', model: 'x/large' } })
   await store.addProject({ key: 'WH', machine: 'm1', path: '/home/u/wh', template: 'wherdr' }, async (_m, p) => p)
   await store.addTask({ project: 'WH', title: 'Client', type: 'simple' })
-  const env = { found: { file: FILE } as { file: string | null } | null, gone: false, ends: undefined as Record<string, unknown> | undefined, onLook: undefined as (() => Promise<void>) | undefined }
+  const env = { found: { file: FILE } as { file: string | null } | null, gone: false, outside: false, ends: undefined as Record<string, unknown> | undefined, onLook: undefined as (() => Promise<void>) | undefined }
   const lines: string[] = [], files: Record<string, string> = {}
   const call = async (method: string, p: Record<string, unknown>) => {
     if (method === 'machine.exec') {
@@ -35,7 +36,7 @@ async function setup() {
       if (p.input) files[args[0]!] = Buffer.from(p.input as string, 'base64').toString()
       if (script!.includes('exit 3')) await env.onLook?.()
       const out = script!.includes('command -v') ? 'claude\nomp' : script!.includes('$HOME') ? '/home/u' : ''
-      return { code: script!.includes('exit 3') && env.gone ? 3 : 0, stdout: Buffer.from(out).toString('base64') }
+      return { code: script!.includes('exit 3') && env.gone ? 3 : script!.includes('exit 4') && env.outside ? 4 : 0, stdout: Buffer.from(out).toString('base64') }
     }
     if (method === 'terminal.run') { lines.push(String(p.line)); return { address: `m1/t${lines.length}` } }
     if (method === 'terminal.list') return { terminals: [] }
@@ -56,7 +57,7 @@ const RESUMED = `'--model' 'x/large' '--resume=${FILE}'`
 
 it('an omp session is recorded only when it is certain: never a guess, nor another folder\'s', async () => {
   const { deps, env, run } = await setup()
-  for (const found of [null, { file: null }, { file: `${SESSIONS}/-.wherdr-pm-worktrees-WH-12/x.jsonl` }]) {
+  for (const found of [null, { file: null }]) {
     env.found = found
     await noteSessions(deps)
     expect((await run()).session).toBeUndefined()
@@ -66,8 +67,6 @@ it('an omp session is recorded only when it is certain: never a guess, nor anoth
   env.found = { file: FILE }
   await noteSessions(deps)
   expect((await run()).session).toBe(FILE)
-  expect(inSessionFolder('/home/u/.omp/agent/sessions/--srv-w-WH-1--/x.jsonl', '/srv/w/WH-1')).toBe(true)
-  expect(inSessionFolder('/home/u/.omp/agent/sessions/--srv-w-WH-2--/x.jsonl', '/srv/w/WH-1')).toBe(false)
 })
 
 it('an omp worker that changed session just before it is stopped: the one it was in, or none, never the one before', async () => {
@@ -107,12 +106,45 @@ it.each(['a message', 'a step'] as const)('a released omp worker gets %s in its 
   expect(await log()).toContain('work needs it; its conversation could not be taken up again (its omp session file is gone)')
 })
 
-it('an omp worker restarted because it stalled starts anew', async () => {
+it('an omp worker restarted because it stalled starts anew, also when the watchdog starts it later', async () => {
   const { deps, store, lines, run } = await setup()
   await noteSessions(deps)
-  await store.saveRun({ ...await run(), state: 'ended', endedBy: 'released' }) // as pmStall.ts ends it
+  await store.saveRun({ ...await run(), state: 'ended', endedBy: 'released', stalled: true }) // as pmStall.ts ends it
   await reviveWorker(deps, 'WH-1', 'restarted: stalled after its nudge', 'Finish your step')
   expect(lines[1]).not.toContain('--resume')
+  // The stall restart found no room: the watchdog's restart (which passes a message) starts a new agent too.
+  await store.saveRun({ ...await run(), state: 'ended', endedBy: 'released', stalled: true, session: FILE })
+  const now = Date.now()
+  await watchAgents(deps, async () => [], now)
+  await watchAgents(deps, async () => [], now + AGENTLESS_MS)
+  expect(lines).toHaveLength(3)
+  expect(lines[2]).not.toContain('--resume')
+  // The watchdog forgets the task (its watch is module state).
+  await stopTask(deps, 'WH-1', { who: 'user' }, 'done here', 'user')
+  await watchAgents(deps, async () => [], now + 2 * AGENTLESS_MS)
+})
+
+it('an omp session file reached through a link out of omp\'s sessions folder is refused right before the resume', async () => {
+  // The check itself, on a real disk: a link as the file, or as its folder, leading outside.
+  const home = path.join(dir, 'home'), out = path.join(dir, 'out'), sessions = path.join(home, '.omp/agent/sessions')
+  await fs.mkdir(path.join(sessions, '-wt'), { recursive: true })
+  await fs.mkdir(out)
+  await fs.writeFile(path.join(out, 'x.jsonl'), '{}\n')
+  await fs.writeFile(path.join(sessions, '-wt/a.jsonl'), '{}\n')
+  await fs.symlink(path.join(out, 'x.jsonl'), path.join(sessions, '-wt/b.jsonl'))
+  await fs.symlink(out, path.join(sessions, '-ln'))
+  const check = (f: string) => spawnSync('sh', ['-c', SESSION_CHECK, 'sh', f], { env: { ...process.env, HOME: home } }).status
+  expect(check(path.join(sessions, '-wt/a.jsonl'))).toBe(0)
+  expect(check(path.join(sessions, '-wt/b.jsonl'))).toBe(4)
+  expect(check(path.join(sessions, '-ln/x.jsonl'))).toBe(4)
+  expect(check(path.join(sessions, '-wt/none.jsonl'))).toBe(3)
+  // Refused: a new agent, and the Log says why.
+  const { deps, store, env, lines, log } = await setup()
+  await pauseForRoom(deps, 'WH-1', 'full', 'c')
+  env.outside = true
+  await resumeParked(deps)
+  expect(lines[1]).not.toContain('--resume')
+  expect(await log()).toContain('its conversation could not be taken up again (its omp session file is not in omp\'s sessions folder)')
 })
 
 it('a parked omp task whose model changed meanwhile: a new agent, never the old model\'s session', async () => {

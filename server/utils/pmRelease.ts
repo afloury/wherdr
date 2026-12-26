@@ -93,7 +93,7 @@ const heldLogged = new Set<string>()
 // onHold gets why). stopped: why its handover says it was stopped. resume: the
 // worker's conversation is taken up again (keptSession; Codex's when found), with
 // that first message ('': none). Not given: an omp worker's still is, told to read
-// its handover (revivedText), unless it stalled (pmStall.ts: a new agent).
+// its handover (revivedText). An omp worker that stalled (Run.stalled): a new agent.
 export async function reviveWorker(deps: PmLaunchDeps, id: string, why: string, now?: string, onHold?: (hold: string) => void, stopped?: string, resume?: string): Promise<Task | undefined> {
   const { store } = deps
   const { task, plan } = await load(deps, id)
@@ -115,9 +115,8 @@ export async function reviveWorker(deps: PmLaunchDeps, id: string, why: string, 
   const todo = now ?? (omp ? resume : undefined)
   const work = todo ? `\nWhat to do now:\n\n${todo}\n` : ''
   const handover = handoverText({ ...task, stopped: { by: 'the engine', why: stopped, at: Date.now() } }, plan, worker.branch) + work
-  // A stalled worker is ended without endedAt, a released one with it (endAgents).
-  const stalled = worker.endedBy === 'released' && !worker.endedAt
-  const text = resume ?? (omp && !stalled ? `${revivedText(why, worker.instructions)}\n${work}`.trimEnd() : undefined)
+  // A stalled omp worker (pmStall.ts) never gets its stalled conversation back, whatever the caller passes.
+  const text = omp && worker.stalled ? undefined : resume ?? (omp ? `${revivedText(why, worker.instructions)}\n${work}`.trimEnd() : undefined)
   const kept = text === undefined ? {} : await keptSession(deps, worker)
   const session = kept.session ?? (text !== undefined && worker.program === 'codex' ? await codexSession(deps, worker) : undefined)
   const started = await startTask(deps, id, { handover, revive: true, ...(session ? { resume: { session, ...(text ? { text } : {}), program: worker.program, agent: worker.agent, model: worker.model } } : {}) })

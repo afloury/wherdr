@@ -73,7 +73,7 @@ async function restart(deps: PmLaunchDeps, task: Task, plan: PlannedStep[], agen
   const { store } = deps
   if (agent) {
     if (agent.terminal) await killTerminal(deps, agent.terminal).catch(() => {})
-    await store.saveRun({ ...agent, state: 'ended', endedBy: 'released' })
+    await store.saveRun({ ...agent, state: 'ended', endedBy: 'released', stalled: true })
   }
   const role = agent?.role ?? (s.cause.startsWith('red:') ? 'worker' : plan[task.step!.at]?.holder)
   if (s.cause.startsWith('red:')) {
