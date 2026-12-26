@@ -27,6 +27,7 @@ import { machineOfPane } from './machines'
 import { createCodexStatus, dirWritable } from './codexStatus'
 import { runLocal, setCodexKnownWeek } from './quotas'
 import { pmStore } from './pmStore'
+import { finishOf } from './pmFinish'
 import { projectCoordinatorName } from '../../shared/pm/project'
 import { createHeld, heldFile } from './coreHeld'
 import { writeFileAtomic } from './atomicWrite'
@@ -338,7 +339,7 @@ async function notifyCorePane(address: string, kind: CoreAlertKind) {
   if (!p || isViewed(p.id)) return
   // A project task's agent waiting for the user goes into the grouped push of what waits for the user (pmDecisions.ts).
   if (kind === 'needs-you' && await isTaskAgent(address)) return
-  const event: NotificationEvent = kind === 'needs-you' ? 'needs-you' : 'finished'
+  const event: NotificationEvent = kind === 'needs-you' ? 'ask' : await finishOf(pmStore(), address, coreSession?.get(address)?.labels)
   const coordinator = await coordinatorAt(address)
   if (!await notificationAllowed(event, state, p, { machine: p.machine ?? '', ...(coordinator ? { coordinator: coordinator.target } : {}) })) return
   const ws = state.workspaces.find(w => w.id === p.workspace)

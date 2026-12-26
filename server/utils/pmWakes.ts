@@ -37,7 +37,7 @@ export const holdWakesOnLimit = (fn: typeof limitHeld) => { limitHeld = fn }
 const newId = () => randomUUID().replace(/-/g, '').slice(0, 8)
 
 const pushNotify = async (title: string, body: string, project: string) =>
-  await projectNotificationAllowed(project) ? pushSend({ title, body, tag: `pm-wake-${project}`, url: '/#/board' }) : 0
+  await projectNotificationAllowed(project, 'stuck') ? pushSend({ title, body, tag: `pm-wake-${project}`, url: '/#/board' }) : 0
 
 // What herdr-core says of the coordinator's terminal; null: unknown this tick.
 async function statusOf(deps: WakeDeps, terminal: string | undefined): Promise<CoordStatus | null> {
