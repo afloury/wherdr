@@ -1,7 +1,7 @@
 // The board's data, and the user's button on a step that waits for them.
 import { boardColumns, cardOf, shownTexts, unseenMerge, type Board, type BoardMachine, type BoardProject, type Card } from '../../shared/pm/board'
 import { SUMMARY_VERSION, summaryCard, summaryProject, type BoardSummary, type SummaryCards } from '../../shared/pm/boardSummary'
-import { initialState, onEvent, planSteps, reviewedCommit, reworkSince, waitsToMerge, type StepEvent } from '../../shared/pm/steps'
+import { initialState, onEvent, planSteps, reviewedCommit, reworkSince, waitsToMerge, type PlannedStep, type StepEvent } from '../../shared/pm/steps'
 import { endsMerged, taskGuards, type ActionResult } from '../../shared/pm/actions'
 import type { MergeBy, Template } from '../../shared/pm/workflow'
 import { addShot, isImage, needsShots, POINTED_SHOTS, SHOT_FILE_RE, SHOT_TOKEN_HEADER, SHOT_TYPES, shotUrl, type Shot } from '../../shared/pm/shots'
@@ -10,7 +10,9 @@ import { hookGuards, linkedMerge, taskPlan, type Run, type Task } from '../../sh
 import { waitedOn } from '../../shared/pm/stop'
 import { boardOrder } from '../../shared/pm/boardOrder'
 import { weightOf, weightText } from '../../shared/pm/weight'
-import { allowedMachines, type Project } from '../../shared/pm/project'
+import { allowedMachines, isPaused, type Project } from '../../shared/pm/project'
+import { canTakeUp } from '../../shared/pm/park'
+import { moveRefusal, type CardMove } from '../../shared/pm/move'
 import { FEATURE, isWorkspace } from '../../shared/pm/workspace'
 import type { MachineInfo } from '../../shared/types'
 import { lastReadiness } from './pmReady'
@@ -48,13 +50,22 @@ async function templatesOf(store: PmStore, only?: Set<string>) {
 export const prSeen = new Map<string, string>()
 const withPr = (c: Card): Card => (prSeen.has(c.id) ? { ...c, prNow: prSeen.get(c.id)! } : c)
 
-const machinesOf = (p: Project, known: MachineInfo[]): BoardMachine[] | undefined => {
-  const keys = allowedMachines(p)
-  if (keys.length < 2) return undefined
-  return keys.map((key) => {
-    const m = known.find(x => x.key === key), unready = key === p.machine ? undefined : lastReadiness(p.key, key)
-    return { key, label: m?.label ?? key, online: !!m && (m.local || m.status === 'online'), ...(unready !== undefined ? { unready } : {}) }
-  })
+const machinesOf = (p: Project, known: MachineInfo[]): BoardMachine[] => allowedMachines(p).map((key) => {
+  const m = known.find(x => x.key === key), unready = key === p.machine ? undefined : lastReadiness(p.key, key)
+  return { key, label: m?.label ?? key, online: !!m && (m.local || m.status === 'online'), ...(unready !== undefined ? { unready } : {}) }
+})
+
+// Where the user may move a started task, or why not now (shared/pm/move.ts).
+function moveOf(task: Task, plan: PlannedStep[], p: Project | undefined, runs: Run[], known: MachineInfo[]): CardMove | undefined {
+  if (!p || task.kind === 'feature' || !task.step?.started || task.step.done) return
+  const worker = runs.filter(r => r.task === task.id && r.role === 'worker').sort((a, b) => b.startedAt - a.startedAt)[0]
+  if (!worker) return
+  // Its own machine may be allowed no more: the one left is still offered.
+  const to = machinesOf(p, known).filter(m => m.key !== worker.machine && !isPaused(p, m.key))
+  if (!to.length) return
+  const refused = moveRefusal(task, plan[task.step.at], worker, !!worker.terminal && worker.state !== 'ended')
+  const from = known.find(m => m.key === worker.machine)?.label ?? (worker.machine || localMachineLabel())
+  return { from, to, ...(canTakeUp(worker) ? {} : { fresh: true as const }), ...(refused ? { refused } : {}), ...(task.move?.failed ? { failed: `${task.move.toLabel}: ${task.move.failed}` } : {}) }
 }
 
 // The cards of these tasks, as the board shows them.
@@ -70,7 +81,8 @@ async function cardsOf(store: PmStore, tasks: Task[], known: MachineInfo[]): Pro
     const p = projectAt.get(task.project), runs = runsOf.get(task.id) ?? []
     // A project with several machines: the card names the one its task went to.
     const on = task.machine !== undefined && p && allowedMachines(p).length > 1 ? known.find(m => m.key === task.machine)?.label ?? (task.machine || localMachineLabel()) : undefined
-    return withPr({ ...shownTexts(projects, cardOf(task, planOf(templates.get(task.project) ?? null, task, p), runs, Date.now(), waited)), shown: shownTaskId(projects, task.id), ...(p?.color ? { color: p.color } : {}), ...(on ? { machine: on } : {}), ...(task.sameFiles && task.state === 'todo' ? { sameFiles: shownTaskId(projects, task.sameFiles) } : {}) })
+    const plan = planOf(templates.get(task.project) ?? null, task, p), move = moveOf(task, plan, p, runs, known)
+    return withPr({ ...shownTexts(projects, cardOf(task, plan, runs, Date.now(), waited)), ...(move ? { move: showIds(projects, move) } : {}), shown: shownTaskId(projects, task.id), ...(p?.color ? { color: p.color } : {}), ...(on ? { machine: on } : {}), ...(task.sameFiles && task.state === 'todo' ? { sameFiles: shownTaskId(projects, task.sameFiles) } : {}) })
   })
 }
 
@@ -94,7 +106,7 @@ const archivedPer = (all: Task[]) => {
 
 // A project as the board describes it: its columns, task types and machines.
 function boardProject(p: Project, t: Template | null | undefined, known: MachineInfo[]): BoardProject {
-  const machines = machinesOf(p, known)
+  const machines = allowedMachines(p).length > 1 ? machinesOf(p, known) : undefined
   const plans = t ? Object.keys(t.taskTypes).map(type => ({ id: type, steps: planSteps(t, { type }, p.base) })) : []
   return { key: p.key, ...(p.kind ? { kind: p.kind } : {}), ...(p.workspace ? { workspace: p.workspace } : {}), ...(p.base ? { base: p.base } : {}), ...(p.label ? { label: p.label } : {}), ...(p.aliases ? { aliases: p.aliases } : {}), ...(p.color ? { color: p.color } : {}), name: p.name, columns: boardColumns(plans.map(x => x.steps)), types: isWorkspace(p) ? [{ id: FEATURE, plan: '' }] : plans.map(x => ({ id: x.id, plan: x.steps.map(s => s.id).join(' → '), weight: weightText(weightOf(t, { type: x.id })) })), ...(machines ? { machines } : {}) }
 }
