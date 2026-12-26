@@ -9,14 +9,15 @@
 // text selection, no iOS callout, no icon drag, on the tabs and the picker.
 // A tab shows a machine's state dot, a project's color square, a group's or a
 // workspace's icon; `none` dims a tab with nothing for the current choice.
-// `code` is a machine's short text on its tab (machineCodes, utils/machineBar.ts):
-// the full name stays its accessible name and the picker's text. `title` is the
-// tab's tooltip (the full name, then a machine's state).
+// `code` is a machine's short text on a tab its name would not fit (machineCodes,
+// utils/machineBar.ts): the full name stays the picker's text. `title` is the tab's
+// tooltip (the full name, then a machine's state); `aria` its accessible name, which
+// says the state too, as the tooltip never shows on a touch.
 import { barArrows } from '~/utils/machineBar'
 import { longPress } from '~/utils/longPress'
 import type { BarStyle } from '~/utils/machineBar'
 
-export interface TabEntry { id: string, label: string, code?: string, n: number, status: string | null, title?: string, group: boolean, color?: string, badge?: string, workspace?: boolean, none?: boolean }
+export interface TabEntry { id: string, label: string, code?: string, n: number, status: string | null, title?: string, aria?: string, group: boolean, color?: string, badge?: string, workspace?: boolean, none?: boolean }
 const props = defineProps<{ entries: TabEntry[], pick: string | null, barStyle: BarStyle, label: string, testid: string, menu?: (id: string) => MenuItem[] }>()
 const emit = defineEmits<{ pick: [id: string] }>()
 const items = (id: string) => props.menu?.(id) ?? []
@@ -97,7 +98,7 @@ onMounted(() => nextTick(reveal))
         <UTooltip :text="b.title" :open="tip === b.id" :delay-duration="150" ignore-non-keyboard-focus @update:open="setTip(b.id, $event)">
           <button
             type="button" class="machine-bar-item" :class="[b.status, { on: b.id === pick, none: b.none }]" :data-bar-id="b.id"
-            :aria-pressed="b.id === pick" :aria-label="b.code && `${b.label} ${b.n}`" @focus="b.title && focusTab($event, b.id)"
+            :aria-pressed="b.id === pick" :aria-label="b.aria" @focus="b.title && focusTab($event, b.id)"
             @pointerdown="onDown($event, b)" @pointermove="lp.move" @pointerup="lp.cancel" @pointercancel="lp.cancel"
             @contextmenu="sheetMenus && $event.preventDefault()" @click="pickTab(b.id)"
           >

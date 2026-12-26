@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { BAR_ALL, groupedBarItems, machineCodes, readMachineGroups, readProjectGroups, barMachineSelection, barItems, barPick, moveBarItem, readBarList, readBarPick, readBarStyle, setBarItemShown } from '../app/utils/machineBar'
+import { BAR_ALL, groupedBarItems, machineCodes, nameFits, readMachineGroups, readProjectGroups, barMachineSelection, barItems, barPick, moveBarItem, readBarList, readBarPick, readBarStyle, setBarItemShown } from '../app/utils/machineBar'
 import { tabsFit } from '../app/utils/fitTabs'
 
 // The local machine's key is ''.
@@ -28,33 +28,37 @@ describe('machine bar items', () => {
 describe('machine tab codes', () => {
   const codes = (...names: string[]) => Object.fromEntries(machineCodes(names.map(name => ({ id: name, name }))))
 
-  it('takes the first letter of each part, upper case', () => {
-    expect(codes('acme-lab-alice', 'notebook-pro-alice', 'bob_pc.home', 'Build Box (2)'))
-      .toEqual({ 'acme-lab-alice': 'ALA', 'notebook-pro-alice': 'NPA', 'bob_pc.home': 'BPH', 'Build Box (2)': 'BB2' })
+  it('gives a code only to a name its tab would cut: the first letter of each part, a number whole', () => {
+    expect(nameFits('notebook-pro1')).toBe(true)
+    expect(nameFits('notebook-pro-a')).toBe(false)
+    expect(codes('studio', 'mac-mini', 'notebook-pro1', 'notebook-pro-alice', 'bob_pc.home.lan', 'Build Box (2)-east', 'server-rack-10'))
+      .toEqual({ 'notebook-pro-alice': 'NPA', 'bob_pc.home.lan': 'BPHL', 'Build Box (2)-east': 'BB2E', 'server-rack-10': 'SR10' })
   })
 
-  it('leaves a name of one part as it is', () => {
-    expect(codes('laptop', 'devbox-', '')).toEqual({})
+  it('leaves a long name of one part as it is', () => {
+    expect(codes('averyveryverylongname', 'averyveryverylong-')).toEqual({})
   })
 
   it('tells machines with the same initials apart with more letters of one part', () => {
-    expect(codes('acme-lab-alice', 'acme-lab-anna')).toEqual({ 'acme-lab-alice': 'ALAL', 'acme-lab-anna': 'ALAN' })
-    expect(codes('home-pc', 'hotel-pc')).toEqual({ 'home-pc': 'HOMP', 'hotel-pc': 'HOTP' })
-    expect(codes('web-10', 'web-11')).toEqual({ 'web-10': 'W10', 'web-11': 'W11' })
+    expect(codes('notebook-pro-alice', 'notebook-pro-anna')).toEqual({ 'notebook-pro-alice': 'NPAL', 'notebook-pro-anna': 'NPAN' })
+    expect(codes('home-office-pc', 'hotel-office-pc')).toEqual({ 'home-office-pc': 'HOMOP', 'hotel-office-pc': 'HOTOP' })
   })
 
-  it('numbers them when letters do not help', () => {
-    expect([...machineCodes([{ id: 'b', name: 'build-box' }, { id: 'a', name: 'build-box' }])].sort()).toEqual([['a', 'BB1'], ['b', 'BB2']])
+  it('keeps a number readable: the initials stay when unique, a number goes after a dash', () => {
+    expect(codes('build-server-1', 'build-server-2', 'build-server-10'))
+      .toEqual({ 'build-server-1': 'BS1', 'build-server-2': 'BS2', 'build-server-10': 'BS10' })
+    expect(codes('build-server-1x', 'build-server-1y')).toEqual({ 'build-server-1x': 'BS1X', 'build-server-1y': 'BS1Y' })
+    expect([...machineCodes([{ id: 'b', name: 'build-server-1' }, { id: 'a', name: 'build-server-1' }])].sort()).toEqual([['a', 'BS1-1'], ['b', 'BS1-2']])
   })
 
-  it('never repeats another machine\'s code or one-part name', () => {
-    expect(codes('build-box', 'bb')).toEqual({ 'build-box': 'BBO' })
-    const all = Object.values(codes('a-bc', 'a-bd', 'a-b-c', 'a-b-d', 'abc'))
+  it('never repeats another machine\'s code or a name shown whole', () => {
+    expect(codes('big-bad-machine', 'BBM')).toEqual({ 'big-bad-machine': 'BBMA' })
+    const all = Object.values(codes('aaaaaaa-bbbbbbbc', 'aaaaaaa-bbbbbbbd', 'aaaa-bbbbbb-cccc', 'aaaa-bbbbbb-dddd', 'abc'))
     expect(new Set([...all, 'ABC']).size).toBe(5)
   })
 
   it('gives the same codes whatever the order of the machines', () => {
-    const names = ['acme-lab-alice', 'acme-lab-anna', 'a-l-a', 'build-box', 'big-bus', 'laptop']
+    const names = ['notebook-pro-alice', 'notebook-pro-anna', 'nnnnn-ppppp-aaaa', 'build-box-east1', 'big-bus-express', 'laptop']
     expect(codes(...[...names].reverse())).toEqual(codes(...names))
   })
 })

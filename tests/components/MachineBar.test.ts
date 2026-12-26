@@ -259,23 +259,23 @@ describe('the machine bar on the home list', () => {
     })
   })
 
-  it('shows a machine\'s initials, its full name in the accessible name', async () => {
+  it('shows a machine\'s initials only when its name would be cut, its full name and state in the accessible name', async () => {
     machineGroups.value = [{ id: '*group:studio', name: 'My-Studio', machines: ['laptop'] }]
-    const named = (status: MachineInfo['status']) => ({ ok: true, workspaces, panes, machines: [machine('', 'acme-lab-alice'), machine('laptop', 'Laptop'), machine('devbox', 'acme-lab-anna', status)] }) as never
+    const named = (status: MachineInfo['status']) => ({ ok: true, workspaces, panes, machines: [machine('', 'acme-lab-alice'), machine('laptop', 'mac-mini'), machine('devbox', 'acme-lab-anna', status)] }) as never
     herdrState.value = named('offline')
     const w = await mountHome()
     const labels = () => w.findAll('.machine-bar-label').map(i => i.text())
-    expect(labels()).toEqual(['All', 'My-Studio', 'ALAL', 'Laptop', 'ALAN'])
+    expect(labels()).toEqual(['All', 'My-Studio', 'ALAL', 'mac-mini', 'ALAN'])
     const tab = w.get('[data-bar-id="devbox"]')
-    expect(tab.attributes('aria-label')).toBe('acme-lab-anna 0')
-    expect(w.get('[data-bar-id="laptop"]').attributes('aria-label')).toBeUndefined()
+    expect(tab.attributes('aria-label')).toBe('acme-lab-anna, offline, 0')
+    expect(w.get('[data-bar-id="laptop"]').attributes('aria-label')).toBe('mac-mini, online, 1')
     // The cards keep the full name.
     expect(w.findAll('.state-group .card-origin').map(b => b.text())).toContain('acme-lab-alice')
     // The same codes once that machine is online, or a tab is hidden.
     herdrState.value = named('online')
     machineBarHidden.value = ['']
     await nextTick()
-    expect(labels()).toEqual(['All', 'My-Studio', 'Laptop', 'ALAN'])
+    expect(labels()).toEqual(['All', 'My-Studio', 'mac-mini', 'ALAN'])
     // The picker has room for the full name.
     machineBarStyle.value = 'picker'
     machineBarSaved.value = 'devbox'
@@ -289,7 +289,7 @@ describe('the machine bar on the home list', () => {
     hostLabel.value = 'acme-lab-alice'
     const w = await mountHome()
     expect(w.findAll('.machine-bar-label').map(i => i.text())).toEqual(['All', 'Studio', 'ALA'])
-    expect(w.get('[data-bar-id=""]').attributes('aria-label')).toBe('acme-lab-alice 2')
+    expect(w.get('[data-bar-id=""]').attributes('aria-label')).toBe('acme-lab-alice, online, 2')
     hostLabel.value = ''
   })
 

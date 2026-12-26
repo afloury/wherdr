@@ -96,10 +96,16 @@ export function barMachineSelection(pick: string | null, groups: readonly Machin
   return groups.find(g => g.id === pick)?.machines ?? [pick]
 }
 
-// The short text of each machine's tab, by machine id: the initials of its name
-// (build-box-east: BBE). A name of one part keeps itself (no entry). Machines with
-// the same initials get more letters of one part, else a number. The result
-// depends on the names and ids only, never on their order or state.
+// The most characters a tab's name shows whole: `.machine-bar-label`'s max-width
+// (main.css) is this many characters of the monospace tab font, letter spacing included.
+export const TAB_NAME_CHARS = 13
+export const nameFits = (name: string) => [...name].length <= TAB_NAME_CHARS
+
+// The short text of each machine's tab, by machine id, for a name its tab would
+// cut (nameFits): the initials of its name (notebook-pro-alice: NPA), a part of
+// digits whole (server 10: S10). A name that fits, or of one part, keeps itself
+// (no entry). Machines with the same initials get more letters of one part, else
+// a number. The result depends on the names and ids only, never on their order or state.
 const CODE_LETTERS = 4
 export function machineCodes(machines: readonly { id: string, name: string }[]): Map<string, string> {
   const codes = new Map<string, string>()
@@ -107,15 +113,16 @@ export function machineCodes(machines: readonly { id: string, name: string }[]):
   const byCode = new Map<string, { id: string, name: string, parts: string[] }[]>()
   for (const m of machines) {
     const parts = m.name.split(/[-_.\s]+/).map(p => p.replace(/[^\p{L}\p{N}]/gu, '').toUpperCase()).filter(Boolean)
-    if (parts.length < 2) {
+    if (parts.length < 2 || nameFits(m.name)) {
       taken.add(m.name.toUpperCase())
       continue
     }
     const code = initials(parts)
     byCode.set(code, [...(byCode.get(code) ?? []), { ...m, parts }])
   }
-  const free = (code: string) => !taken.has(code) && !byCode.has(code)
   for (const [code, same] of [...byCode].sort(([a], [b]) => (a < b ? -1 : 1))) {
+    // Another group's initials are its own; this group's are free while unique.
+    const free = (c: string) => !taken.has(c) && (c === code || !byCode.has(c))
     let picked = [code]
     if (same.length > 1 || taken.has(code)) {
       same.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : a.id < b.id ? -1 : 1))
@@ -128,9 +135,10 @@ export function machineCodes(machines: readonly { id: string, name: string }[]):
   }
   return codes
 }
-// The first letter of each part, `letters` of them for the part at `long`.
+// The first letter of each part, `letters` of them for the part at `long`; a
+// part of digits whole.
 const initials = (parts: readonly string[], long = -1, letters = 1) =>
-  parts.map((p, i) => [...p].slice(0, i === long ? letters : 1).join('')).join('')
+  parts.map((p, i) => (/^\p{N}+$/u.test(p) ? p : [...p].slice(0, i === long ? letters : 1).join(''))).join('')
 // As few letters as tell them all apart, taken from the last part that does.
 function longerCodes(names: readonly string[][], free: (code: string) => boolean): string[] | null {
   for (let letters = 2; letters <= CODE_LETTERS; letters++) {
@@ -141,9 +149,11 @@ function longerCodes(names: readonly string[][], free: (code: string) => boolean
   }
   return null
 }
+// A code that ends in digits takes its number after a dash: BB1-2, never BB12.
 function numberedCodes(code: string, count: number, free: (code: string) => boolean): string[] {
   const codes: string[] = []
-  for (let n = 1; codes.length < count; n++) if (free(`${code}${n}`)) codes.push(`${code}${n}`)
+  const join = /\p{N}$/u.test(code) ? '-' : ''
+  for (let n = 1; codes.length < count; n++) if (free(`${code}${join}${n}`)) codes.push(`${code}${join}${n}`)
   return codes
 }
 
