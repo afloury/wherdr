@@ -37,6 +37,7 @@ import { deliverFirst, queuedFirst, startTurn } from './coordinatorFirst'
 import { CREATE_SCRIPT, WRITE_SCRIPT, exec, launched, startTask } from './pmLaunch'
 import { actionShell } from './pmActions'
 import { SCRIPT } from '../../shared/pm/actions'
+import { KEEP, KEEPER_LABEL, keeperSetup, kept } from '../../shared/sleepKeeper'
 import { PR_FIELDS, prMergeAskRefusal, prMergeRefusal, type ContributorPr } from '../../shared/pm/contributorPr'
 import { countedCards, userEvent, userStep } from './pmBoard'
 import { ensureVisibility } from './pmVisibility'
@@ -1055,6 +1056,7 @@ export async function startCoordinatorHeld(deps: Deps, key: string, agent: Start
   // Codex takes one [PROMPT] argument: its messages go as one.
   const argv = asArg && prompt.length ? withFirstMessage(program, c.argv, prompt.join('\n\n')) : c.argv
   const quote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`
+  const keeper = kept(program) ? `k${randomBytes(16).toString('hex')}` : undefined
   // One start at a time (coordinatorFirst.ts): the one before is up first.
   const up = await startTurn(deps)
   let address: string
@@ -1063,8 +1065,8 @@ export async function startCoordinatorHeld(deps: Deps, key: string, agent: Start
     // (still live with the same labels until it is killed below) for the new one.
     address = await runTerminal(deps.call, {
       cwd: c.folder, ...(c.on ? { on: c.on } : {}), no_parent: true, wait: false, env: c.env,
-      labels: { 'wherdr.install': await deps.store.install(), 'wherdr.coordinator': key, 'wherdr.start': randomBytes(6).toString('hex') },
-      line: `${PATH_SETUP}; export PATH=${quote(`${c.folder}/bin`)}:"$PATH"; exec ${argv.map(quote).join(' ')}`,
+      labels: { 'wherdr.install': await deps.store.install(), 'wherdr.coordinator': key, 'wherdr.start': randomBytes(6).toString('hex'), ...(keeper ? { [KEEPER_LABEL]: keeper } : {}) },
+      line: `${PATH_SETUP}; export PATH=${quote(`${c.folder}/bin`)}:"$PATH"; ${keeper ? `${keeperSetup(keeper)}; exec ${KEEP}` : 'exec'} ${argv.map(quote).join(' ')}`,
     })
   } catch (e) { up(); startFailure(e) }
   // Its folder is wherdr's own, new at its first start: its trust dialog is answered here.
