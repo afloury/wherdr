@@ -11,6 +11,7 @@ import { DONE_CMD, READ_SEP, appendLine, dueText, parseRead, reviewFile, runFile
 import { landed, onEvent, type PlannedStep } from '../../shared/pm/steps'
 import { followedBranch } from '../../shared/pm/branchName'
 import { LABEL, agentEnv, agentLine, outsideDirs, duplicateAgents, prefOf, programName, quotaOut, reviewerPlan, runLabels, startBase, taskPlan, tmpDirs, type LabelledTerminal, type Run, type Task } from '../../shared/pm/run'
+import { taskRun, taskWorker } from '../../shared/pm/attempts'
 import { accountOut } from '../../shared/pm/pace'
 import { codexError } from '../../shared/codexError'
 import { codexLimitReset } from './quotas'
@@ -91,14 +92,12 @@ async function context(deps: PmLaunchDeps, id: string): Promise<Ctx | null> {
   const t = p ? await deps.store.workflow(p.key) : null
   if (!task?.step?.started || !p || !t) return null
   // The worker's machine (its reviewer runs there too); no worker yet: the project's.
-  const worker = latest(await deps.store.runs(), id, 'worker')
+  const worker = taskWorker(await deps.store.runs(), task)
   let on: string | undefined
   try { on = runOn(deps, worker ?? p) } catch { return null }
   return { task, p, on, t, plan: taskPlan(t, task, p) }
 }
 
-const latest = (runs: Run[], task: string, role: Run['role']) =>
-  runs.filter(r => r.task === task && r.role === role).sort((a, b) => b.startedAt - a.startedAt)[0]
 const clearSignal = (deps: PmLaunchDeps, terminal: string) =>
   deps.call('terminal.label', { terminal, labels: { [LABEL.report]: '' } }, 8000).catch(() => {})
 // Reviewer accounts a Codex reviewer's screen showed out ("You've hit your usage
@@ -153,6 +152,7 @@ export async function advanceTick(deps: PmLaunchDeps, now = Date.now()) {
   const held = lost.length ? await heldRuns(deps, lost, list).catch(() => new Set<string>()) : new Set<string>()
   const gone = lost.filter(r => !held.has(r.id))
   const why = gone.length ? await recordGone(deps, gone, list, now).catch(() => new Map<string, Incident>()) : new Map<string, Incident>()
+  await endGoneBeside(deps, terminals, alive, held).catch(() => {})
   const moving = new Set((await store.tasks()).filter(movingNow).map(t => t.id))
   for (const run of await store.runs()) {
     // A task on the move: its agent's report stays where it is, read once the move is over (pmMove.ts carries it along).
@@ -177,7 +177,7 @@ async function signal(deps: PmLaunchDeps, run: Run, now: number, noChange?: stri
   if (!c || c.task.step!.done || c.task.stopped) return
   if (movingNow(c.task)) throw new Error('it is moving') // its report is kept for after the move
   const step = c.plan[c.task.step!.at]
-  const files = runFiles(latest(await deps.store.runs(), run.task, 'worker')?.instructions ?? run.instructions)
+  const files = runFiles(taskWorker(await deps.store.runs(), c.task)?.instructions ?? run.instructions)
   const sep = `${READ_SEP}-${randomUUID()}`
   const r = await exec(deps, c.on, SIGNAL_READ_SCRIPT, [run.worktree, run.branch, files.note, files.verdict, c.task.base ?? '', files.before, sep])
   const read = parseRead(r.out, sep)
@@ -270,6 +270,19 @@ async function endDuplicates(deps: PmLaunchDeps, terminals: LabelledTerminal[]) 
   }
 }
 
+// A second one whose agent is gone while the task's own still has its run: its run ends first, so that it is never taken up again (attempts.ts).
+// One that exited with 0 ended on its own (exit), as an incident counts it; one line each in the task's log, as endDuplicates.
+async function endGoneBeside({ store }: PmLaunchDeps, terminals: CoreList['terminals'], alive: (r?: Run) => LabelledTerminal | undefined, held: Set<string>) {
+  const live = (await store.runs()).filter(r => r.state !== 'ended')
+  for (const r of live.filter(r => r.terminal && !alive(r) && !held.has(r.id))) {
+    const task = await store.task(r.task), keep = task && taskRun(live, task, r.role)
+    if (!task || !keep || keep === r) continue
+    const exited = terminals.find(x => x.address === r.terminal)?.exit_code === 0
+    await store.saveRun({ ...r, state: 'ended', endedBy: exited ? 'exit' : 'lost' })
+    await store.logTask(task, 'engine', `ended a second ${r.role} (run ${r.id}): its agent ${exited ? 'exited' : 'is gone'}, run ${keep.id} has the task`)
+  }
+}
+
 // The task's current step, carried on: its action run, its holder told, or its agents stopped.
 async function advance(deps: PmLaunchDeps, id: string, alive: (r?: Run) => LabelledTerminal | undefined, why = new Map<string, Incident>(), limited = new Set<string>(), held = new Set<string>()) {
   const c = await context(deps, id)
@@ -295,7 +308,7 @@ async function advance(deps: PmLaunchDeps, id: string, alive: (r?: Run) => Label
   // The review agent hit its account limit during the review (it ended on it, or
   // sits idle on Codex's usage-limit message): with a fallback set, the fallback
   // takes the review over from the start, at once.
-  const rv = latest(runs, id, 'reviewer'), main = reviewerPlan(c.t, task, undefined, await namedAgents())
+  const rv = taskRun(runs, task, 'reviewer'), main = reviewerPlan(c.t, task, undefined, await namedAgents())
   const hit = rv && (limited.has(rv.id) || (!alive(rv) && why.get(rv.id)?.cause === 'limit'))
   if (plan[s.at]?.holder === 'reviewer' && s.told === s.since && rv && rv.state !== 'ended' && hit
     && prefOf(c.t, task, 'reviewFallbackAgent') && 'program' in main && main.program === rv.program && main.model === rv.model) {
@@ -307,11 +320,11 @@ async function advance(deps: PmLaunchDeps, id: string, alive: (r?: Run) => Label
   }
   const due = dueText(plan, s)
   if (!due) return
+  const worker = taskWorker(runs, task)
   // Its agent held this tick (terminal not listed, the agent still there): neither told, ended nor started again.
-  if (held.has((due.holder === 'reviewer' ? rv : latest(runs, id, 'worker'))?.id ?? '')) return
+  if (held.has((due.holder === 'reviewer' ? rv : worker)?.id ?? '')) return
   const told = { ...s, told: s.since }
   if (due.holder === 'reviewer') return oneStart(id, 'reviewer', () => reviewer(deps, c, due.text, alive(rv) && rv)).catch(busy)
-  const worker = latest(runs, id, 'worker')
   // The report file is kept, a copy of it too, before the worker is told or revived:
   // this round's section, added at its end, alone gives this step's proofs (parseRead).
   const files = runFiles(worker?.instructions ?? '')
@@ -343,7 +356,7 @@ async function advance(deps: PmLaunchDeps, id: string, alive: (r?: Run) => Label
 // out: the review agent is known to be out of quota (it hit its limit during the review).
 async function reviewer(deps: PmLaunchDeps, { task, p, t, on }: Ctx, text: string, live: Run | undefined | false, out?: string) {
   const { store } = deps
-  const worker = latest(await store.runs(), task.id, 'worker')
+  const worker = taskWorker(await store.runs(), task)
   const named = await namedAgents()
   const main = reviewerPlan(t, task, undefined, named), now = Date.now(), q = await readAccounts(deps)
   let handover = !!out
@@ -408,7 +421,7 @@ async function reviewer(deps: PmLaunchDeps, { task, p, t, on }: Ctx, text: strin
   let run: Run = { id: randomUUID().replace(/-/g, '').slice(0, 12), task: task.id, role: 'reviewer', ...who, machine: worker.machine, worktree: worker.worktree, branch: worker.branch, instructions: files.review, attempt: 1, state: 'starting', startedAt: Date.now(), ...(ctx.folders.length ? { context: ctx.folders } : {}) }
   // The receipt first: an unconfirmed start is found again by its labels, never started twice.
   await store.saveRun(run)
-  const again = wasReleased(latest(await store.runs(), task.id, 'reviewer')) ? ' again in its worktree' : ''
+  const again = wasReleased(taskRun(await store.runs(), task, 'reviewer')) ? ' again in its worktree' : ''
   // Restarted after a login incident: told once to go on, in its first message.
   const said = task.recovery?.say ? loginRestartText('reviewer') : undefined
   await store.logTask({ ...task, step: told, run: run.id, ...(said ? { recovery: { ...task.recovery!, say: undefined } } : {}) }, 'engine',

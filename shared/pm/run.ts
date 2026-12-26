@@ -167,6 +167,7 @@ export interface Run {
   attempt: number // 1, or 2 after an agent that exited at once
   state: 'starting' | 'running' | 'ended'
   endedBy?: 'exit' | 'lost' | 'stopped' | 'released' // released: idle while its task waited for the user (release.ts)
+  spare?: true // ended while another of its role was the task's: that one is taken up again, never this one (attempts.ts)
   startedAt: number
   endedAt?: number // when the engine released it (release.ts)
   stalled?: true // ended by the stall restart (pmStall.ts): its conversation is never taken up again

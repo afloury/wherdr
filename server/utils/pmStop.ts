@@ -7,6 +7,7 @@ import { cleanTask } from './pmCleanup'
 import { onEvent } from '../../shared/pm/steps'
 import { archiveRefusal, archivedStep, continueText, doneTurnRepair, stepShapeRepair, handoverText, removeRefusal, resumeRefusal, stopRefusal, stoppedTask, type Resume, type Stopper } from '../../shared/pm/stop'
 import { taskPlan, type Run, type Task } from '../../shared/pm/run'
+import { ownLast, taskWorker } from '../../shared/pm/attempts'
 import { killTerminal } from './pmProcs'
 import { keptSession, lostNote, noteSession } from './pmSession'
 import { roomParked, roomPauseRefusal, roomResumeText } from '../../shared/pm/park'
@@ -40,10 +41,11 @@ export async function pauseForRoom(deps: PmLaunchDeps, id: string, why: string, 
   const { store } = deps
   const { task, plan } = await load(deps, id)
   const holder = task.step ? currentStep(plan, task.step)?.holder : undefined
-  const live = await Promise.all((await store.runs()).filter(r => r.task === task.id && r.state !== 'ended').sort((a, b) => b.startedAt - a.startedAt).map(r => noteSession(deps, r)))
-  const refused = roomPauseRefusal(task, holder, live)
+  const live = await Promise.all((await store.runs()).filter(r => r.task === task.id && r.state !== 'ended').map(r => noteSession(deps, r)))
+  const worker = taskWorker(live, task)
+  const refused = roomPauseRefusal(task, holder, live.length > 0, worker)
   if (refused) throw new HerdrError('refused', refused)
-  const machine = (live.find(r => r.role === 'worker') ?? live[0])!.machine
+  const machine = worker!.machine // refused without one
   const label = deps.machines().find(m => m.key === machine)?.label || machine || 'its machine'
   const reason = why.trim().slice(0, 300) || 'no reason given'
   const saved = await store.logTask(roomParked(task, machine, label, reason, Date.now()), by, `paused for room on ${label}: ${reason}`)
@@ -55,8 +57,9 @@ export async function pauseForRoom(deps: PmLaunchDeps, id: string, why: string, 
 export async function endAgents(deps: Pick<PmLaunchDeps, 'store' | 'call'> & Parameters<typeof noteSession>[0], task: Task, endedBy: 'stopped' | 'released', why = '', extra: Partial<Run> = {}): Promise<Task> {
   const { store } = deps
   let saved = task
-  for (const live of (await store.runs()).filter(x => x.task === task.id && x.state !== 'ended')) {
-    const r = await noteSession(deps, live) // an omp worker's session is only readable while it runs
+  // An omp worker's session is only readable while it runs: noted on each before the worker is picked.
+  const live = await Promise.all((await store.runs()).filter(x => x.task === task.id && x.state !== 'ended').map(x => noteSession(deps, x)))
+  for (const r of ownLast(live, [task])) {
     const err = r.terminal ? await killTerminal(deps, r.terminal).then(() => '', (e: Error) => e.message) : ''
     await store.saveRun({ ...r, state: 'ended', endedBy, ...(endedBy === 'released' ? { endedAt: Date.now() } : {}), ...extra })
     saved = await store.logTask(saved, 'engine', err ? `could not end the ${r.role} (${err}): close its terminal by hand` : `ended the ${r.role} (${r.program} ${r.model})${why}; its worktree stays`)
@@ -112,7 +115,7 @@ export async function resumeTask(deps: PmLaunchDeps, id: unknown, how: Resume, b
     if (stuck.terminal) await killTerminal(deps, stuck.terminal).catch(() => {})
     await store.saveRun({ ...stuck, state: 'ended', endedBy: 'exit' })
   }
-  const worker = runs.filter(r => r.task === task.id && r.role === 'worker').sort((a, b) => b.startedAt - a.startedAt)[0]
+  const worker = taskWorker(runs, task)
   const paused = room && !task.stopped ? { ...task, stopped: { by: 'the coordinator', why: `it paused the task to free room on ${room.room}: ${room.need}`, at: room.at } } : undefined
   const atWorker = plan[s.at]?.holder === 'worker' && !!worker
   // A stopped omp worker goes on in its conversation, unless the task's agent or model changed meanwhile (keptSession).

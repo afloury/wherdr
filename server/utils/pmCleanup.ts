@@ -8,6 +8,7 @@ import { exec, runOn, type PmLaunchDeps } from './pmLaunch'
 import { contextBase, staleSnapshots } from '../../shared/pm/context'
 import { homeOf } from './coreCreate'
 import { taskPaths, taskPlan, type Run, type Task } from '../../shared/pm/run'
+import { taskWorker } from '../../shared/pm/attempts'
 import { cloneOn, type Project } from '../../shared/pm/project'
 import type { Template } from '../../shared/pm/workflow'
 import { cleanupOf, cleanupRefusal, factsRefusal, mergedCommit, parseFacts } from '../../shared/pm/cleanup'
@@ -155,8 +156,9 @@ async function clean(deps: Deps, id: string) {
   const p = (await store.projects()).find(x => x.key === task.project)
   if (!p) return
   const [runs, t] = [await store.runs(), await store.workflow(p.key)]
-  // The latest run on each machine, the one it is on last.
-  const ran = [...new Map(runs.filter(r => r.task === task.id && r.role === 'worker').sort((a, b) => a.startedAt - b.startedAt).map(r => [r.machine, r])).values()]
+  // On each machine its worker there (taskWorker among that machine's runs), the one it is on last.
+  const workers = runs.filter(r => r.task === task.id && r.role === 'worker')
+  const ran = [...new Set(workers.map(r => r.machine))].map(m => taskWorker(workers.filter(r => r.machine === m), task)!)
     .sort((a, b) => a.startedAt - b.startedAt)
   const finish = async (text?: string) => {
     const fresh = (await store.task(id)) ?? task

@@ -35,6 +35,7 @@ import { isNeedsHuman, parseNeedsHuman } from '../../shared/pm/needsHuman'
 import { keptHolds, type KeptTerminal } from '../../shared/pm/programResume'
 import { cloneOn, taskMachine } from '../../shared/pm/project'
 import { LABEL, STARTING_MS, TMP_DIR, taskAgents, taskPaths, waitOf, workerPlan, type Run, type Task } from '../../shared/pm/run'
+import { taskWorker } from '../../shared/pm/attempts'
 import { handoverText, stoppedText } from '../../shared/pm/stop'
 import { isPublic, maskLeaks, scanDiff } from '../../shared/pm/visibility'
 
@@ -44,8 +45,11 @@ const BACK_STARTS = 5 // at the source, one per pass: an agent that stops at onc
 const moving = new Holds('move of', 3 * 60 * 60_000)
 const wipText = (id: string) => `WIP: ${id} moves to another machine`
 
-const latestWorker = async (deps: PmLaunchDeps, id: string) =>
-  (await deps.store.runs()).filter(r => r.task === id && r.role === 'worker').sort((a, b) => b.startedAt - a.startedAt)[0]
+// The task's worker (attempts.ts), read again: a start moves the task's record.
+const latestWorker = async (deps: PmLaunchDeps, id: string) => {
+  const task = await deps.store.task(id)
+  return task ? taskWorker(await deps.store.runs(), task) : undefined
+}
 const refuse = (why: string) => new HerdrError('refused', why)
 const saidBy = (r: { out: string, code: number | null }) => r.out.split('\n').pop()?.trim().slice(0, 400) || (r.code === null ? 'no answer in time' : `exit ${r.code}`)
 
@@ -280,9 +284,13 @@ async function settle(deps: PmLaunchDeps, id: string, m: Move, why?: string, wat
   await back(deps, id, m, failed ? `starting its agent on ${m.toLabel}: ${failed}` : why ?? (runs.length ? `starting its agent on ${m.toLabel}: it did not start` : 'wherdr restarted during the move'))
 }
 
-// The workers this move started on the target, the newest first.
-const startedThere = async (deps: PmLaunchDeps, id: string, m: Move) =>
-  (await deps.store.runs()).filter(r => r.task === id && r.role === 'worker' && r.machine === m.to && r.startedAt >= m.at).sort((a, b) => b.startedAt - a.startedAt)
+// The workers this move started on the target: the task's worker among them first (attempts.ts), then the newest.
+const startedThere = async (deps: PmLaunchDeps, id: string, m: Move) => {
+  const task = await deps.store.task(id)
+  const there = (await deps.store.runs()).filter(r => r.task === id && r.role === 'worker' && r.machine === m.to && r.startedAt >= m.at)
+  const own = task && taskWorker(there, task)
+  return there.sort((a, b) => Number(b === own) - Number(a === own) || b.startedAt - a.startedAt)
+}
 
 // The move cannot end yet: said once, tried again by recoverMoves.
 async function waitFor(deps: PmLaunchDeps, id: string, m: Move, waits: string) {
