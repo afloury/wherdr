@@ -346,11 +346,16 @@ export function claudeParser(home = '', split?: SplitTools<ChatItem>) {
   // messages in one text, where only the queue tells them from a quoted wrapper.
   // Each only until it is given or taken back: the user may quote it later.
   let agentSent: { sent: string, entry: ClaudeQueueEntry }[] = []
+  // A cut is kept only when each part is a whole queued message or none at all:
+  // a queued message may hold another one's words, and what is left of it would
+  // pass for a message of its own, "from" whoever it names. Longest first.
   const splitSent = (raw: string): string[] => {
-    for (const { sent } of agentSent) {
+    const whole = new Set(agentSent.map(s => s.sent))
+    for (const sent of [...whole].sort((a, b) => b.length - a.length)) {
       const at = raw.indexOf(sent)
       if (at < 0 || raw.trim() === sent) continue
-      return [...splitSent(raw.slice(0, at)), sent, ...splitSent(raw.slice(at + sent.length))].filter(p => p.trim())
+      const parts = [...splitSent(raw.slice(0, at)), sent, ...splitSent(raw.slice(at + sent.length))].filter(p => p.trim())
+      if (parts.every(p => whole.has(p.trim()) || !agentMessage(p))) return parts
     }
     return [raw]
   }
