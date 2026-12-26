@@ -1831,6 +1831,8 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
       // Dated before it is read: a file rewritten in between reads as too old
       // (the next look finds it), never as the previous omp's.
       const written = (await fs.stat(crumbFile, { fresh })).mtimeMs
+      // An older binding, even with --continue, cannot verify a waiting message.
+      if (fresh && (!pane.bornAt || written < pane.bornAt)) return null
       const continues = Array.isArray(proc.argv) && proc.argv.some((a: unknown) => OMP_CONTINUES.test(String(a)))
       if (pane.bornAt && written < pane.bornAt - OMP_STALE_SLACK && !continues) return null
       crumb = await fs.readFile(crumbFile)
@@ -1927,12 +1929,13 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
     try {
       if (pane.agent === 'devin') {
         const proc = await paneProcess(pane.id, 'devin')
-        const id = proc ? await devinSession(fs, home, proc, fs === localFs) : pane.agentSession
+        // Exact: held locks and descriptors only, never the launch arguments.
+        const id = proc ? await devinSession(fs, home, exact ? { ...proc, argvExact: false } : proc, fs === localFs) : pane.agentSession
         const file = id && devin.pathOf(id)
         if (file) loc = { file, session: id! }
       } else if (pane.agent === 'agy') {
         const proc = await paneProcess(pane.id, 'agy')
-        const guess = proc ? await agySession(fs, home, proc, fs === localFs) : null
+        const guess = proc ? await agySession(fs, home, exact ? { ...proc, argvExact: false } : proc, fs === localFs) : null
         const id = guess ? guess.id : pane.agentSession
         const file = id && agy.pathOf(id)
         if (file) loc = { file, session: id! }
@@ -1975,10 +1978,11 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
       }
       if (!loc && pane.agent === 'omp') loc = await locateOmpPane(pane, exact)
     } catch { failed = true }
+    // Only a verified conversation can refresh the display cache during this check.
+    if (exact && (!loc || loc.guessed)) return null
     // Failed read (SSH, timeout): we keep the last known file rather
     // than conclude "no conversation" (the view would empty for a second).
     if (failed) {
-      if (exact) return null
       const last = lastLoc.get(pane.id)
       return last && (!pane.agentSession || last.session === pane.agentSession) ? last : null
     }
@@ -2370,6 +2374,8 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
   //              when `since` was dropped (list the server no longer knows)
   async function chatOnce(pane: TranscriptPane, opts: { since?: string, from?: number | null, before?: number | null, fresh?: boolean, exact?: boolean, anchor?: string } = {}): Promise<ChatResponse> {
     if (!hasTranscript(pane.agent)) return { available: false, reason: 'unsupported' }
+    // A daemon pin, launch arguments or a folder match do not identify the active session.
+    if (opts.exact && !pane.agentSession && ['codex', 'pi', 'opencode', 'gemini'].includes(pane.agent!)) return { available: false, reason: 'not_found' }
     if (pane.agent === 'codex' && codexHistory) {
       const history = await codexHistory.chat(pane, opts)
       if (history) return history

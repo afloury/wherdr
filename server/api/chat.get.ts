@@ -8,7 +8,8 @@ export default defineApi(async (event) => {
   // Which conversation is there right now, nothing else: asked before a message that waited is sent (Composer.vue).
   if (q.identity !== undefined) {
     const r = await transcripts.chat(p, { exact: true })
-    return { available: r.available && !r.stale && Boolean(r.file), file: r.file }
+    if (!r.available || r.stale || r.guessed || !r.file || (p.agentSession && r.session !== p.agentSession)) return { available: false }
+    return { available: true, file: r.file }
   }
   chatPolled(p.coreAddress) // its conversation is open: its agent is not released (pmTalk.ts)
   const num = (k: string) => (q[k] !== undefined ? Math.max(0, Number(q[k]) || 0) : null)
