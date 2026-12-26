@@ -8,7 +8,7 @@ import type { CoordinatorShow } from '#shared/pm/coordinatorActivity'
 import type { Pane } from '#shared/types'
 import { readKeys } from '#shared/pm/coordinatorOrder'
 import { safeStorage } from '~/utils/safeStorage'
-import { syncedRef } from './useSyncedSettings'
+import { flag, syncedRef } from './useSyncedSettings'
 
 export const coordinators = ref<CoordinatorView[]>([])
 // The projects' own coordinators: Alfred (the main one) has its own row.
@@ -22,6 +22,8 @@ export function readCoordinatorsShow(): CoordinatorShow {
 }
 export const coordinatorsShow = ref<CoordinatorShow>(import.meta.client ? readCoordinatorsShow() : 'all')
 watch(coordinatorsShow, (v) => { if (v === 'all') safeStorage.remove('coordinatorsShow'); else safeStorage.set('coordinatorsShow', v) })
+// A wake starts a stopped coordinator, which stops again after it (Settings › Projects); a project may choose otherwise (stopsWoken).
+export const stopWokenCoordinators = syncedRef('stopWokenCoordinators', flag.read(false), flag.write)
 // The removed ACT · IDL · HID toggles kept their state here: forgotten.
 if (import.meta.client) { try { localStorage.removeItem('coordinatorGroups') } catch { /* storage unavailable */ } }
 let loading: Promise<void> | null = null

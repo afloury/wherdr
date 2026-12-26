@@ -1138,6 +1138,35 @@ gives the machine a started task runs on. Its instructions say the engine
 places tasks, `task start --on` picks a machine and `task add --weight` sets a
 weight that differs from the task type's.
 
+### Wake a stopped coordinator
+
+A wake never starts a coordinator you stopped: it waits, and is dropped after
+an hour. *Wake stopped coordinators* (Settings › Projects, off by default)
+changes that for every project: any wake (scheduled, a routine, a step check,
+an event, a webhook, an incident, *Wake now*) that comes while it is stopped
+starts the coordinator with
+its last conversation, whether its autopilot is on or not, then stops it again
+once there is nothing to coordinate. A wake that was already waiting when you
+stopped it does not start it again. One never started is started too, with its
+own agent, once you have chosen that agent or turned its autopilot on. Each
+start uses tokens to read the
+conversation again. *When it is stopped, wake it*, in the project's Autopilot
+settings, is that project's own choice: *Default*, *On* or *Off*. A workspace's
+choice covers its members; a member's own choice, in its Autopilot tab, decides
+for the wakes about its tasks.
+
+It stops, as with *Stop the coordinator*, after about 2 minutes at rest: its
+wakes acked, no turn, background job or wait of its own (a pull request it
+watches with omp's `pr_monitor` counts), no question, card or
+proposal waiting for you. A question anywhere in its messages since the wake
+counts, as those the conversation gives a Reply button. The project's log says *started the stopped
+coordinator for wake* and *stopped again after wake … : nothing to coordinate*.
+It stays up once you open its conversation or write to it (through Alfred
+too), and one you started is never stopped, by your report or
+*Ask the coordinator* included. A start that fails is logged and not tried
+again until something new wakes it. Not covered: Alfred, and a coordinator
+whose program cannot resume a conversation.
+
 ### Who sends a wake
 
 A wake is a message wherdr sends the coordinator; its first line names who
