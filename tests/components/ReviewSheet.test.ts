@@ -38,10 +38,12 @@ registerEndpoint('/api/pm/step-user', { method: 'POST', handler: async (e) => {
   // A merge retried: the task moves on to Merging at once, its request runs on through the checks.
   if (id === 'HO-L') { cards = cards.map(c => (c.id === id ? { ...c, yourTurn: undefined, column: 'Merging', state: { ...c.state!, yourTurn: undefined, acting: true } } : c)); return new Promise(() => {}) }
   if (id === 'HO-R') return { task: { id, step: { yourTurn: { reason: 'action', badge: 'Merge refused: conflict' } } } }
+  if (id === 'HO-S') await stepHeld
   accepted.push(id)
   cards = cards.filter(c => c.id !== id)
   return { task: { id } }
 } })
+let stepHeld: Promise<void> | undefined
 const hid: Record<string, unknown>[] = []
 registerEndpoint('/api/pm/review-hide', { method: 'POST', handler: async (e) => {
   const b = await readBody(e) as { id: string, until?: number, dismiss?: boolean, show?: boolean }
@@ -653,5 +655,112 @@ it('answers a permission, a person\'s ask and an ended worker in place, and says
   // A reviewer that never started: said so, the engine's reason under Details, Restart the review.
   expect(q('task-badge')?.textContent).toBe('The reviewer never started. Restart the review once what stopped it is fixed.')
   expect([q('todo-review-detail')?.textContent, !!q('todo-review-restart')]).toEqual([`Details${why}`, true])
+  w.unmount()
+})
+
+// WHR-911: an answer landing late, or failing, belongs to the task it was sent on, never to the one shown now.
+const held = () => { let release!: () => void; const p = new Promise<void>((r) => { release = r }); return { p, release } }
+const typeIn = (testid: string, text: string) => {
+  const f = q(testid)!
+  const el = (f.matches('textarea, input') ? f : f.querySelector('textarea, input')!) as HTMLTextAreaElement
+  el.value = text
+  el.dispatchEvent(new Event('input'))
+  return el
+}
+const question = (id: string) => card(id, 'home', { holder: 'worker', userLabel: undefined, yourTurn: 'Which port?', asks: { kind: 'question', text: 'Which port?' }, state: { at: 0, started: true, proofs: {}, rounds: {} } })
+
+it('a late Approve on a task the user moved away from takes it off the list, never back on screen', async () => {
+  const h = held()
+  stepHeld = h.p
+  cards = [card('HO-S', 'home'), card('HO-2', 'home')]
+  reviewOpen.value = true
+  const w = await mountSuspended(Home)
+  await expect.poll(shown).toBe('HO-S')
+  q('review-approve')!.click()
+  await new Promise(r => setTimeout(r, 50))
+  q('review-next')!.click()
+  await expect.poll(shown).toBe('HO-2')
+  const saw = new Set<string | null>()
+  const tick = setInterval(() => saw.add(`${shown()} ${q('review-approve')?.textContent}`), 10)
+  h.release()
+  await expect.poll(() => accepted).toEqual(['HO-S'])
+  await new Promise(r => setTimeout(r, 600))
+  clearInterval(tick)
+  expect([[...saw], progress()]).toEqual([['HO-2 Approve'], '1 of 1'])
+  stepHeld = undefined
+  w.unmount()
+})
+
+it('a failed answer on a task the user moved away from keeps its error on that task, which stays in the list', async () => {
+  const h = held()
+  registerEndpoint('/api/pm/answer', { method: 'POST', handler: async () => { await h.p; throw createError({ statusCode: 409, statusMessage: 'Not waiting' }) } })
+  cards = [question('HO-A'), question('HO-B')]
+  reviewOpen.value = true
+  const w = await mountSuspended(Home)
+  await expect.poll(shown).toBe('HO-A')
+  typeIn('review-other-text', '3000')
+  await expect.poll(() => q('review-other-send')?.hasAttribute('disabled')).toBe(false)
+  q('review-other-send')!.click()
+  await new Promise(r => setTimeout(r, 50))
+  q('review-next')!.click()
+  await expect.poll(shown).toBe('HO-B')
+  h.release()
+  await new Promise(r => setTimeout(r, 600))
+  expect([shown(), q('review-error'), progress()]).toEqual(['HO-B', null, '2 of 2'])
+  q('review-prev')!.click()
+  await expect.poll(() => q('review-error')?.textContent).toBe('HTTP 409')
+  expect(shown()).toBe('HO-A')
+  w.unmount()
+})
+
+it('a task answered here comes back at the end of the open list on its next wait', async () => {
+  const ask = (text: string) => card('HO-P', 'home', { holder: 'worker', userLabel: undefined, yourTurn: text, asks: { kind: 'permission', text }, state: { at: 0, started: true, proofs: {}, rounds: {} } })
+  registerEndpoint('/api/pm/permission', { method: 'POST', handler: async () => { cards = cards.map(c => ({ ...c, yourTurn: undefined, asks: undefined })); return { task: {} } } })
+  cards = [ask('approve Bash: npm test')]
+  reviewOpen.value = true
+  const w = await mountSuspended(Home)
+  await expect.poll(shown).toBe('HO-P')
+  q('todo-allow')!.click()
+  await expect.poll(shown).toBe('done')
+  // The agent asks its next permission: back in the open sheet.
+  cards = [ask('approve Bash: npm run build')]
+  taskSheetTick.value++
+  await expect.poll(shown).toBe('HO-P')
+  expect(progress()).toBe('1 of 1')
+  w.unmount()
+})
+
+it('opens the next task at its top: the sheet body scrolled down goes back up', async () => {
+  cards = [card('HO-1', 'home'), card('HO-2', 'home')]
+  reviewOpen.value = true
+  const w = await mountSuspended(Home)
+  await expect.poll(shown).toBe('HO-1')
+  const body = sheet()!.closest<HTMLElement>('[data-slot="body"]')!
+  body.scrollTop = 400
+  expect(body.scrollTop).toBe(400)
+  q('review-next')!.click()
+  await expect.poll(shown).toBe('HO-2')
+  await expect.poll(() => body.scrollTop).toBe(0)
+  w.unmount()
+})
+
+it('keeps the Reject note typed while Mark done asks, and after its Cancel', async () => {
+  cards = [card('HO-1', 'home')]
+  reviewOpen.value = true
+  const w = await mountSuspended(Home)
+  await expect.poll(shown).toBe('HO-1')
+  q('review-reject-open')!.click()
+  await expect.poll(() => !!q('review-reject')).toBe(true)
+  typeIn('review-reject-note', 'The toggle is cut off')
+  menuState.items = []
+  q('review-actions')!.querySelector('button')!.click()
+  await expect.poll(() => menuState.items.length).toBeGreaterThan(0)
+  menuState.open = false
+  menuState.items.find(i => i.label === 'Mark done')!.run!()
+  await expect.poll(() => !!q('task-done-confirm')).toBe(true)
+  ;[...q('task-done-confirm')!.querySelectorAll('button')].find(b => b.textContent === 'Cancel')!.click()
+  await expect.poll(() => q('task-done-confirm')).toBeNull()
+  q('review-reject-open')!.click()
+  await expect.poll(() => (q('review-reject-note')?.querySelector('textarea') ?? q('review-reject-note') as HTMLTextAreaElement | null)?.value).toBe('The toggle is cut off')
   w.unmount()
 })
