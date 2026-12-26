@@ -537,14 +537,17 @@ its type's), and the worker may end the task there with its reason instead of
   { "id": "done", "column": "Done" } ] }
 ```
 
-- **What follows is skipped**, except reviews: every action (a PR, a merge, a
-  landing, a pipeline watch), every step of yours and every later worker or
-  coordinator step. The task never reaches Tasks to review for them.
+- **Only the branch steps are skipped**: those whose action works on the
+  branch or its PR (`git.push`, `github.pr`, `github.merge`, `bitbucket.merge`,
+  `git.land`, `git.verify-merged`, `pipeline.watch`). Every other later step
+  still runs as usual: a review, a step of yours that is not a merge (a manual
+  QA, an approval), a coordinator or another worker step. The task never
+  reaches Tasks to review for a merge.
 - **A reviewer still checks the claim**: it is told the reason and that there is
   no diff. A send-back returns the task to the worker, which then ends its step
   as usual, or says again that nothing needs to change.
 - **The proofs its step asks for** (a link, screenshots) are not needed.
-- **The task goes to Done.** Its card and its log say *nothing to change: <the
+- **The task goes to Done** once its other steps are through. Its card and its log say *nothing to change: <the
   reason>*, and the log names the steps skipped. It does not count as merged:
   a feature shows it as *Closed*, and its plan lines are not ticked. Tasks that
   wait for it start.

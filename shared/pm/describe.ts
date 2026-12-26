@@ -103,7 +103,7 @@ export function describeStep(s: Step & { guarded?: boolean }, tl: Tl = english, 
     case 'report': {
       const does = s.holder === 'worker' ? tl('does the task', 'fait la tâche') : tl('follows its instructions', 'suit sa consigne')
       return tl(`${who(s.holder, tl)} ${does} and says when it is done`, `${who(s.holder, tl)} ${does} et dit quand c’est fini`) + proofs(s, tl) + '.'
-        + (s.allowNoChange ? tl(' If nothing needs to change, it says why and the task ends: only reviews still run.') : '') + after(s, tl)
+        + (s.allowNoChange ? tl(' If nothing needs to change, it says why: the PR, merge and pipeline steps are skipped, the others still run.') : '') + after(s, tl)
     }
     case 'verdict': {
       const n = s.rounds ?? DEFAULT_ROUNDS

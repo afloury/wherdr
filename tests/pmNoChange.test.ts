@@ -26,6 +26,8 @@ const steps: Step[] = [{ id: 'todo' }, work,
   { id: 'own-pr', holder: 'worker', ends: 'report', evidence: ['link'] }, { id: 'coord-pr', holder: 'coordinator', ends: 'report' },
   merge, { id: 'bb', ends: 'action', action: { kind: 'bitbucket.merge' } }, { id: 'verify', ends: 'user', action: { kind: 'git.verify-merged', target: 'dev' } },
   { id: 'land', ends: 'action', action: { kind: 'git.land', target: 'dev' } }, { id: 'deploy', ends: 'action', action: { kind: 'pipeline.watch' } }, { id: 'done' }]
+// The same, but only the steps that work on the branch or PR (and the review).
+const branchSteps = steps.filter(s => !['approve', 'own-pr', 'coord-pr'].includes(s.id))
 const flow = (more: Partial<Template['taskTypes'][string]> = {}, list = steps): Template =>
   ({ id: 'x', prefs: { agent: 'claude', model: 'sonnet', reviewModel: 'opus' }, taskTypes: { issue: { allowNoChange: true, ...more, steps: list } } })
 
@@ -65,9 +67,9 @@ describe('allowNoChange in a workflow', () => {
 })
 
 describe('a no-change report', () => {
-  const plan = planSteps(flow(), { type: 'issue' })
+  const plan = planSteps(flow({}, branchSteps), { type: 'issue' })
 
-  it('skips to the review with no proof asked, then to Done: no action runs, nothing waits for the user', () => {
+  it('skips the push, PR, merge, landing and pipeline steps: the review, then Done; no action runs, nothing waits for the user', () => {
     const said = onEvent(plan, start(plan), nothing(), 2)
     expect(at(plan, said.state)).toBe('review')
     expect(said.effects.filter(e => e.kind === 'action')).toEqual([])
@@ -90,8 +92,25 @@ describe('a no-change report', () => {
     expect([line(said), line(onEvent(plan, said, verdict(), 3).state)]).toEqual([undefined, undefined])
   })
 
+  it('only the branch steps are skipped: a user QA, a coordinator and a worker step after it still run', () => {
+    const p = planSteps(flow(), { type: 'issue' })
+    const said = onEvent(p, start(p), nothing(), 2)
+    expect(at(p, said.state)).toBe('approve')
+    expect(said.state.yourTurn?.reason).toBe('user')
+    const qa = onEvent(p, said.state, { kind: 'user' }, 3)
+    expect(at(p, qa.state)).toBe('review')
+    expect(qa.effects.filter(e => e.kind === 'action')).toEqual([])
+    const passed = onEvent(p, qa.state, verdict(), 4).state
+    expect(at(p, passed)).toBe('own-pr')
+    const coord = onEvent(p, passed, { kind: 'report', from: 'worker', evidence: { link: 'https://github.com/a/b/pull/7' } }, 5).state
+    expect(at(p, coord)).toBe('coord-pr')
+    const end = onEvent(p, coord, { kind: 'report', from: 'coordinator' }, 6)
+    expect(end.effects.filter(e => e.kind === 'action')).toEqual([])
+    expect(end.state).toMatchObject({ done: true, noChange: { reason: 'Fixed in 1a2b3c4' } })
+  })
+
   it('with no review, the task is done at once', () => {
-    const p = planSteps(flow({}, steps.filter(s => s.id !== 'review')), { type: 'issue' })
+    const p = planSteps(flow({}, branchSteps.filter(s => s.id !== 'review')), { type: 'issue' })
     expect(onEvent(p, start(p), nothing(), 2).state.done).toBe(true)
   })
 
@@ -102,7 +121,7 @@ describe('a no-change report', () => {
   })
 
   it('a send-back drops the claim: the worker\'s done then runs every step', () => {
-    const p = planSteps(flow({}, steps.map(s => (s.id === 'work' ? { ...s, evidence: undefined } : s)).filter(s => s.id !== 'approve')), { type: 'issue' })
+    const p = planSteps(flow({}, branchSteps.map(s => (s.id === 'work' ? { ...s, evidence: undefined } : s))), { type: 'issue' })
     const back = onEvent(p, onEvent(p, start(p), nothing(), 2).state, verdict(true), 3)
     expect(at(p, back.state)).toBe('work')
     expect(back.state.noChange).toBeUndefined()

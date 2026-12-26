@@ -1,11 +1,12 @@
 // A worker that finds nothing to change says so with its wherdr.report label
 // (`no-change: <why>`) instead of `done`, when its step or task type allows it
-// ("allowNoChange": true). What follows its step is skipped, reviews apart: a
-// reviewer checks the claim, and its send-back returns to the worker as usual.
+// ("allowNoChange": true). The later steps that work on its branch or PR are
+// skipped (BRANCH_ACTIONS); the others run as usual: a reviewer checks the claim
+// (its send-back returns to the worker), a user's QA or a coordinator step waits.
 // The task then ends in Done with that reason. Pure: steps.ts moves the task,
 // server/utils/pmAdvance.ts reads the branch.
 import { LABEL } from './run'
-import type { Step } from './workflow'
+import type { Step, StepAction } from './workflow'
 
 // reason: the worker's one sentence; at: when it said it.
 export interface NoChange { reason: string, at: number }
@@ -18,7 +19,7 @@ const PREFIX = 'no-change'
 export const noChangeCmd = () => `hc label "$HC_TERMINAL_ID" "${LABEL.report}=${PREFIX}: <one sentence: why nothing needs to change>"`
 // The line of the worker's instructions that says how, on a step that allows it.
 export const noChangeLine = () =>
-  `If you find that nothing needs to change (already done, no longer needed), commit nothing, put your evidence in your closing note and run this instead: \`${noChangeCmd()}\`. The task ends without a PR or a merge.`
+  `If you find that nothing needs to change (already done, no longer needed), commit nothing, put your evidence in your closing note and run this instead: \`${noChangeCmd()}\`. Its branch steps (PR, merge, pipeline watch) are skipped; the other steps, a review or a user's QA among them, still run.`
 
 export const isNoChange = (label: string | undefined) => !!label && /^no-change(?::|$)/.test(label)
 // The reason given, on one line; undefined: none.
@@ -32,8 +33,10 @@ export function noChangeRefusal(step: Pick<Step, 'id' | 'allowNoChange'>, c: NoC
   if (c.ahead) return `Refused: your branch has ${c.ahead} commit${c.ahead > 1 ? 's' : ''} ahead of its base, so there is something to change. Report done, or remove ${c.ahead > 1 ? 'them' : 'it'} first if the work is not needed.`
 }
 
-// After a no-change report only the reviews still run.
-export const skippedByNoChange = (s: Pick<Step, 'ends'>) => s.ends !== 'verdict'
+// The actions that work on the task's branch or PR: with nothing on the branch, their steps are skipped.
+export const BRANCH_ACTIONS: readonly StepAction['kind'][] = ['git.push', 'github.pr', 'github.merge', 'bitbucket.merge', 'git.land', 'git.verify-merged', 'pipeline.watch']
+// After a no-change report only the branch steps are skipped; every other step still runs.
+export const skippedByNoChange = (s: Pick<Step, 'action'>) => !!s.action && BRANCH_ACTIONS.includes(s.action.kind)
 
 // The task's log line and its card's status.
 export const noChangeText = (n: Pick<NoChange, 'reason'>) => `nothing to change: ${n.reason}`

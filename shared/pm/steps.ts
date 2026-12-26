@@ -63,7 +63,7 @@ export interface StepState {
   swapped?: Record<string, true> // verdict steps after which the agent was changed
   done?: boolean
   abandoned?: true
-  noChange?: NoChange // its worker found nothing to change: only reviews still run, then it is done (noChange.ts)
+  noChange?: NoChange // its worker found nothing to change: its branch steps are skipped, the others run, then it is done (noChange.ts)
   markedDone?: true // done where it stood (Mark done): closed, not merged; what waits on it starts, nothing counts it as merged
   approved?: Approval // the user accepted: it stays, the merge queue merges it once the PR is clean
   catchUp?: CatchUp // the PR conflicts with or is behind its base: being updated, one at a time
@@ -272,7 +272,7 @@ function act(s: StepState, step: PlannedStep, effects: Effect[], now: number): S
 }
 
 // Enters step i: a step with no end is passed through (the last one is done),
-// and, after a report of nothing to change, every step but a review.
+// and, after a report of nothing to change, a step that works on the branch or PR.
 function enter(plan: PlannedStep[], prev: StepState, i: number, now: number, effects: Effect[]): StepState {
   const step = plan[i]
   const s: StepState = { ...prev, at: Math.min(i, plan.length - 1), started: true, since: now, deadline: undefined, paused: undefined, recheckAt: undefined, rechecks: undefined, news: undefined, waitUser: undefined, acting: undefined, watch: undefined, mergeWait: undefined, mergeBy: undefined, yourTurn: undefined, agent: undefined, fix: undefined, rereview: undefined, catchUp: undefined, caughtUp: undefined }
