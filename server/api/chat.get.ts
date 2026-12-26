@@ -5,6 +5,11 @@ export default defineApi(async (event) => {
   const q = getQuery(event)
   const p = findPane(String(q.pane || ''))
   if (!p) throw new HerdrError('bad_pane', 'Pane not found')
+  // Which conversation is there right now, nothing else: asked before a message that waited is sent (Composer.vue).
+  if (q.identity !== undefined) {
+    const r = await transcripts.chat(p, { exact: true })
+    return { available: r.available && !r.stale && Boolean(r.file), file: r.file }
+  }
   chatPolled(p.coreAddress) // its conversation is open: its agent is not released (pmTalk.ts)
   const num = (k: string) => (q[k] !== undefined ? Math.max(0, Number(q[k]) || 0) : null)
   // Messages taken back after a Stop (see interruptRestore.ts): hidden, and

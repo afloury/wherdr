@@ -94,9 +94,7 @@ const skeleton = useDelayedFlag(computed(() => !rendered.value && !unavailable.v
 // title, status, preview or working directory alone changes none of it
 // (a `cd` in the pane keeps its transcript), so the identity is compared
 // by value (like the status/preview watcher below).
-const identityOf = (p: Pane) => JSON.stringify([
-  herdrState.value.session, p.id, p.agent, p.coreAddress, p.agentSession, p.machine, p.bornAt,
-])
+const identityOf = (p: Pane) => paneIdentity(p, herdrState.value.session)
 // Everything shown and every request in flight belongs to this generation.
 // A reset turns the old work's success, error and cleanup into no-ops, even
 // when file, start and cursor happen to coincide with the new conversation's.
@@ -2139,7 +2137,7 @@ const RECENT_REPLIES = 5
 const recentTaskList = computed(() => blocks.value.filter(b => b.k === 'assistant').slice(-RECENT_REPLIES).some(b => hasTaskList(b as Block & { k: 'assistant' })))
 useChecklistSync(() => paneId.value, () => recentTaskList.value)
 
-defineExpose({ scrollToEnd, reload: () => setTimeout(loadChat, 400), focusSearch, gotoUnanswered })
+defineExpose({ scrollToEnd, reload: () => setTimeout(loadChat, 400), focusSearch, gotoUnanswered, file: computed(() => chat.value.file) })
 </script>
 
 <template>
