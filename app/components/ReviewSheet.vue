@@ -77,14 +77,15 @@ const filterItems = computed(() => [
 const known = (v: string) => filterItems.value.some(i => i.value === v) || (!data.value && v.startsWith('p:'))
 const filter = computed({ get: () => reviewPick(known), set: (v: string) => { reviewFilter.value = v } })
 
-// Approved or rejected here: off the list at once, before the board says so.
+// Marked done here: off the list for good.
 const handled = ref<string[]>([])
 // Handed to its agent here (Ask the agent to fix it): its badge then, off the list until it changes.
 const fixing = ref<Record<string, string>>({})
-// Started here from its To do (Try again, the step's button): off the list with the badge it was
-// pressed on, until a read shows it left that wait; a new wait or a later failure brings it back.
+// Ended here (approved, sent back, answered, Try again or the step's button, snoozed or dismissed):
+// off the list with the wait it was ended on, until a read shows it left that wait; a new wait
+// (the agent's next permission, a later failure, something new on a dismissed one) brings it back.
 const passed = ref<Record<string, string>>({})
-const pressedOn = (c: Card) => c.yourTurn ?? ''
+const pressedOn = (c: Card) => [c.yourTurn ?? '', c.asks?.text ?? '', c.needsHuman?.at ?? '', c.state?.unseen?.at ?? ''].join('|')
 const stillPassed = (c: Card | undefined) => !!c && reviewWaits(c) && passed.value[c.id] === pressedOn(c)
 // Pressed and not confirmed yet: the ones a read showed out of their wait meanwhile (a failure
 // arriving during the confirmation is then a new wait, never hidden).
@@ -174,49 +175,71 @@ const notes = computed(() => (card.value && state.value ? { worker: workerNote(c
 
 const pane = computed(() => (card.value?.terminal ? herdrState.value?.panes.find(p => p.coreAddress === card.value!.terminal) : undefined))
 // Each task's own busy, error and refusal: an action still running on one never shows on the next.
-const { busy, error, pressing, refused, failed, forget, moved, press, start, resume, decide, sendBack, restartReview, startWorker, askCoordinator, askFix, continueModel, permit, humanDone, stop, markDone } = useTaskActions(() => card.value, (id) => { acted = !failed(id) ? id : ''; taskChanged() })
+const { busy, error, pressing, refused, failed, setError, forget, moved, press, start, resume, decide, sendBack, restartReview, startWorker, askCoordinator, askFix, continueModel, permit, humanDone, stop, markDone } = useTaskActions(() => card.value, (id) => { acted = !failed(id) ? id : ''; taskChanged() })
 const rejecting = ref(false)
 // Stop or Mark done picked in the ⋯ menu: its confirmation shown.
 const ending = ref<TaskEnding>()
-watch(() => card.value?.id, () => { rejecting.value = false; ending.value = undefined; acted = '' })
-// Done with the current one: its confirmation, then off the list, the next one shows.
-async function leave(c: Card, how: 'approved' | 'sent' | 'answered' | 'fixing', started = false) {
+// The phone scrolls the sheet's body, outside the task: the next one starts at its top.
+const root = ref<HTMLElement>()
+watch(() => card.value?.id, async () => {
+  rejecting.value = false; ending.value = undefined; acted = ''
+  await nextTick()
+  const body = root.value?.closest<HTMLElement>('[data-slot="body"]')
+  if (body) body.scrollTop = 0
+})
+// Watched from its press to its end: a read showing it out of its wait meanwhile marks it departed.
+async function watched(c: Card, fn: () => Promise<void>) {
+  departed.delete(c.id)
+  starting.add(c.id)
+  try { await fn() }
+  finally { starting.delete(c.id); departed.delete(c.id) }
+}
+// Off the list with the wait it was ended on, while it never left it; once seen out of it, it just drops out.
+function pass(c: Card) {
+  const now = data.value?.cards.find(x => x.id === c.id)
+  if (!departed.has(c.id) && now && reviewWaits(now) && pressedOn(now) === pressedOn(c)) passed.value = { ...passed.value, [c.id]: pressedOn(c) }
+}
+// Done with one: its confirmation while it is still on screen, then off the list, the next one shows.
+// A late answer on a task the user moved away from only takes it off the list.
+async function leave(c: Card, how: 'approved' | 'sent' | 'answered' | 'fixing') {
   if (failed(c.id)) return
-  heldAt.value = progress.value
-  held.value = c
-  done.value = how
-  // The agent at work: a sentence to read, not a button's word.
-  await new Promise(r => setTimeout(r, how === 'fixing' ? 3 * DONE_MS : DONE_MS))
-  dir.value = 1
-  if (how === 'fixing') fixing.value = { ...fixing.value, [c.id]: c.yourTurn ?? '' }
-  else if (started) {
-    // Hidden only while it never left the wait it was pressed on; once seen out of it, it just drops out.
-    const now = data.value?.cards.find(x => x.id === c.id)
-    if (!departed.has(c.id) && now && reviewWaits(now) && pressedOn(now) === pressedOn(c)) passed.value = { ...passed.value, [c.id]: pressedOn(c) }
+  const shown = card.value?.id === c.id && !held.value
+  if (shown) {
+    heldAt.value = progress.value
+    held.value = c
+    done.value = how
+    // The agent at work: a sentence to read, not a button's word.
+    await new Promise(r => setTimeout(r, how === 'fixing' ? 3 * DONE_MS : DONE_MS))
+    dir.value = 1
   }
-  else handled.value = [...handled.value, c.id]
-  held.value = undefined
-  done.value = ''
+  if (how === 'fixing') fixing.value = { ...fixing.value, [c.id]: c.yourTurn ?? '' }
+  else pass(c)
+  if (shown) { held.value = undefined; done.value = '' }
+  if (card.value?.id === c.id) acted = c.id
   sync()
 }
 async function approve() {
   if (unseen.value) return see()
   const c = card.value
   if (!c || !acts.value || ending.value || busy.value || done.value) return
-  await press()
-  await leave(c, 'approved')
+  await watched(c, async () => { await press(); await leave(c, 'approved') })
+}
+// Answer, Seen, Snooze or Dismiss: running and failed on the task it was started on, never the one shown now.
+const doing = ref<Record<string, 'answer' | 'seen' | 'hide'>>({})
+const doingNow = (what: string) => computed(() => !!card.value && doing.value[card.value.id] === what)
+async function own(c: Card, what: 'answer' | 'seen' | 'hide', fn: () => Promise<unknown>) {
+  doing.value = { ...doing.value, [c.id]: what }
+  setError(c.id, '')
+  try { await fn(); taskChanged(); return true }
+  catch (e) { setError(c.id, (e as Error).message); return false }
+  finally { const { [c.id]: _, ...rest } = doing.value; doing.value = rest }
 }
 // Approve on a task merged before the user looked: written to the task's log, off the list.
-const seeing = ref(false)
+const seeing = doingNow('seen')
 async function see() {
   const c = card.value
   if (!c || gone.value || ending.value || seeing.value || done.value) return
-  seeing.value = true
-  error.value = ''
-  try { await api('/api/pm/seen', { id: c.id }); taskChanged() }
-  catch (e) { error.value = (e as Error).message; return }
-  finally { seeing.value = false }
-  await leave(c, 'approved')
+  await watched(c, async () => { if (await own(c, 'seen', () => api('/api/pm/seen', { id: c.id }))) await leave(c, 'approved') })
 }
 // The step's button or Try again: a step action runs to its end in its request (a merge waits
 // for its checks), so it went through once the task is seen to leave the list (Handled elsewhere):
@@ -225,20 +248,16 @@ watch(gone, (g) => { if (g && card.value) moved(card.value.id) })
 async function pressStep() {
   const c = card.value
   if (!c || busy.value || done.value) return
-  departed.delete(c.id)
-  starting.add(c.id)
-  try {
-    await press()
-    await leave(c, 'answered', true)
-  }
-  finally { starting.delete(c.id); departed.delete(c.id) }
+  await watched(c, async () => { await press(); await leave(c, 'answered') })
 }
 async function reject(note: string, shots: string[]) {
   const c = card.value
   if (!c || busy.value || done.value) return
-  await sendBack(note, shots)
-  if (!error.value) rejecting.value = false
-  await leave(c, 'sent')
+  await watched(c, async () => {
+    await sendBack(note, shots)
+    if (!failed(c.id) && card.value?.id === c.id) rejecting.value = false
+    await leave(c, 'sent')
+  })
 }
 // How the one on screen may end now: read again with the board, so a question whose
 // task was stopped or finished meanwhile goes away, and its answer is never sent.
@@ -260,7 +279,6 @@ const more = (): MenuItem[] => {
 // Stop or Mark done asks first (TaskEnd), from the ⋯ menu or the To do's own Mark done (a pipeline watch past its limit).
 function askEnd(how: TaskEnding) {
   if (!endings.value.includes(how) || busy.value || done.value) return
-  rejecting.value = false
   ending.value = how
 }
 // Marked done: off the list at once. Closes only the confirmation it started on: moved to another task meanwhile, that one's stays.
@@ -274,7 +292,7 @@ async function end(act: () => Promise<void>) {
   if (card.value?.id === c.id && ending.value === how) ending.value = undefined
 }
 // Snooze or dismiss the one on screen: off the list at once, the server keeps it.
-const hiding = ref(false)
+const hiding = doingNow('hide')
 function tomorrow() {
   const d = new Date()
   d.setDate(d.getDate() + 1)
@@ -290,22 +308,15 @@ const snoozeItems = (): MenuItem[] => snoozes.map(s => ({ label: s.label, icon: 
 async function hide(how: { until: number } | { dismiss: true }) {
   const c = card.value
   if (!c || hiding.value || busy.value || done.value || answering.value) return
-  hiding.value = true
-  error.value = ''
-  try {
-    await api('/api/pm/review-hide', { id: c.id, ...how })
-    dir.value = 1
-    handled.value = [...handled.value, c.id]
-    taskChanged()
-  }
-  catch (e) { error.value = (e as Error).message }
-  finally { hiding.value = false }
+  if (!await own(c, 'hide', () => api('/api/pm/review-hide', { id: c.id, ...how }))) return
+  if (card.value?.id === c.id) dir.value = 1
+  passed.value = { ...passed.value, [c.id]: pressedOn(c) }
 }
 async function showHidden() {
   const list = hiddenCards.value
   try {
     await Promise.all(list.map(c => api('/api/pm/review-hide', { id: c.id, show: true })))
-    handled.value = handled.value.filter(id => !list.some(c => c.id === id))
+    passed.value = Object.fromEntries(Object.entries(passed.value).filter(([id]) => !list.some(c => c.id === id)))
   }
   catch (e) { error.value = (e as Error).message }
   taskChanged()
@@ -321,28 +332,24 @@ async function fix() {
 async function answerWith(act: () => Promise<void>) {
   const c = card.value
   if (!c || busy.value || done.value || gone.value) return
-  await act()
-  await leave(c, 'answered')
+  await watched(c, async () => { await act(); await leave(c, 'answered') })
 }
 
 // An agent's question answered here: typed to the agent, then the next one.
 const asked = computed(() => card.value?.asks?.kind === 'question')
-const answering = ref(false)
-const answered = ref<string>()
+const answering = doingNow('answer')
+// The answer sent, said on its own task only.
+const sent = ref<{ id: string, text: string }>()
+const answered = computed(() => (sent.value && sent.value.id === card.value?.id ? sent.value.text : undefined))
 async function reply(text: string) {
   const c = card.value
   if (!c || answering.value || done.value || gone.value) return
-  answering.value = true
-  error.value = ''
-  try {
-    await api('/api/pm/answer', { id: c.id, text })
-    answered.value = text
-    taskChanged()
-  }
-  catch (e) { error.value = (e as Error).message }
-  finally { answering.value = false }
-  await leave(c, 'answered')
-  answered.value = undefined
+  await watched(c, async () => {
+    if (!await own(c, 'answer', () => api('/api/pm/answer', { id: c.id, text }))) return
+    sent.value = { id: c.id, text }
+    await leave(c, 'answered')
+    if (sent.value?.id === c.id) sent.value = undefined
+  })
 }
 
 // Where the user answers anything else: the task's sheet.
@@ -368,7 +375,7 @@ function onKey(e: KeyboardEvent) {
 
 <template>
   <AppSheet v-model:open="open" :title="tl('Tasks to review')" tall @closed="emit('closed')">
-    <div class="review review-sheet" data-testid="review-sheet">
+    <div ref="root" class="review review-sheet" data-testid="review-sheet">
       <ProjectSelect v-model="filter" :items="filterItems" size="lg" class="review-filter" :aria-label="tl('Tasks shown')" data-testid="review-filter" />
 
       <p v-if="hiddenCards.length" class="muted review-hidden" data-testid="review-hidden">
@@ -409,7 +416,8 @@ function onKey(e: KeyboardEvent) {
         <ReviewQuestion v-else-if="asked" :card="card" :busy="answering || !!gone" :sent="answered" @send="reply" />
         <TaskTodo v-else-if="kind" :card="card" :kind="kind" :pane="pane" :busy="busy || !!gone" :pressing="pressing" :refused="refused" :failed="!!error || !!refused"
           @press="pressStep" @start="start" @resume="resume" @decide="decide" @back="reject($event, [])" @review="restartReview" @ask="askCoordinator" @fix="fix" @continue="continueModel" @permission="answerWith(() => permit($event))" @human="answerWith(humanDone)" @worker="answerWith(startWorker)" @done="askEnd('done')" @comments="answer()" />
-        <ReviewReject v-if="acts && rejecting" :card="card" :busy="busy" @send="reject" @cancel="rejecting = false" />
+        <!-- Hidden, not closed, while Mark done or Stop asks: its note stays. -->
+        <ReviewReject v-if="acts && rejecting" v-show="!ending" :card="card" :busy="busy" @send="reject" @cancel="rejecting = false" />
         <TaskEnd v-if="ending && endings.includes(ending)" :key="ending" :card="card" :how="ending" :busy="busy" :cards="data?.cards" @stop="why => end(() => stop(why))" @done="end(markDone)" @cancel="ending = undefined" />
         <p v-if="error" class="error" role="alert" data-testid="review-error">{{ error }}</p>
         <p v-if="approves && refused" class="error" role="alert" data-testid="review-refused">{{ stepRefusalText(refused) }}</p>
