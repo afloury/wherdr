@@ -3,7 +3,7 @@
 // then placeTask picks one or holds the start with each machine's reason.
 import { HerdrError } from './herdr'
 import { PAUSED, allowedMachines, isPaused, taskMachine, type Project } from '../../shared/pm/project'
-import { machineLine, machineNow, placeTask, type Candidate, type MachineView, type Placement } from '../../shared/pm/placement'
+import { machineLine, machineNow, placeTask, waitsForRoom, type Candidate, type MachineView, type Placement } from '../../shared/pm/placement'
 import { DEFAULT_MEMORY } from '../../shared/pm/memory'
 import { weightOf, type Weight } from '../../shared/pm/weight'
 import { paceWait } from '../../shared/pm/pace'
@@ -18,7 +18,7 @@ import { sameFilesText } from '../../shared/pm/files'
 import { showIds, shownTaskId } from '../../shared/pm/projectKey'
 import type { PmStore } from './pmStore'
 import { coordinatorKey, handledBy, isWorkspace } from '../../shared/pm/workspace'
-import { atWork, machineCapacity, readMemorySettings } from './pmMemory'
+import { atWork, attemptsOn, machineCapacity, readMemorySettings } from './pmMemory'
 import { lastReadiness, readiness } from './pmReady'
 import { projectPace } from './pmPace'
 import { projectEstimates } from './pmPeaks'
@@ -46,11 +46,29 @@ export const roomWaits = new Map<string, string>()
 // the task's (a worker started again: reviveWeight). A started task only ever
 // goes back to its own; a new one never goes to a machine paused for the project. A task too big for every machine goes anyway, said
 // once in its log. starting: tasks' workers being started count as at work (an attempt's placement).
-export async function placeFor(deps: PmLaunchDeps, task: Task, { asked, waits = {}, weight, starting }: { asked?: string, waits?: Record<string, string>, weight?: Weight, starting?: boolean } = {}): Promise<Placement> {
+interface PlaceOptions { asked?: string, waits?: Record<string, string>, weight?: Weight, starting?: boolean }
+export async function placeFor(deps: PmLaunchDeps, task: Task, opts: PlaceOptions = {}): Promise<Placement> {
   const race = racingRefusal(task)
   if (race) throw new HerdrError('refused', race)
   const p = (await deps.store.projects()).find(x => x.key === task.project)
   if (!p) throw new HerdrError('not_found', 'Unknown project')
+  const placed = await placementOf(deps, p, task, opts)
+  if ('anyway' in placed && placed.anyway && !anywayLogged.has(task.id)) {
+    anywayLogged.add(task.id)
+    await deps.store.logTask((await deps.store.task(task.id)) ?? task, 'engine', placed.anyway)
+  }
+  return placed
+}
+
+// No room for this start on that machine because an attempt is there: asked at the launch itself, whatever
+// placed it (pmLaunch.ts for every worker, pmAdvance.ts for a reviewer). With no attempt there, never in the way.
+export async function besideAttempt(deps: PmLaunchDeps, p: Project, task: Task, machine: string, weight?: Weight): Promise<boolean> {
+  if (!await attemptsOn(deps.store, machine)) return false
+  const placed = await placementOf(deps, p, { ...task, machine }, { weight })
+  return 'hold' in placed ? waitsForRoom(placed.hold) : !!placed.anyway
+}
+
+async function placementOf(deps: PmLaunchDeps, p: Project, task: Task, { asked, waits = {}, weight, starting }: PlaceOptions): Promise<Placement> {
   const fixed = taskMachine(task, p, asked)
   // Nothing asked: only every machine paused refuses, and an automatic start waits for one to be switched on.
   if ('refused' in fixed) { if (asked === undefined) return { hold: `Waits: ${fixed.refused}` }; throw new HerdrError('refused', fixed.refused) }
@@ -79,12 +97,7 @@ export async function placeFor(deps: PmLaunchDeps, task: Task, { asked, waits = 
   if (!candidates) return { machine: fixed.machine }
   const w = weight ?? weightOf(t, task).weight
   const estimate = (await projectEstimates(deps.store, p.key))[w]
-  const placed = placeTask({ weight: w, estimate, home: p.machine, pinned, ...(fresh && asked !== undefined ? { prefer: asked } : {}), candidates, strategy: p.placement })
-  if ('anyway' in placed && placed.anyway && !anywayLogged.has(task.id)) {
-    anywayLogged.add(task.id)
-    await deps.store.logTask((await deps.store.task(task.id)) ?? task, 'engine', placed.anyway)
-  }
-  return placed
+  return placeTask({ weight: w, estimate, home: p.machine, pinned, ...(fresh && asked !== undefined ? { prefer: asked } : {}), candidates, strategy: p.placement })
 }
 
 // The machine a start that must go (the user's) takes, and the hold it goes past.

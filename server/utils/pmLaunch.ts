@@ -23,7 +23,10 @@ import { cloneOn, taskMachine } from '../../shared/pm/project'
 import { ensureVisibility, readLeakCheck } from './pmVisibility'
 import { prepareWorktree } from './pmDeps'
 import { ensureReady } from './pmReady'
-import { placesTaken, startingOn } from './pmMemory'
+import { startingOn } from './pmMemory'
+import { besideAttempt } from './pmPlace'
+import { ATTEMPT_THERE } from '../../shared/pm/placement'
+import type { Weight } from '../../shared/pm/weight'
 import { refreshGit } from './pmFolder'
 import { fileConflict, filesSection, pastAgents } from '../../shared/pm/files'
 import { branchFor } from '../../shared/pm/branchName'
@@ -449,13 +452,13 @@ async function machineHold(deps: PmLaunchDeps, task: Task, machine: string, now 
 // that first message, or none (no text: the user opens a released worker);
 // a Codex worker's too, when its session was found (program: the session's,
 // never handed to another program); failing at once, a new conversation reads the instructions.
-// room: placesTaken.attempts as it was before the machine was read, for a start that waits when there is no
-// room: an attempt placed since refuses it (RoomTaken, nothing changed) and the caller places it again.
+// force: the user's own start, past ordinary room; any other is refused beside an attempt that leaves it no room
+// (RoomTaken, nothing changed): its caller keeps it waiting. weight: its work when not the task's usual weight.
 // attempt: one of the task's attempts (pmAttemptStart.ts), whose `deps` show it as the task's only
 // worker: its letter, whether it still has to work, what makes its worktree and gives its env, and its part of the instructions.
-export type StartOpts = { attempt?: { key: AttemptKey, atWork: () => Promise<boolean>, place: (on: string | undefined, repo: string, paths: ReturnType<typeof taskPaths>) => Promise<{ env: Record<string, string> } | { why: string }>, text: (instructions: string) => string[] }, handover?: string, revive?: true, on?: string, room?: number, by?: string, anyway?: true, resume?: { session: string, text?: string, program?: string } }
+export type StartOpts = { attempt?: { key: AttemptKey, atWork: () => Promise<boolean>, place: (on: string | undefined, repo: string, paths: ReturnType<typeof taskPaths>) => Promise<{ env: Record<string, string> } | { why: string }>, text: (instructions: string) => string[] }, handover?: string, revive?: true, on?: string, force?: boolean, weight?: Weight, by?: string, anyway?: true, resume?: { session: string, text?: string, program?: string } }
 export class RoomTaken extends HerdrError {
-  constructor() { super('busy', 'Waits for room: an attempt at another task took its place') }
+  constructor() { super('busy', ATTEMPT_THERE) }
 }
 export async function startTask(deps: PmLaunchDeps, id: unknown, opts: StartOpts = {}): Promise<Task> {
   return oneStart(String(id), 'worker', async () => {
@@ -473,7 +476,7 @@ export async function startTask(deps: PmLaunchDeps, id: unknown, opts: StartOpts
   })
 }
 
-async function startOnce(deps: PmLaunchDeps, id: unknown, { handover, revive, on: asked, room, by = 'engine', anyway, resume, attempt }: StartOpts, goesOn: (machine: string) => void): Promise<Task> {
+async function startOnce(deps: PmLaunchDeps, id: unknown, { handover, revive, on: asked, force, weight, by = 'engine', anyway, resume, attempt }: StartOpts, goesOn: (machine: string) => void): Promise<Task> {
   const { store } = deps
   const asRead = await store.task(id)
   if (!asRead) throw new HerdrError('not_found', 'Unknown task')
@@ -487,7 +490,6 @@ async function startOnce(deps: PmLaunchDeps, id: unknown, { handover, revive, on
   const placed = taskMachine(task, found, asked)
   if ('refused' in placed) throw new HerdrError('refused', placed.refused)
   // Its place and its files are taken here, before anything is made for it; an attempt's place was, where it was placed.
-  if (room !== undefined && room !== placesTaken.attempts) throw new RoomTaken()
   if (!attempt) goesOn(placed.machine)
   const now = task.step?.started || revive || anyway ? undefined : await filesNow(store)
   const same = now && fileConflict(task, now.tasks, now.merging)
@@ -530,6 +532,8 @@ async function startOnce(deps: PmLaunchDeps, id: unknown, { handover, revive, on
   if (!(await kindsOf(deps, on)).includes(plan.program)) return wait(store, task, `${plan.program} is not installed on ${label}`)
   const lacking = agentsMissing(taskAgents(t, task, named), named, machine)
   if (lacking) return wait(store, task, `${label}: ${lacking}`)
+  // The one check every start passes, whoever placed it and when: its own place is taken above, so an attempt sees it or is seen here.
+  if (!attempt && !force && await besideAttempt(deps, p, task, machine, weight)) throw new RoomTaken()
   const home = await homeOf(deps, on)
   if (!home) return wait(store, task, `${label}: home folder not found`)
   const repo = cloneOn(p, machine, home)

@@ -81,18 +81,18 @@ export interface MemoryState { key: string, label: string, online: boolean, mem:
 // (its worktree's setup may take minutes). key: an attempt's (attempts.ts); none: a task's one worker.
 interface Starting { task: string, machine: string, agent: string, key?: AttemptKey }
 const starting = new Set<Starting>()
-// How many took their place so far: a placement reads the machine first, and is made again when the
-// other kind took one meanwhile (nothing is awaited between that look and its own startingOn).
-export const placesTaken = { attempts: 0, workers: 0 }
+// How many agents that are no attempts took their place so far: an attempt's placement reads the machine first, and
+// is made again when one did meanwhile (nothing is awaited between that look and its own startingOn).
+export const placesTaken = { workers: 0 }
 export function startingOn(s: Starting) {
   starting.add(s)
-  placesTaken[s.key ? 'attempts' : 'workers']++
+  if (!s.key) placesTaken.workers++
   return () => { starting.delete(s) }
 }
 // A task whose one worker is being started: its files count already (shared/pm/files.ts).
 export const workerStarting = (task: string) => [...starting].some(s => s.task === task && !s.key)
-// Attempts have a place on some machine, a start under way too.
-export const attemptsRun = async (store: PmStore) => [...starting].some(s => s.key) || (await store.runs()).some(r => r.variant && r.state !== 'ended')
+// Attempts have a place on this machine, a start under way too.
+export const attemptsOn = async (store: PmStore, machine: string) => [...starting].some(s => s.key && s.machine === machine) || (await store.runs()).some(r => r.variant && r.machine === machine && r.state !== 'ended')
 
 // The agents at work on a machine, every project: those that hold their task's
 // step under way (agentsAtWork), not those of a task that waits for the user.

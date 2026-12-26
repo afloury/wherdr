@@ -19,8 +19,6 @@ import { attemptRuns, taskWorker } from '../../shared/pm/attempts'
 import type { Template } from '../../shared/pm/workflow'
 import { HerdrError } from './herdr'
 import { RoomTaken, exec, filesNow, noteWorkflowBase, runOn, startTask, type PmLaunchDeps } from './pmLaunch'
-import { attemptsRun, forgetMemory, placesTaken } from './pmMemory'
-import { placeFor } from './pmPlace'
 
 const SEP = '--wherdr-files--'
 export const FILES_SCRIPT = `wt=$1 b=$2 base=$4
@@ -120,14 +118,11 @@ export async function startFileWaits(deps: PmLaunchDeps) {
     projects.add(free.project)
     // Already starting from elsewhere (busy): that start goes on.
     // Any other failure is saved: no longer behind the files, it would stay to do with nothing to start it.
-    // While attempts run it is placed as they are: with no room it is held, and startHeld starts it then.
-    const r = await (async () => {
-      const room = placesTaken.attempts, placed = await attemptsRun(store) ? await placeFor(deps, free) : undefined
-      const wait = async (held: string, machineWait = '') => { await store.updateTask(free.id, x => (x.state === 'todo' ? { ...x, held, machineWait } : null), { by: 'engine', text: held }); return null }
-      if (placed && 'hold' in placed) return wait(placed.hold, placed.best)
-      if (placed) forgetMemory(placed.machine)
-      return startTask(deps, free.id, { on: placed?.machine, room }).catch((e) => { if (e instanceof RoomTaken) return wait(e.message, placed?.machine); throw e })
-    })().catch((e: Error) => e instanceof HerdrError && e.code === 'busy' ? null : store.saveTask({ ...free, state: 'waiting', waiting: e.message }))
+    // An attempt leaves it no room: held, and startHeld starts it then.
+    const r = await startTask(deps, free.id).catch(async (e: Error) => {
+      if (e instanceof RoomTaken) await store.updateTask(free.id, x => (x.state === 'todo' ? { ...x, held: e.message, machineWait: '' } : null), { by: 'engine', text: e.message })
+      return e instanceof HerdrError && e.code === 'busy' ? null : store.saveTask({ ...free, state: 'waiting', waiting: e.message })
+    })
     if (!r) continue
     await store.logTask((await store.task(free.id))!, 'engine', r.state === 'working' ? 'started: its files are free' : `could not start: ${r.waiting ?? r.held ?? ''}`)
     started.push(free.id)

@@ -59,7 +59,7 @@ import { deferRefusal } from '../../shared/pm/park'
 import { pacedStart, paceGauge, paceLine } from '../../shared/pm/pace'
 import { readQuotas } from './quotas'
 import { quotaByKey, reviewAccount, reviewQueueLines, runningReviews } from '../../shared/pm/reviewQueue'
-import { forgetMemory, placesTaken } from './pmMemory'
+import { forgetMemory } from './pmMemory'
 import { projectEstimates } from './pmPeaks'
 import { goesTo, machineLines, paceOf, pilotOf, placeFor, slotsOf } from './pmPlace'
 import { STRATEGY_LABELS } from '../../shared/pm/placement'
@@ -284,7 +284,11 @@ async function command(deps: Deps, token: unknown, body: CliBody, visit: { on?: 
       const split = await splitFeature(deps, p, await taskOf(cmd.task), body.input, { by, origin: wake ? 'coordinator' : 'user', ...(self ? { actor: self } : {}), ...(cmd.from ? { from: cmd.from } : {}) }, async (t) => {
         const refused = wake ? coordinatorStartRefusal(pilot, t, await mineOf(), await store.runs(), Date.now(), true, { holds: await slotsOf(store, held), every: await store.tasks() }) : undefined
         if (refused) throw new Error(refused)
-        await store.logTask(await startTask(deps, t.id, { by }), by, 'started the task')
+        const started = await startTask(deps, t.id, { by, force: !wake }).catch(async (e) => {
+          if (e instanceof RoomTaken) await store.logTask({ ...t, autopilot: true, held: e.message }, by, e.message) // startHeld's
+          throw e
+        })
+        await store.logTask(started, by, 'started the task')
       })
       if (split.adopted) await writeRoleFiles(deps, pk).catch(() => {})
       return split
@@ -528,7 +532,6 @@ async function command(deps: Deps, token: unknown, body: CliBody, visit: { on?: 
       // The user's start goes past the autopilot's limits, and says so.
       const past = wake ? undefined : pastLimit(pilot, mine, runs, now, holds)
       // No room on any allowed machine: a wake's start waits for it (the engine starts it then); the user's goes, with a word.
-      const room = wake && !task.stopped ? placesTaken.attempts : undefined
       const { on, short } = goesTo(await placeFor(deps, task, { asked: placed?.machine, waits: pace?.waits }))
       // A failed task a wake starts again goes back to do, where the engine starts held tasks.
       const wait = async (held: string) => ({ task: await store.logTask({ ...task, state: 'todo', waiting: undefined, waitKind: undefined, autopilot: true, held }, by, held), held: `${held}. It starts by itself once there is room` })
@@ -538,7 +541,7 @@ async function command(deps: Deps, token: unknown, body: CliBody, visit: { on?: 
       const said = { ...(short ? { memory: `${short}: started anyway, as the user asked` } : {}), ...(past ? { note: `started; ${past}` } : {}) }
       if (task.stopped) return { task: await resumeTask(deps, task.id, 'continue', who, by), ...said }
       if (on !== undefined) forgetMemory(on)
-      const started = await startTask(deps, task.id, { by, room, ...(on !== undefined ? { on } : {}) }).catch((e) => { if (e instanceof RoomTaken) return e; throw e })
+      const started = await startTask(deps, task.id, { by, force: !wake, ...(on !== undefined ? { on } : {}) }).catch((e) => { if (e instanceof RoomTaken) return e; throw e })
       if (started instanceof RoomTaken) return await wait(started.message)
       if (started.sameFiles) return { task: started, held: `${sameFilesText(started.sameFiles)}: it starts by itself once that task no longer touches them` }
       return { task: await store.logTask(started, by, started.state === 'working' ? (!wake ? 'started the task' : await launched(store, started) ? AUTOPILOT_STARTED.wake : UNCONFIRMED) : `could not start the task: ${started.waiting ?? ''}`), ...said }

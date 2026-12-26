@@ -48,6 +48,7 @@ export class Race {
     if (method !== 'machine.exec') return {}
     const [cmd, ...args] = argv, answer = (out: string) => ({ code: 0, stdout: Buffer.from(out).toString('base64') })
     if (args[1]!.includes('command -v "$')) return answer('claude\ncodex')
+    if (args[1]!.includes('claude auth status')) return answer('')
     if (args[1]!.includes('cat /proc/meminfo')) return answer(`MemTotal: ${ram * 1024 * 1024} kB\nMemAvailable: ${(this.live().length < 2 ? ram : 1) * 1024 * 1024} kB\nSwapTotal: 0 kB\nSwapFree: 0 kB\n`)
     const r = spawnSync(cmd!, args, { env: { ...process.env, ...who, HOME: this.root }, input: Buffer.from(String(p.input ?? ''), 'base64') })
     return { code: r.status, stdout: r.stdout.toString('base64'), stderr: r.stderr.toString('base64') }

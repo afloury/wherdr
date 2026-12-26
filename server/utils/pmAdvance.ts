@@ -40,6 +40,9 @@ import { noteTaskError } from './pmSentinel'
 import { loginRestartText } from '../../shared/pm/recovery'
 import { isBlockedOn } from '../../shared/pm/park'
 import { isReadHold } from '../../shared/pm/sentinel'
+import { besideAttempt } from './pmPlace'
+import { startingOn } from './pmMemory'
+import { ATTEMPT_THERE } from '../../shared/pm/placement'
 import { isNoChange, noChangeCmd, noChangeText, parseNoChange, skippedByNoChange, type NoChangeClaim } from '../../shared/pm/noChange'
 import { isNeedsHuman } from '../../shared/pm/needsHuman'
 import { needsHumanReport } from './pmNeedsHuman'
@@ -352,8 +355,12 @@ async function advance(deps: PmLaunchDeps, id: string, alive: (r?: Run) => Label
 // The reviewer's turn: its file written, then the running reviewer told, or a
 // new one started in the worker's worktree (another model, pinned).
 // out: the review agent is known to be out of quota (it hit its limit during the review).
-async function reviewer(deps: PmLaunchDeps, { task, p, t, on }: Ctx, text: string, live: Run | undefined | false, out?: string) {
-  const { store } = deps
+async function reviewer(deps: PmLaunchDeps, c: Ctx, text: string, live: Run | undefined | false, out?: string) {
+  let placed: (() => void) | undefined
+  try { await review(deps, c, text, live, out, (machine) => { placed = startingOn({ task: c.task.id, machine, agent: 'reviewer' }) }) } finally { placed?.() }
+}
+async function review(deps: PmLaunchDeps, { task, p, t, on }: Ctx, text: string, live: Run | undefined | false, out: string | undefined, goesOn: (machine: string) => void) {
+  const { store } = deps, own = !!live // a live one's place is its own, whoever takes the round over
   const worker = taskWorker(await store.runs(), task)
   const named = await namedAgents()
   const main = reviewerPlan(t, task, undefined, named), now = Date.now(), q = await readAccounts(deps)
@@ -393,6 +400,12 @@ async function reviewer(deps: PmLaunchDeps, { task, p, t, on }: Ctx, text: strin
       else if (task.held !== held) await store.saveTask({ ...task, held })
       return
     }
+  }
+  // A new one waits beside an attempt that leaves it no room, as any start (pmLaunch.ts).
+  if (!own) goesOn(worker.machine)
+  if (!own && await besideAttempt(deps, p, task, worker.machine)) {
+    if (task.held !== ATTEMPT_THERE) await store.logTask({ ...task, held: ATTEMPT_THERE, reviewWait: undefined }, 'engine', `review: ${ATTEMPT_THERE}`)
+    return
   }
   task = { ...task, held: undefined, reviewWait: undefined }
   const ws = await workspaceFiles(deps, task, p)

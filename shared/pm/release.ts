@@ -7,11 +7,10 @@
 // needs it. Only agents that hold a step under way count against a machine's
 // cap. Pure: server/utils/pmRelease.ts reads the terminals and ends the agents.
 import type { Run, Task } from './run'
-import { racing } from './attempts'
 import { durationMs, type AgentWork, type PlannedStep, type StepState } from './steps'
 import { DONE_CMD } from './advance'
 import { stallTurn, type Stall } from './blocked'
-import { isRoomHold, roomShort } from './placement'
+import { isRoomHold, roomShort, waitsForRoom } from './placement'
 import { actionFix } from './refusal'
 import { DEFAULT_RELEASE_IDLE_MIN } from './releaseIdle'
 
@@ -74,14 +73,14 @@ export const wasReleased = (r?: Pick<Run, 'state' | 'endedBy'>) => r?.state === 
 
 // The agents a machine's cap counts: running there, holding their task's
 // current step, the task not waiting for the user. Coordinators are no runs.
-// A parked task's agent counts once started again since. An attempt always has its task's step.
+// A parked task's agent counts once started again since.
 // Returns their runs.
 export function agentsAtWork(runs: Run[], tasks: Task[], machine: string, holder: (t: Task) => string | undefined) {
   return runs.filter((r) => {
     if (r.machine !== machine || r.state === 'ended') return false
     const t = tasks.find(x => x.id === r.task)
     return !!t && !t.step?.done && (!t.parked || r.startedAt >= t.parked.at) && !waitsForUser(t)
-      && (!t.step?.started || (!!r.variant && racing(t)) || holder(t) === r.role)
+      && (!t.step?.started || holder(t) === r.role)
   })
 }
 
@@ -123,7 +122,7 @@ export function handedWatch(plan: PlannedStep[], s: StepState, worker: WorkerNow
 export const agentWaits = (s: StepState, waits: string | undefined, told?: 'coordinator' | 'user', now = Date.now()): StepState => {
   if (!s.agent) return s
   const { waits: was, waitsSince, told: __, ...work } = s.agent
-  const same = !!was && !!waits && (was === waits || (isRoomHold(was) && isRoomHold(waits)))
+  const same = !!was && !!waits && (was === waits || (waitsForRoom(was) && waitsForRoom(waits)))
   return { ...s, agent: { ...work, ...(waits ? { waits, waitsSince: same ? waitsSince ?? now : now, ...(told ? { told } : {}) } : {}) } }
 }
 
@@ -131,7 +130,7 @@ export const agentWaits = (s: StepState, waits: string | undefined, told?: 'coor
 // pass, and wakes the coordinator once only after ROOM_WAKE_MS of it.
 export const ROOM_WAKE_MS = 30 * 60_000
 export const roomWakeDue = (work: AgentWork, now: number) =>
-  !work.told && !!work.waits && isRoomHold(work.waits) && now - (work.waitsSince ?? now) >= ROOM_WAKE_MS
+  !work.told && !!work.waits && waitsForRoom(work.waits) && now - (work.waitsSince ?? now) >= ROOM_WAKE_MS
 
 // Why handed work waits, as a status says it after "waits for its worker, ".
 export function waitsShort(waits: string): string {

@@ -118,7 +118,9 @@ export async function resumeTask(deps: PmLaunchDeps, id: unknown, how: Resume, b
   // Paused, not stopped: still working, its worker started again (the same conversation when it can).
   if (paused) await store.saveTask(going)
   const session = paused && worker ? await sessionNow(deps, worker) : undefined
-  let started = await startTask(deps, task.id, { handover, by: logBy, ...(paused ? { revive: true as const, ...(session ? { resume: { session, text: roomResumeText(room!), program: worker!.program } } : {}) } : {}) })
+  // The user's own goes past ordinary room (startTask); a wake's beside an attempt is refused, the task as it was.
+  let started = await startTask(deps, task.id, { handover, by: logBy, force: !(by.who === 'coordinator' && by.wake), ...(paused ? { revive: true as const, ...(session ? { resume: { session, text: roomResumeText(room!), program: worker!.program } } : {}) } : {}) })
+    .catch(async (e) => { if (paused && e instanceof RoomTaken) await store.saveTask(task); throw e })
   if (paused && started.state !== 'working') started = await store.saveTask({ ...started, parked: room })
   // It could not start: now a failure of its own, no longer the stop.
   if (started.stopped) started = await store.saveTask({ ...started, stopped: undefined })

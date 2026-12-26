@@ -8,6 +8,7 @@ import { LABEL, staleStarts, taskPlan, type LabelledTerminal, type Task } from '
 import { racing, taskRun, taskWorker } from '../../shared/pm/attempts'
 import { MACHINE_OFFLINE, MACHINE_PAUSED } from '../../shared/pm/release'
 import { isReadHold } from '../../shared/pm/sentinel'
+import { ATTEMPT_THERE } from '../../shared/pm/placement'
 import { AGENTLESS_WHY, agentNeeded, reviewRestartRefusal, reviewRestarted, watchAgent, watchFailed, type AgentWatch } from '../../shared/pm/watchdog'
 import { isPaused, type Project } from '../../shared/pm/project'
 import { showIds } from '../../shared/pm/projectKey'
@@ -65,8 +66,8 @@ export async function watchAgents(deps: PmLaunchDeps, wake: (task: Task, why: st
     if (!watch) {
       watches.delete(task.id)
       // Its agent is back (or not needed): the watchdog's status goes.
-      // A hold the mechanic set (it cannot follow the task) is the mechanic's to clear.
-      if (task.held && task.state === 'working' && !task.reviewWait && !isReadHold(task.held)) await store.saveTask({ ...task, held: undefined })
+      // A hold the mechanic set (it cannot follow the task) is the mechanic's to clear, a review's beside an attempt its start's.
+      if (task.held && task.state === 'working' && !task.reviewWait && !isReadHold(task.held) && task.held !== ATTEMPT_THERE) await store.saveTask({ ...task, held: undefined })
       continue
     }
     watches.set(task.id, watch)
