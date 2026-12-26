@@ -1,6 +1,6 @@
 import { rowGroup, type Row } from './spaces'
 import type { CoreTerminal } from './coreInventory'
-import { type CoreDocs, SPACE_LABEL, TAB_LABEL, WHERDR_TAB_LABEL, rootTerminals, SEEN_LABEL } from './coreLayout'
+import { type CoreDocs, SPACE_LABEL, TAB_LABEL, WHERDR_TAB_LABEL, WHERDR_FOLDER_LABEL, rootTerminals, SEEN_LABEL } from './coreLayout'
 import { addressOnly, coreActivity, coreTitle, coreUnread, lostToRestart, ownTitle } from './coreInventory'
 import type { HerdrState, MachineInfo, Pane } from './types'
 import { cleanTitle, maskCreds } from './paneTitle'
@@ -69,12 +69,14 @@ export function coreState(terminals: CoreTerminal[], machines: CoreMachine[], do
       : held.get(`${machineName}/${local}`)
     const space = placed ? docs[machineName]?.spaces?.find(s => s.id === placed.space) : undefined
     const docTab = space?.tabs?.find(t => t.id === placed?.tab)
-    const workspace = placed ? `${prefix}s${key(placed.space)}` : `${prefix}w${key(cwd || terminal.address)}`
+    // A wherdr.tab split started in another folder joins its source's folder workspace.
+    const group = (!placed && terminal.labels?.[WHERDR_TAB_LABEL] && terminal.labels[WHERDR_FOLDER_LABEL]) || cwd
+    const workspace = placed ? `${prefix}s${key(placed.space)}` : `${prefix}w${key(group || terminal.address)}`
     const id = key(terminal.address)
     const own = terminal.labels?.[WHERDR_TAB_LABEL]
     const tab = placed?.tab ? `${workspace}:b${key(placed.tab)}` : own ? `${workspace}:g${key(own)}` : `${workspace}:t${id}`
     if (!result.workspaces.some(w => w.id === workspace)) {
-      const folder = space?.folder || cwd
+      const folder = space?.folder || group
       result.workspaces.push({ id: workspace, machine, label: maskCreds(space?.name || folder.split('/').filter(Boolean).pop() || 'Terminals'),
         path: folder, number: result.workspaces.length + 1, status: null, worktree: false, ...(placed ? { coreSpace: placed.space } : {}) })
     }

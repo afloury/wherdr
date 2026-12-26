@@ -245,8 +245,8 @@ export function creationLabels(deps: CoreAdminDeps, m: MachineInfo, cwd: string,
 async function besideLabels(deps: CoreAdminDeps, m: MachineInfo, paneId: string) {
   const pane = deps.panes().find(p => p.id === paneId)
   if (!pane?.coreAddress || (pane.machine || '') !== m.key) throw new HerdrError('not_found', 'Pane not found')
-  const space = deps.workspaces().find(w => w.id === pane.workspace)?.coreSpace
-  const split = splitLabels(pane, space, () => newId('wt'))
+  const ws = deps.workspaces().find(w => w.id === pane.workspace)
+  const split = splitLabels(pane, ws?.coreSpace, () => newId('wt'), ws?.path)
   if (!split) throw new HerdrError('not_found', 'Tab not found')
   if (split.relabel) await deps.call('terminal.label', { terminal: pane.coreAddress, labels: split.relabel }, 8000)
   return split.labels
