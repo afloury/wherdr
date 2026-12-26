@@ -5,7 +5,9 @@
 import { actionField, type Holder } from './workflow'
 import { caughtUpSettled, stepLabels, waitsToMerge, type PlannedStep, type StepState } from './steps'
 import { followsPr, type Run, type SpecNote, type Task, type WaitKind } from './run'
+import { taskRun, taskWorker } from './attempts'
 import { notStarted, type Stopped } from './stop'
+import { movingNow, movingText, type CardMove } from './move'
 import { HANDLE_AFTER_MS, stallOf, stallTurn, type Stall } from './blocked'
 import { afterIds, mergeAfterIds } from './advance'
 import { GREEN, type Check, type PrInfo } from './actions'
@@ -67,6 +69,8 @@ export interface Card {
   held?: string // waits for memory on its machine
   sameFiles?: string // to do behind this started task, which touches its files (files.ts)
   machine?: string // the machine it went to, named, when its project allows several
+  move?: CardMove // "Move to…": started, its project allows several machines (move.ts)
+  goBack?: string // its move waits (its target out of reach): "Go back to" this machine, the source, is offered
   queue?: number // its place in its project's merge queue (mergeQueue.ts)
   queueOut?: string // why it stepped out of the queue's line
   // its agent waits on a question, a permission or a login; a question's whole message and its summary (summary.ts)
@@ -117,20 +121,21 @@ export function boardColumns(plans: PlannedStep[][]): string[] {
 
 // waited: the ids open tasks wait for (stop.ts waitedOn): such a task is not offered for removal.
 export function cardOf(task: Task, plan: PlannedStep[], runs: Run[], now = Date.now(), waited: ReadonlySet<string> = new Set()): Card {
-  const s = task.step
+  const s = task.step, move = movingNow(task)
   const started = !!s?.started && !!plan.length
   // Working with no step recorded (started before the engine kept it): its worker's step.
   const running = !started && task.state === 'working'
   const step = started ? plan[s!.at] : running ? plan.find(p => p.holder === 'worker') : undefined
   const holder: Holder = (!s?.done && step?.holder) || (running ? 'worker' : 'none')
-  // Each role's latest run that has not ended; the holder's is the card's terminal.
-  const live = (role: 'worker' | 'reviewer') => runs.filter(r => r.task === task.id && r.role === role && r.state !== 'ended').sort((a, b) => b.startedAt - a.startedAt)[0]
+  // Each role's run that has not ended; the holder's is the card's terminal.
+  const alive = runs.filter(r => r.task === task.id && r.state !== 'ended')
+  const live = (role: 'worker' | 'reviewer') => taskRun(alive, task, role)
   const run = holder === 'worker' || holder === 'reviewer' ? live(holder) : undefined
   const worker = live('worker')?.terminal
   const reviewer = live('reviewer')?.terminal
   const stall = stallOf(task, plan, now)
   const replied = repliedOpen(task)
-  const lastWorker = runs.filter(r => r.task === task.id && r.role === 'worker').sort((a, b) => b.startedAt - a.startedAt)[0]
+  const lastWorker = taskWorker(runs, task)
   const branch = lastWorker?.branch
   const log = (task.log ?? []).slice(-30)
   // The runs started since the log shown begins, for History's start lines.
@@ -145,7 +150,7 @@ export function cardOf(task: Task, plan: PlannedStep[], runs: Run[], now = Date.
   // Just updated with its base: the user's turn waits for GitHub's read of the new commit (prUpdating).
   const settling = !!s?.caughtUp && !caughtUpSettled(s.caughtUp, undefined, now)
   const needsHuman = s?.done || task.stopped ? undefined : needsHumanOpen(task)
-  const yourTurn = s?.done ? undefined : (needsHuman ? needsHumanTurn(needsHuman) : undefined) || ((queued && s?.yourTurn?.reason === 'action') || settling ? undefined : s?.yourTurn?.badge) || (task.state === 'waiting' && !recovering(task) ? task.waiting || 'Waiting' : undefined)
+  const yourTurn = s?.done || move ? undefined : (needsHuman ? needsHumanTurn(needsHuman) : undefined) || ((queued && s?.yourTurn?.reason === 'action') || settling ? undefined : s?.yourTurn?.badge) || (task.state === 'waiting' && !recovering(task) ? task.waiting || 'Waiting' : undefined)
     || (stall && now - stall.since >= HANDLE_AFTER_MS ? stallTurn(stall) : undefined)
     // Work handed to an agent that cannot do it, no coordinator woken for it: the user's.
     || (s?.agent?.waits && s.agent.told === 'user' && !s.done ? s.agent.waits : undefined)
@@ -179,17 +184,18 @@ export function cardOf(task: Task, plan: PlannedStep[], runs: Run[], now = Date.
     ...(s ? { state: s } : {}),
     ...(task.workReports?.length ? { workReports: task.workReports } : {}),
     ...(replied ? { replied } : {}),
-    ...(task.stopped ? { stopped: task.stopped } : {}),
+    ...(task.stopped && !move ? { stopped: task.stopped } : {}),
     ...(!task.stopped && loginStopped(task) ? { loginStop: task.recovery!.label } : {}),
     ...(task.state === 'waiting' && task.waitKind ? { asks: { kind: task.waitKind, text: task.waiting?.split('\n')[0] ?? '', ...askedOf(task) } } : {}),
     // Waiting for the engine to resume it after an incident, or for its agent to start again (watchdog.ts): shown as a wait, not the user's turn.
-    ...(task.held && (task.state === 'todo' || task.state === 'working') ? { held: task.held } : recovering(task) ? { held: task.held || task.waiting || 'Waiting' } : s?.mergeWait && s.acting && !s.done ? { held: s.mergeWait } : {}),
+    ...(move ? { held: movingText(move) } : task.held && (task.state === 'todo' || task.state === 'working') ? { held: task.held } : recovering(task) ? { held: task.held || task.waiting || 'Waiting' } : s?.mergeWait && s.acting && !s.done ? { held: s.mergeWait } : {}),
     ...(task.sameFiles && task.state === 'todo' ? { sameFiles: task.sameFiles } : {}),
     ...(task.report ? { report: task.report } : {}),
     ...(task.tldrHeld ? { tldrWaits: true as const } : task.tldr?.text ? { tldr: task.tldr.text } : {}),
     ...(notStarted(task, runs) && !waited.has(task.id) ? { removable: true as const } : {}),
     ...(task.after ? { after: afterIds(task) } : {}),
-    ...(task.parked && !s?.done ? { parked: { on: task.parked.on, need: task.parked.need, ...(task.parked.room ? { room: task.parked.room } : {}) } } : {}),
+    ...(move?.waits ? { goBack: move.fromLabel } : {}),
+    ...(task.parked && !s?.done && !move ? { parked: { on: task.parked.on, need: task.parked.need, ...(task.parked.room ? { room: task.parked.room } : {}) } } : {}),
     ...(task.mergeAfter ? { mergeAfter: mergeAfterIds(task) } : {}),
     ...(s?.started ? { times: timesOf(task, plan, runs, now) } : {}),
     ...(task.archived ? { archived: task.archived } : {}),

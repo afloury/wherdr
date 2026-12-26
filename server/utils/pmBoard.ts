@@ -1,16 +1,19 @@
 // The board's data, and the user's button on a step that waits for them.
 import { boardColumns, cardOf, shownTexts, unseenMerge, type Board, type BoardMachine, type BoardProject, type Card } from '../../shared/pm/board'
 import { SUMMARY_VERSION, summaryCard, summaryProject, type BoardSummary, type SummaryCards } from '../../shared/pm/boardSummary'
-import { initialState, onEvent, planSteps, reviewedCommit, reworkSince, waitsToMerge, type StepEvent } from '../../shared/pm/steps'
+import { initialState, onEvent, planSteps, reviewedCommit, reworkSince, waitsToMerge, type PlannedStep, type StepEvent } from '../../shared/pm/steps'
 import { endsMerged, taskGuards, type ActionResult } from '../../shared/pm/actions'
 import type { MergeBy, Template } from '../../shared/pm/workflow'
 import { addShot, isImage, needsShots, POINTED_SHOTS, SHOT_FILE_RE, SHOT_TOKEN_HEADER, SHOT_TYPES, shotUrl, type Shot } from '../../shared/pm/shots'
 import { randomUUID, timingSafeEqual } from 'node:crypto'
 import { hookGuards, linkedMerge, taskPlan, type Run, type Task } from '../../shared/pm/run'
+import { taskWorker } from '../../shared/pm/attempts'
 import { waitedOn } from '../../shared/pm/stop'
 import { boardOrder } from '../../shared/pm/boardOrder'
 import { weightOf, weightText } from '../../shared/pm/weight'
-import { allowedMachines, type Project } from '../../shared/pm/project'
+import { allowedMachines, isPaused, type Project } from '../../shared/pm/project'
+import { canTakeUp } from '../../shared/pm/park'
+import { moveRefusal, type CardMove } from '../../shared/pm/move'
 import { FEATURE, isWorkspace } from '../../shared/pm/workspace'
 import type { MachineInfo } from '../../shared/types'
 import { lastReadiness } from './pmReady'
@@ -48,13 +51,22 @@ async function templatesOf(store: PmStore, only?: Set<string>) {
 export const prSeen = new Map<string, string>()
 const withPr = (c: Card): Card => (prSeen.has(c.id) ? { ...c, prNow: prSeen.get(c.id)! } : c)
 
-const machinesOf = (p: Project, known: MachineInfo[]): BoardMachine[] | undefined => {
-  const keys = allowedMachines(p)
-  if (keys.length < 2) return undefined
-  return keys.map((key) => {
-    const m = known.find(x => x.key === key), unready = key === p.machine ? undefined : lastReadiness(p.key, key)
-    return { key, label: m?.label ?? key, online: !!m && (m.local || m.status === 'online'), ...(unready !== undefined ? { unready } : {}) }
-  })
+const machinesOf = (p: Project, known: MachineInfo[]): BoardMachine[] => allowedMachines(p).map((key) => {
+  const m = known.find(x => x.key === key), unready = key === p.machine ? undefined : lastReadiness(p.key, key)
+  return { key, label: m?.label ?? key, online: !!m && (m.local || m.status === 'online'), ...(unready !== undefined ? { unready } : {}) }
+})
+
+// Where the user may move a started task, or why not now (shared/pm/move.ts).
+function moveOf(task: Task, plan: PlannedStep[], p: Project | undefined, runs: Run[], known: MachineInfo[]): CardMove | undefined {
+  if (!p || task.kind === 'feature' || !task.step?.started || task.step.done) return
+  const worker = taskWorker(runs, task)
+  if (!worker) return
+  // Its own machine may be allowed no more: the one left is still offered.
+  const to = machinesOf(p, known).filter(m => m.key !== worker.machine && !isPaused(p, m.key))
+  if (!to.length) return
+  const refused = moveRefusal(task, plan[task.step.at], worker, !!worker.terminal && worker.state !== 'ended')
+  const from = known.find(m => m.key === worker.machine)?.label ?? (worker.machine || localMachineLabel())
+  return { from, to, ...(canTakeUp(worker) ? {} : { fresh: true as const }), ...(refused ? { refused } : {}), ...(task.move?.failed ? { failed: `${task.move.toLabel}: ${task.move.failed}` } : {}) }
 }
 
 // The cards of these tasks, as the board shows them.
@@ -70,7 +82,8 @@ async function cardsOf(store: PmStore, tasks: Task[], known: MachineInfo[]): Pro
     const p = projectAt.get(task.project), runs = runsOf.get(task.id) ?? []
     // A project with several machines: the card names the one its task went to.
     const on = task.machine !== undefined && p && allowedMachines(p).length > 1 ? known.find(m => m.key === task.machine)?.label ?? (task.machine || localMachineLabel()) : undefined
-    return withPr({ ...shownTexts(projects, cardOf(task, planOf(templates.get(task.project) ?? null, task, p), runs, Date.now(), waited)), shown: shownTaskId(projects, task.id), ...(p?.color ? { color: p.color } : {}), ...(on ? { machine: on } : {}), ...(task.sameFiles && task.state === 'todo' ? { sameFiles: shownTaskId(projects, task.sameFiles) } : {}) })
+    const plan = planOf(templates.get(task.project) ?? null, task, p), move = moveOf(task, plan, p, runs, known)
+    return withPr({ ...shownTexts(projects, cardOf(task, plan, runs, Date.now(), waited)), ...(move ? { move: showIds(projects, move) } : {}), shown: shownTaskId(projects, task.id), ...(p?.color ? { color: p.color } : {}), ...(on ? { machine: on } : {}), ...(task.sameFiles && task.state === 'todo' ? { sameFiles: shownTaskId(projects, task.sameFiles) } : {}) })
   })
 }
 
@@ -94,7 +107,7 @@ const archivedPer = (all: Task[]) => {
 
 // A project as the board describes it: its columns, task types and machines.
 function boardProject(p: Project, t: Template | null | undefined, known: MachineInfo[]): BoardProject {
-  const machines = machinesOf(p, known)
+  const machines = allowedMachines(p).length > 1 ? machinesOf(p, known) : undefined
   const plans = t ? Object.keys(t.taskTypes).map(type => ({ id: type, steps: planSteps(t, { type }, p.base) })) : []
   return { key: p.key, ...(p.kind ? { kind: p.kind } : {}), ...(p.workspace ? { workspace: p.workspace } : {}), ...(p.base ? { base: p.base } : {}), ...(p.label ? { label: p.label } : {}), ...(p.aliases ? { aliases: p.aliases } : {}), ...(p.color ? { color: p.color } : {}), name: p.name, columns: boardColumns(plans.map(x => x.steps)), types: isWorkspace(p) ? [{ id: FEATURE, plan: '' }] : plans.map(x => ({ id: x.id, plan: x.steps.map(s => s.id).join(' → '), weight: weightText(weightOf(t, { type: x.id })) })), ...(machines ? { machines } : {}) }
 }
@@ -287,7 +300,7 @@ async function stepActionOf(deps: CoreAdminDeps & { store: PmStore }, task: Task
     // The user merged on their host before a task it merges after was done: accepted, with a warning.
     const early = act.action.kind === 'git.verify-merged' ? mergeWaits(task, all) : []
     await store.saveTask({ ...task, step: state }) // checking, before the action runs
-    const run = await workerRun(store, task.id), actBy = approved || heldClick ? 'user' : by
+    const run = taskWorker(await store.runs(), task), actBy = approved || heldClick ? 'user' : by
     let result: ActionResult = run
       ? await runAction({ store, sh: actionShell(deps, runOn(deps, run), actBy === 'user' ? 'user' : undefined), limited: (until, long) => limitedFor(store, held, task.id, until, long).catch(() => {}) }, {
           task, shown: shownTaskId(p ? [p] : [], task.id), ...messageOf(p, task), step: act.step, attempt: act.attempt, action: act.action, by: actBy, guards: taskGuards(t, task.type, hookGuards(task)), worktree: run.worktree, branch: run.branch,
@@ -337,7 +350,7 @@ async function stepActionOf(deps: CoreAdminDeps & { store: PmStore }, task: Task
       worktree: run.worktree, branch: run.branch, guards: taskGuards(t, task.type, hookGuards(task)), bases: [p.base, act.action.target, act.action.base, t.taskTypes[task.type]?.start], on: p.deleteBranch !== false,
     }).catch((e: Error) => `kept the remote branch ${run.branch}: ${e.message}`)
     // The approval dropped: the worker says why, with new screenshots.
-    if (result.unapproved && state.lookAgain) await askWhy(deps, p, task.id, askWhyText(state.lookAgain.why)).catch(() => {})
+    if (result.unapproved && state.lookAgain) await askWhy(deps, p, task, askWhyText(state.lookAgain.why)).catch(() => {})
     return gone ? store.logTask(saved, 'engine', gone) : saved
   }
   return store.saveTask({ ...(await fresh()), step: state })
@@ -350,10 +363,10 @@ export const askWhyText = (why: string) => [
   'Take new screenshots of the change and upload each with the upload command of your instructions, adding `&reason=` to its URL with one line, URL-encoded:',
   '"Back to review because: <what changed on screen, and why>", naming the other task (such as ABC-12) when a conflict with it caused it. Change no code for this.',
 ].join('\n')
-async function askWhy(deps: CoreAdminDeps & { store: PmStore }, p: Project, id: string, text: string) {
-  const { run, released } = tellTarget(await deps.store.runs(), id, 'worker')
+async function askWhy(deps: CoreAdminDeps & { store: PmStore }, p: Project, task: Task, text: string) {
+  const { run, released } = tellTarget(await deps.store.runs(), task, 'worker')
   if (run) return deps.call('terminal.send', { terminal: run.terminal, text: showIds([p], text) }, 30000)
-  if (released) await (await import('./pmRelease')).reviveWorker(deps, id, 'asked why the approval was dropped', showIds([p], text))
+  if (released) await (await import('./pmRelease')).reviveWorker(deps, task.id, 'asked why the approval was dropped', showIds([p], text))
 }
 
 // An action waiting out a GitHub rate limit keeps its hold: the wait does not count, its 30 minutes
@@ -365,12 +378,9 @@ async function limitedFor(store: PmStore, held: Release, id: string, until: numb
   if (t?.step?.acting && t.step.limited !== until) await store.saveTask({ ...t, step: { ...t.step, limited: until } })
 }
 
-const workerRun = async (store: PmStore, id: string) =>
-  (await store.runs()).filter(x => x.task === id && x.role === 'worker').sort((a, b) => b.startedAt - a.startedAt)[0]
-
 // The commit the task's worktree is at, on its machine; undefined when unknown.
 export async function worktreeHead(deps: CoreAdminDeps, store: PmStore, task: Task) {
-  const run = await workerRun(store, task.id)
+  const run = taskWorker(await store.runs(), task)
   if (!run) return
   const r = await actionShell(deps, runOn(deps, run))('git -C "$1" rev-parse HEAD', [run.worktree]).catch(() => undefined)
   const head = r?.code === 0 ? r.out.trim().split('\n')[0] : ''

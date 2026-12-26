@@ -26,6 +26,7 @@ import type { Template } from '../../shared/pm/workflow'
 import { allowedMachines, machineNamed, taskMachine, type Project } from '../../shared/pm/project'
 import { projectOf, showIds, shownKey, shownTaskId, storedTaskId } from '../../shared/pm/projectKey'
 import { effortText, modelRefusal, reviewerPlan, workerPlan, taskPlan, trustKeys, waitOf, type Task } from '../../shared/pm/run'
+import { taskRun } from '../../shared/pm/attempts'
 import { HerdrError } from './herdr'
 import { firstTurnKind, noteTurn } from './coordinatorTurn'
 import { AGENT_MODEL_SETTINGS, settingsModel } from './models'
@@ -42,6 +43,7 @@ import { countedCards, userEvent, userStep } from './pmBoard'
 import { ensureVisibility } from './pmVisibility'
 import { refreshGit } from './pmFolder'
 import { boardOrder, orderTasks } from '../../shared/pm/boardOrder'
+import { moveBack, moveTask } from './pmMove'
 import { endAgents, pauseForRoom, archiveTask, removeTask, resumeTask, stopTask } from './pmStop'
 import { checkOnGithub } from './pmGhCheck'
 import { noteBack } from './pmStall'
@@ -55,6 +57,7 @@ import { checkTaskContext } from '../../shared/pm/context'
 import { READ_LINES, lastWords } from './pmRead'
 import { READ_COMMANDS, reachRefusal } from '../../shared/pm/reach'
 import { agentChangeRefusal, resumeRefusal } from '../../shared/pm/stop'
+import { movingText } from '../../shared/pm/move'
 import { canTakeUp, deferRefusal } from '../../shared/pm/park'
 import { pacedStart, paceGauge, paceLine } from '../../shared/pm/pace'
 import { readQuotas } from './quotas'
@@ -459,7 +462,7 @@ async function command(deps: Deps, token: unknown, body: CliBody, visit: { on?: 
       // --spec: the message is also a spec note, for the reviewer's next round.
       const noted = (x: Task) => (cmd.spec ? store.logTask({ ...x, specNotes: [...(x.specNotes ?? []), { at: Date.now(), by, text: cmd.text }] }, by, `spec change: ${cmd.text.slice(0, 300)}`) : x)
       const holder = t && !task.step?.done ? currentStep(planOf(t, task, p), task.step ?? initialState())?.holder : undefined
-      const { role, run, released, review } = tellTarget(await store.runs(), task.id, holder, cmd.to, !!cmd.fix, !task.cleanup?.done)
+      const { role, run, released, review } = tellTarget(await store.runs(), task, holder, cmd.to, !!cmd.fix, !task.cleanup?.done)
       // A failed step action handed over with a fix: the worker reports it done, then the engine tries it again.
       const fixesAction = !!(cmd.fix && t && handFix(planOf(t, task, p), task.step, cmd.fix, Date.now()))
       const said = `From the ${main ? 'main' : inScope(projects, scope, key) ? 'project' : `${shown(scope)} project`} coordinator: ${cmd.text}${fixesAction ? `\n\nWhen done: ${DONE_CMD}` : ''}`
@@ -504,8 +507,8 @@ async function command(deps: Deps, token: unknown, body: CliBody, visit: { on?: 
       // The agent tell reaches (or the one asked), its latest run, ended or not.
       const runs = await store.runs()
       const holder = t && !task.step?.done ? currentStep(planOf(t, task, p), task.step ?? initialState())?.holder : undefined
-      const { role } = tellTarget(runs, task.id, holder, cmd.to)
-      const run = runs.filter(r => r.task === task.id && r.role === role && r.terminal).sort((a, b) => b.startedAt - a.startedAt)[0]
+      const { role } = tellTarget(runs, task, holder, cmd.to)
+      const run = taskRun(runs.filter(r => r.terminal), task, role)
       if (!run) throw new HerdrError('not_found', `The task has no ${role} yet`)
       const said = await lastWords(deps, run.terminal!, cmd.lines ?? READ_LINES)
       if (!said) throw new HerdrError('unreachable', `Nothing to read from the task's ${run.role}: its conversation and its terminal are out of reach`)
@@ -617,6 +620,20 @@ async function command(deps: Deps, token: unknown, body: CliBody, visit: { on?: 
       const task = await taskOf(cmd.task)
       if (cmd.forRoom) return { task: await pauseForRoom(deps, task.id, cmd.reason, by), paused: 'it goes on by itself once its machine has room' }
       return { task: await stopTask(deps, task.id, { who: 'coordinator', wake: turn !== 'user' }, cmd.reason, by) }
+    }
+    case 'task move': {
+      if ('back' in cmd) {
+        if (turn !== 'user') throw new HerdrError('refused', 'Only in a turn of the user: they say that the agent on the other machine is gone')
+        return { task: await moveBack(deps, (await taskOf(cmd.task)).id, by, cmd.reason) }
+      }
+      const task = await taskOf(cmd.task), to = machineNamed(needProject(), deps.machines(), cmd.to)
+      if ('refused' in to) throw new HerdrError('refused', to.refused)
+      const { task: moving, move } = await moveTask(deps, task.id, to.machine, { by, why: cmd.reason, ...(turn !== 'user' ? { wake: { autopilot: pilot } } : {}) })
+      return {
+        task: moving,
+        moving: `${movingText(move)}: its log says how it ends; if a step fails, it goes on on ${move.fromLabel}`,
+        conversation: move.fresh ? `stays on ${move.fromLabel} (${move.fresh}): the agent starts fresh there, with a handover note` : 'goes with it: the agent goes on there in the same conversation',
+      }
     }
     case 'task archive': {
       const task = await taskOf(cmd.task)

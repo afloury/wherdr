@@ -1460,9 +1460,9 @@ click, long press, or ••• when it has more than *Open*) offers:
   Chromium; a project without it (a JVM screenshot tool, say) skips that
   check. A result is trusted for 10 minutes (placement does not check a machine
   not ready again before then); the menu shows the last check's result, and ↻
-  under the machine in the project sheet checks it again at once. A task
-  stays on the machine it first started on. The coordinator does the same with
-  `task start <task> --on <machine>`;
+  under the machine in the project sheet checks it again at once. A started task
+  stays on its machine unless you [move it](#move-a-task-to-another-machine).
+  The coordinator does the same with `task start <task> --on <machine>`;
 - **Stop…**, on a running task: its agent ends, the worktree, branch and work
   stay, and nothing is merged;
 - **Continue**, **Take it as it is** or **Archive**, on a stopped task;
@@ -1725,6 +1725,102 @@ only you may merge into), with a link to the PR; a merge wherdr may do is tried
 again within a minute. Closed without a merge: said, with **Archive…**. The
 coordinator and Alfred run the same check with `wherdr pm task check <task>`
 when you ask them to unblock a task.
+
+### Move a task to another machine
+
+A started task stays on its machine unless you move it with **Move to…** in its
+sheet, or a coordinator moves it (below): resume, retry and reviewers go back to
+it. The engine itself never moves a task, even when its machine is full.
+
+**Move to…** is on a started task, not done, of a project that allows two
+machines or more; it lists the others, noting one that is offline or not ready
+as **Start on…** does. A task moves only at its worker's step, with its agent
+working or the task stopped; else the sheet says why not (it waits for you, for
+another task or for room, or wherdr does not know its omp session yet). A
+project without a remote (`origin`) cannot move tasks.
+
+1. wherdr checks the target is ready (the check of **Start on…**), and that the
+   task's worktree is on its branch, with no rebase or merge under way and no
+   change inside a submodule, that the branch may be pushed, that no earlier
+   start of its agent is still unconfirmed, and that the
+   conversation can be copied (looked at again right before the agent is stopped:
+   one that changed meanwhile and cannot go leaves the agent as it is). Else the move is refused, up to about 90 seconds
+   later, and nothing is touched: the agent goes on. When the sheet said that the
+   conversation goes across and it cannot, wherdr says why; **Move** again
+   accepts a new agent.
+2. The rest goes on in the background, the card held on *Moving to
+   machine-b*. The agent is stopped; uncommitted changes, untracked files
+   included, become one WIP commit on the task's branch (the repository's hooks
+   run), and the branch is pushed. A push is never forced, and never goes to a
+   protected branch or the remote's default branch. For a public repository, the
+   messages and changes of every commit the push would publish are first checked
+   for tokens, home paths and e-mail addresses (what is published already is asked
+   of the remote itself, at that moment); a finding, or more than 60 MB to
+   check, fails the move. The WIP commit carries the machine's git identity, as
+   any push does: GitHub's account setting **Block command line pushes that
+   expose my email** (Settings › Emails) refuses a push with a personal address,
+   wherdr's included.
+3. The task's worktree is made on the target from the pushed branch, and the
+   agent's conversation is copied there (Claude and omp workers). Only the
+   folders it records as its own are changed to the ones there; what was said
+   and done stays as it was.
+4. The agent goes on there in that conversation, told of the move and of its new
+   folder; when it cannot take it up there, the move fails. Another program, a
+   conversation that is gone or not known for certain (Claude itself says which
+   one it is in, `/clear` and `/resume` included), or an agent you changed since:
+   a new agent starts with a handover note, and the log says why. A conversation larger than 400 MB
+   is not moved: the move is refused. A task that was stopped starts there too.
+5. The task is now on that machine: later restarts go there, and its log says
+   who asked. The old worktree and the old copy of the conversation stay, the
+   worktree until the task is done.
+
+What does not travel:
+
+- the files git ignores (`.env`…): their paths are listed in the task's log;
+- new files named after a key or a login (`id_rsa`, `credentials.json`…): they
+  stay out of the WIP commit, in the old worktree, and the log names them;
+- credentials and settings: the agent uses the target's own logins and
+  configuration;
+- files an agent put itself beside its conversation: only what Claude and omp
+  write there goes across (sub-agents, long tool results, images) and omp's notes
+  (`local/*.md`);
+- any of those files named after a key, a login, an account or settings, of a
+  key file's type, or with a private key, a token or a password in it. The log
+  names every file that stayed. The conversation itself is carried as it is,
+  with whatever was said in it;
+- programs the agent left running, and Claude's file history (its `/rewind`).
+
+If a step fails, the task goes on at the source, in its own conversation (a
+stopped task stays stopped), and its log and sheet say which step failed and
+why. A WIP commit not yet pushed is undone, the changes back as they were; once
+pushed, the branch keeps it. The copy of the conversation on the target is
+removed.
+
+Never two agents: nothing starts on one machine before wherdr knows that the
+agent on the other has ended, and a move or a way back is over only once its
+agent is seen at work. While it cannot tell (a machine went offline, an
+answer was lost, herdr-core restarted there), the task stays *Moving to…* or *Going back to…*, its card
+and log say what it waits for, and wherdr looks again every 30 seconds.
+When the machine it waits for may never come back, **Go back to** *the source*
+in the task's ⋯ menu ends it: you confirm that the agent on the target is gone
+(its run ends as gone), and the task goes back to the source as after a failed
+step, still never beside an agent wherdr sees there.
+
+The workflow waits during a move: a "done" the worker reports meanwhile moves no
+step; the agent that goes on, on the target or back at the source, carries it,
+and the engine reads it then. A step that changed during the move is told by
+the engine afterwards, as usual.
+
+A coordinator makes the same move, with the same checks and refusals, with
+`wherdr pm task move <task> --to <machine> --reason "<one sentence>"`: in your
+turn, any task that **Move to…** could move; in a wake only with its autopilot
+on, only a task at work that waits for nobody (never one that waits for your
+answer, a permission or an approval, nor a stopped one), only with its
+conversation, only to a machine that has room for it, and at most twice per
+task and step.
+The task's log names the coordinator and gives its reason. In your turn, once
+you say the target's agent is gone, `wherdr pm task move <task> --back --reason
+"<one sentence>"` is the sheet's **Go back to**.
 
 ### A task waiting for you
 

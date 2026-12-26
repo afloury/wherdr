@@ -34,3 +34,10 @@ export function transcriptKind(file: string): TranscriptAgent | null {
   if (/\/\.gemini\/tmp\/[^/]+\/chats\//.test(file)) return 'gemini'
   return null
 }
+
+// omp keeps a session folder per working directory: `-<path under home>` or
+// `--<absolute path>--`, separators and drive colons as dashes. The one rule for it.
+export const ompDirName = (home: string, cwd: string) => {
+  const rel = cwd === home || cwd.startsWith(`${home}/`) ? cwd.slice(home.length).replace(/^\/+/, '') : null
+  return rel !== null ? `-${rel.replace(/[/\\:]/g, '-')}` : `--${cwd.replace(/^\/+/, '').replace(/[/\\:]/g, '-')}--`
+}

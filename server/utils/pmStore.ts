@@ -23,6 +23,7 @@ import { WEIGHTS, defaultWorkflow, isContextError, isWeight, readContext, startO
 import { checkTaskContext } from '../../shared/pm/context'
 import { templateChanges, type LogEntry } from '../../shared/pm/templateText'
 import { taskPlan, taskPrefsOf, type Run, type Task, type TaskLogEntry } from '../../shared/pm/run'
+import { runEnded } from '../../shared/pm/attempts'
 import { replan } from '../../shared/pm/steps'
 import { afterIds } from '../../shared/pm/advance'
 import { parseFiles } from '../../shared/pm/files'
@@ -53,9 +54,11 @@ import { writeFileAtomic, writeJsonAtomic } from './atomicWrite'
 // address), where its current turn comes from (said: the user's message), the
 // project's default agent, the agent its conversation ran with, and a template
 // change waiting for the user.
+export interface PastTerminal { terminal: string, from?: number, to: number }
 export interface CoordinatorRecord {
+  // since: when it took its terminal. past: its earlier ones, latest last (an address alone: when is not known). Who sent an agent message (agentSenders.ts).
   // cliHash: Alfred's `wherdr alfred` token (the main coordinator's record only).
-  project: string, tokenHash: string, cliHash?: string, terminal?: string, turn?: { kind: NotedTurn, at: number, said?: string, look?: true }
+  project: string, tokenHash: string, cliHash?: string, terminal?: string, since?: number, past?: (string | PastTerminal)[], turn?: { kind: NotedTurn, at: number, said?: string, look?: true }
   // answers: the last answers to its proposals, oldest first (answered: the one
   // kept before there were several).
   agent?: CoordinatorAgent, ran?: CoordinatorAgent, proposal?: Proposal, answers?: ProposalAnswer[], answered?: ProposalAnswer
@@ -86,6 +89,16 @@ export interface CoordinatorRecord {
 // A whole-record save from an older copy does not drop the Stop saved meanwhile.
 const keepRested = (c: CoordinatorRecord, now: CoordinatorRecord | null): CoordinatorRecord =>
   now?.rested && now.rested.terminal === c.terminal && (c.rested?.terminal !== c.terminal || c.rested!.guessed) ? { ...c, rested: now.rested } : c
+const PAST_TERMINALS = 100
+const keepPast = (c: CoordinatorRecord, now: CoordinatorRecord | null): CoordinatorRecord => {
+  const { since: _, past: __, ...rest } = c
+  const same = now?.terminal === c.terminal, at = Date.now()
+  const since = c.terminal ? (same ? now?.since : at) : undefined
+  const past = now?.terminal && !same
+    ? [...(now.past ?? []), { terminal: now.terminal, ...(now.since !== undefined ? { from: now.since } : {}), to: at }].slice(-PAST_TERMINALS)
+    : now?.past
+  return { ...rest, ...(since !== undefined ? { since } : {}), ...(past ? { past } : {}) }
+}
 
 export interface AutomationsFile { automations: Automation[], seen?: Record<string, Mark>, proposals?: AutomationProposal[] }
 
@@ -278,6 +291,14 @@ export function createPmStore(dir = path.join(DATA_DIR, 'projects')) {
     if (!await enabled()) throw new HerdrError('pm_off', 'Projects are switched off')
     return fn()
   })
+  // A run that ends settles which of its role is taken up again (attempts.ts), whoever ends it; one that runs is never spare.
+  const writeRun = async (r: Run) => {
+    const file = (x: Run) => path.join(files.runs, `${x.id}.json`)
+    if (r.state !== 'ended') return writeJson(file(r), r.spare ? { ...r, spare: undefined } : r)
+    const all = await runs(), ends = all.some(x => x.id === r.id && x.state !== 'ended')
+    const task = ends ? await readJson<Task>(path.join(files.tasks, `${r.task}.json`)) : null
+    for (const x of task ? runEnded(all, task, r) : [r]) await writeJson(file(x), x)
+  }
   // The task with the marks on disk (a caller's copy may be older) and a new one if its step or turn changed.
   // Its state changes since (onState.ts) are kept on it, and told once it is saved.
   const writeTask = async (t: Task) => {
@@ -508,12 +529,19 @@ export function createPmStore(dir = path.join(DATA_DIR, 'projects')) {
     // Alfred (the main coordinator) also runs with projects off: its record is saved then too.
     saveCoordinator: (c: CoordinatorRecord) => (c.project === MAIN ? serial : write)(async () => {
       const file = path.join(files.coordinators, `${c.project}.json`)
+      const now = await readJson<CoordinatorRecord>(file)
+      await writeJson(file, keepPast(keepRested(c, now), now))
+    }),
+    // Its record back as it was, when what changed it is undone (Make Home): it held its terminal all along.
+    // A Stop saved meanwhile stays.
+    restoreCoordinator: (c: CoordinatorRecord) => write(async () => {
+      const file = path.join(files.coordinators, `${c.project}.json`)
       await writeJson(file, keepRested(c, await readJson<CoordinatorRecord>(file)))
     }),
     // A change of a coordinator's record as it is on disk, in the store's queue: two changes at once both stay. null: none.
     updateCoordinator: (key: string, change: (c: CoordinatorRecord) => CoordinatorRecord | null) => (key === MAIN ? serial : write)(async () => {
       const file = path.join(files.coordinators, `${key}.json`), c = await readJson<CoordinatorRecord>(file)
-      const next = c && change(c)
+      const changed = c && change({ ...c }), next = changed && keepPast(changed, c)
       if (next) await writeJson(file, next)
       return next || null
     }),
@@ -583,8 +611,9 @@ export function createPmStore(dir = path.join(DATA_DIR, 'projects')) {
       return next
     }),
     // An ended run's OpenCode API is forgotten: its address may be reused by another agent.
-    saveRun: (r: Run) => write(() => writeJson(path.join(files.runs, `${r.id}.json`), r)).then(() => { if (r.state === 'ended') forgetOpencodeAccess(r.id) }),
+    saveRun: (r: Run) => write(() => writeRun(r)).then(() => { if (r.state === 'ended') forgetOpencodeAccess(r.id) }),
     // A change made on the run as it is on disk, in one write (as updateTask); null: nothing to write.
+    // Never ends a run: that goes through saveRun, which marks the spare ones (runEnded).
     updateRun: (id: string, change: (r: Run) => Run | null) => write(async () => {
       const file = path.join(files.runs, `${id}.json`), run = await readJson<Run>(file)
       const next = run && change(run)

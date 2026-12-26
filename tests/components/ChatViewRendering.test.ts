@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mountSuspended, registerEndpoint } from '@nuxt/test-utils/runtime'
 import ChatView from '~/components/ChatView.vue'
@@ -9,6 +11,7 @@ import ompErrors from '../fixtures/omp-errors.jsonl?raw'
 import devinAtif from '../fixtures/devin-atif-v1.7-real.json'
 import { parseDevin } from '../../server/utils/devinTranscripts'
 import { fmtDateTime, fmtTime } from '~/utils/format'
+import { messageId } from '#shared/reference'
 
 const pane: Pane = { id: 'w1:p1', workspace: 'w1', tab: 'w1:t1', tabLabel: null, agent: 'omp', name: null, label: null, status: 'blocked', title: null, cwd: '/tmp/demo', agentSession: null }
 let items: ChatItem[] = []
@@ -118,6 +121,93 @@ describe('conversation rendering', () => {
       await expect.poll(() => w.find('.chat').text()).toContain('The API key is invalid.')
       expect(w.find('.chat').text()).toContain('Switching to a smaller model.')
       expect(w.find('.msg-notice-line').exists()).toBe(false)
+    } finally { w.unmount() }
+  })
+
+  it.each(['omp', 'claude'] as const)('%s: shows a message sent with hc send as a notice, the user\'s quote of one as theirs', async (kind) => {
+    const idle: Pane = { ...pane, agent: kind, status: 'idle' }
+    herdrState.value = { ok: true, workspaces: [], panes: [idle] }
+    const say = (text: string, i: number) => JSON.stringify({ type: kind === 'omp' ? 'message' : 'user', timestamp: `2026-01-01T00:00:0${i}Z`, message: { role: 'user', content: [{ type: 'text', text }] } })
+    const photo = '/home/user/.cache/herdr-web/uploads/1700000000000-abcdef.png'
+    items = parseLines([
+      '<hc from="t7">## Rebase first\n\nThen **run** the tests.</hc>',
+      'What is <hc from="t7">this</hc>?',
+      `<hc from="host-b/t9">${photo}</hc>`,
+    ].map(say).join('\n'), kind)
+    items[0]!.sender = { name: 'SHOP-12', role: 'worker' }
+    const w = await mountSuspended(ChatView, { props: { pane: idle, localQueued: [] }, global: { stubs: { UTooltip: { template: '<slot />' } } } })
+    try {
+      await expect.poll(() => w.findAll('.msg-notice')).toHaveLength(2)
+      const notice = (i: number) => w.findAll('.msg-notice')[i]!
+      expect(w.findAll('.msg-user').map(b => b.text())).toEqual(['What is <hc from="t7">this</hc>?'])
+      expect(notice(0).get('.msg-notice-from').text()).toBe('SHOP-12 worker:')
+      expect(notice(0).get('.msg-notice-first').text()).toBe('Rebase first')
+      expect(notice(0).get('.msg-stamp').attributes('title')).toBe(fmtDateTime(items[0]!.ts!))
+      expect(notice(0).text()).not.toContain('Then run')
+      expect(notice(1).get('.msg-notice-from').text()).toBe('host-b/t9:')
+      expect(notice(1).get('.msg-notice-first').text()).toBe('Photo')
+      // Its time shows the full date, it does not open the message.
+      await notice(0).get('.msg-stamp').trigger('click')
+      expect(notice(0).find('.msg-notice-body').exists()).toBe(false)
+      await notice(0).get('.msg-notice-line').trigger('click')
+      expect(notice(0).get('.msg-notice-body').text()).toContain('Then run the tests.')
+      expect(notice(0).get('.msg-notice-from').text()).toBe('SHOP-12 worker')
+
+      conversationNotices.value = 'expanded'
+      await nextTick()
+      expect(notice(0).get('.msg-notice-head').text()).toContain('SHOP-12 worker')
+      expect(notice(0).find('.msg-notice-body strong').exists()).toBe(true)
+      expect(notice(1).findAll('.msg-atts img')).toHaveLength(1)
+    } finally { w.unmount() }
+  })
+
+  it('shows a long agent message whole in Expanded, with Copy and Reply once open', async () => {
+    const idle: Pane = { ...pane, id: 'w1:p7', status: 'idle' }
+    herdrState.value = { ok: true, workspaces: [], panes: [idle] }
+    const text = Array.from({ length: 20 }, (_, i) => `Line ${i + 1}`).join('\n')
+    items = [{ role: 'notice', name: 'hc', from: 't7', text, ts: '2026-01-01T00:00:00Z' }]
+    const draft = useDraft(idle.id)
+    draft.text = ''
+    const w = await mountSuspended(ChatView, { props: { pane: idle, localQueued: [] }, attachTo: document.body, global: { stubs: { UTooltip: { template: '<slot />' } } } })
+    try {
+      await expect.poll(() => w.findAll('.msg-notice')).toHaveLength(1)
+      const notice = () => w.get('.msg-notice')
+      expect(notice().find('.msg-reply').exists()).toBe(false)
+      await notice().get('.msg-notice-line').trigger('click')
+      expect(notice().find('[aria-label="Copy message"]').exists()).toBe(true)
+      await notice().get('.msg-reply').trigger('click')
+      expect(draft.text).toContain('Line 1')
+      // The quote names it, so a tap on it leads back.
+      expect(draft.text).toContain(messageId(items[0]!))
+
+      conversationNotices.value = 'expanded'
+      await nextTick()
+      expect(notice().classes()).not.toContain('long')
+      expect(notice().find('.msg-shell-more').exists()).toBe(false)
+      expect(notice().find('.msg-reply').exists()).toBe(true)
+    } finally { w.unmount(); draft.text = '' }
+  })
+
+  it('keeps an agent message\'s full date inside a phone, its time a full touch target', () => {
+    // The styles that make it so (the test DOM does no layout).
+    const css = readFileSync(resolve(__dirname, '../../app/assets/css/main.css'), 'utf8')
+    expect(/^\.msg-notice \.msg-stamp \{([^}]*)\}/m.exec(css)?.[1]).toMatch(/white-space: normal/)
+    expect(/^ {2}\.msg-notice \.msg-stamp \{([^}]*)\}/m.exec(css)?.[1]).toMatch(/min-width: 44px; max-width: \d+%; min-height: 44px/)
+  })
+
+  it('ends the turn before the new day when another agent\'s message starts it', async () => {
+    const idle: Pane = { ...pane, status: 'idle' }
+    herdrState.value = { ok: true, workspaces: [], panes: [idle] }
+    items = [
+      { role: 'user', text: 'Go', ts: new Date(2026, 0, 1, 23, 50).toISOString() },
+      { role: 'assistant', text: 'Done.', ts: new Date(2026, 0, 1, 23, 55).toISOString() },
+      { role: 'notice', name: 'hc', from: 't7', text: 'Next', ts: new Date(2026, 0, 2, 0, 5).toISOString() },
+    ]
+    const w = await mountSuspended(ChatView, { props: { pane: idle, localQueued: [] }, global: { stubs: { UTooltip: { template: '<slot />' } } } })
+    try {
+      await expect.poll(() => w.findAll('.msg-notice')).toHaveLength(1)
+      const order = [...w.element.querySelectorAll('.turn-end, .day-sep, .msg-notice')].map(e => e.classList[0])
+      expect(order).toEqual(['turn-end', 'day-sep', 'msg-notice'])
     } finally { w.unmount() }
   })
 
