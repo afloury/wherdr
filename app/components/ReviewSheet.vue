@@ -10,7 +10,8 @@
 // else that waits (a question, a failure, a decision, another step of the user's)
 // shows its To do tab's answers (TaskTodo, the same actions as the task's sheet,
 // useTaskActions), and Open the task. An agent's question (ReviewQuestion, with its TaskReview)
-// is answered here; a block says what happened in plain words, with only the buttons that end it
+// is answered here, a permission request allowed or denied, a person's ask ended (Done, go on),
+// an ended worker started again (Start the worker), each then leaving the list; a block says what happened in plain words, with only the buttons that end it
 // (TaskTodo, blockSaid: Try again, Ask the agent to fix it when the fix is its, Continue with the
 // same model on a model refusal, Open the PR; the recommended one first). Asked to fix it, it leaves with The agent is
 // fixing it, back only once its badge changes (the agent's question, a new failure);: its choices or another answer go
@@ -173,7 +174,7 @@ const notes = computed(() => (card.value && state.value ? { worker: workerNote(c
 
 const pane = computed(() => (card.value?.terminal ? herdrState.value?.panes.find(p => p.coreAddress === card.value!.terminal) : undefined))
 // Each task's own busy, error and refusal: an action still running on one never shows on the next.
-const { busy, error, pressing, refused, failed, forget, moved, press, start, resume, decide, sendBack, restartReview, startWorker, askCoordinator, askFix, continueModel, stop, markDone } = useTaskActions(() => card.value, (id) => { acted = !failed(id) ? id : ''; taskChanged() })
+const { busy, error, pressing, refused, failed, forget, moved, press, start, resume, decide, sendBack, restartReview, startWorker, askCoordinator, askFix, continueModel, permit, humanDone, stop, markDone } = useTaskActions(() => card.value, (id) => { acted = !failed(id) ? id : ''; taskChanged() })
 const rejecting = ref(false)
 // Stop or Mark done picked in the ⋯ menu: its confirmation shown.
 const ending = ref<TaskEnding>()
@@ -316,6 +317,14 @@ async function fix() {
   await leave(c, 'fixing')
 }
 
+// Allow or Deny a permission, Done, go on, Start the worker: once through, off the list like an answer.
+async function answerWith(act: () => Promise<void>) {
+  const c = card.value
+  if (!c || busy.value || done.value || gone.value) return
+  await act()
+  await leave(c, 'answered')
+}
+
 // An agent's question answered here: typed to the agent, then the next one.
 const asked = computed(() => card.value?.asks?.kind === 'question')
 const answering = ref(false)
@@ -399,7 +408,7 @@ function onKey(e: KeyboardEvent) {
         </template>
         <ReviewQuestion v-else-if="asked" :card="card" :busy="answering || !!gone" :sent="answered" @send="reply" />
         <TaskTodo v-else-if="kind" :card="card" :kind="kind" :pane="pane" :busy="busy || !!gone" :pressing="pressing" :refused="refused" :failed="!!error || !!refused"
-          @press="pressStep" @start="start" @resume="resume" @decide="decide" @back="reject($event, [])" @review="restartReview" @worker="startWorker" @ask="askCoordinator" @fix="fix" @continue="continueModel" @done="askEnd('done')" @comments="answer()" />
+          @press="pressStep" @start="start" @resume="resume" @decide="decide" @back="reject($event, [])" @review="restartReview" @ask="askCoordinator" @fix="fix" @continue="continueModel" @permission="answerWith(() => permit($event))" @human="answerWith(humanDone)" @worker="answerWith(startWorker)" @done="askEnd('done')" @comments="answer()" />
         <ReviewReject v-if="acts && rejecting" :card="card" :busy="busy" @send="reject" @cancel="rejecting = false" />
         <TaskEnd v-if="ending && endings.includes(ending)" :key="ending" :card="card" :how="ending" :busy="busy" :cards="data?.cards" @stop="why => end(() => stop(why))" @done="end(markDone)" @cancel="ending = undefined" />
         <p v-if="error" class="error" role="alert" data-testid="review-error">{{ error }}</p>

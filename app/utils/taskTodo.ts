@@ -29,13 +29,19 @@ export const shotSteps = (c: Pick<Card, 'plan' | 'state'>) =>
 // own Your turn only for a failed action or a time limit, as the server reads it;
 // a failed action only when the failure may be in the code (actionFix).
 const failedFix = (c: Card) => (c.state?.yourTurn?.reason === 'action' ? actionFix(c.state.yourTurn.error ?? c.state.yourTurn.badge) : undefined)
+// Never while it needs a person (a login, a payment…): its agent waits for them (Done, go on).
 export const fixable = (c: Card, kind: TodoKind | undefined) =>
-  (kind === 'refused' || kind === 'blocked') && !!c.state?.started && !c.state.done && !c.state.acting && !c.state.agent && !c.stopped && c.holder !== 'reviewer'
+  !c.needsHuman && (kind === 'refused' || kind === 'blocked') && !!c.state?.started && !c.state.done && !c.state.acting && !c.state.agent && !c.stopped && c.holder !== 'reviewer'
   && (!c.state.yourTurn || c.state.yourTurn.reason === 'timeout' || (c.state.yourTurn.reason === 'action' && failedFix(c) !== 'outside'))
 
 // Ask the agent to fix it is the first button, Try again then secondary: a block
 // its worker fixes. An action failed for an unknown reason has Try again first.
 export const fixFirst = (c: Card, kind: TodoKind | undefined) => fixable(c, kind) && failedFix(c) !== 'unknown'
+
+// A review whose reviewer never got going (pmAdvance.ts: not started, refused, or
+// gone right after its start): the engine's reason, else undefined.
+const NOT_STARTED = /^(The reviewer (was not started|cannot start|\(.+?\) stopped right after starting)|herdr-core refused to start the reviewer|Could not write the review file)/
+export const reviewNotStarted = (c: Pick<Card, 'yourTurn'>) => (c.yourTurn && NOT_STARTED.test(c.yourTurn) ? c.yourTurn : undefined)
 
 export function taskTodo(c: Card): TodoKind | undefined {
   if (c.stopped) return 'stopped'

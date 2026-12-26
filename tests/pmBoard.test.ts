@@ -7,7 +7,7 @@ import { board, liveCards, stepAction, userStep } from '../server/utils/pmBoard'
 import { SCRIPT } from '../shared/pm/actions'
 import { company, wherdr } from '../shared/pm/examples'
 import type { Template } from '../shared/pm/workflow'
-import { cardOf, cardStatus, linkLabel, mergeGoesNow, prNow, requiredChecks, shownTexts, statusText, toHandle } from '../shared/pm/board'
+import { cardOf, cardStatus, linkLabel, mergeGoesNow, workerEnded, prNow, requiredChecks, shownTexts, statusText, toHandle } from '../shared/pm/board'
 import { planSteps } from '../shared/pm/steps'
 import { runsNow } from '../shared/pm/advance'
 import type { CoreAdminDeps } from '../server/utils/coreCreate'
@@ -297,4 +297,11 @@ it('each card reads only its own task\'s runs, and Tasks to handle builds only t
   const live = await liveCards(store)
   expect(live.map(c => c.id)).toEqual([ids[0], ids[3]])
   expect(toHandle(live)).toEqual(toHandle(cards.filter(c => !c.archived)))
+})
+
+it('offers Start the worker for handed work whose worker ended at any step, not for a wait on its machine', () => {
+  const card = (waits: string, over = {}) => ({ state: { at: 0, started: true, proofs: {}, rounds: {}, agent: { kind: 'ci-to-agent', at: 1, waits } }, ...over })
+  expect(workerEnded(card('Waits for its agent: it ended. The coordinator, or Stop then Resume, continues it'))).toBe(true)
+  expect(workerEnded(card('Waits for its machine (offline)'))).toBe(false)
+  expect(workerEnded(card('Waits for its agent: it ended. The coordinator, or Stop then Resume, continues it', { stopped: { at: 1, why: 'x' } as never }))).toBe(false)
 })

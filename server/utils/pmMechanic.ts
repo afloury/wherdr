@@ -321,14 +321,15 @@ async function noteHandedWork(deps: PmLaunchDeps, task: Task, plan: PlannedStep[
   return deps.store.saveTask({ ...fresh, step: { ...step, agent: { ...step.agent!, revived: now } } })
 }
 
-// The user's Start the worker on a merge that waits on it (board.ts mergeStuck):
+// The user's Start the worker on a merge that waits on it (board.ts mergeStuck), or
+// on work handed to it at any step whose worker ended (board.ts workerEnded):
 // the worker, started again in its worktree when it ended, gets the work the
-// engine handed it, else the conflict or the red checks. The merge goes on once it is in.
+// engine handed it, else the conflict or the red checks. The step goes on once it is in.
 export async function startWorkerFor(deps: PmLaunchDeps, id: string, by = 'user'): Promise<Task> {
   const { store } = deps
   const task = await store.task(id), s = task?.step
   const run = (await store.runs()).filter(r => r.task === id && r.role === 'worker').sort((a, b) => b.startedAt - a.startedAt)[0]
-  if (!s?.started || s.done || !run) throw new HerdrError('not_found', 'The task has no merge waiting on its worker')
+  if (!s?.started || s.done || !run) throw new HerdrError('not_found', 'The task has no work waiting on its worker')
   const base = s.catchUp?.base
   const text = s.agent?.text ?? (base
     ? `The PR conflicts with ${base}. Merge origin/${base} into your branch, resolve the conflicts, commit, then stop: the engine pushes it.`
