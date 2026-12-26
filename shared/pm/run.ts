@@ -21,6 +21,7 @@ import { uiGuide } from './uiGuide'
 import type { StateEvent } from './onState'
 import type { RepliedMark } from './elsewhere'
 import type { ReleaseIdle } from './releaseIdle'
+import { attemptName, type AttemptKey } from './attempts'
 
 // Who made a task: the user (the board, their turn), the coordinator in a
 // wake, an automation, a mission, a project's webhook.
@@ -164,6 +165,7 @@ export interface Run {
   attempt: number // 1, or 2 after an agent that exited at once
   state: 'starting' | 'running' | 'ended'
   endedBy?: 'exit' | 'lost' | 'stopped' | 'released' // released: idle while its task waited for the user (release.ts)
+  spare?: true // ended while another of its role was the task's: that one is taken up again, never this one (attempts.ts)
   startedAt: number
   endedAt?: number // when the engine released it (release.ts)
   idleLimit?: ReleaseIdle // the limit it was released at (release.ts); absent: the default 10 minutes
@@ -229,11 +231,12 @@ export const runLabels = (install: string, run: Run) =>
   ({ [LABEL.install]: install, [LABEL.task]: run.task, [LABEL.run]: run.id, [LABEL.role]: run.role })
 
 // Where a task works on its machine, under that machine's home.
-// pm: the pm folder under the home (server/utils/pmHome.ts).
-export const taskPaths = (home: string, id: string, branch = `task/${id}`, pm = '.wherdr/pm') => ({
-  worktree: `${home}/${pm}/worktrees/${id}`,
-  instructions: `${home}/${pm}/tasks/${id}/instructions.md`,
-  branch,
+// pm: the pm folder under the home (server/utils/pmHome.ts). key: one of its
+// attempts (attempts.ts), `branch` being the task's own.
+export const taskPaths = (home: string, id: string, branch = `task/${id}`, pm = '.wherdr/pm', key?: AttemptKey) => ({
+  worktree: `${home}/${pm}/worktrees/${attemptName(id, key)}`,
+  instructions: `${home}/${pm}/tasks/${attemptName(id, key)}/instructions.md`,
+  branch: attemptName(branch, key),
 })
 
 // A task's agents keep their temporary files in its worktree, not in the

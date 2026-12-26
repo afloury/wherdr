@@ -30,6 +30,7 @@ import { showIds, shownKey, shownTaskId } from '../../shared/pm/projectKey'
 import { namedAgents } from './settings'
 import { agentsMissing } from '../../shared/pm/namedAgents'
 import { LABEL, TMP_DIR, WS_FILES_SCRIPT, parseWsFiles, wsFilesSection, agentEnv, agentLine, hookGuards, opencodeAllow, isAuthFailure, instructionsText, shotStep, startBase, taskPlan, workflowBaseNote, missingBaseNote, startMissing, reconcile, runLabels, taskPaths, tmpDirs, tmpRefusal, taskAgents, workerPlan, type Run, type Task } from '../../shared/pm/run'
+import { ownLast } from '../../shared/pm/attempts'
 import { isOpen, type Incident, type Recovery } from '../../shared/pm/incident'
 import { heldRuns, noteReach, recordGone, type CoreList } from './pmIncidents'
 import { interruptTask } from './pmRecovery'
@@ -646,7 +647,8 @@ export async function reconcileRuns(deps: PmLaunchDeps) {
   if (!(await store.enabled())) return []
   const install = await store.install()
   const list = await deps.call<CoreList>('terminal.list', { all: true, labels: { [LABEL.install]: install } }, 8000)
-  const found = reconcile(await store.runs(), list.terminals, install)
+  const live = (await store.runs()).filter(r => r.state !== 'ended')
+  const found = reconcile(ownLast(live, await store.tasks()), list.terminals, install)
   noteReach(list, Date.now())
   // Not listed but still there (WHR-863): left as it is, the next ticks read it again.
   const held = await heldRuns(deps, found.filter(f => f.state === 'lost').map(f => f.run), list).catch(() => new Set<string>())
