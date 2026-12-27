@@ -100,7 +100,7 @@ after each reply and have a three-second deadline and a 16 MiB reply limit.
 
 ## Conversations
 
-Claude Code, Codex, omp, Devin, Command Code, Antigravity, Hermes Agent, OpenCode, Gemini CLI, Qwen Code and Pi terminals open in conversation mode, as in v2, with the same
+Claude Code, Codex, omp, Devin, Command Code, Antigravity, Hermes Agent, OpenCode, Kilo Code, Gemini CLI, Qwen Code and Pi terminals open in conversation mode, as in v2, with the same
 conversation view, search, queued messages and quotas. The conversation file is found
 the way v2 does for Herdr panes, from what core gives: `terminal.get` supplies the
 foreground process and pid (Claude Code's `~/.claude/sessions/<pid>.json` names its
@@ -343,6 +343,18 @@ offers no edit or write tool; its shell can still write) and its repository allo
 `external_directory`, so reading it asks nothing; a plain folder keeps edits. The New
 sheet's OpenCode takes `-c` for *Resume the last conversation* and its first message as
 `--prompt`.
+
+Kilo Code (`kilo`, an OpenCode fork; read from the 7.11.3 source, not yet run against a real
+model) goes through the same code with its renames: its sessions in
+`~/.local/share/kilo/kilo.db` (OpenCode 1.x's tables), read remotely by `kilo db`; its
+terminal title `Kilo CLI | <title>` (cut to 37 characters plus `...`, after a status icon
+when `title_icon` is set) to tell sessions apart; its npm install's process `.kilo` as well
+as `kilo`. Its questions and permissions are read like OpenCode's (from the screen, or from
+the local API of a Kilo wherdr started). Alfred or a project's coordinator on Kilo starts as
+`kilo [-m <provider/model>] [-c] --prompt '<first message>'` with `KILO_DISABLE_AUTOUPDATE=1`,
+`KILO_NO_DAEMON=1` (a running `kilo daemon` would otherwise serve it, without this
+environment) and, for a project, `KILO_PERMISSION` with `edit` denied, as OpenCode. The New
+sheet's Kilo takes `-c` and `--prompt` too.
 
 Alfred or a project's coordinator on Gemini CLI starts as
 `gemini [-m <model>] [--include-directories <repo> --policy <folder>/.gemini/wherdr-policy.toml [--policy ~/.gemini/policies]] [-r latest] -i '<first message>'`:

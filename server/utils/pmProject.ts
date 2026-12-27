@@ -78,18 +78,21 @@ export async function updateProject(store: PmStore, key: unknown, body: Record<s
   const member = !!p?.workspace && !(await store.savedWorkflow(p.key))
   // Only the prefs and worktree fields sent change: another device's change to another one stays.
   if (body.prefs !== undefined) {
-    const { p: wp, t } = await workflowOf(store, key)
+    const { p: wp } = await workflowOf(store, key)
     // models (per program) is set in the workflow's JSON only: kept, never on a member.
-    if (member) await store.setMemberSetup(key, { prefs: mergePrefs(t.prefs, body.prefs, false) })
+    if (member) await store.setMemberSetup(key, (now: Template) => ({ prefs: mergePrefs(now.prefs, body.prefs, false) }))
     else await store.saveWorkflow(wp.key, ({ prefs: old, ...rest }: Template) => { const prefs = mergePrefs(old, body.prefs, true); return Object.keys(prefs).length ? { ...rest, prefs } : rest })
   }
   if (body.worktree !== undefined) {
     if (!member) await saveWorktreeSetup(store, key, body.worktree)
     else {
-      const w = cleanSetup({ ...(await workflowOf(store, key)).t.worktree, ...asObject(body.worktree) }), errors: WorkflowError[] = []
-      checkSetup(w, errors)
-      if (errors.length) throw new HerdrError('bad_input', errors.map(e => `${e.path}: ${e.message}`).join('; '))
-      await store.setMemberSetup(key, { worktree: w as WorktreeSetup })
+      await workflowOf(store, key)
+      await store.setMemberSetup(key, (now: Template) => { // checked there, in the store's queue
+        const w = cleanSetup({ ...now.worktree, ...asObject(body.worktree) }), errors: WorkflowError[] = []
+        checkSetup(w, errors)
+        if (errors.length) throw new HerdrError('bad_input', errors.map(e => `${e.path}: ${e.message}`).join('; '))
+        return { worktree: w as WorktreeSetup }
+      })
     }
   }
   const project = await store.updateProject(key, update)

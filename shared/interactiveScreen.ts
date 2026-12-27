@@ -2,7 +2,7 @@
 // a choice list misread from scrollback above Claude's still-visible input.
 import type { Choices } from './types'
 import { parseUsageLimit } from './usageLimit'
-import { hasTranscript } from './agentKind'
+import { hasTranscript, opencodeLike } from './agentKind'
 
 export type ScreenInteraction = 'input' | 'native' | 'terminal' | 'working' | 'unknown' | 'managed'
 
@@ -78,7 +78,7 @@ function confirmedQwenInput(lines: string[]): boolean {
 export function confirmedInput(text: string, agent?: string | null): boolean {
   const lines = text.trimEnd().split('\n')
   if (agent === 'pi') return confirmedPiInput(lines)
-  if (agent === 'opencode') return confirmedOpencodeInput(lines)
+  if (opencodeLike(agent)) return confirmedOpencodeInput(lines)
   if (agent === 'gemini') return confirmedGeminiInput(lines)
   if (agent === 'qwen') return confirmedQwenInput(lines)
   const at = lines.findLastIndex(l => /^\s*[❯›](?:\s|$)/.test(l) || /^!(?:\s|$)/.test(l) || /^╰─(?:\s|$)/.test(l)

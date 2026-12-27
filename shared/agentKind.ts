@@ -15,8 +15,10 @@ export function paneAgentKind(raw: Json, entry?: Json | null): string | null {
 }
 
 // Agents whose transcript wherdr reads ("Conversation" view, previews, search).
-export const TRANSCRIPT_AGENTS = ['claude', 'codex', 'omp', 'pi', 'devin', 'cmd', 'agy', 'hermes', 'opencode', 'gemini', 'qwen'] as const
+export const TRANSCRIPT_AGENTS = ['claude', 'codex', 'omp', 'pi', 'devin', 'cmd', 'agy', 'hermes', 'opencode', 'kilo', 'gemini', 'qwen'] as const
 export type TranscriptAgent = typeof TRANSCRIPT_AGENTS[number]
+// OpenCode and its fork Kilo Code: one storage, API and launch flags, renamed (opencodeSessions.ts).
+export const opencodeLike = (kind: string | null | undefined): kind is 'opencode' | 'kilo' => kind === 'opencode' || kind === 'kilo'
 export const hasTranscript = (kind: string | null | undefined): kind is TranscriptAgent =>
   (TRANSCRIPT_AGENTS as readonly string[]).includes(kind || '')
 

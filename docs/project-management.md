@@ -693,7 +693,7 @@ answered says *Replaced*.
 #### Worker and reviewer agents
 
 `agent` and `reviewAgent` (and `fallbackAgent`, `reviewFallbackAgent`) are `claude`, `codex`,
-`omp`, `opencode` or `gemini` (not Qwen Code yet, though its panes open in Conversation view): the programs the engine starts with a pinned model and a first message
+`omp`, `opencode`, `kilo` or `gemini` (not Qwen Code yet, though its panes open in Conversation view): the programs the engine starts with a pinned model and a first message
 (`exec omp --model <model> '<message>'`; an omp model may be a fuzzy name or
 `provider/model`). wherdr records an omp worker's session file once omp has
 written it (with its first reply), and takes the same conversation up again
@@ -730,6 +730,14 @@ gets a new agent with a handover note, like omp. Its questions and permission re
 read and answered through that API (*Allow once*, *Allow always*, *Reject*), and so is the
 task's one-tap allow or deny; no key reaches its terminal ([Conversations](core.md#conversations)).
 Like omp, it has no quota reading and opens no login incident.
+
+`kilo` (Kilo Code, an OpenCode fork) works as `opencode` does, on a `provider/model` id
+(`kilo/auto`, `anthropic/claude-sonnet-4-5`), with the same local API, conversation finding
+and resume (`exec kilo --auto --port <port> --model <provider/model> --prompt '<message>'`).
+It adds `--auto` (Kilo asks before any shell command off its allowlist, OpenCode does not)
+and its variables are named `KILO_` (`KILO_PERMISSION`, `KILO_SERVER_PASSWORD`,
+`KILO_DISABLE_AUTOUPDATE`), with `KILO_NO_DAEMON=1` so that a running `kilo daemon` does
+not serve it in place of its own API. Read from Kilo 7.11.3's source, not yet run end to end.
 
 `gemini` (Gemini CLI) works too, on a `gemini-*` model, one of its aliases (`pro`,
 `flash`, `flash-lite`) or a router (`auto`, `auto-gemini-3`, `auto-gemini-2.5`):

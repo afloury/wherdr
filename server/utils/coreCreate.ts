@@ -295,8 +295,8 @@ export async function coreCreate(deps: CoreAdminDeps, body: CreateBody) {
   const run = kind === 'shell' && typeof body.run === 'string' ? body.run.trim() : ''
   if (run.length > 4096 || /[\0\n\r]/.test(run)) throw new HerdrError('bad_command', 'Invalid command')
   const request = crypto.randomBytes(8).toString('hex')
-  // OpenCode submits its first message itself (--prompt): nothing to type once it is up.
-  const onLine = kind === 'opencode' && first !== ''
+  // OpenCode and Kilo submit their first message themselves (--prompt): nothing to type once up.
+  const onLine = (kind === 'opencode' || kind === 'kilo') && first !== ''
   const placement = body.beside ? await besideLabels(deps, m, String(body.beside)) : creationLabels(deps, m, cwd, body.workspace)
   // Started at the viewer's size when core takes one (0.1.18+): the first paint is at the
   // right width, not 200×120 then a resize. Not asked when no size came.

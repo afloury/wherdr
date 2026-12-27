@@ -102,7 +102,7 @@ model: change the model inside Alfred. Its menu (right click, or long press on a
 screen), *Restart with…*, moves it
 to another agent at once (when an account runs out of tokens, for instance): the old session
 stops and the new one carries on from the same home folder, `alfred/` in
-wherdr's data folder. Picking the agent it already runs (Claude, Codex, OMP, OpenCode or Gemini CLI) resumes
+wherdr's data folder. Picking the agent it already runs (Claude, Codex, OMP, OpenCode, Kilo Code or Gemini CLI) resumes
 its conversation instead of starting a new one: the window says so, and its button reads *Resume*. There, `AGENTS.md` (and `CLAUDE.md`, `GEMINI.md`,
 `QWEN.md`, which point to it, and Gemini's no-update `.gemini/settings.json`) is wherdr's and rewritten at each start; `identity.md` (its name and tone) and `memory.md` (what it learns about
 you, cleaned up at each start) are its own. Give it another name and the row
@@ -239,20 +239,20 @@ Settings › Agents › **Offered agents** is the one list behind every agent ch
 sheet, a project coordinator's agent, Alfred's. Uncheck a program to hide it everywhere; drag
 a row by its ⠿ handle (or use its arrows) to reorder: the first is the default and comes first
 in every picker. Programs only: each starts with its own default model, changed inside the
-agent. Alfred runs with any of Claude, Codex, OMP, Pi, OpenCode, Kimi, Gemini CLI, Qwen Code,
+agent. Alfred runs with any of Claude, Codex, OMP, Pi, OpenCode, Kilo Code, Kimi, Gemini CLI, Qwen Code,
 Copilot, Amp and Droid (other programs are left out of its picker: wherdr knows no instructions
 file they read). A Qwen Code pane opens in Conversation view; its question and permission boxes
-stay in its terminal for now. A project's coordinator runs with Claude, Codex, omp, OpenCode or Gemini CLI only: those are the ones that
+stay in its terminal for now. A project's coordinator runs with Claude, Codex, omp, OpenCode, Kilo Code or Gemini CLI only: those are the ones that
 can be kept out of the project's repository. wherdr does it for Claude (a deny rule) and Codex (the
 sandbox). omp is kept out by its tool list: it starts without an edit tool (and without
 `ast_edit`, `eval`, `task`, `debug` and `lsp`; the `write` tool left only reaches omp's internal devices, not files), but its shell can still write, as Claude's can. OpenCode is kept out the same way: it starts with
 its edit permission denied (no edit or write tool), may read the repository without a prompt, and
-its shell can still write. Gemini CLI too: a policy file wherdr writes in the coordinator's folder
-denies its `write_file` and `replace` tools; its shell can still write. So omp, OpenCode and Gemini CLI
+its shell can still write; Kilo Code, its fork, the same. Gemini CLI too: a policy file wherdr writes in the coordinator's folder
+denies its `write_file` and `replace` tools; its shell can still write. So omp, OpenCode, Kilo Code and Gemini CLI
 are offered for a project's coordinator but never picked for you: with no explicit choice, the first
-offered Claude or Codex is the default, even when omp, OpenCode or Gemini CLI is first in your order (the first
+offered Claude or Codex is the default, even when omp, OpenCode, Kilo Code or Gemini CLI is first in your order (the first
 of them is the default only when neither is offered). A task's worker and reviewer run with Claude,
-Codex, omp, OpenCode or Gemini CLI ([Worker and reviewer agents](project-management.md#worker-and-reviewer-agents)).
+Codex, omp, OpenCode, Kilo Code or Gemini CLI ([Worker and reviewer agents](project-management.md#worker-and-reviewer-agents)).
 Choices and order follow you on every device.
 
 ### Named agents
@@ -261,7 +261,7 @@ Settings › Agents › **Named agents** gives a name to a command on some machi
 executable on the machine's PATH (often a wrapper script) and its fixed options, for a second
 account of the same program (a subscription and an API key) or launch options such as
 `--thinking medium`. Each one has a name (`omp-sub`), the program it runs (claude, codex,
-omp, opencode or gemini: wherdr reads its conversation, choices and status as that program's), the command
+omp, opencode, kilo or gemini: wherdr reads its conversation, choices and status as that program's), the command
 (`omp-sub --thinking medium`) and the machines that have it; *Add named agent*, then edit or
 remove a row. A workflow names it in `prefs.agent`, `reviewAgent`, `fallbackAgent` or `reviewFallbackAgent`
 ([Worker and reviewer agents](project-management.md#worker-and-reviewer-agents)). The list
@@ -385,8 +385,8 @@ the [coordinators](#coordinators). These settings follow you across devices.
   in Settings › Agents, in the order set there: the first is preselected) or
   a plain terminal, the machine (the current machine tab's first online machine; on **All**, or
   when none is online, the host), a folder (recent folders, a folder browser, Git detection), a
-  name, **resume** the last conversation (Claude, Codex, OpenCode, Gemini CLI: `-r latest`), and an optional first message
-  (typed once the agent is ready; OpenCode gets it on its command line, `--prompt`). The terminal is started
+  name, **resume** the last conversation (Claude, Codex, OpenCode, Kilo Code, Gemini CLI: `-r latest`), and an optional first message
+  (typed once the agent is ready; OpenCode and Kilo Code get it on their command line, `--prompt`). The terminal is started
   by core in that folder; it joins the space whose folder holds it, else a new space.
 - The **folder browser** (New sheet, project and workspace forms) shows the machine's folders as a
   tree under its home, opened on the current folder with its parents expanded; a folder's
