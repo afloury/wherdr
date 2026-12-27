@@ -15,7 +15,7 @@ export function paneAgentKind(raw: Json, entry?: Json | null): string | null {
 }
 
 // Agents whose transcript wherdr reads ("Conversation" view, previews, search).
-export const TRANSCRIPT_AGENTS = ['claude', 'codex', 'omp', 'pi', 'devin', 'cmd', 'agy', 'hermes', 'opencode', 'kilo', 'gemini', 'qwen'] as const
+export const TRANSCRIPT_AGENTS = ['claude', 'codex', 'omp', 'pi', 'devin', 'cmd', 'agy', 'hermes', 'opencode', 'kilo', 'gemini', 'qwen', 'copilot'] as const
 export type TranscriptAgent = typeof TRANSCRIPT_AGENTS[number]
 // OpenCode and its fork Kilo Code: one storage, API and launch flags, renamed (opencodeSessions.ts).
 export const opencodeLike = (kind: string | null | undefined): kind is 'opencode' | 'kilo' => kind === 'opencode' || kind === 'kilo'
@@ -24,7 +24,7 @@ export const hasTranscript = (kind: string | null | undefined): kind is Transcri
 
 // Agents whose active session only a session id from the agent's integration names: a daemon pin,
 // launch arguments or a folder match do not.
-const GUESSED_SESSION = ['codex', 'pi', 'opencode', 'kilo', 'gemini']
+const GUESSED_SESSION = ['codex', 'pi', 'opencode', 'kilo', 'gemini', 'copilot']
 // The server can say which conversation the pane is in right now (/api/chat?identity=1): a message
 // sent while connecting may wait for it (Composer.vue); otherwise it is not offered. Command Code
 // never: its census lookup is always a guess (coreTranscripts.ts), whatever the session id.
@@ -33,7 +33,8 @@ export const confirmsConversation = (p: { agent?: string | null, agentSession?: 
 
 // Kind from the transcript path (~/.claude/projects, ~/.codex/sessions,
 // ~/.omp/agent/sessions, ~/.pi/agent/sessions, ~/.commandcode/projects,
-// ~/.gemini/antigravity-cli/conversations, ~/.gemini/tmp/<project>/chats, ~/.qwen/projects/<project>/chats).
+// ~/.gemini/antigravity-cli/conversations, ~/.gemini/tmp/<project>/chats, ~/.qwen/projects/<project>/chats,
+// ~/.copilot/session-state/<id>).
 export function transcriptKind(file: string): TranscriptAgent | null {
   if (/\/\.claude\/projects\//.test(file)) return 'claude'
   if (/\/\.codex\/(?:archived_)?sessions\//.test(file)) return 'codex'
@@ -44,6 +45,7 @@ export function transcriptKind(file: string): TranscriptAgent | null {
   if (/\/\.gemini\/antigravity-cli\/conversations\//.test(file)) return 'agy'
   if (/\/\.gemini\/tmp\/[^/]+\/chats\//.test(file)) return 'gemini'
   if (/\/\.qwen\/projects\/[^/]+\/chats\//.test(file)) return 'qwen'
+  if (/\/\.copilot\/session-state\//.test(file)) return 'copilot'
   return null
 }
 

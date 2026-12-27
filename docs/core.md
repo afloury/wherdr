@@ -398,8 +398,9 @@ request gone since then is refused. Several questions,
 checkboxes, an API that does not answer, or a wherdr restart (the password is
 gone) fall back to the screen as for one started by hand.
 
-GitHub Copilot CLI (`copilot`) is being added in steps and does not open in
-Conversation view yet. Its process is recognised as the `copilot` binary or the
+GitHub Copilot CLI (`copilot`) is being added in steps. It opens in
+Conversation view, on this machine and on another one; its question and
+permission boxes stay in its terminal for now. Its process is recognised as the `copilot` binary or the
 npm package's node loader (`node …/bin/copilot`, also past node flags), never
 `gh copilot` itself. Each session is one folder,
 `~/.copilot/session-state/<id>/` (`$COPILOT_HOME/session-state` when set),
@@ -414,6 +415,16 @@ of the terminal's folder created within 15 seconds of its start. Two such
 sessions (two Copilots started together in one folder) give none, and a
 session created later (`/clear`, `/resume` inside Copilot) is not followed yet.
 A `COPILOT_HOME` set only in Copilot's own environment is not followed yet.
+`server/utils/copilotTranscripts.ts` reads the session's `events.jsonl`
+incrementally, as Gemini's: prompts, replies with their reasoning, tool calls
+with their results (an edit's diff over its short result; Copilot's
+`report_intent` left out), a tool the user ran without the model, errors and
+warnings, paging, search and the model badge (the last reply's model, else the
+one chosen). Streaming events are never written, a sub-agent's own events are
+left out (its `task` call shows), and a rewind removes the events it names. A
+long session that rolled over to a numbered journal shows from its latest file
+only. The event shapes come from the `@github/copilot-sdk` types, not yet from a
+real Copilot log.
 
 Gemini CLI (`gemini`) opens in Conversation view, on this machine and on
 another one. Its process is recognised also as the node child it relaunches
