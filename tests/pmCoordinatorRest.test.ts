@@ -408,12 +408,18 @@ describe('a wake of a stopped coordinator', () => {
 
   it('past its starts of the day, the wake waits and the log says so once', async () => {
     await store.saveCoordinator({ ...(await rec()), wakeStarts: { day: dayKey(Date.now()), n: WAKE.STARTS_PER_DAY } })
-    await wake()
+    // An incident wake waits first: the user's Wake now still goes past it.
+    await store.saveWakes([enqueue(await store.wakes(), 'CO', ['Machine lost'], Date.now(), 'w1', false, { kind: 'incident', about: 'i1' })])
     await wakeTick(deps())
     await wakeTick(deps())
     expect(runs).toEqual([])
     expect((await store.wakes())[0]).not.toHaveProperty('started')
-    expect((await log()).filter(t => t.includes('times today'))).toHaveLength(1)
+    expect((await log()).filter(t => t.includes('times today'))).toEqual([expect.stringContaining('dropped after an hour')])
+    // The user's Wake now still starts it, and does not count toward the cap.
+    await store.saveCoordinator({ ...(await rec()), autopilot: { ...DEFAULT_AUTOPILOT, on: true } })
+    await runNow(deps(), 'CO')
+    expect(runs).toHaveLength(1)
+    expect((await rec()).wakeStarts).toMatchObject({ n: WAKE.STARTS_PER_DAY })
   })
 
   it('off: a member\'s incident wakes its workspace coordinator only while it runs, once', async () => {

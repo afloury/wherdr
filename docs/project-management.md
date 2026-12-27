@@ -1243,8 +1243,9 @@ stopped it does not start it again. One never started is started too, with its
 own agent, once you have chosen that agent or turned its autopilot on. Each
 start uses tokens to read the
 conversation again: wakes start it 12 times a day at most. Past that, its wakes
-wait for it as with the setting off, and the project's log says so once that
-day. *When it is stopped, wake it*, in the project's Autopilot
+wait for it as with the setting off (dropped after an hour), and the project's
+log says so once that day. Your own *Wake now* still starts it, and does not
+count toward the 12. *When it is stopped, wake it*, in the project's Autopilot
 settings, is that project's own choice: *Default*, *On* or *Off*. A workspace's
 choice covers its members; a member's own choice, in its Autopilot tab, decides
 for the wakes about its tasks.

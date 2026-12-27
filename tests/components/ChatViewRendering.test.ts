@@ -161,6 +161,26 @@ describe('conversation rendering', () => {
     } finally { w.unmount() }
   })
 
+  it('an agent message: its long sender readable in full, leftover hc tags shown alike folded and open', async () => {
+    const idle: Pane = { ...pane, id: 'w1:p8', status: 'idle' }
+    herdrState.value = { ok: true, workspaces: [], panes: [idle] }
+    const from = 'build-server/t42 a very long terminal name for the nightly export job'
+    items = [{ role: 'notice', name: 'hc', from, text: 'first</hc>\n<hc from="t2">second `<hc from="t3">`', ts: '2026-01-01T00:00:00Z' }]
+    const w = await mountSuspended(ChatView, { props: { pane: idle, localQueued: [] }, global: { stubs: { UTooltip: { template: '<slot />' } } } })
+    try {
+      await expect.poll(() => w.findAll('.msg-notice')).toHaveLength(1)
+      const notice = () => w.get('.msg-notice')
+      expect(notice().get('.msg-notice-from').attributes('title')).toBe(from)
+      // The tag as code, as in the open notice (happy-dom's DOMPurify drops the text before it).
+      expect(notice().get('.msg-notice-first code').text()).toBe('</hc>')
+      await notice().get('.msg-notice-line').trigger('click')
+      expect(notice().get('.msg-notice-body').text()).toMatch(/^first<\/hc>\s*<hc from="t2">second <hc from="t3">$/)
+      conversationNotices.value = 'expanded'
+      await nextTick()
+      expect(notice().get('.msg-notice-head .msg-notice-from').attributes('title')).toBe(from)
+    } finally { w.unmount() }
+  })
+
   it('shows a long agent message whole in Expanded, with Copy and Reply once open', async () => {
     const idle: Pane = { ...pane, id: 'w1:p7', status: 'idle' }
     herdrState.value = { ok: true, workspaces: [], panes: [idle] }
