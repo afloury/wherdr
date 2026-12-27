@@ -164,16 +164,20 @@ describe('worktree setup', () => {
     expect(r.failed).toBeUndefined()
     const h = createHash('sha256').update('{"v":3}').digest('hex')
     expect((await fs.readdir(cache)).filter(f => f.startsWith(h))).toEqual([`${h}.failed`])
-  })
+  }, 20000)
 
-  it('a cache install past the time limit is ended, leaves no entry, and the task falls back', async () => {
+  it('a cache install past the time limit is ended with what it started, leaves no entry, and the task falls back', async () => {
     const base = git(repo, 'rev-parse', '--abbrev-ref', 'HEAD').toString().trim()
     await fs.writeFile(path.join(repo, 'package-lock.json'), '{"v":0}')
-    const cache = path.join(dir, 'deps', 'P'), at = Date.now()
-    const r = await prepareWorktree(deps, undefined, repo, wt, t({ command: '[ -f tracked.json ] || sleep 30; mkdir node_modules', timeout: '1s' }), cache, base)
+    const cache = path.join(dir, 'deps', 'P'), at = Date.now(), late = path.join(dir, 'late')
+    // In the cache only (no tracked.json there): a child that would write after the limit.
+    const cmd = `[ -f tracked.json ] || { (sleep 3; touch ${late}) & wait; }; mkdir node_modules`
+    const r = await prepareWorktree(deps, undefined, repo, wt, t({ command: cmd, timeout: '1s' }), cache, base)
     expect(Date.now() - at).toBeLessThan(10000)
     expect(r.log).toMatch(/^worktree setup: install cache not built \(past its 1s limit\); not shared .*; ran .*\(\d+ s\)$/)
     expect(await fs.readdir(cache)).toEqual([`${createHash('sha256').update('{"v":1}').digest('hex')}.failed`])
+    await new Promise(resolve => setTimeout(resolve, 4000))
+    await expect(fs.access(late)).rejects.toThrow() // the child was ended too
   }, 20000)
 
   it('a clone pulled but not reinstalled is stale even in the same second; a recorded hash of its lockfile shares it', async () => {

@@ -143,7 +143,12 @@ until mkdir "$lk" 2>/dev/null; do
   [ $(( $(date +%s) - start )) -lt "$secs" ] || { echo "build busy"; exit 0; }
   sleep 2
 done
-trap 'rm -rf "$tmp" "$lk"' EXIT; trap 'exit 1' INT TERM HUP
+# The install's process and every process under it (one ps snapshot), each pass
+# stopping them so none starts another, then killed. No job control needed (dash has none without a tty).
+pid=; tree() { ps -A -o pid= -o ppid= | awk -v r="$1" '{p[$1]=$2} END {for (i in p) {x=i; while (x != r && (x in p) && x > 1) x=p[x]; if (x == r) print i}}'; }
+stop() { [ -n "$pid" ] || return 0; for i in 1 2 3; do l=$(tree "$pid"); [ -n "$l" ] && kill -STOP $l 2>/dev/null; done
+  [ -n "$l" ] && kill -KILL $l 2>/dev/null; wait "$pid" 2>/dev/null; pid=; }
+trap 'stop; rm -rf "$tmp" "$lk"' EXIT; trap 'exit 1' INT TERM HUP
 [ -f "$e/${CACHE_READY}" ] && { echo "build ready"; exit 0; }
 failed && { echo "build failed - 0"; exit 0; }
 # Partial builds a dead build left (no lock of theirs any more).
@@ -153,13 +158,11 @@ IFS='
 '; set -f
 files=$(git -c core.quotePath=false -C "$dir" ls-tree -r --name-only "$ref" | grep -E '(^|/)(package\\.json|\\.npmrc|\\.yarnrc|\\.yarnrc\\.yml|pnpm-workspace\\.yaml)$' | grep -v 'node_modules/')
 start=$(date +%s) code=-
-# The install, in its own process group, ended with all it started past the time limit (code late).
+# The install, ended with all it started past the time limit (code late), before the lock goes.
 if GIT_LITERAL_PATHSPECS=1 git -C "$dir" archive --format=tar "$ref" -- "$lock" $files | tar -xf - -C "$tmp"; then
-  set -m; (cd "$tmp" && exec sh -c "$cmd") > "$lk/log" 2>&1 </dev/null & pid=$!; set +m
-  (n=0; while kill -0 "$pid" 2>/dev/null; do
-    [ "$n" -lt "$secs" ] || { : > "$lk/late"; kill -TERM -"$pid" 2>/dev/null || kill -TERM "$pid"; sleep 5; kill -KILL -"$pid" 2>/dev/null; break; }
-    sleep 1; n=$((n + 1)); done) >/dev/null 2>&1 &
-  wait "$pid"; code=$?; [ -f "$lk/late" ] && code=late
+  (cd "$tmp" && sh -c "$cmd"; echo $? > "$lk/code") > "$lk/log" 2>&1 </dev/null & pid=$!
+  n=0; while [ ! -f "$lk/code" ] && [ "$n" -lt "$secs" ]; do sleep 1; n=$((n + 1)); done
+  if [ -f "$lk/code" ]; then wait "$pid"; pid=; code=$(cat "$lk/code"); else stop; code=late; fi
 fi
 ok=; [ "$code" = 0 ] && ok=1; for f in $share; do [ -e "$tmp/$f" ] || ok=; done
 [ -n "$ok" ] && : > "$tmp/${CACHE_READY}" && mv "$tmp" "$e" && { echo "build ok $(( $(date +%s) - start ))"; exit 0; }
