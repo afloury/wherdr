@@ -8,6 +8,7 @@ import type { Project } from '../shared/pm/project'
 import { guardAction } from '../shared/pm/actions'
 import { runsNow } from '../shared/pm/advance'
 import { coordinatorWake } from '../shared/pm/coordinator'
+import { addShot } from '../shared/pm/shots'
 import { combineGuards } from '../shared/pm/guards'
 import { clockStops } from '../shared/pm/blocked'
 import { waitsOnYou } from '../shared/pm/board'
@@ -93,6 +94,22 @@ describe('a stale press acts on nothing the user did not see', () => {
     expect(staleStep(two, { ...check, since: 9 }, seen)).toBe('The task moved on since you looked: check it again')
     expect(staleStep(two, check, seen)).toBeUndefined()
     expect(staleStep(two, next, undefined)).toBeUndefined()
+  })
+
+  it('a press from before new screenshots or a send-back never brings back the approval they dropped', () => {
+    const seen = stepSeen(plan, merge), moved = 'The task moved on since you looked: check it again'
+    const approved = onEvent(plan, merge, { kind: 'user' }, 5).state
+    const shot = addShot(plan, approved, { file: 'bbbbbbbbbbbb.png', phase: 'after', at: 6, commit: 'b'.repeat(40) }, 'a'.repeat(40))
+    if (!('state' in shot)) throw new Error(shot.refused)
+    expect(shot.state).toMatchObject({ approved: undefined, approvalRound: 1, lookAgain: { why: 'new screenshots since your approval' } })
+    expect(staleStep(plan, shot.state, seen)).toBe(moved)
+    expect(staleStep(plan, shot.state, stepSeen(plan, approved))).toBe(moved)
+    expect(staleStep(plan, shot.state, stepSeen(plan, shot.state))).toBeUndefined()
+    // The interface changed since the approval: dropped the same way.
+    const again = onEvent(plan, shot.state, { kind: 'user' }, 7).state
+    const unapproved = onEvent(plan, { ...again, acting: true }, { kind: 'action-result', ok: false, unapproved: { since: 'b'.repeat(40), head: 'c'.repeat(40), files: ['app/a.vue'] } }, 8).state
+    expect([unapproved.approved, unapproved.approvalRound]).toEqual([undefined, 2])
+    expect(staleStep(plan, unapproved, stepSeen(plan, shot.state))).toBe(moved)
   })
 })
 

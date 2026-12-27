@@ -109,7 +109,7 @@ describe('screenshots evidence', () => {
     expect(addShot(plan, working(), shot('before'))).toEqual({ refused: 'Step "work" asks for screenshots of the result only' })
     expect(addShot(plan, { ...working(), at: 2 }, shot('after'))).toEqual({ refused: 'Step "merge" asks for no screenshots' })
     const ok = addShot(plan, working(), shot('after'))
-    expect(ok).toEqual({ state: { ...working(), shots: { work: [shot('after')] } } })
+    expect(ok).toEqual({ state: { ...working(), shots: { work: [shot('after')] }, approvalRound: 1 } })
     const full = { ...working(), shots: { work: Array.from({ length: 24 }, (_, i) => shot('after', i)) } }
     expect(addShot(plan, full, shot('after'))).toEqual({ refused: 'Step "work" has 24 screenshots already' })
   })
