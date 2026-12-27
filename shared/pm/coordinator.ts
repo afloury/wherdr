@@ -80,6 +80,8 @@ export const GEMINI_POLICY = '.gemini/wherdr-policy.toml'
 const GEMINI_POLICY_TEXT = '[[rule]]\ntoolName = ["write_file", "replace"]\ndecision = "deny"\npriority = 999\n'
 // Its trusted folders (GEMINI_CLI_TRUSTED_FOLDERS_PATH, for that process only): its own and the repository, so no dialog shows.
 export const GEMINI_TRUST = '.gemini/trusted.json'
+// Prints the user's Gemini policies folder when there is one (Storage.getUserPoliciesDir).
+export const GEMINI_USER_POLICIES = 'd=${GEMINI_CLI_HOME:-$HOME}/.gemini/policies; [ -d "$d" ] && printf %s "$d"; exit 0'
 export const geminiTrusted = (folder: string, repo?: string) =>
   `${JSON.stringify(Object.fromEntries([folder, ...(repo ? [repo.replace(/\/$/, '')] : [])].map(d => [d, 'TRUST_FOLDER'])), null, 2)}\n`
 
@@ -665,13 +667,15 @@ export const OMP_COORDINATOR_ROLE = 'You are a wherdr coordinator, not a worker.
 // (verified on 1.19.6: not another folder's). Its guard is in its environment (coordinatorEnv).
 // Gemini: -m, the repository with --include-directories, its policy file for a
 // project's coordinator, -r latest: the newest session of its folder (Gemini keeps them per folder).
-export function coordinatorArgs(program: CoordinatorProgram, folder: string, repo?: string, works = false, resume: boolean | string = false, model?: string): string[] {
+// A --policy replaces the user's policies folder (0.74.1, getPolicyDirectories), so
+// that folder (userPolicies, found on its machine) is passed again beside wherdr's.
+export function coordinatorArgs(program: CoordinatorProgram, folder: string, repo?: string, works = false, resume: boolean | string = false, model?: string, userPolicies?: string): string[] {
   const m = model ? ['--model', model] : []
   if (program === 'claude') return ['claude', ...m, ...(resume ? ['--continue'] : []), ...(repo ? ['--add-dir', repo] : [])]
   if (program === 'codex') return ['codex', ...CODEX_NO_UPDATE, ...m, '-C', folder, ...(repo && works ? ['--add-dir', repo] : []), '-c', 'default_permissions="wherdr"', '-c', 'permissions.wherdr.extends=":workspace"', '-c', 'permissions.wherdr.network.enabled=true', ...(resume ? ['resume', '--last'] : [])]
   if (program === 'omp') return ['omp', ...m, ...(repo && !works ? ['--tools', OMP_COORDINATOR_TOOLS] : []), ...(repo ? ['--add-dir', repo] : []), ...(repo && !works ? ['--append-system-prompt', OMP_COORDINATOR_ROLE] : []), ...(resume ? [`--resume=${resume}`] : [])]
   if (program === 'opencode') return ['opencode', ...(model ? ['-m', model] : []), ...(resume ? ['-c'] : [])]
-  if (program === 'gemini') return ['gemini', ...(model ? ['-m', model] : []), ...(repo ? ['--include-directories', repo] : []), ...(repo && !works ? ['--policy', `${folder}/${GEMINI_POLICY}`] : []), ...(resume ? ['-r', 'latest'] : [])]
+  if (program === 'gemini') return ['gemini', ...(model ? ['-m', model] : []), ...(repo ? ['--include-directories', repo] : []), ...(repo && !works ? ['--policy', `${folder}/${GEMINI_POLICY}`, ...(userPolicies ? ['--policy', userPolicies] : [])] : []), ...(resume ? ['-r', 'latest'] : [])]
   return [program]
 }
 // What a coordinator's program needs in its environment beside wherdr's. Gemini:

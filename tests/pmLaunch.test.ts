@@ -64,7 +64,9 @@ describe('worker plan and command line', () => {
 
   it('starts Gemini on a Gemini model only, and refuses one for another program', () => {
     expect(workerPlan(template, task({ prefs: { agent: 'gemini', model: 'gemini-2.5-pro' } }))).toEqual({ program: 'gemini', model: 'gemini-2.5-pro' })
-    expect(workerPlan(template, task({ prefs: { agent: 'gemini', model: 'auto' } }))).toEqual({ program: 'gemini', model: 'auto' })
+    // Its own aliases and routers too, refused for another program.
+    for (const model of ['auto', 'pro', 'flash', 'flash-lite', 'auto-gemini-3', 'auto-gemini-2.5']) expect(workerPlan(template, task({ prefs: { agent: 'gemini', model } }))).toEqual({ program: 'gemini', model })
+    expect(workerPlan(template, task({ prefs: { agent: 'claude', model: 'flash' } }))).toMatchObject({ misfit: true, reason: expect.stringMatching(/a Gemini model; claude needs/) })
     expect(workerPlan(template, task({ prefs: { agent: 'gemini', model: 'sonnet' } }))).toMatchObject({ misfit: true, reason: expect.stringMatching(/a Claude model; gemini needs a Gemini model/) })
     expect(workerPlan(template, task({ prefs: { agent: 'codex', model: 'gemini-2.5-pro' } }))).toMatchObject({ misfit: true, reason: expect.stringMatching(/a Gemini model; codex needs a Codex model/) })
   })
@@ -74,34 +76,47 @@ describe('worker plan and command line', () => {
       .toBe(`exec gemini '--approval-mode' 'yolo' '--include-directories' '/h/t/W-1' '--include-directories' '/h/ctx' '--model' 'gemini-2.5-pro' '--session-id' 'u1' '--prompt-interactive' 'Read /h/t/W-1/instructions.md and follow it.'`)
     expect(agentLine('gemini', 'gemini-2.5-pro', '/h/t/W-1/i.md', { id: 'u1', resume: true })).toBe(`exec gemini '--approval-mode' 'yolo' '--include-directories' '/h/t/W-1' '--model' 'gemini-2.5-pro' '--resume' 'u1'`)
     expect(agentLine('gemini', 'gemini-2.5-pro', '/h/t/W-1/i.md', { id: 'u1', resume: 'Go on.' })).toMatch(/'--resume' 'u1' '--prompt-interactive' 'Go on\.'$/)
-    expect(agentEnv('/w', '/t/1', undefined, true)).toMatchObject({ DISABLE_AUTOUPDATER: '1', GEMINI_CLI_TRUSTED_FOLDERS_PATH: '/w/.wherdr-tmp/gemini-trusted.json' })
+    expect(agentEnv('/w', '/t/1', undefined, true)).toMatchObject({ DISABLE_AUTOUPDATER: '1', GEMINI_CLI_TRUSTED_FOLDERS_PATH: '/w/.wherdr-tmp/gemini-trusted.json', GEMINI_CLI_SYSTEM_SETTINGS_PATH: '/w/.wherdr-tmp/gemini/settings.json' })
     expect(agentEnv('/w', '/t/1')).not.toHaveProperty('GEMINI_CLI_TRUSTED_FOLDERS_PATH')
     expect(JSON.parse(geminiTrust('/w', outsideDirs('/h/t/W-1/i.md', ['/h/ctx'])))).toEqual({ '/w': 'TRUST_FOLDER', '/h/t/W-1': 'TRUST_FOLDER', '/h/ctx': 'TRUST_FOLDER' })
   })
 
-  it("writes Gemini's trusted folders and no-update settings, never committed, also into the repository's own", async () => {
+  it("writes Gemini's trusted folders and no-update settings of its own, never touching the repository's or git", async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), 'pm-gemini-'))
-    const sh = () => execFileSync('sh', ['-c', GEMINI_SCRIPT, 'sh', root, `${root}/.wherdr-tmp/g.json`], { input: '{"x":1}\n', encoding: 'utf8' })
-    const git = (...a: string[]) => execFileSync('git', ['-C', root, ...a], { encoding: 'utf8' })
-    const settings = async () => JSON.parse(await fs.readFile(`${root}/.gemini/settings.json`, 'utf8'))
+    const w = `${root}/w`, sys = `${root}/sys`, home = `${root}/home`, out = `${w}/.wherdr-tmp/gemini/settings.json`
+    const sh = (env: Record<string, string> = {}) => execFileSync('sh', ['-c', GEMINI_SCRIPT, 'sh', w, `${w}/.wherdr-tmp/g.json`, out], { input: '{"x":1}\n', encoding: 'utf8', env: { ...process.env, GEMINI_CLI_SYSTEM_SETTINGS_PATH: `${sys}/settings.json`, GEMINI_CLI_HOME: home, ...env } })
+    const git = (...a: string[]) => execFileSync('git', ['-C', w, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...a], { encoding: 'utf8' })
+    const settings = async () => JSON.parse(await fs.readFile(out, 'utf8'))
+    const own = '// keep vim on\n{"general":{"vimMode":true},"context":{"fileName":"CUSTOM.md"}}'
     try {
-      execFileSync('git', ['init', '-q', root])
+      await fs.mkdir(`${w}/.gemini`, { recursive: true }); await fs.mkdir(sys); await fs.mkdir(`${home}/.gemini`, { recursive: true })
+      execFileSync('git', ['init', '-q', '-b', 'main', w])
+      await fs.writeFile(`${w}/.gemini/settings.json`, own)
+      git('add', '.'); git('commit', '-qm', 'own')
+      // No settings anywhere else: the repository's list (with comments), wherdr's keys.
       expect(sh()).toBe('')
-      expect(await fs.readFile(`${root}/.wherdr-tmp/g.json`, 'utf8')).toBe('{"x":1}\n')
-      expect(await settings()).toEqual({ general: { enableAutoUpdate: false, enableAutoUpdateNotification: false }, context: { fileName: ['AGENTS.md', 'GEMINI.md'] } })
-      expect(git('status', '--porcelain', '--untracked-files=all')).toBe('?? .wherdr-tmp/g.json\n')
-      expect(sh()).toBe('') // again: the same file
-      // The repository's own, tracked: wherdr's keys win, the rest is kept, git sees no change.
-      await fs.rm(`${root}/.wherdr-tmp`, { recursive: true })
-      await fs.writeFile(`${root}/.git/info/exclude`, '')
-      await fs.writeFile(`${root}/.gemini/settings.json`, '{"general":{"enableAutoUpdate":true,"vimMode":true},"context":{"fileName":"CUSTOM.md"}}')
-      git('add', '.'); git('-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', 'own')
-      expect(sh().trim()).toBe('own')
-      expect(await settings()).toEqual({ general: { enableAutoUpdate: false, vimMode: true, enableAutoUpdateNotification: false }, context: { fileName: ['CUSTOM.md', 'AGENTS.md', 'GEMINI.md'] } })
-      expect(git('status', '--porcelain', '--untracked-files=all')).toBe('?? .wherdr-tmp/g.json\n')
-      // A file node cannot read as JSON: refused, so the agent does not start.
-      await fs.writeFile(`${root}/.gemini/settings.json`, '// comment\n{}')
-      expect(() => execFileSync('sh', ['-c', GEMINI_SCRIPT, 'sh', root, `${root}/g.json`], { input: '', stdio: 'pipe' })).toThrow()
+      expect(await fs.readFile(`${w}/.wherdr-tmp/g.json`, 'utf8')).toBe('{"x":1}\n')
+      expect(await settings()).toEqual({ general: { enableAutoUpdate: false, enableAutoUpdateNotification: false }, context: { fileName: ['CUSTOM.md', 'AGENTS.md', 'GEMINI.md'] } })
+      expect(await fs.readFile(`${w}/.gemini/settings.json`, 'utf8')).toBe(own)
+      expect(git('status', '--porcelain')).toBe('?? .wherdr-tmp/\n')
+      expect(await fs.readFile(`${w}/.git/info/exclude`, 'utf8')).not.toContain('.gemini')
+      // The worker commits its edit to the file, then rebases on a base that changed it too.
+      git('checkout', '-qb', 'task'); await fs.writeFile(`${w}/.gemini/settings.json`, '{"a":1}'); git('commit', '-qam', 'mine')
+      expect(git('show', 'HEAD:.gemini/settings.json')).toBe('{"a":1}')
+      git('checkout', '-q', 'main'); await fs.writeFile(`${w}/x`, '1'); git('add', 'x'); git('commit', '-qm', 'base')
+      git('checkout', '-q', 'task'); git('rebase', '-q', 'main')
+      // The real system file wins and keeps its keys; its defaults are copied next to wherdr's file.
+      await fs.writeFile(`${sys}/settings.json`, '{"general":{"enableAutoUpdate":true},"ui":{"theme":"x"},"context":{"fileName":["SYS.md"]}}')
+      await fs.writeFile(`${sys}/system-defaults.json`, '{"d":1}')
+      sh()
+      expect(await settings()).toEqual({ general: { enableAutoUpdate: false, enableAutoUpdateNotification: false }, ui: { theme: 'x' }, context: { fileName: ['SYS.md', 'AGENTS.md', 'GEMINI.md'] } })
+      expect(await fs.readFile(`${w}/.wherdr-tmp/gemini/system-defaults.json`, 'utf8')).toBe('{"d":1}')
+      // Neither system nor repository list: the user's.
+      await fs.rm(sys, { recursive: true }); await fs.rm(`${w}/.gemini`, { recursive: true })
+      await fs.writeFile(`${home}/.gemini/settings.json`, '{"context":{"fileName":"USER.md"}}')
+      sh()
+      expect((await settings()).context).toEqual({ fileName: ['USER.md', 'AGENTS.md', 'GEMINI.md'] })
+      await expect(fs.access(`${w}/.wherdr-tmp/gemini/system-defaults.json`)).rejects.toThrow()
     } finally { await fs.rm(root, { recursive: true, force: true }) }
   })
 
