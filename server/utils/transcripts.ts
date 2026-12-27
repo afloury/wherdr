@@ -11,7 +11,7 @@ import { machinePath } from './machinePath'
 import { fingerprintRefs, type CommandCodeResultRef } from './commandCodeWatch'
 import { createCommandCodeState, type CommandCodeFileHandle, type CommandCodeObservation } from './commandCodeState'
 import { searchFile } from './conversationSearch'
-import { hasTranscript, ompDirName as ompDir, transcriptKind } from '../../shared/agentKind'
+import { confirmsConversation, hasTranscript, ompDirName as ompDir, transcriptKind } from '../../shared/agentKind'
 import { type CommandTemplate, ompCommandTemplates } from './slash'
 import { fmt } from '../../shared/message'
 import { pastedBlocks } from '../../shared/pastedText'
@@ -2608,8 +2608,7 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
   //              when `since` was dropped (list the server no longer knows)
   async function chatOnce(pane: TranscriptPane, opts: { since?: string, from?: number | null, before?: number | null, until?: number, fresh?: boolean, exact?: boolean, anchor?: string } = {}): Promise<ChatResponse> {
     if (!hasTranscript(pane.agent)) return { available: false, reason: 'unsupported' }
-    // A daemon pin, launch arguments or a folder match do not identify the active session.
-    if (opts.exact && !pane.agentSession && ['codex', 'pi', 'opencode', 'gemini'].includes(pane.agent!)) return { available: false, reason: 'not_found' }
+    if (opts.exact && !confirmsConversation(pane)) return { available: false, reason: 'not_found' }
     if (pane.agent === 'codex' && codexHistory) {
       const history = await codexHistory.chat(pane, opts)
       if (history) return history

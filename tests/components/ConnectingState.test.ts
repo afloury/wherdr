@@ -6,7 +6,7 @@ import ChoicesPanel from '~/components/ChoicesPanel.vue'
 import Composer from '~/components/Composer.vue'
 import ConnectingTag from '~/components/ConnectingTag.vue'
 import OfflineNote from '~/components/OfflineNote.vue'
-import { connecting, herdrState, leaveEvents, linkShown, liveNow, locked, netDown, noteNoNetwork, offlineView, recoverEvents, showLock, start } from '~/composables/useHerdr'
+import { connecting, herdrState, leaveEvents, linkShown, liveNow, locked, netDown, noteNoNetwork, offlineView, recoverEvents, setToaster, showLock, start } from '~/composables/useHerdr'
 import { outboxFor, outboxSend } from '~/composables/useOutbox'
 import { useDraft } from '~/composables/useDraft'
 import { setOfflineAccess } from '~/utils/offlineAccess'
@@ -14,7 +14,7 @@ import type { HerdrState, Pane } from '#shared/types'
 
 // Opening the app, or coming back to it: "Connecting…" over the last known state,
 // offline only once it cannot connect in the foreground.
-const pane = (over: Partial<Pane> = {}): Pane => ({ id: 'w1:p1', workspace: 'w1', tab: 'w1:t1', tabLabel: null, agent: 'pi', name: null, label: null, status: 'idle', title: null, cwd: '/home/user/demo', agentSession: null, ...over })
+const pane = (over: Partial<Pane> = {}): Pane => ({ id: 'w1:p1', workspace: 'w1', tab: 'w1:t1', tabLabel: null, agent: 'claude', name: null, label: null, status: 'idle', title: null, cwd: '/home/user/demo', agentSession: null, ...over })
 const state = (over: Partial<Pane> = {}): HerdrState => ({ ok: true, ready: true, workspaces: [], panes: [pane(over)] })
 
 const saved = vi.hoisted(() => ({ home: null as unknown }))
@@ -41,7 +41,8 @@ let hidden = false
 let onLine = true
 let status: () => Promise<Response>
 const prompts: { text: string, client_id: string }[] = []
-// What the server says is in the pane, when asked before a send.
+// What the server says is in the pane, when asked before a send (/api/chat?identity=1: a Claude pane's
+// transcript is found from its process).
 let conversation: () => Promise<Response>
 const inFile = (file: string) => () => Promise.resolve(Response.json({ available: true, file }))
 const unlocked = () => Promise.resolve(Response.json({ enabled: true, unlocked: true, now: Date.now(), expiresAt: Date.now() + 3600_000 }))
@@ -348,7 +349,7 @@ describe('while connecting', () => {
   it.each([
     ['offline', async () => { await wait(5100); expect(netDown.value).toBe(true) }],
     ['an agent now waiting for an answer', async () => last().live(state({ status: 'blocked', prompt: { question: 'Go?', options: [{ label: 'Yes' }] } as never }))],
-    ['another agent there', async () => last().live(state({ agent: 'claude' }))],
+    ['another agent there', async () => last().live(state({ agent: 'omp' }))],
     ['another session there', async () => last().live(state({ agentSession: 'other' }))],
     ['another conversation, which the state does not tell', async () => { conversation = inFile('b.jsonl'); last().live() }],
     ['no conversation found', async () => { conversation = () => Promise.resolve(Response.json({ available: false })); last().live() }],
@@ -369,7 +370,7 @@ describe('while connecting', () => {
 
   it.each([
     ['cancelled', async (c: Awaited<ReturnType<typeof compose>>) => { await c.w.find('[data-testid="sends-once-connected"]').trigger('click') }, 0],
-    ['another agent arriving', async () => { last().push(state({ agent: 'claude' })) }, 0],
+    ['another agent arriving', async () => { last().push(state({ agent: 'omp' })) }, 0],
     ['cut and back', async () => { hide(); last().close(); comeBack(); await wait(100); last().live(); await wait(100) }, 1],
     ['cut and back on another conversation', async () => { hide(); last().close(); comeBack(); await wait(100); conversation = inFile('b.jsonl'); last().live() }, 0],
   ])('%s while the server checks the conversation: %s', async (_, meanwhile, sent) => {
@@ -411,10 +412,17 @@ describe('while connecting', () => {
     w.unmount()
   })
 
-  it('with no known conversation on screen the message does not wait', async () => {
-    const { w, send, marked, draft } = await compose(pane(), null)
+  it.each([
+    ['no known conversation on screen', pane(), null],
+    // The server answers {available:false} for these (confirmsConversation): never offered.
+    ['a Codex pane with no session id', pane({ agent: 'codex' }), 'a.jsonl'],
+  ])('with %s the message does not wait', async (_, p, shown) => {
+    const { w, send, marked, draft } = await compose(p, shown)
+    const toasts: string[] = []
+    setToaster({ clear() {}, add: (t: { title: string }) => { toasts.push(t.title) } } as unknown as Parameters<typeof setToaster>[0])
     await send('Fix the cache')
     expect([draft.text, marked()]).toEqual(['Fix the cache', false])
+    expect(toasts).toEqual(['Still connecting: try again in a moment'])
     last().live()
     await wait(2000)
     expect(prompts).toHaveLength(0)

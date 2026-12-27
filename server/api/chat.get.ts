@@ -12,7 +12,7 @@ export default defineApi(async (event) => {
   // Which conversation is there right now, nothing else: asked before a message that waited is sent (Composer.vue).
   if (q.identity !== undefined) {
     const r = await transcripts.chat(p, { exact: true })
-    if (!r.available || r.stale || r.guessed || !r.file || (p.agentSession && r.session !== p.agentSession)) return { available: false }
+    if (!r.available || r.stale || r.guessed || !r.file) return { available: false }
     return { available: true, file: r.file }
   }
   // Its conversation is open: its agent is not released (pmTalk.ts). A read ahead of a tap (useChatIntent.ts) opens nothing.

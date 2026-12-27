@@ -115,9 +115,11 @@ describe('Composer + checklist', () => {
 
   it('a message waiting for the connection takes the ticks with it, once', async () => {
     stored['w1:wait'] = ticked()
-    herdrState.value = { ok: true, workspaces: [], panes: [pane('w1:wait')] }
+    // Claude: a pane whose conversation the server can confirm (confirmsConversation).
+    const p = { ...pane('w1:wait'), agent: 'claude' }
+    herdrState.value = { ok: true, workspaces: [], panes: [p] }
     connecting.value = true
-    const w = await mountSuspended(Composer, { props: { pane: pane('w1:wait'), paneId: 'w1:wait', shownFile: 'a.jsonl', sendKeys: async () => {} } })
+    const w = await mountSuspended(Composer, { props: { pane: p, paneId: 'w1:wait', shownFile: 'a.jsonl', sendKeys: async () => {} } })
     try {
       await vi.waitFor(() => expect(w.find('[data-testid=checklist-chip]').exists()).toBe(true))
       await send('w1:wait', 'Looks good', w)

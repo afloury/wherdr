@@ -14,6 +14,7 @@ import { fileTile, pasteTile, photoTile } from '~/utils/attachTiles'
 import { isBareBang, isSlashCommand } from '#shared/queuedMatch'
 import { hasSlashList, type SlashCommand } from '#shared/slashCommands'
 import { viaPrompt } from '#shared/sendRoute'
+import { confirmsConversation } from '#shared/agentKind'
 import { attachmentDisplayName, type AttachKind } from '#shared/attachments'
 import { refusalText, sortForAgent } from '~/utils/fileDrop'
 import { uploadPhoto } from '~/utils/photoUpload'
@@ -315,15 +316,16 @@ watch([connecting, readOnly, () => props.pane], async () => {
   } while (before !== outboxLast(props.paneId))
   waitingFor.value = null
   if (file === w.file) void submit()
-  else if (file) keepDraft(tl('The conversation changed meanwhile: your message was not sent, it is still in the field', 'La conversation a changé entre-temps : ton message n’est pas parti, il est toujours dans le champ'))
-  else keepDraft(tl('Could not check the conversation: your message was not sent, it is still in the field', 'Conversation non vérifiée : ton message n’est pas parti, il est toujours dans le champ'))
+  else if (file) keepDraft(t('The conversation changed meanwhile: your message was not sent, it is still in the field'))
+  else keepDraft(t('Could not check the conversation: your message was not sent, it is still in the field'))
 }, { flush: 'post' })
 // Live, with the same agent ready for it. Connecting again: it waits on; anything else ends the wait.
 function stillWaiting(w: Waiting) {
   if (connecting.value) return false
   const p = props.pane
-  if (readOnly.value || !herdrState.value.ok) keepDraft(tl('No connection: your message was not sent, it is still in the field', 'Pas de connexion : ton message n’est pas parti, il est toujours dans le champ'))
-  else if (!p || w.agent !== paneIdentity(p, herdrState.value.session) || p.status === 'blocked' || !viaPrompt(p)) keepDraft(tl('The agent changed meanwhile: your message was not sent, it is still in the field', 'L’agent a changé entre-temps : ton message n’est pas parti, il est toujours dans le champ'))
+  if (readOnly.value || !herdrState.value.ok) keepDraft(t('No connection: your message was not sent, it is still in the field'))
+  else if (!p || w.agent !== paneIdentity(p, herdrState.value.session) || !viaPrompt(p)) keepDraft(t('The agent changed meanwhile: your message was not sent, it is still in the field'))
+  else if (p.status === 'blocked') keepDraft(t('The agent is asking a question: your message was not sent, it is still in the field'))
   else return true
   return false
 }
@@ -350,8 +352,8 @@ async function submit() {
     return
   }
   if (connecting.value) {
-    // Only a message to a known conversation waits, never an answer nor a command: the screen may be old.
-    if (isSlashCommand(body) || props.pane?.status === 'blocked' || !viaPrompt(props.pane) || !props.shownFile) return toast(t(CONNECTING_WAIT), true)
+    // Only a message to a known conversation the server can confirm waits, never an answer nor a command: the screen may be old.
+    if (isSlashCommand(body) || props.pane?.status === 'blocked' || !viaPrompt(props.pane) || !props.shownFile || !confirmsConversation(props.pane!)) return toast(t(CONNECTING_WAIT), true)
     waitingFor.value = { agent: paneIdentity(props.pane!, herdrState.value.session), file: props.shownFile }
     waitingSince = Date.now()
     haptic()
@@ -840,7 +842,7 @@ defineExpose({
          comes and goes without moving the field or the conversation. -->
     <div v-if="waitingFor" class="composer-ask-anchor">
       <button type="button" class="composer-ask" data-testid="sends-once-connected" @mousedown.prevent @click="waitingFor = null">
-        <UIcon name="i-lucide-clock" /><span>{{ tl('Sends once connected · tap to cancel', 'Part une fois connecté · toucher pour annuler') }}</span>
+        <UIcon name="i-lucide-clock" /><span>{{ t('Sends once connected · tap to cancel') }}</span>
       </button>
     </div>
     <div v-else-if="unanswered && !readOnly" class="composer-ask-anchor">
@@ -963,7 +965,7 @@ defineExpose({
         <UChatPromptSubmit
           :status="stopMode ? 'streaming' : 'ready'" :disabled="sendDisabled"
           color="primary" variant="solid" streaming-color="neutral" streaming-variant="solid" streaming-icon="i-herdr-stop" size="sm"
-          class="prompt-send" :class="{ stop: stopMode, pressed: sendPressed }" :aria-label="stopMode && shellRun ? tl('Cancel the command', 'Annuler la commande') : waitingFor ? tl('Do not send', 'Ne pas envoyer') : t(stopMode ? 'Stop the agent' : 'Send')"
+          class="prompt-send" :class="{ stop: stopMode, pressed: sendPressed }" :aria-label="stopMode && shellRun ? tl('Cancel the command', 'Annuler la commande') : waitingFor ? t('Do not send') : t(stopMode ? 'Stop the agent' : 'Send')"
           @mousedown.prevent @click="onSubmitClick" @stop="interrupt"
           @touchstart="sendTap.start" @touchend="sendTap.end" @touchcancel="sendTap.cancel"
         />
