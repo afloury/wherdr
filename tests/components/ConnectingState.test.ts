@@ -416,6 +416,8 @@ describe('while connecting', () => {
     ['no known conversation on screen', pane(), null],
     // The server answers {available:false} for these (confirmsConversation): never offered.
     ['a Codex pane with no session id', pane({ agent: 'codex' }), 'a.jsonl'],
+    // Its census lookup is always a guess: the server never confirms it.
+    ['a Command Code pane', pane({ agent: 'cmd' }), 'a.jsonl'],
   ])('with %s the message does not wait', async (_, p, shown) => {
     const { w, send, marked, draft } = await compose(p, shown)
     const toasts: string[] = []

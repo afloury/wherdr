@@ -26,9 +26,10 @@ export const hasTranscript = (kind: string | null | undefined): kind is Transcri
 // launch arguments or a folder match do not.
 const GUESSED_SESSION = ['codex', 'pi', 'opencode', 'kilo', 'gemini']
 // The server can say which conversation the pane is in right now (/api/chat?identity=1): a message
-// sent while connecting may wait for it (Composer.vue); otherwise it is not offered.
+// sent while connecting may wait for it (Composer.vue); otherwise it is not offered. Command Code
+// never: its census lookup is always a guess (coreTranscripts.ts), whatever the session id.
 export const confirmsConversation = (p: { agent?: string | null, agentSession?: string | null }) =>
-  hasTranscript(p.agent) && (Boolean(p.agentSession) || !GUESSED_SESSION.includes(p.agent))
+  hasTranscript(p.agent) && p.agent !== 'cmd' && (Boolean(p.agentSession) || !GUESSED_SESSION.includes(p.agent))
 
 // Kind from the transcript path (~/.claude/projects, ~/.codex/sessions,
 // ~/.omp/agent/sessions, ~/.pi/agent/sessions, ~/.commandcode/projects,
