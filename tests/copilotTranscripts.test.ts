@@ -1,4 +1,4 @@
-import { appendFileSync, copyFileSync, cpSync, mkdtempSync, rmSync } from 'node:fs'
+import { appendFileSync, copyFileSync, cpSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { execFile } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -60,9 +60,17 @@ it('shows messages, reasoning and tool steps, follows appends and rewinds', asyn
   expect(await reader.model(loc)).toMatchObject({ id: 'gpt-5.2' })
   expect((await reader.search(loc, 'readme title', Date.now() + 5000)).hits).toMatchObject([{ role: 'user' }])
 
-  // A rewind to the second prompt removes it and every later event.
-  appendFileSync(f, ev('session.snapshot_rewind', { upToEventId: 'x1', eventsRemoved: 7 }))
-  expect(texts(await reader.chat(loc))).toEqual(texts(first))
+  // A rewind rewrites the history in place, longer than what was read: the
+  // dropped events go, the replacement shows. A same-size rewrite too.
+  const head = readFileSync(path.join(STATES, ID, 'events.jsonl'), 'utf8').split('\n')[0]
+  const pad = 'x'.repeat(statSync(f).size)
+  writeFileSync(f, `${head}\n${ev('user.message', { content: `${pad} Start over` }, { id: 'r1' })}`)
+  expect(texts(await reader.chat(loc))).toEqual([`user:${pad} Start over`])
+  const size = statSync(f).size
+  writeFileSync(f, `${head}\n${ev('user.message', { content: `${pad}Start again` }, { id: 'r2' })}`)
+  expect(statSync(f).size).toBe(size)
+  utimesSync(f, new Date(), new Date(Date.now() + 2000))
+  expect(texts(await reader.chat(loc))).toEqual([`user:${pad}Start again`])
 })
 
 it('opens the session a Copilot pane of another machine reported', async () => {

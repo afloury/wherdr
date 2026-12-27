@@ -4,10 +4,12 @@
 // @github/copilot-sdk session-event schema (generated/session-events.d.ts);
 // the log only grows. Ephemeral events (streaming deltas) are never written,
 // and events of a sub-agent (`agentId`) are its own conversation, left out: its
-// `task` tool call shows in the main one. A rewind (`session.snapshot_rewind`)
-// removes the events it lists, else its first one and every later one. Read
-// like Gemini's: incrementally, in 2 MiB chunks, each event trimmed to what
-// the view shows. Not checked against a real Copilot log yet.
+// `task` tool call shows in the main one. A rewind or a truncation of the
+// history rewrites the file (its `session.snapshot_rewind` notice is
+// ephemeral), maybe to the same inode and size or larger: the bytes last read
+// up to are checked before reading on from there, else it is read again from
+// its start. Read like Gemini's: incrementally, in 2 MiB chunks, each event
+// trimmed to what the view shows. Not checked against a real Copilot log yet.
 import path from 'node:path'
 import type { ChatResponse, ModelInfo } from '../../shared/types'
 import { saidItems } from './agentMessages'
@@ -29,9 +31,11 @@ type Ev =
   | { kind: 'done', ts: string | null, id: string, status: string, display: string, result: string }
   | { kind: 'notice', ts: string | null, name: string, text: string }
   | { kind: 'model', ts: string | null, model: string }
-interface Doc { ino?: number, size: number, read: number, evs: Map<string, Ev>, steps?: PageStep[], gen?: string }
+interface Doc { ino?: number, size: number, mtimeMs: number, read: number, guard: Buffer, evs: Map<string, Ev>, steps?: PageStep[], gen?: string }
 
 const MAX_BYTES = 64 * 1024 * 1024
+// The bytes before the read offset that must be unchanged to read on from it.
+const GUARD = 4096
 // Copilot's own bookkeeping call, shown by it as the turn's status line.
 const HIDDEN_TOOLS = new Set(['report_intent'])
 
@@ -67,21 +71,10 @@ function slim(r: Json): Ev | null {
   return null
 }
 
-/** Adds one event of the log, or replays a rewind. */
+/** Adds one event of the log. */
 export function applyCopilotEvent(evs: Map<string, Ev>, r: Json) {
   if (!r || typeof r !== 'object' || Array.isArray(r) || typeof r.id !== 'string' || r.ephemeral === true) return
   if (r.agentId || r.data?.parentToolCallId) return
-  if (r.type === 'session.snapshot_rewind') {
-    const d: Json = r.data || {}
-    const ids: unknown[] = Array.isArray(d.eventIds) ? d.eventIds : []
-    if (ids.length) { for (const id of ids) if (typeof id === 'string') evs.delete(id) }
-    else if (typeof d.upToEventId === 'string') {
-      const all = [...evs.keys()]
-      const at = all.indexOf(d.upToEventId)
-      if (at >= 0) for (const id of all.slice(at)) evs.delete(id)
-    }
-    return
-  }
   const ev = slim(r)
   if (ev) evs.set(r.id, ev)
 }
@@ -125,18 +118,23 @@ export function createCopilotTranscripts({ fs = localFs }: { fs?: MachineFs } = 
   const docs = new Map<string, Doc>()
   const reply = createChatReplies('Copilot')
 
-  // What was appended since the last read; a shrunk or replaced file is read again.
+  const guardOf = (file: string, read: number) => read ? fs.read(file, Math.max(0, read - GUARD), Math.min(GUARD, read)) : Promise.resolve(Buffer.alloc(0))
+
+  // What was appended since the last read; a file shrunk, replaced or
+  // rewritten before the read offset is read again from its start.
   async function load(file: string): Promise<Doc> {
     const st = await fs.stat(file)
     if (!st.isFile) throw Object.assign(new Error('not a file'), { code: 'ENOENT' })
     if (st.size > MAX_BYTES) throw new Error('Copilot session exceeds the supported size')
+    const fresh = (): Doc => ({ ino: st.ino, size: 0, mtimeMs: 0, read: 0, guard: Buffer.alloc(0), evs: new Map() })
     let doc = docs.get(file)
-    if (!doc || st.size < doc.read || (doc.ino !== undefined && st.ino !== undefined && st.ino !== doc.ino)) doc = { ino: st.ino, size: 0, read: 0, evs: new Map() }
-    if (st.size === doc.size) { remember(docs, file, doc); return doc }
+    if (!doc || st.size < doc.read || (doc.ino !== undefined && st.ino !== undefined && st.ino !== doc.ino)) doc = fresh()
+    if (st.size === doc.size && st.mtimeMs === doc.mtimeMs) { remember(docs, file, doc); return doc }
+    if (doc.read && !(await guardOf(file, doc.read)).equals(doc.guard)) doc = fresh()
     // Events are replaced, never changed: a failed read leaves the kept map as it was.
     const evs = new Map(doc.evs)
     const read = await readRecords(fs, file, doc.read, st.size, r => applyCopilotEvent(evs, r))
-    const next: Doc = { ino: st.ino, size: st.size, read, evs }
+    const next: Doc = { ino: st.ino, size: st.size, mtimeMs: st.mtimeMs, read, guard: read === doc.read ? doc.guard : await guardOf(file, read), evs }
     remember(docs, file, next)
     return next
   }

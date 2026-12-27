@@ -421,7 +421,8 @@ with their results (an edit's diff over its short result; Copilot's
 `report_intent` left out), a tool the user ran without the model, errors and
 warnings, paging, search and the model badge (the last reply's model, else the
 one chosen). Streaming events are never written, a sub-agent's own events are
-left out (its `task` call shows), and a rewind removes the events it names. A
+left out (its `task` call shows), and a log rewritten by a rewind or a
+truncation (also to the same size or larger) is read again from its start. A
 long session that rolled over to a numbered journal shows from its latest file
 only. The event shapes come from the `@github/copilot-sdk` types, not yet from a
 real Copilot log.
