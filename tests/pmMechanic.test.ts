@@ -205,6 +205,22 @@ describe('mechanical moves', () => {
       expect(sentBack.effects).toContainEqual({ kind: 'log', text: 'merge: sent back by the user, approval dropped. make the button blue' })
     })
 
+    it('shows red CI past the agent\'s fixes in Tasks to review, out of the merge queue\'s line', () => {
+      const redPr = pr({ headRefOid: 'ddd0000', statusCheckRollup: red('FAILURE', 'unit') })
+      for (const [p, st] of [[plan, step(3)], [visual, { ...waiting, yourTurn: undefined, approved: { by: 'user' as const, at: 1 } }]] as const) {
+        const mech = { 'red:aaa': 1, 'red:bbb': 2 }, f = facts({ plan: p, head: 'ddd0000', pr: redPr, task: task({ step: st, mech }) })
+        const next = nextMove(f)!
+        expect(next.move).toEqual({ kind: 'ci-to-user', checks: ['unit'] })
+        // What pmMechanic.ts saves, then the queue's tick.
+        const t = task({ step: { ...st, yourTurn: redOutTurn(['unit']) }, mech: { ...mech, [next.key]: 3 } })
+        const out = queueOut({ ...f, task: t })
+        expect(inMergeQueue(t, p, guards, redPr)).toBe(true)
+        const c = cardOf({ ...t, queue: 1, queueOut: out }, p, [], 4)
+        expect(c.yourTurn).toBe('Checks failed (unit)')
+        expect(toHandle([c])).toHaveLength(1)
+      }
+    })
+
     it('merges by itself after a catch-up, its checks or GitHub\'s lag, never asking to press again', () => {
       const clicked = { ...onEvent(visual, waiting, { kind: 'user' }, 10).state, acting: true, tries: { merge: 1 } }
       const result = (st: StepState, error: string, now = 20, later = false) =>
