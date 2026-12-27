@@ -10,7 +10,7 @@ import { randomUUID } from 'node:crypto'
 import { DONE_CMD, READ_SEP, appendLine, dueText, parseRead, reviewFile, runFiles, runsNow, signalEvent, signalKept, type SignalRead } from '../../shared/pm/advance'
 import { landed, onEvent, type PlannedStep } from '../../shared/pm/steps'
 import { followedBranch } from '../../shared/pm/branchName'
-import { LABEL, agentEnv, agentLine, outsideDirs, duplicateAgents, prefOf, programName, quotaOut, reviewerPlan, sameAgent, workerFallback, workerPlan, runLabels, startBase, taskPlan, tmpDirs, type LabelledTerminal, type Run, type Task } from '../../shared/pm/run'
+import { LABEL, agentEnv, agentLine, outsideDirs, duplicateAgents, prefOf, programName, quotaOut, reviewerPlan, sameAgent, userPicked, workerFallback, workerPlan, runLabels, startBase, taskPlan, tmpDirs, type LabelledTerminal, type Run, type Task } from '../../shared/pm/run'
 import { taskRun, taskWorker } from '../../shared/pm/attempts'
 import { accountOut } from '../../shared/pm/pace'
 import { codexError } from '../../shared/codexError'
@@ -22,6 +22,7 @@ import { showIds } from '../../shared/pm/projectKey'
 import { PATH_SETUP, launchFailure, runTerminal } from './coreCreate'
 import { WRITE_SCRIPT, contextFolders, exec, linkSkills, oneStart, prepareGemini, prepareTmp, runOn, saveSession, startTask, unconfirmed, workspaceFiles, type PmLaunchDeps } from './pmLaunch'
 import { handoverText } from '../../shared/pm/stop'
+import { holdSwitch } from './pmSwitch'
 import { bindOpencodeTerminal, newOpencodeAccess, trackOpencodeSession } from './opencodeApi'
 import { contextSection } from '../../shared/pm/context'
 import { HerdrError } from './herdr'
@@ -322,7 +323,7 @@ async function advance(deps: PmLaunchDeps, id: string, alive: (r?: Run) => Label
   // The worker hit its usage limit at its step (its pane shows it, or it ended on
   // it): with a fallback set, once per step, the fallback takes the step over.
   const wk = taskWorker(runs, task)
-  if (plan[s.at]?.holder === 'worker' && wk && wk.state !== 'ended' && task.fellBack !== s.since && !task.stopped
+  if (plan[s.at]?.holder === 'worker' && wk && wk.state !== 'ended' && task.fellBack !== s.since && !userPicked(task) && !task.stopped && !held.has(wk.id)
     && (!!deps.panes?.().find(x => x.coreAddress === wk.terminal)?.usageLimit || (!alive(wk) && why.get(wk.id)?.cause === 'limit'))) {
     const named = await namedAgents(), fb = workerFallback(c.t, task, named), cur = workerPlan(c.t, task, named)
     if (fb && 'program' in fb && 'program' in cur && sameAgent(cur, wk) && !sameAgent(fb, wk)) return void await fallBack(deps, c, wk, !!alive(wk))
@@ -362,15 +363,32 @@ async function advance(deps: PmLaunchDeps, id: string, alive: (r?: Run) => Label
 
 // The worker on its usage limit ends; its fallback starts in the same worktree,
 // told the earlier agent's work is there (pmLaunch.ts picks it by task.fellBack).
+// Held against the user's Continue with… (pmSwitch.ts): theirs, running, wins.
 async function fallBack(deps: PmLaunchDeps, { task, plan }: Ctx, wk: Run, live: boolean) {
-  const s = task.step!, why = `${programName(wk.program)} hit its usage limit`
-  if (live) await killTerminal(deps, wk.terminal!).catch(() => {})
-  await deps.store.saveRun({ ...wk, state: 'ended', endedBy: 'stopped' })
-  const noted = await deps.store.logTask({ ...task, fellBack: s.since }, 'engine', `${plan[s.at]!.id}: ${why} (${wk.program} ${wk.model}): the fallback worker takes the step over in the same worktree`)
-  const handover = handoverText({ ...noted, stopped: { by: 'the engine', why, at: Date.now() } }, plan, wk.branch, wk)
-  const started = await startTask(deps, task.id, { handover, revive: true })
-  // The handover gives the step's text: not sent again.
-  if (started.state === 'working' && started.step) await deps.store.saveTask({ ...started, step: { ...started.step, told: started.step.since } })
+  const release = holdSwitch(task.id, 'the engine starts the fallback worker')
+  if (!release) return
+  try {
+    const s = task.step!, why = `${programName(wk.program)} hit its usage limit`, step = plan[s.at]!.id
+    // Read again once held: the user's pick, a stop or the switch meanwhile leaves it be.
+    const now = await deps.store.task(task.id)
+    if (!now || now.step?.since !== s.since || now.fellBack === s.since || userPicked(now) || now.stopped || (await deps.store.runs()).find(r => r.id === wk.id)?.state === 'ended') return
+    // The limited worker keeps the step until its terminal is confirmed ended: on a failed kill the fallback waits (tried again next tick).
+    const err = live ? await killTerminal(deps, wk.terminal!).then(() => '', (e: Error) => e.message || 'no answer') : ''
+    if (err) {
+      const text = `${step}: ${why}: the fallback worker waits, the limited worker's terminal could not be ended (${err})`
+      if (now.log?.at(-1)?.text !== text) await deps.store.logTask(now, 'engine', text)
+      return
+    }
+    await deps.store.saveRun({ ...wk, state: 'ended', endedBy: 'stopped' })
+    const noted = await deps.store.logTask({ ...now, fellBack: s.since }, 'engine', `${step}: ${why} (${wk.program} ${wk.model}): the fallback worker takes the step over in the same worktree`)
+    const handover = handoverText({ ...noted, stopped: { by: 'the engine', why, at: Date.now() } }, plan, wk.branch, wk)
+    const started = await startTask(deps, task.id, { handover, revive: true }).catch((e: Error) => e)
+    // The handover gives the step's text: not sent again.
+    if (!(started instanceof Error) && started.state === 'working' && started.step) return void await deps.store.saveTask({ ...started, step: { ...started.step, told: started.step.since } })
+    // Not started (its machine out of reach…): it waits like any failed start, and its next start picks its agent again.
+    const x = await deps.store.task(task.id)
+    if (x) await deps.store.saveTask({ ...x, fellBack: undefined, ...(started instanceof Error ? { state: 'waiting' as const, waitKind: undefined, waiting: `could not start the fallback worker: ${started.message}` } : {}) })
+  } finally { release() }
 }
 
 // The reviewer's turn: its file written, then the running reviewer told, or a

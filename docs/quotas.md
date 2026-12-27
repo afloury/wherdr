@@ -163,7 +163,10 @@ replaces the old one.
 When the agent at its limit is a task's worker or reviewer, the card also offers **Continue
 with…**, and so do the agent's menu on its Home row and the task sheet's ⋯. It lists the agents
 that can take the step on the task's machine (the programs offered in Settings › Agents and the
-named agents set for that machine), each with what its account has left when known (*Claude ·
+named agents set for that machine) that the task's workflow has a model for: another program
+shows only when the workflow sets its model (`prefs.models`, see
+[Worker and reviewer agents](project-management.md#worker-and-reviewer-agents)), as
+`task edit --agent` would refuse it otherwise. Each shows what its account has left when known (*Claude ·
 45 % left (5 h)*: the tighter of its 5-hour and weekly windows); those out of quota, the limited
 one first, are disabled with their reset time. Picking one stops the limited agent, sets it as the
 task's worker (or reviewer) with the workflow's model for that program, and starts it again in the
@@ -172,7 +175,12 @@ History says *switched the worker from claude to codex (usage limit)*. The row s
 Codex…* at once, without waiting for the start. It is `POST /api/pm/agent-switch` `{"id", "role":
 "worker" | "reviewer", "agent"}`, refused unless that agent shows a live usage limit (or the task
 was stopped for it), holds the task's current step, and no switch or engine action is already
-moving the task. Not for Alfred or coordinators: their agent is chosen in their own settings.
+moving the task (the engine starting the worker's fallback, or any start of that agent, included:
+*try again in a moment*). Picking the agent of the task's own fallback works: the fallback is off
+for the rest of the step.
+`GET /api/pm/agent-switch?id=&role=` gives the agents it accepts (`{"agents": [...]}`). A worker
+picked this way stays for the rest of the step: the worker's
+[fallback](project-management.md#fallback-agents) no longer takes it over. Not for Alfred or coordinators: their agent is chosen in their own settings.
 
 ## Refresh Codex quotas on demand
 

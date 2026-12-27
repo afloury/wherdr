@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createPmStore, type PmStore } from '../server/utils/pmStore'
-import { LIMIT_WHY, switchAgent, type SwitchDeps } from '../server/utils/pmSwitch'
+import { LIMIT_WHY, switchAgent, switchable, type SwitchDeps } from '../server/utils/pmSwitch'
 import { stoppedTask } from '../shared/pm/stop'
 import { initialState } from '../shared/pm/steps'
 import type { Run } from '../shared/pm/run'
@@ -66,4 +66,23 @@ it('switches the reviewer at its review step; refused off a limit, at a step the
   await off.store.saveTask({ ...t, stopped: { by: 'the user', why: LIMIT_WHY, at: 9 }, step: { ...t.step!, acting: true } })
   await expect(switchAgent(off.deps, 'WEB-1', 'worker', 'codex')).rejects.toThrow(/moving/)
   expect(off.deps.stop).not.toHaveBeenCalled()
+})
+
+it('offers only the agents its switch accepts: on a workflow without prefs.models, no other program than the workflow\'s', async () => {
+  const { store, deps, release } = await setup()
+  const { models: _, ...prefs } = template.prefs!
+  await store.saveWorkflow('WEB', { ...template, prefs })
+  // omp takes any provider's model.
+  expect(await switchable(deps, 'WEB-1', 'worker')).toEqual(['claude', 'omp'])
+  await expect(switchAgent(deps, 'WEB-1', 'worker', 'codex')).rejects.toThrow(/Claude model; codex needs a Codex model/)
+  release()
+})
+
+it('picks the agent of the task\'s own fallback: not checked against the pick, the fallback is off for the step', async () => {
+  const { store, deps, release } = await setup()
+  const fallback = { fallbackAgent: 'codex', fallbackModel: 'gpt-6.1-sol' }
+  await store.saveTask({ ...(await store.task('WEB-1'))!, prefs: fallback })
+  expect(await switchable(deps, 'WEB-1', 'worker')).toContain('codex')
+  expect(await switchAgent(deps, 'WEB-1', 'worker', 'codex')).toMatchObject({ prefs: { ...fallback, agent: 'codex' }, picked: 5 })
+  release()
 })

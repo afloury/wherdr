@@ -2,7 +2,7 @@
 // wherdr.* labels on herdr-core, so the engine finds it again after a restart.
 import type { NeedsHuman } from './needsHuman'
 import type { Project } from './project'
-import { checkPrefs, effortArgs, modelMisfit, modelProgram, programName, reviewerCheck, validModel, type ContextSpec, type Program, type TextPref, type WorkflowError, type Prefs, type Step, type Template, type Weight, type Guards } from './workflow'
+import { SAME_MODEL, checkPrefs, effortArgs, modelMisfit, modelProgram, programName, reviewerCheck, validModel, type ContextSpec, type Program, type TextPref, type WorkflowError, type Prefs, type Step, type Template, type Weight, type Guards } from './workflow'
 import { commandWords, resolveAgent, type AgentRef, type NamedAgent } from './namedAgents'
 import type { ContextFolder } from './context'
 import { fillBase, planSteps, type PlannedStep, type StepState } from './steps'
@@ -93,6 +93,7 @@ export interface Task {
   machineWait?: string // the engine's start found this machine (key) unreachable: held, it starts once a machine that fits is back (startHeld, startChained)
   sentinel?: Sentinel // the liveness sentinel's tries at its current step (sentinel.ts)
   fellBack?: number // the step (its since) at which its worker hit its usage limit and the fallback worker took over: once per step
+  picked?: number // the step (its since) at which the user picked its worker's agent (Continue with…, task edit --agent): no fallback for the rest of it
   reviewWait?: string // the reviewer account its review waits on, in that account's queue (reviewQueue.ts)
   files?: string[] // the files or folders it plans to change (files.ts)
   context?: ContextSpec // read-only context folders of the workspace's other members for its agents (context.ts); wins over its task type's
@@ -447,7 +448,28 @@ export function workerFallback(t: Template, task: Pick<Task, 'type' | 'prefs'>, 
   const worker = workerPlan(t, task, named)
   if ('reason' in worker) return worker
   const r = reviewerCheck(worker, agent, model, 'fallbackModel', named)
-  return 'reason' in r || !worker.effort ? r : { ...r, effort: worker.effort }
+  if ('reason' in r) return r
+  // It writes the code the reviewer reviews: another model than the reviewer's, unless the reviewer is the worker's ("same").
+  const rv = reviewerPlan(t, task, undefined, named)
+  if (prefOf(t, task, 'reviewModel') !== SAME_MODEL && 'model' in rv && rv.model === r.model) return { reason: `The fallback worker must use another model than the reviewer (${r.model})` }
+  return worker.effort ? { ...r, effort: worker.effort } : r
+}
+
+// The fallback is off for the rest of a step at which the user picked the worker's agent.
+export const userPicked = (task: Pick<Task, 'picked' | 'step'>) => task.picked !== undefined && task.picked === task.step?.since
+
+// Continue with another agent (pmSwitch.ts): the task's prefs with `agent` for
+// its worker or reviewer and the workflow's model for that program, checked as
+// task edit --agent checks them, or why it is refused. The task's own fallback
+// is not checked against the pick: a worker picked by the user has none for the
+// rest of the step (userPicked), so its fallback's account may be the one picked.
+export function switchPrefs(t: Template, task: Pick<Task, 'type' | 'prefs'>, role: 'worker' | 'reviewer', agent: string, named: readonly NamedAgent[]): { prefs?: Prefs } | { reason: string } {
+  const [a, m] = role === 'worker' ? ['agent', 'model'] as const : ['reviewAgent', 'reviewModel'] as const
+  const r = taskPrefsOf({ ...task.prefs, [a]: agent, [m]: '' }, named)
+  if ('errors' in r) return { reason: r.errors.map(e => e.message).join('; ') }
+  const { fallbackAgent: _a, fallbackModel: _m, ...rest } = r.prefs ?? {}
+  const misfit = modelRefusal(t, { type: task.type, prefs: rest }, named)
+  return misfit ? { reason: misfit } : r
 }
 
 // Program and model of the reviewer: reviewAgent and reviewModel, nearest
@@ -472,9 +494,9 @@ export function reviewerPlan(t: Template, task: Pick<Task, 'type' | 'prefs'>, ou
   return 'reason' in fallback ? fallback : { ...fallback, switched: out }
 }
 
-// The named agents a task's worker and reviewer use: the machine it runs on needs them.
+// The named agents a task's worker, reviewer and fallback worker use: the machine it runs on needs them.
 export function taskAgents(t: Template, task: Task, named: readonly NamedAgent[]): string[] {
-  return [workerPlan(t, task, named), reviewerPlan(t, task, undefined, named)].flatMap(p => ('agent' in p && p.agent ? [p.agent] : []))
+  return [workerPlan(t, task, named), reviewerPlan(t, task, undefined, named), workerFallback(t, task, named)].flatMap(p => (p && 'agent' in p && p.agent ? [p.agent] : []))
 }
 
 // A task's own prefs (task add --agent), checked as the workflow's: an agent

@@ -144,12 +144,14 @@ export const programName = (program: string) => (program === 'omp' ? 'OMP' : pro
 // A reviewer's agent and model (`field` asked for it): another model than the
 // worker's, or "same" with the worker's program. agent: a program or a named
 // agent (named: the list, when known). Returns the reason it cannot run.
-export function reviewerCheck(worker: { program: string, model: string }, agent: string, asked: string, field: 'reviewModel' | 'reviewFallbackModel' | 'fallbackModel', named?: readonly NamedAgent[]): AgentRef & { model: string } | { reason: string, misfit?: true } {
+export function reviewerCheck(worker: { program: string, model: string, agent?: string }, agent: string, asked: string, field: 'reviewModel' | 'reviewFallbackModel' | 'fallbackModel', named?: readonly NamedAgent[]): AgentRef & { model: string } | { reason: string, misfit?: true } {
   const same = asked === SAME_MODEL, model = same ? worker.model : asked
   const ref = resolveAgent(agent, named)
   if ('reason' in ref) return ref
   const program = 'unknown' in ref ? '' : ref.program
   if (same && program && program !== worker.program) return { reason: `${field} "${SAME_MODEL}" needs the worker's agent (${worker.program})` }
+  // The worker's fallback runs when the worker's account is out: never on that account (a named agent may wrap another).
+  if (field === 'fallbackModel' && program === worker.program && ('agent' in ref ? ref.agent : undefined) === worker.agent) return { reason: `The fallback worker must use another account than the worker (${agent}): it starts when the worker's account is out` }
   if (!validModel(program, model)) return { reason: model ? `Invalid review model "${model}"` : `No review model set: add prefs.${field} to the template` }
   const misfit = program ? modelMisfit(program, model, field === 'reviewModel' ? '--review-model or prefs.reviewModel' : `prefs.${field}`) : undefined
   if (misfit) return { reason: misfit, misfit: true }
@@ -435,10 +437,12 @@ function checkFallback(t: Template, name: string, shared: Record<string, unknown
     if (!agent && !model) continue
     if (!agent || !model) { add(at(agent ? a : m), `${a} and ${m} go together`); continue }
     const ref = resolveAgent(pick('agent'), named)
-    const worker = { program: 'program' in ref ? ref.program : '', model: pick('model') }
+    const worker = { program: 'program' in ref ? ref.program : '', model: pick('model'), ...('agent' in ref && ref.agent ? { agent: ref.agent } : {}) }
     if (!worker.program || !worker.model) continue
     const r = reviewerCheck(worker, agent, model, m, named)
-    if ('reason' in r) add(at(r.reason.startsWith('The engine') ? a : m), `${r.reason} (task type ${name})`)
+    if ('reason' in r) add(at(/^The (engine|fallback worker must use another account)/.test(r.reason) ? a : m), `${r.reason} (task type ${name})`)
+    // The worker's fallback writes what the reviewer reviews: another model than the reviewer's, unless the reviewer is "same".
+    else if (holder === 'worker' && steps.some(s => isObj(s) && s.holder === 'reviewer') && pick('reviewModel') !== SAME_MODEL && pick('reviewModel') === r.model) add(at(m), `The fallback worker must use another model than the reviewer (${r.model}) (task type ${name})`)
   }
 }
 

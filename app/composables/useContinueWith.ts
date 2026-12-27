@@ -1,8 +1,10 @@
 // Continue with another agent (WHR-944): for a task's worker or reviewer on a
 // usage limit, the limit banner (LimitDock), the Home row's menu (AgentCard) and
 // the task sheet's ⋯ list the agents that can take its step on its machine (the
-// offered programs, the named agents), each with its quota left when known, those
-// out of quota disabled with their reset. Picking one: POST /api/pm/agent-switch.
+// offered programs, the named agents) that the server accepts for it (GET
+// /api/pm/agent-switch: the workflow has a model for that program), each with its
+// quota left when known, those out of quota disabled with their reset. Picking
+// one: POST /api/pm/agent-switch.
 import type { Pane, Quota, QuotaWindow } from '#shared/types'
 import { PROGRAMS } from '#shared/pm/workflow'
 import { machineReadings } from '#shared/usageLimit'
@@ -42,11 +44,14 @@ function quotaOf(program: string, machine: string, now: number): Left {
   return low ? { text: tl(`${low.left} % left (${low.n})`) } : {}
 }
 
-export function continueItems(pane: Pane & { task: string }, now = Date.now()): MenuItem[] {
+// accepted: the agents the server accepts for its role (undefined: not known, all offered).
+export function continueItems(pane: Pane & { task: string }, now = Date.now(), accepted?: readonly string[]): MenuItem[] {
   const machine = pane.machine ?? ''
   const kinds = agentMachines.value.find(m => m.key === machine)?.kinds ?? []
-  const programs = offerAgents(kinds).filter(k => (PROGRAMS as readonly string[]).includes(k))
-  const named = namedAgents.value.filter(a => a.machines.includes(machine) && programs.includes(a.program))
+  const ok = (name: string) => !accepted || accepted.includes(name)
+  const offered = offerAgents(kinds).filter(k => (PROGRAMS as readonly string[]).includes(k))
+  const programs = offered.filter(ok)
+  const named = namedAgents.value.filter(a => a.machines.includes(machine) && offered.includes(a.program) && ok(a.name))
   const limit = pane.usageLimit!
   return [
     ...programs.map((program) => {
@@ -75,6 +80,10 @@ async function pick(pane: Pane & { task: string }, name: string) {
 }
 
 export async function openContinueWith(pane: Pane & { task: string }) {
-  if (!homeQuotas.value) await reloadQuotas().catch(() => {})
-  openMenu(continueItems(pane), tl('Continue with'))
+  const query = `id=${encodeURIComponent(pane.task)}&role=${encodeURIComponent(pane.role ?? '')}`
+  const [accepted] = await Promise.all([
+    api<{ agents: string[] }>(`/api/pm/agent-switch?${query}`).then(r => r.agents, () => undefined),
+    homeQuotas.value ? undefined : reloadQuotas().catch(() => {}),
+  ])
+  openMenu(continueItems(pane, Date.now(), accepted), tl('Continue with'))
 }
