@@ -434,7 +434,7 @@ run, offline against a local model): a permission or the folder trust is a box a
 the bottom of the screen with numbered options (a long one wrapped under its
 number), its detail the shell command and the intention above it, the file with
 its `+N -N` and diff, or the folder; an `ask_user` form (*Copilot needs
-information.*, between rules) gives its message, its tabs (several fields, the
+information.*, between rules) gives its message and the field asked for (kept in the question: a text field's card shows no tabs), its tabs (several fields, the
 one shown in brackets), unnumbered options, checkboxes (`•`/`✓`) toggled with
 Space and a *Confirm* card for its Enter, *Other* as *Type your answer* (the
 cursor moves there and the text goes to the field it opens, Enter sends) and a

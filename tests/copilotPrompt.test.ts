@@ -38,7 +38,7 @@ describe('parseCopilotPrompt', () => {
 
   it('reads ask_user: unnumbered options, Other typed in the field it opens', () => {
     const c = parse('ask.txt')
-    expect(c.question).toBe('Which database should we use for the new reporting service? (Pick one)')
+    expect(c.question).toBe('Which database should we use for the new reporting service? — Database (Pick one)')
     expect(c.options.map(o => [o.label, o.hint, !!o.free])).toEqual([['Postgres', null, false], ['SQLite', null, false], ['Type your answer', null, true]])
     expect(c.form).toBe(true)
     expect(keysFor(c, 1)).toEqual(['down', 'enter'])
@@ -56,7 +56,7 @@ describe('parseCopilotPrompt', () => {
     expect(keysFor(c, 0)).toEqual(['up', 'space'])
     expect(keysFor(c, 4)).toEqual(['enter'])
     const text = parse('ask-text-typed.txt')
-    expect(text).toMatchObject({ tab: 2, cursor: 0, typing: true, options: [{ label: 'Type your answer', hint: 'demo', free: true }] })
+    expect(text).toMatchObject({ question: 'A few choices for the setup. — Project name', tab: 2, cursor: 0, typing: true, options: [{ label: 'Type your answer', hint: 'demo', free: true }] })
   })
 
   it('reads its input as idle, an unknown box as Terminal', () => {

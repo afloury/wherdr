@@ -1278,7 +1278,8 @@ function readCopilotAsk(lines: string[], cut: (s: string, n?: number) => string)
   const field = rows[i++]?.trim().replace(/:$/, '')
   if (!field || !message.length) return null
   const described = rows[i] && !CP_ASK_OPTION.test(rows[i]!) && !RULE.test(rows[i]!) && rows[i]!.trim() ? rows[i++]!.trim() : null
-  const question = cut(copilotJoin(message) + (described ? ` (${described})` : ''))
+  // The field asked for stays in the question: a text field's card shows no tabs.
+  const question = cut(`${copilotJoin(message)} — ${field}` + (described ? ` (${described})` : ''))
   const base = { question, form: true, ...(tabs ? { tabs, tab } : {}) }
   // A text question: its field alone.
   if (RULE.test(rows[i] || '') && CP_ASK_FIELD.test(rows[i + 1] || '')) {
