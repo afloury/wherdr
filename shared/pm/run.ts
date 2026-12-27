@@ -92,6 +92,7 @@ export interface Task {
   held?: string // an automatic start waits for memory on its machine (memory.ts): the engine starts it once memory is back
   machineWait?: string // the engine's start found this machine (key) unreachable: held, it starts once a machine that fits is back (startHeld, startChained)
   sentinel?: Sentinel // the liveness sentinel's tries at its current step (sentinel.ts)
+  ownInstall?: string // its worktree setup could not share the clone's install: why (sharedInstall.ts installReason), for its card's badge
   fellBack?: number // the step (its since) at which its worker hit its usage limit and the fallback worker took over: once per step
   picked?: number // the step (its since) at which the user picked its worker's agent (Continue with…, task edit --agent): no fallback for the rest of it
   reviewWait?: string // the reviewer account its review waits on, in that account's queue (reviewQueue.ts)

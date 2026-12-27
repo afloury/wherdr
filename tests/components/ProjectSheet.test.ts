@@ -66,3 +66,17 @@ it('a workspace member chooses for its own wakes, and Default clears its choice'
     await vi.waitFor(() => expect(posts.some(x => x.stopWoken === null)).toBe(true), { timeout: 4000 })
   } finally { w.unmount() }
 })
+
+// The shared install out of date on a machine (sharedInstall.ts): a warning in Worktree setup, none with Share no folder.
+it('says when the shared install is out of date, and nothing once it shares no folder', async () => {
+  const workflow = { id: 'x', taskTypes: { a: { steps: [{ id: 'w' }] } }, worktree: {} }
+  const off = { ...project, installs: { '': { ok: false, at: 1, why: 'differs', branch: 'preview', behind: 12, base: 'main', fallbacks: 3 } } } as Project
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ workflow, log: [], project: off }), { headers: { 'content-type': 'application/json' } })))
+  const w = await mountSuspended(ProjectSheet, { props: { project: off, tab: 'general' }, global: { stubs: { ProjectMachines: true, ProjectShownIn: true, ProjectFollow: true, ProjectWorkflow: true } }, attachTo: document.body })
+  try {
+    await vi.waitFor(() => expect(document.querySelector('[data-testid="pm-setup-install"]')?.textContent)
+      .toBe('Shared install out of date on this machine: clone on preview, 12 behind main, its package-lock.json differs from the base\'s (last 3 setups). New tasks install their own.'))
+    document.querySelector<HTMLElement>('[data-testid="pm-setup-no-share"]')!.click()
+    await vi.waitFor(() => expect(document.querySelector('[data-testid="pm-setup-install"]')).toBeNull())
+  } finally { w.unmount() }
+})

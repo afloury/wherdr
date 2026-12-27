@@ -330,6 +330,17 @@ its message under the field and keeps what you typed.
   command with its time; the worker's instructions say what is ready. A
   command that fails or runs past its limit puts the task under *Your turn*
   with its last output lines; *Try again* runs it again.
+
+  wherdr keeps each machine's *shared install* state from the last task set up
+  there. When the clone's folders could not be shared (the clone is on another
+  branch or behind the base and its lockfile differs, or its install is older
+  than its lockfile), Worktree setup and that machine's row under Machines say
+  so: *Shared install out of date on Laptop: clone on preview, 12 behind main,
+  its package-lock.json differs from the base's (last 3 setups). New tasks
+  install their own.* The next task that shares the folders again clears it,
+  and *Share no folder* hides it. That task's card shows an *Own install* badge
+  until it is done (its tooltip says why), and its worker is told the cause is
+  the clone, not its own work. wherdr never changes the clone to fix it.
   ```json
   "worktree": { "copy": [".env"], "share": ["node_modules"], "command": "npm ci --prefer-offline", "timeout": "5m" }
   ```
