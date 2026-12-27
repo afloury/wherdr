@@ -24,7 +24,7 @@ type State = { proofs: Record<string, { report?: string }>, reviews?: Record<str
 
 // The engine's lines kept: what it handed the worker (a catch-up, red CI, a
 // fix) and its update of the PR with its base; the rest is bookkeeping.
-const ENGINE_KEPT = /^(?:fix-base|catch-up|rerun-ci|ci-to-agent|fix [\w-]+): |: updated with |conflicts with or is behind|^gave up: /
+const ENGINE_KEPT = /^(?:fix-base|catch-up|rerun-ci|ci-to-agent|ci-to-user|fix [\w-]+): |: updated with |conflicts with or is behind|^gave up: /
 // A line that logs a start: the user's or coordinator's, the autopilot's, the engine's restart or review.
 const STARTED = /\bstart|reviewed by /i
 const START_WINDOW_MS = 120_000

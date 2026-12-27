@@ -5,7 +5,7 @@
 // tries to fix a block counts (shared/pm/selfFix.ts): past its tries, or with
 // nothing left to try, the coordinator is woken once, with what was tried.
 import { CODE, PR_BATCH, SCRIPT, errorText, guardAction, limitNote, limitUntil, prBatchQuery, readPrBatch, readPrInfo, taskGuards, type PrInfo, type ShellResult } from '../../shared/pm/actions'
-import { CATCH_UP_TRIES, catchUpGaveUp, ciOf, infraLog, nextMove, prPace, redCiText, type MechFacts, type Move } from '../../shared/pm/mechanic'
+import { CATCH_UP_TRIES, catchUpGaveUp, ciOf, infraLog, nextMove, prPace, redCiText, redOutTurn, type MechFacts, type Move } from '../../shared/pm/mechanic'
 import { FIX_MOVE, blockOf, escalation, fixOf, mayTry, noteFix } from '../../shared/pm/selfFix'
 import { addSkip, wakesFor } from '../../shared/pm/wakes'
 import { MAIN } from '../../shared/pm/coordinator'
@@ -817,6 +817,13 @@ async function perform(deps: PmLaunchDeps, task: Task, run: Run, move: Move, f: 
       return r.code === 0 ? `ran ${move.checks.join(', ')} again` : lastLine(errorText(r))
     }
     case 'ci-to-agent': return hand(redCiText(move.checks, f.head!))
+    case 'ci-to-user': {
+      const t = (await deps.store.task(task.id))!
+      if (!t.step) return 'no step to hand to the user'
+      const yourTurn = redOutTurn(move.checks)
+      await deps.store.saveTask({ ...t, step: { ...t.step, yourTurn } })
+      return `${yourTurn.error}: the user's turn`
+    }
   }
 }
 

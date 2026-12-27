@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { nextMove, redCiText, type MechFacts, type PrState } from '../shared/pm/mechanic'
+import { nextMove, redCiText, redOutTurn, type MechFacts, type PrState } from '../shared/pm/mechanic'
 import { combineGuards } from '../shared/pm/guards'
 import { caughtUpSettled, GOES_ON_MAX, MERGE_WAIT, onEvent, SETTLE_MS, type PlannedStep, type StepState } from '../shared/pm/steps'
 import { boardLanes, CATCHING_UP, cardOf, cardStatus, mayAccept, statusText, toHandle } from '../shared/pm/board'
@@ -7,6 +7,7 @@ import { inMergeQueue, queueOut } from '../shared/pm/mergeQueue'
 import { agentBack, handToAgent } from '../shared/pm/release'
 import { addShot } from '../shared/pm/shots'
 import { stoppedTask } from '../shared/pm/stop'
+import { blockOf, escalation, noteFix } from '../shared/pm/selfFix'
 import type { Task } from '../shared/pm/run'
 
 const plan: PlannedStep[] = [
@@ -204,6 +205,25 @@ describe('mechanical moves', () => {
       expect(sentBack.effects).toContainEqual({ kind: 'log', text: 'merge: sent back by the user, approval dropped. make the button blue' })
     })
 
+    it('shows red CI past the agent\'s fixes in Tasks to review, out of the merge queue\'s line', () => {
+      const redPr = pr({ headRefOid: 'ddd0000', statusCheckRollup: red('FAILURE', 'unit') })
+      for (const [p, st] of [[plan, step(3)], [visual, { ...waiting, yourTurn: undefined, approved: { by: 'user' as const, at: 1 } }]] as const) {
+        const mech = { 'red:aaa': 1, 'red:bbb': 2 }, f = facts({ plan: p, head: 'ddd0000', pr: redPr, task: task({ step: st, mech }) })
+        const next = nextMove(f)!
+        expect(next.move).toEqual({ kind: 'ci-to-user', checks: ['unit'] })
+        // What pmMechanic.ts saves, then the queue's tick.
+        const t = task({ step: { ...st, yourTurn: redOutTurn(['unit']) }, mech: { ...mech, [next.key]: 3 } })
+        const out = queueOut({ ...f, task: t })
+        expect(inMergeQueue(t, p, guards, redPr)).toBe(true)
+        // First in line or behind another task: the user's all the same.
+        for (const queue of [1, 2]) {
+          const c = cardOf({ ...t, queue, queueOut: out }, p, [], 4)
+          expect(c.yourTurn).toBe('Checks failed (unit)')
+          expect(toHandle([c])).toHaveLength(1)
+        }
+      }
+    })
+
     it('merges by itself after a catch-up, its checks or GitHub\'s lag, never asking to press again', () => {
       const clicked = { ...onEvent(visual, waiting, { kind: 'user' }, 10).state, acting: true, tries: { merge: 1 } }
       const result = (st: StepState, error: string, now = 20, later = false) =>
@@ -266,7 +286,15 @@ describe('mechanical moves', () => {
     expect(nextMove(f)).toEqual({ key: 'red:abc1234', move: { kind: 'ci-to-agent', checks: ['unit', 'e2e'] } })
     expect(nextMove({ ...f, agentBusy: true })).toBeUndefined()
     expect(nextMove({ ...f, task: task({ mech: { 'red:abc1234': 1 } }) })).toBeUndefined()
-    expect(nextMove({ ...f, task: task({ mech: { 'red:a': 1, 'red:b': 1 } }) })).toBeUndefined()
+    // Past the rounds of this step: the user's, with the reason, and the coordinator woken at once.
+    const past = task({ mech: { 'red:a': 1, 'red:b': 1 } })
+    expect(nextMove({ ...f, task: past })).toEqual({ key: 'red-out:abc1234', move: { kind: 'ci-to-user', checks: ['unit', 'e2e'] } })
+    expect(nextMove({ ...f, task: { ...past, mech: { ...past.mech, 'red-out:abc1234': 2 } } })).toBeUndefined()
+    // Sends in an earlier step do not count against this one.
+    expect(nextMove({ ...f, task: task({ mech: { 'red:a': 1, 'red:b': 1 }, step: step(3, { acting: true, since: 5 }) }) })?.move.kind).toBe('ci-to-agent')
+    const out = task({ step: step(3, { yourTurn: redOutTurn(['unit']) }) })
+    expect(blockOf(out)).toBe('red')
+    expect(escalation({ ...out, selfFix: noteFix(out, 'red', 10) }, 10)).toMatch(/CI is still red after its agent's fixes/)
     expect(redCiText(['unit'], 'abc1234ffff')).toMatch(/^CI failed on unit \(commit abc1234\)/)
   })
 

@@ -488,7 +488,7 @@ export function keepsBranch(g: ResolvedGuards, branch: string, bases: (string | 
 }
 
 // Errors that pass by themselves: a git host refusing a push for a while,
-// a branch policy not yet updated, a server error, the network, herdr-core
+// a server error, the network, herdr-core
 // refusing a command while it already runs as many as it can.
 export const CORE_BUSY = /execs are running already/i
 // gh's words when GitHub's answer is not JSON (an error page, often under load):
@@ -498,7 +498,7 @@ export const CORE_BUSY = /execs are running already/i
 export const NOT_JSON = /invalid character '.{1,4}' looking for beginning of value|unexpected end of JSON input/i
 const TRANSIENT = [
   CORE_BUSY,
-  /commit_refs/i, /base branch policy prohibits the merge/i, /HTTP 5\d\d/, /\b50[234]\b/, /bad gateway|service unavailable/i,
+  /commit_refs/i, /HTTP 5\d\d/, /\b50[234]\b/, /bad gateway|service unavailable/i,
   /could not resolve host/i, /connection (reset|refused|timed out)/i, /operation timed out/i, /remote end hung up/i,
   /RPC failed|early EOF/i, /cannot lock ref/i, /rate limit/i, NOT_JSON,
 ]

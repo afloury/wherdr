@@ -38,6 +38,7 @@ export type Move =
   | { kind: 'take-update' }
   | { kind: 'rerun-ci', checks: string[] }
   | { kind: 'ci-to-agent', checks: string[] }
+  | { kind: 'ci-to-user', checks: string[] }
   | { kind: 'merge', url: string, base: string }
 
 const RETRIED = ['git.push', 'github.pr', 'git.land']
@@ -175,13 +176,22 @@ export function nextMove(f: MechFacts): { move: Move, key: string } | undefined 
   // Run again once; red again after that, it goes to the agent.
   if (red.length && (red.every(c => INFRA.includes(c.conclusion || '')) || f.infra) && !done(`rerun:${head}`)) return pick(`rerun:${head}`, { kind: 'rerun-ci', checks: red.map(checkName) })
   if (red.length) {
-    // One send per commit, within the send-back rounds; past them, the user's.
-    const sent = Object.keys(task.mech ?? {}).filter(k => k.startsWith('red:')).length
-    return sent < DEFAULT_ROUNDS ? pick(`red:${head}`, { kind: 'ci-to-agent', checks: red.map(checkName) }) : undefined
+    // One send per commit, within the send-back rounds of this step (since it began);
+    // past them, the user's (Tasks to review), and the coordinator's (selfFix.ts).
+    const sent = Object.entries(task.mech ?? {}).filter(([k, at]) => k.startsWith('red:') && at >= (s.since ?? 0)).length
+    const checks = red.map(checkName)
+    return sent < DEFAULT_ROUNDS ? pick(`red:${head}`, { kind: 'ci-to-agent', checks }) : pick(`red-out:${head}`, { kind: 'ci-to-user', checks })
   }
   // A merge step the guards give the engine; any other waits for the user's gesture.
   return mergeMove()
 }
+
+// The user's turn once red CI is past the agent's rounds (pmMechanic.ts): the
+// reason on the card, Ask the agent to fix it or Try again (refusal.ts).
+export const redOutTurn = (checks: string[]) => ({
+  reason: 'action' as const, badge: `Checks failed (${checks.join(', ')})`,
+  error: `checks still failing after ${DEFAULT_ROUNDS} fixes by the agent: ${checks.join(', ')}`,
+})
 
 // What the agent is told when its CI is red.
 export const redCiText = (checks: string[], head: string) =>
