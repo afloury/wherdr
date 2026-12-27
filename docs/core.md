@@ -100,7 +100,7 @@ after each reply and have a three-second deadline and a 16 MiB reply limit.
 
 ## Conversations
 
-Claude Code, Codex, omp, Devin, Command Code, Antigravity, Hermes Agent, OpenCode, Kilo Code, Gemini CLI and Pi terminals open in conversation mode, as in v2, with the same
+Claude Code, Codex, omp, Devin, Command Code, Antigravity, Hermes Agent, OpenCode, Kilo Code, Gemini CLI, Qwen Code and Pi terminals open in conversation mode, as in v2, with the same
 conversation view, search, queued messages and quotas. The conversation file is found
 the way v2 does for Herdr panes, from what core gives: `terminal.get` supplies the
 foreground process and pid (Claude Code's `~/.claude/sessions/<pid>.json` names its
@@ -441,6 +441,26 @@ this session* (2) and *No, suggest changes* (its digit), with the command the pe
 names; *Modify with external editor* stays in the terminal. The folder trust question
 offers its three answers. A box laid out otherwise (a text question, no legend) stays in
 the terminal.
+
+Qwen Code (`qwen`, a node script) opens in Conversation view, on this machine and on
+another one. A session is one JSONL file,
+`~/.qwen/projects/<folder, each non-alphanumeric character as ->/chats/<id>.jsonl`
+(`$QWEN_HOME` when set), written from the first message. The process names its
+session itself, and `server/utils/qwenSessions.ts` reads that, never a guess:
+`~/.qwen/sessions/<pid>.json` (its id and project root, rewritten on `/clear` and
+`/resume`), else the newest `<id>.runtime.json` beside the chats that the same pid
+wrote since the process started (Qwen never deletes these), else the id
+`--session-id` or `-r <id>` names. A claim written before the process started is
+another process's. `server/utils/qwenTranscripts.ts` reads only the appended bytes,
+in 2 MiB chunks, as Gemini's: a record whose uuid comes again adds its parts, and
+the conversation is the branch from the last conversation record up through
+`parentUuid`, so a retried turn drops the old one. The view shows your messages,
+the replies with their thoughts folded, each tool call with its result (an edit's
+diff, a shell command's output), paging, search and the model; Qwen's input box
+is recognised, so an idle pane does not open the terminal window. Not yet:
+`QWEN_HOME` or `QWEN_RUNTIME_DIR` set only in Qwen's own environment or settings,
+its question and permission boxes (they stay in the terminal), and Qwen as a task
+worker, reviewer or project coordinator.
 
 Pi (`pi`, `pi-coding-agent`) is read on `herdr-core` from its tree-branched JSONL sessions under `~/.pi/agent/sessions/<encoded-cwd>/` (or `--agent-dir` / `--session-dir` and `/proc/<pid>/environ` allowlisted exclusively to `PI_CODING_AGENT_DIR` and `PI_CODING_AGENT_SESSION_DIR`). Session matching checks the running `pi` process (including `MainThread` and ancestor shell wrappers) for `--no-session`, `--session`, `--session-id`, and `-c`/`--continue`/`-r`/`--resume`, never guessing past the creation-time slack when no resume flag is present. Transcript reads follow the `id`/`parentId` tree to the latest leaf via an incremental branch index so abandoned branches never leak into messages, search, model, or pending tools, and `compaction` / `branch_summary` entries render as conversation notices. Settings, keys, prompts (`auth.json`, `models.json`, `settings.json`, `prompts/`), and `~/.omp/agent/blobs/` are never accessed; live `pi` panes open in Conversation view with a read-only model status badge and serialized prompt input.
 
