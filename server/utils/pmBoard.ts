@@ -275,17 +275,20 @@ async function stepActionOf(deps: CoreAdminDeps & { store: PmStore }, task: Task
     : onEvent(plan, cur, by === 'engine' ? { kind: 'user', engine: true } : { kind: 'user' }, Date.now())
   if ('refused' in r && r.refused) throw new HerdrError('refused', r.refused)
   let state = r.state
-  // The approval is written against the task as it is now: a screenshot or send-back since it was read refuses it.
+  // The new state is written against the task as it is now: a screenshot or send-back since it was read refuses it,
+  // and the task saved is the one returned (no later write from the state read before).
+  const read = stepSeen(plan, task.step)
+  const written = async (log?: { by: string, text: string }) => await store.updateTask(task.id, (now) => {
+    if (stepSeen(plan, now.step) !== read) throw new HerdrError('stale', staleStep(plan, now.step, read)!)
+    return { ...now, step: state }
+  }, log) ?? task
+  const act = r.effects.find(e => e.kind === 'action')
   if (state.approved && !cur.approved) {
-    const read = stepSeen(plan, task.step), log = { by: 'user', text: `approved the merge${state.approved.commit ? ` at ${state.approved.commit.slice(0, 7)}` : ''}: it merges by itself once the PR is ready` }
-    task = await store.updateTask(task.id, (now) => {
-      if (stepSeen(plan, now.step) !== read) throw new HerdrError('stale', staleStep(plan, now.step, read)!)
-      return { ...now, step: state }
-    }, log) ?? task
+    task = await written({ by: 'user', text: `approved the merge${state.approved.commit ? ` at ${state.approved.commit.slice(0, 7)}` : ''}: it merges by itself once the PR is ready` })
+    if (!act) return task
   }
   // An approved merge the engine carries out stays the user's: their guard applies.
   const approved = !!state.approved && waitsToMerge(step)
-  const act = r.effects.find(e => e.kind === 'action')
   // The base a merge went to, kept on the task: a done task is no longer read by the mechanic.
   let mergedInto: string | undefined
   const fresh = async () => {
@@ -363,7 +366,7 @@ async function stepActionOf(deps: CoreAdminDeps & { store: PmStore }, task: Task
     if (result.unapproved && state.lookAgain) await askWhy(deps, p, task, askWhyText(state.lookAgain.why)).catch(() => {})
     return gone ? store.logTask(saved, 'engine', gone) : saved
   }
-  return store.saveTask({ ...(await fresh()), step: state })
+  return written()
 }
 
 // An approval dropped: the task's worker is asked why, in its terminal, or

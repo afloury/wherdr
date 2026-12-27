@@ -8,7 +8,8 @@ import { SCRIPT } from '../shared/pm/actions'
 import { company, wherdr } from '../shared/pm/examples'
 import type { Template } from '../shared/pm/workflow'
 import { cardOf, cardStatus, linkLabel, mergeGoesNow, workerEnded, prNow, requiredChecks, shownTexts, statusText, toHandle } from '../shared/pm/board'
-import { planSteps } from '../shared/pm/steps'
+import { planSteps, stepSeen } from '../shared/pm/steps'
+import { addShot } from '../shared/pm/shots'
 import { runsNow } from '../shared/pm/advance'
 import type { CoreAdminDeps } from '../server/utils/coreCreate'
 
@@ -82,6 +83,35 @@ it.each([
   const { saved, status } = await poll(60_000, result)
   expect(status).toEqual({ text: 'watching the pipeline', tone: 'wait' })
   expect(saved.log ?? []).toEqual([])
+})
+
+// A merge press and a replacement screenshot at once: the screenshot's drop of the approval stays,
+// and a press from before it never approves again.
+it('a screenshot saved while the merge press runs keeps the approval dropped, and the press from before it is stale', async () => {
+  dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pm-board-'))
+  const real = createPmStore(dir)
+  await real.setEnabled(true)
+  await real.saveTemplate(wherdr)
+  await fs.writeFile(real.files.projects, JSON.stringify({ v: 1, projects: [{ key: 'WH', name: 'Wherdr', machine: '', path: '/src/wh', template: 'wherdr', addedAt: 1 }] }))
+  const task = await real.addTask({ project: 'WH', title: 'Fix the screen', type: 'visual' })
+  const plan = planSteps((await real.workflow('WH'))!, task)
+  const shot = { file: 'aaaaaaaaaaaa.png', phase: 'after' as const, at: 1, commit: 'a'.repeat(40) }
+  await real.saveTask({ ...task, state: 'working', step: { at: 4, started: true, since: 3, proofs: {}, rounds: {}, shots: { work: [shot] }, yourTurn: { reason: 'user', badge: 'Look at the screenshots, then merge' } } })
+  const seen = stepSeen(plan, (await real.task(task.id))!.step)
+  // The replacement screenshot lands right after the approval is written, before the press goes on.
+  const replace = () => real.addShot(task.id, 'bbbbbbbbbbbb.png', Buffer.from('x'), (t) => {
+    const r = addShot(plan, t.step, { file: 'bbbbbbbbbbbb.png', phase: 'after', at: 2, commit: 'b'.repeat(40) }, 'a'.repeat(40), shot.file)
+    if ('refused' in r) throw new Error(r.refused)
+    return { ...t, step: r.state }
+  })
+  const store = { ...real, updateTask: async (...a: Parameters<typeof real.updateTask>) => { const t = await real.updateTask(...a); await replace(); return t } }
+  await userStep({ store } as unknown as CoreAdminDeps & { store: typeof real }, task.id, false, seen)
+  const now = (await real.task(task.id))!.step!
+  expect([now.approved, now.approvalRound, now.lookAgain?.why]).toEqual([undefined, 1, 'new screenshots since your approval'])
+  expect(now.shots?.work?.map(s => s.file)).toEqual(['bbbbbbbbbbbb.png'])
+  // The press from before the screenshot no longer approves.
+  await expect(userStep({ store: real } as unknown as CoreAdminDeps & { store: typeof real }, task.id, false, seen)).rejects.toThrow('The task moved on since you looked')
+  expect((await real.task(task.id))!.step?.approved).toBeUndefined()
 })
 
 // "I merged it" runs the step's git.verify-merged at once; with no worktree to check,
