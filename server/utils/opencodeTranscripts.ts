@@ -11,14 +11,15 @@
 import type { ChatResponse, ModelInfo } from '../../shared/types'
 import { saidItems } from './agentMessages'
 import { type MachineFs, localFs } from './fsx'
-import { opencodeQuery, opencodeTables } from './opencodeSessions'
+import { type OpencodeKind, opencodeQuery, opencodeTables } from './opencodeSessions'
 import { type DatabaseSyncCtor, isSqliteUnsupported } from './sqliteDb'
 import { type PageOptions, type PageStep, hash12 } from './stepPages'
 import { createChatReplies, firstLine, modelInfo, remember, searchSteps, str } from './transcriptReader'
 import { clip } from './transcriptText'
 
 // `pid`: the pane's OpenCode process, whose binary reads a remote database.
-export interface OpencodeLoc { db: string, session: string, pid?: number }
+// `kind`: Kilo's database, read remotely by `kilo db`.
+export interface OpencodeLoc { db: string, session: string, pid?: number, kind?: OpencodeKind }
 
 type Json = Record<string, any>
 interface Row { mid: string, mdata: string | Json, pdata: string | Json | null }
@@ -225,7 +226,7 @@ export function createOpencodeTranscripts({ fs = localFs, sqlite, now = Date.now
   // count and last update, through OpenCode's indexes) say whether it moved.
   async function load(loc: OpencodeLoc): Promise<Doc | null> {
     const remote = fs !== localFs
-    const query = opencodeQuery(fs, loc.db, loc.pid, sqlite)
+    const query = opencodeQuery(fs, loc.db, loc.pid, sqlite, loc.kind)
     const key = `${loc.db}|${loc.session}`
     // Remotely, a database and WAL that have not moved since a read made
     // after their stamp settled spare starting OpenCode again.

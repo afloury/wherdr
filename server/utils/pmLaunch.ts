@@ -4,6 +4,7 @@
 // the worktree (agentEnv). Nothing is ever
 // started twice blindly: the run is saved before the terminal, and a restart
 // finds it again by its labels (reconcileRuns).
+import { opencodeLike } from '../../shared/agentKind'
 import { Holds } from './pmHold'
 import { projectPlace } from '../../shared/pm/places'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
@@ -646,7 +647,7 @@ async function startOnce(deps: PmLaunchDeps, id: unknown, { handover, revive, mo
   const changed = resume?.program === 'omp' && !sameAgent(resume, plan)
   if (resume?.only && (changed || resume.program !== plan.program)) return wait(store, task, `its conversation could not be taken up again (${AGENT_CHANGED})`)
   if (changed) task = await store.logTask(task, 'engine', `its conversation could not be taken up again (${AGENT_CHANGED}): a new agent reads a handover note`)
-  const taken = !changed && (!out || (!!resume && sameAgent(resume, plan))) && (resume?.program ?? 'claude') === plan.program && ['claude', 'codex', 'opencode', 'omp', 'gemini'].includes(plan.program) ? resume : undefined
+  const taken = !changed && (!out || (!!resume && sameAgent(resume, plan))) && (resume?.program ?? 'claude') === plan.program && ['claude', 'codex', 'opencode', 'kilo', 'omp', 'gemini'].includes(plan.program) ? resume : undefined
   const session = () => (plan.program === 'claude' || plan.program === 'gemini' ? { session: randomUUID() } : {})
   const { command: _command, ...who } = plan
   let run: Run = { id: randomUUID().replace(/-/g, '').slice(0, 12), task: task.id, role: 'worker', ...who, machine, ...paths, attempt: 1, state: 'starting', startedAt: Date.now(), ...(taken ? { session: taken.session } : session()), ...(ctx.folders.length ? { context: ctx.folders } : {}) }
@@ -665,7 +666,7 @@ async function startOnce(deps: PmLaunchDeps, id: unknown, { handover, revive, mo
     await store.saveRun(run) // the receipt, before the terminal exists
     await store.saveTask({ ...task, state: 'working', waiting: undefined, waitKind: undefined, stopped: undefined, held: undefined, sameFiles: undefined, machineWait: undefined, run: run.id, step, base, branch: paths.branch, branchStart: task.branchStart ?? paths.branch, ...(shotToken ? { shotToken } : {}) })
     // OpenCode: its local API on a port of its own, with a password of its own (opencodeApi.ts).
-    const oc = program === 'opencode' ? newOpencodeAccess(run.id) : undefined
+    const oc = opencodeLike(program) ? newOpencodeAccess(run.id) : undefined
     const own = oc ? [...extra, '--port', String(oc.port)] : extra
     const start = agentLine(plan, plan.model, paths.instructions, run.session ? { id: run.session, ...(taken && run.session === taken.session ? { resume: taken.text ?? true } : {}) } : undefined, undefined, dirs, own)
     // A fresh Codex's id is found by the reporter once Codex opens its conversation.
@@ -677,7 +678,7 @@ async function startOnce(deps: PmLaunchDeps, id: unknown, { handover, revive, mo
     try {
       address = await runTerminal(deps.call, {
         cwd: paths.worktree, ...(on ? { on } : {}), no_parent: true, wait: false,
-        env: { ...agentEnv(paths.worktree, tmp.tmp, oc && { password: oc.password, allow: outsideDirs(paths.instructions, dirs) }, program === 'gemini'), ...(program === 'claude' ? { [SESSION_VAR]: sessionFile(run) } : {}), ...(gate ? gateEnv(gate) : {}), ...kept?.env }, labels: runLabels(install, run),
+        env: { ...agentEnv(paths.worktree, tmp.tmp, oc && { password: oc.password, kilo: program === 'kilo', allow: outsideDirs(paths.instructions, dirs) }, program === 'gemini'), ...(program === 'claude' ? { [SESSION_VAR]: sessionFile(run) } : {}), ...(gate ? gateEnv(gate) : {}), ...kept?.env }, labels: runLabels(install, run),
         line: kept?.line ?? `${PATH_SETUP}; ${start}`,
       })
     } catch (e) {

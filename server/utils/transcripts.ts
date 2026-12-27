@@ -11,7 +11,7 @@ import { machinePath } from './machinePath'
 import { fingerprintRefs, type CommandCodeResultRef } from './commandCodeWatch'
 import { createCommandCodeState, type CommandCodeFileHandle, type CommandCodeObservation } from './commandCodeState'
 import { searchFile } from './conversationSearch'
-import { hasTranscript, ompDirName as ompDir, transcriptKind } from '../../shared/agentKind'
+import { hasTranscript, opencodeLike, ompDirName as ompDir, transcriptKind } from '../../shared/agentKind'
 import { type CommandTemplate, ompCommandTemplates } from './slash'
 import { fmt } from '../../shared/message'
 import { pastedBlocks } from '../../shared/pastedText'
@@ -51,7 +51,7 @@ export interface TranscriptPane {
 
 export interface Loc { file: string, session: string, guessed?: boolean, python?: string, pid?: number }
 const hermesLoc = (loc: Loc): HermesLoc => ({ db: loc.file, session: loc.session, ...(loc.python ? { python: loc.python } : {}) })
-const opencodeLoc = (loc: Loc): OpencodeLoc => ({ db: loc.file, session: loc.session, ...(loc.pid ? { pid: loc.pid } : {}) })
+const opencodeLoc = (loc: Loc, kind: string | null | undefined): OpencodeLoc => ({ db: loc.file, session: loc.session, ...(loc.pid ? { pid: loc.pid } : {}), ...(kind === 'kilo' ? { kind } : {}) })
 interface CodexRollout { file: string, id: string, ts: number, mtimeMs: number }
 // Window in which a Codex's conversation is created around its appearance.
 const CODEX_BIRTH_BEFORE = 5000
@@ -1809,9 +1809,10 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
 
   // ------------------------------------------------------------ localisation
   // Antigravity's binary and core's agent label use several names. OpenCode
-  // is one compiled binary, `opencode` (its npm launcher is a node script).
+  // is one compiled binary, `opencode` (its npm launcher is a node script); Kilo's
+// npm install caches its binary as `.kilo`.
   // Gemini is a node script, matched past node's flags (geminiArgvIndex).
-  const PROCESS_NAMES: Record<string, string[]> = { agy: ['agy', 'antigravity', 'antigravity-cli'], hermes: ['hermes'], opencode: ['opencode'], gemini: [] }
+  const PROCESS_NAMES: Record<string, string[]> = { agy: ['agy', 'antigravity', 'antigravity-cli'], hermes: ['hermes'], opencode: ['opencode'], kilo: ['kilo', '.kilo'], gemini: [] }
   async function paneProcess(paneId: string, kind: string) {
     const r = await herdr('pane.process_info', { pane_id: paneId }, 4000)
     const procs: Json[] = (r.process_info && r.process_info.foreground_processes) || []
@@ -1820,7 +1821,7 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
     const match = procs.find(p => names.includes(p.name) || names.includes(path.basename((p.argv && p.argv[0]) || ''))
       || (kind === 'hermes' && names.includes(path.basename((p.argv && p.argv[1]) || '')))
       || (kind === 'gemini' && geminiArgvIndex(p.argv) >= 0))
-    return match || (['devin', 'agy', 'hermes', 'opencode', 'gemini'].includes(kind) ? null : procs[0]) || null
+    return match || (['devin', 'agy', 'hermes', 'opencode', 'kilo', 'gemini'].includes(kind) ? null : procs[0]) || null
   }
 
   const encodeCwd = (cwd: string) => cwd.replace(/[^A-Za-z0-9]/g, '-')
@@ -2133,14 +2134,14 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
         const screen = async () => String((await herdr('pane.screen', { pane_id: pane.id }, 4000)).text || '')
         const h = proc ? await locateHermes(fs, home, proc, screen) : null
         if (h) loc = { file: h.db, session: h.session, ...(h.python ? { python: h.python } : {}) }
-      } else if (pane.agent === 'opencode') {
+      } else if (opencodeLike(pane.agent)) {
         // The session the terminal shows, never a guess; on another machine,
-        // read by the pane's own OpenCode binary.
-        const db = opencodeDbPath({}, home)
-        const proc = db ? await paneProcess(pane.id, 'opencode') : null
+        // read by the pane's own OpenCode (or Kilo) binary.
+        const db = opencodeDbPath({}, home, pane.agent)
+        const proc = db ? await paneProcess(pane.id, pane.agent) : null
         const pid = fs !== localFs && Number.isSafeInteger(proc?.pid) ? proc!.pid as number : undefined
         try {
-          const id = proc && db ? await opencodeSession({ argv: proc.argv, argvExact: proc.argvExact, cwd: proc.cwd || pane.cwd, startedAt: proc.startedAt, title: pane.title }, opencodeSelect(fs, db, pid)) : null
+          const id = proc && db ? await opencodeSession({ argv: proc.argv, argvExact: proc.argvExact, cwd: proc.cwd || pane.cwd, startedAt: proc.startedAt, title: pane.title }, opencodeSelect(fs, db, pid, undefined, pane.agent)) : null
           if (id) loc = { file: db!, session: id, ...(pid ? { pid } : {}) }
           opencodeUnsupported.delete(pane.id)
         } catch (e) {
@@ -2536,7 +2537,7 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
     if (pane.agent === 'devin') return devin.search({ ...pane, agentSession: loc.session }, query, deadline)
     if (pane.agent === 'agy') return agy.search({ ...pane, agentSession: loc.session }, query, deadline)
     if (pane.agent === 'hermes') return hermes.search(hermesLoc(loc), query, deadline)
-    if (pane.agent === 'opencode') return opencode.search(opencodeLoc(loc), query, deadline)
+    if (opencodeLike(pane.agent)) return opencode.search(opencodeLoc(loc, pane.agent), query, deadline)
     if (pane.agent === 'gemini') return gemini.search(loc, query, deadline)
     if (pane.agent === 'pi') return pi.search(loc, query, deadline)
     // The transcript path tells the real kind (closed agent mislabeled).
@@ -2602,7 +2603,7 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
       if (history) return history
     }
     const loc = await locate(pane, Boolean(opts.fresh))
-    if (!loc) return { available: false, reason: pane.agent === 'opencode' && opencodeUnsupported.has(pane.id) ? 'unsupported' : 'not_found' }
+    if (!loc) return { available: false, reason: opencodeLike(pane.agent) && opencodeUnsupported.has(pane.id) ? 'unsupported' : 'not_found' }
     if (pane.agent === 'devin') {
       const r = await devin.chat({ ...pane, agentSession: loc.session }, opts)
       for (const item of r.items || []) if (item.role === 'assistant' && item.ref) replyKeys.set(item, `devin:${r.session}:${item.ref}`)
@@ -2618,9 +2619,9 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
       for (const item of r.items || []) if (item.role === 'assistant' && item.ref) replyKeys.set(item, `hermes:${r.session}:${item.ref}`)
       return r
     }
-    if (pane.agent === 'opencode') {
-      const r = await opencode.chat(opencodeLoc(loc), opts)
-      for (const item of r.items || []) if (item.role === 'assistant' && item.ref) replyKeys.set(item, `opencode:${r.session}:${item.ref}`)
+    if (opencodeLike(pane.agent)) {
+      const r = await opencode.chat(opencodeLoc(loc, pane.agent), opts)
+      for (const item of r.items || []) if (item.role === 'assistant' && item.ref) replyKeys.set(item, `${pane.agent}:${r.session}:${item.ref}`)
       return r
     }
     if (pane.agent === 'gemini') {
@@ -2780,7 +2781,7 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
     // Command Code previews come from the guarded chat itself until the
     // short-preview path carries generation evidence.
     if (pane.agent === 'cmd') return null
-    if (pane.agent === 'agy' || pane.agent === 'hermes' || pane.agent === 'opencode' || pane.agent === 'pi') return null // SQLite or branched tree, not linear JSONL.
+    if (pane.agent === 'agy' || pane.agent === 'hermes' || opencodeLike(pane.agent) || pane.agent === 'pi') return null // SQLite or branched tree, not linear JSONL.
     if (pane.agent === 'gemini') return null // Upserted messages: the end alone is not the conversation.
     if (!hasTranscript(pane.agent)) return null
     const loc = await locate(pane)
@@ -2824,7 +2825,7 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
     if (!loc || path.basename(loc.file) !== fileId) return null
     if (pane.agent === 'devin') return devin.image({ ...pane, agentSession: loc.session }, fileId, ref, index)
     if (pane.agent === 'agy') return agy.image({ ...pane, agentSession: loc.session }, fileId, ref, index)
-    if (pane.agent === 'hermes' || pane.agent === 'opencode' || pane.agent === 'gemini') return null
+    if (pane.agent === 'hermes' || opencodeLike(pane.agent) || pane.agent === 'gemini') return null
     const m = /^(\d+):(\d+)$/.exec(String(ref || ''))
     if (!m) return null
     const off = Number(m[1])
@@ -2881,9 +2882,9 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
       const loc = await locate(pane)
       return loc ? hermes.model(hermesLoc(loc)) : null
     }
-    if (pane.agent === 'opencode') {
+    if (opencodeLike(pane.agent)) {
       const loc = await locate(pane)
-      return loc ? opencode.model(opencodeLoc(loc)) : null
+      return loc ? opencode.model(opencodeLoc(loc, pane.agent)) : null
     }
     if (pane.agent === 'pi') {
       const loc = await locate(pane)

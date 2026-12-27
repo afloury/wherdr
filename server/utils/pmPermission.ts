@@ -1,6 +1,7 @@
 // One tap on an agent's permission request: the agent's screen
 // is read again and its prompt's own Yes or No option is chosen through
 // herdr-core, as when the user answers in the agent's terminal.
+import { opencodeLike } from '../../shared/agentKind'
 import { askText, type Task } from '../../shared/pm/run'
 import type { Choices } from '../../shared/types'
 import type { CoreAdminDeps } from './coreCreate'
@@ -59,7 +60,7 @@ export async function answerPermission(deps: CoreAdminDeps & { store: PmStore, p
   const run = (await store.runs()).find(r => r.id === task.run)
   if (!run?.terminal || run.state === 'ended') throw new HerdrError('not_found', 'The task\'s agent is not running')
   // An OpenCode wherdr started: the request the task shows, through its local API (the screen if that does not answer).
-  const api = run.program === 'opencode' && task.waitAsk ? opencodeAt(run.terminal) : undefined
+  const api = opencodeLike(run.program) && task.waitAsk ? opencodeAt(run.terminal) : undefined
   const sent = api && await permitOpencode(api, allow === true, task.waitAsk!)
   if (sent === false) throw new HerdrError('stale', CHANGED)
   if (!sent) await answerOnScreen(deps, run.terminal, run.program, allow === true, askedFor(task))

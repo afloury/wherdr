@@ -4,6 +4,7 @@
 // noted on the task before it runs, so it is never made twice. A move that
 // tries to fix a block counts (shared/pm/selfFix.ts): past its tries, or with
 // nothing left to try, the coordinator is woken once, with what was tried.
+import { opencodeLike } from '../../shared/agentKind'
 import { CODE, PR_BATCH, SCRIPT, errorText, guardAction, limitNote, limitUntil, prBatchQuery, readPrBatch, readPrInfo, taskGuards, type PrInfo, type ShellResult } from '../../shared/pm/actions'
 import { CATCH_UP_TRIES, catchUpGaveUp, ciOf, infraLog, nextMove, prPace, redCiText, redOutTurn, type MechFacts, type Move } from '../../shared/pm/mechanic'
 import { FIX_MOVE, blockOf, escalation, fixOf, mayTry, noteFix } from '../../shared/pm/selfFix'
@@ -105,7 +106,7 @@ export async function syncWaits(deps: PmLaunchDeps) {
     if (task.state === 'waiting' && task.waitKind === 'question' && kind === 'question' && asked && !task.question) { await set({ question: asked.full, replied: undefined }); continue }
     // An OpenCode wherdr started: the id of the permission request shown, for the one-tap answer
     // (pmPermission); another one asked since then, the wait shows that one.
-    const api = kind === 'permission' && run!.program === 'opencode' ? opencodeAt(run!.terminal) : undefined
+    const api = kind === 'permission' && opencodeLike(run!.program) ? opencodeAt(run!.terminal) : undefined
     const shown = api ? (await opencodePending(api))?.identity?.slice(OPENCODE_ASK.length) : undefined
     if (task.state === 'working' && kind) await set({ state: 'waiting', waiting: (kind === 'permission' && msg) || (asked ? `${WAITS.question}: ${asked.line}` : WAITS[kind]), waitKind: kind, waitAsk: shown, question: asked?.full, waitAt: Date.now(), ...(asked ? { replied: undefined } : {}) })
     else if (task.state === 'waiting' && task.waitKind === 'permission' && shown && shown !== task.waitAsk) await set({ waiting: msg || WAITS.permission, waitAsk: shown })
