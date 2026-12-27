@@ -1772,12 +1772,16 @@ project without a remote (`origin`) cannot move tasks.
    is not moved: the move is refused. A task that was stopped starts there too.
 5. The task is now on that machine: later restarts go there, and its log says
    who asked. The old worktree and the old copy of the conversation stay, the
-   worktree until the task is done.
+   worktree until the task is done. Moved back there later, that worktree is
+   moved forward to the branch; when it is still at the commit the move pushed
+   and the branch was rewritten since (an amend, a rebase), it is reset to the
+   branch instead. One with commits of its own refuses the move.
 
 What does not travel:
 
 - the files git ignores (`.env`…): their paths are listed in the task's log;
-- new files named after a key or a login (`id_rsa`, `credentials.json`…): they
+- new files named after a key or a login (`id_rsa`, `credentials.json`, `.env`,
+  `.npmrc`, `.netrc`, `.pgpass`, `.git-credentials`…), in any folder: they
   stay out of the WIP commit, in the old worktree, and the log names them;
 - credentials and settings: the agent uses the target's own logins and
   configuration;
@@ -1793,8 +1797,9 @@ What does not travel:
 If a step fails, the task goes on at the source, in its own conversation (a
 stopped task stays stopped), and its log and sheet say which step failed and
 why. A WIP commit not yet pushed is undone, the changes back as they were; once
-pushed, the branch keeps it. The copy of the conversation on the target is
-removed.
+pushed, the branch keeps it. On the target, what the copy of the conversation
+wrote is removed and what was there before (the copy an earlier move left, files
+beside it) is put back as it was.
 
 Never two agents: nothing starts on one machine before wherdr knows that the
 agent on the other has ended, and a move or a way back is over only once its

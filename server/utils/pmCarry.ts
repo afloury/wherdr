@@ -3,7 +3,7 @@
 import { homeOf, type CoreAdminDeps } from './coreCreate'
 import { EXEC_TIMEOUT_SECS, runOn, sessionSaid, type PmLaunchDeps } from './pmLaunch'
 import { keptSession } from './pmSession'
-import { CARRIED, CONVERSATION_FILES_SCRIPT, IMAGES_SCRIPT, PRIVATE_FILES_SCRIPT, PRIVATE_TEXT, READ_PIECES_SCRIPT, WRITE_PIECES_SCRIPT, carried, conversationFile, conversationRoot, imagesOf, isImage, movedLine, parseFiles, type Folders } from '../../shared/pm/carry'
+import { CARRIED, CONVERSATION_FILES_SCRIPT, IMAGES_SCRIPT, PRIVATE_FILES_SCRIPT, PRIVATE_TEXT, READ_PIECES_SCRIPT, SET_ASIDE_SCRIPT, WRITE_PIECES_SCRIPT, carried, conversationFile, conversationRoot, imagesOf, isImage, movedLine, parseFiles, type Folders } from '../../shared/pm/carry'
 import type { Run } from '../../shared/pm/run'
 
 const PIECE = 3_000_000
@@ -113,10 +113,15 @@ async function copy(deps: Call, source: string | undefined, target: string | und
 }
 
 // The conversation, copied to `to` (its file there, under root: conversationRoot). Overwritten: what a machine
-// the task left kept of it. Returns the names of the images that stay: not an image, or with a key in it.
-export async function carryConversation(deps: Call, source: string | undefined, target: string | undefined, files: SourceFile[], to: string, root: string, folders: Folders) {
+// the task left kept of it, set aside first for the move `id` (SET_ASIDE_SCRIPT), so that a failed move puts
+// it back. Returns the names of the images that stay: not an image, or with a key in it.
+export async function carryConversation(deps: Call, source: string | undefined, target: string | undefined, files: SourceFile[], to: string, root: string, folders: Folders, id: string) {
   const from = files[0]!.path, base = (p: string) => p.replace(/\.jsonl$/, '')
-  const images = await copy(deps, source, target, root, files, p => (p === from ? to : base(to) + p.slice(base(from).length)), folders)
+  const there = (p: string) => (p === from ? to : base(to) + p.slice(base(from).length))
+  const written = files.map(f => there(f.path))
+  if (written.some(p => p.includes('\n'))) throw new Error('a file of its conversation has a line break in its name')
+  await must(deps, target, SET_ASIDE_SCRIPT, [root, to, id], Buffer.from(written.map(p => `${p}\n`).join('')))
+  const images = await copy(deps, source, target, root, files, there, folders)
   const stays: string[] = []
   if (!from.includes('/sessions/')) return stays
   // omp's images are named by their content: those already there are the same.

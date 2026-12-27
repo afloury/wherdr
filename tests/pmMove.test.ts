@@ -15,7 +15,7 @@ import { reviveWorker } from '../server/utils/pmRelease'
 import { createPmStore } from '../server/utils/pmStore'
 import { resumeTask, stopTask } from '../server/utils/pmStop'
 import { DEFAULT_AUTOPILOT } from '../shared/pm/autopilot'
-import { CONVERSATION_FILES_SCRIPT, PRIVATE_FILES_SCRIPT, PRIVATE_TEXT, READ_PIECES_SCRIPT, WRITE_PIECES_SCRIPT, carried, conversationFile, movedLine } from '../shared/pm/carry'
+import { CONVERSATION_FILES_SCRIPT, DROP_CONVERSATION_SCRIPT, PRIVATE_FILES_SCRIPT, PRIVATE_TEXT, READ_PIECES_SCRIPT, SET_ASIDE_SCRIPT, WRITE_PIECES_SCRIPT, carried, conversationFile, movedLine, privateName } from '../shared/pm/carry'
 import { conversationOf } from '../server/utils/pmCarry'
 import { advanceTick } from '../server/utils/pmAdvance'
 import { github } from '../shared/pm/examples'
@@ -119,14 +119,18 @@ afterEach(() => {
   fs.rmSync(root, { recursive: true, force: true })
 })
 
+const write = (file: string, text: string) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, text) }
+
 it('goes on there from its work not committed, the ignored file and a key left and named, then comes back', async () => {
   const branch = (await task()).branch!
   fs.writeFileSync(path.join(hostTree, 'id_rsa'), 'k\n') // new, not ignored, named like a key
+  write(path.join(hostTree, 'a"b/.npmrc'), 'k\n') // a login dotfile, in a folder whose name git quotes
   await move()
   const there = wt(homes.b)
   expect([fs.existsSync(path.join(there, 'id_rsa')), fs.existsSync(path.join(hostTree, 'id_rsa'))]).toEqual([false, true])
-  expect(git(hostTree, 'ls-tree', '-r', '--name-only', branch)).not.toContain('id_rsa')
-  expect(await log()).toContain('new files named like keys or logins left behind on it: id_rsa')
+  expect([fs.existsSync(path.join(there, 'a"b/.npmrc')), fs.existsSync(path.join(hostTree, 'a"b/.npmrc'))]).toEqual([false, true])
+  expect(git(hostTree, 'ls-tree', '-r', '--name-only', branch)).not.toMatch(/id_rsa|npmrc/)
+  expect(await log()).toContain('new files named like keys or logins left behind on it: a"b/.npmrc, id_rsa')
   expect(await task()).toMatchObject({ state: 'working', machine: 'b', branch })
   expect((await task()).move).toBeUndefined()
   expect((await task()).parked).toBeUndefined()
@@ -147,6 +151,7 @@ it('goes on there from its work not committed, the ignored file and a key left a
   expect(fs.readFileSync(path.join(hostTree, 'b.txt'), 'utf8')).toBe('from b\n')
   // Done: both worktrees go (the key left there is the user's: git keeps a worktree with a file it does not know).
   fs.rmSync(path.join(hostTree, 'id_rsa'))
+  fs.rmSync(path.join(hostTree, 'a"b'), { recursive: true })
   await stopTask(deps(), ID, { who: 'user' }, 'enough', 'user')
   await resumeTask(deps(), ID, 'archive', { who: 'user' }, 'user')
   await cleanTask(deps(), ID)
@@ -154,7 +159,6 @@ it('goes on there from its work not committed, the ignored file and a key left a
   expect([fs.existsSync(hostTree), fs.existsSync(there)]).toEqual([false, false])
 }, 20_000)
 
-const write = (file: string, text: string) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, text) }
 const talks = async () => { const r = (await store.runs())[0]!; write(conversationFile('claude', homes.host, r.worktree, r.session!), `${JSON.stringify({ cwd: r.worktree })}\n`) }
 const lines = (file: string) => fs.readFileSync(file, 'utf8').trimEnd().split('\n').map(l => JSON.parse(l))
 // What keys and logins look like in a file (made up, and cut in two so that no leak check takes them for real).
@@ -244,6 +248,12 @@ it('a note about a subject is no key: only a name that says it holds one stays',
   const go = (name: string) => carried('omp', `local/${name}.md`)
   expect(['auth-plan', 'accounts-page-plan', 'monkey', 'server-side', 'NATIVE-APP-4E', 'environment'].filter(n => !go(n))).toEqual([])
   expect(['deploy-key', 'my_secrets', 'github-pat', 'id_rsa', 'clientSecret', 'APIKeys', 'db-passwords-old', 'login', 'aws.config-backup-2'].filter(go)).toEqual([])
+})
+
+it('login dotfiles are named like keys, ordinary dotfiles are not', () => {
+  const logins = ['.env', '.npmrc', '.netrc', '.pypirc', '.pgpass', '.git-credentials', '.htpasswd', '.env.local', 'id_rsa', 'credentials.json']
+  expect(logins.filter(n => !privateName(n))).toEqual([])
+  expect(['.gitignore', '.eslintrc.json', '.editorconfig', '.gitkeep', 'README.md'].filter(privateName)).toEqual([])
 })
 
 it.each([['Darwin', 'perl'], ['Linux', 'grep']] as const)('keys and logins found by what a file holds, on %s with %s', (system, tool) => {
@@ -644,12 +654,61 @@ it('an agent that changed branch as it ended: nothing committed nor pushed', asy
   expect(git(path.join(root, 'origin.git'), 'branch', '--list')).toBe('* main')
 })
 
+it('back to a worktree left at the commit a move pushed, the branch rewritten since: reset to it', async () => {
+  const branch = hostBranch()
+  await move()
+  git(wt(homes.b), 'commit', '-q', '--amend', '-m', 'rewritten')
+  git(wt(homes.b), 'push', '-q', '-f', 'origin', `HEAD:${branch}`)
+  await move('')
+  expect(await task()).toMatchObject({ machine: '', state: 'working' })
+  expect(git(hostTree, 'rev-parse', 'HEAD')).toBe(git(wt(homes.b), 'rev-parse', 'HEAD'))
+  expect(git(hostTree, 'log', '-1', '--format=%s')).toBe('rewritten')
+})
+
 it('an idle worktree there with a commit of its own: refused, never started on it', async () => {
   await move()
   git(hostTree, 'commit', '-q', '--allow-empty', '-m', 'extra')
   await move('')
   expect((await task()).move?.failed).toContain('commits of its own')
   expect(live()).toEqual(['machine-b/t3'])
+})
+
+it('a failed move takes back only what it wrote there: what was beside the conversation stays', async () => {
+  await talks()
+  const id = (await store.runs())[0]!.session!
+  const here = conversationFile('claude', homes.host, hostTree, id), there = conversationFile('claude', homes.b, wt(homes.b), id)
+  await move()
+  write(there.replace('.jsonl', '/note.md'), 'mine')
+  await move('')
+  fs.appendFileSync(there, '{"n":"left on b"}\n')
+  const before = fs.readFileSync(there, 'utf8')
+  write(here.replace('.jsonl', '/subagents/agent-9.jsonl'), '{}\n')
+  startFails = true
+  await move()
+  expect((await task()).move?.failed).toContain('starting its agent')
+  expect(fs.readFileSync(there, 'utf8')).toBe(before)
+  expect(fs.readdirSync(there.replace('.jsonl', ''))).toEqual(['note.md'])
+  expect([fs.existsSync(here.replace('.jsonl', '.wherdr-move')), fs.existsSync(there.replace('.jsonl', '.wherdr-move'))]).toEqual([false, false])
+  // A file there where the copy needs a folder: refused before anything is set aside, the file kept.
+  startFails = false
+  write(there.replace('.jsonl', '/subagents'), 'mine too')
+  await move()
+  expect((await task()).move?.failed).toContain('subagents is not a folder')
+  expect([fs.readFileSync(there, 'utf8'), fs.readFileSync(there.replace('.jsonl', '/subagents'), 'utf8')]).toEqual([before, 'mine too'])
+  expect(fs.readdirSync(there.replace('.jsonl', '')).sort()).toEqual(['note.md', 'subagents'])
+}, 20_000)
+
+it('a file that could not be set aside, or one after it, is never removed when the copy is taken back', () => {
+  const d = path.join(root, 'c/-w'), at = (f: string) => path.join(d, f)
+  write(at('a.jsonl'), 'old'); write(at('a/ro/f.txt'), 'f'); write(at('a/g.txt'), 'g')
+  fs.chmodSync(at('a/ro'), 0o500)
+  try {
+    const set = spawnSync('sh', ['-c', SET_ASIDE_SCRIPT, 'sh', path.join(root, 'c'), at('a.jsonl'), '7'], { input: ['a.jsonl', 'a/ro/f.txt', 'a/g.txt', 'a/new.txt'].map(f => `${at(f)}\n`).join(''), encoding: 'utf8' })
+    expect(set.status).not.toBe(0)
+    expect(spawnSync('sh', ['-c', DROP_CONVERSATION_SCRIPT, 'sh', at('a.jsonl'), '7']).status).toBe(0)
+  } finally { fs.chmodSync(at('a/ro'), 0o700) }
+  expect([at('a.jsonl'), at('a/ro/f.txt'), at('a/g.txt')].map(f => fs.readFileSync(f, 'utf8'))).toEqual(['old', 'f', 'g'])
+  expect(fs.existsSync(at('a.wherdr-move'))).toBe(false)
 })
 
 it('a conversation refused there: back to the source in it, no new agent there', async () => {
