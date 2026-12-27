@@ -54,9 +54,17 @@ qwen_auth() {
   if [ -n "$OPENAI_API_KEY$DASHSCOPE_API_KEY" ] || grep -qs '"selectedType"' "$q/settings.json" || [ -s "$q/oauth_creds.json" ] || grep -qsE '^(export )?[A-Z_]*API_KEY=.' "$q/.env"; then say agent:qwen ok ""
   else say agent:qwen warn "no Qwen sign-in found: run qwen once and choose how to sign in, or set OPENAI_API_KEY"; fi
 }
+# Copilot neither: a token or a model provider in the environment, a signed-in account in
+# its config.json (1.0.129: loggedInUsers; the token is in the system's credential store),
+# or the GitHub CLI's token, which it also uses (only their presence is checked).
+copilot_auth() {
+  if [ -n "$COPILOT_GITHUB_TOKEN$GH_TOKEN$GITHUB_TOKEN$COPILOT_PROVIDER_BASE_URL" ] || grep -qs '"loggedInUsers"' "\${COPILOT_HOME:-$HOME/.copilot}/config.json" \\
+    || gh auth token >/dev/null 2>&1; then say agent:copilot ok ""
+  else say agent:copilot warn "no Copilot sign-in found: run copilot login, or set COPILOT_GITHUB_TOKEN"; fi
+}
 for p in "$@"; do
   if ! command -v "$p" >/dev/null 2>&1; then say "agent:$p" fail "$p is not installed"
-  else case $p in claude) check "agent:$p" claude auth status;; codex) check "agent:$p" codex login status;; gemini) gemini_auth;; qwen) qwen_auth;; *) say "agent:$p" ok "";; esac; fi
+  else case $p in claude) check "agent:$p" claude auth status;; codex) check "agent:$p" codex login status;; gemini) gemini_auth;; qwen) qwen_auth;; copilot) copilot_auth;; *) say "agent:$p" ok "";; esac; fi
 done
 pm=$HOME/\${WHERDR_PM_DIR:-.wherdr/pm}
 check pm sh -c 'mkdir -p "$1/worktrees" "$1/tasks" && : > "$1/tasks/.ready-check" && rm -f "$1/tasks/.ready-check"' sh "$pm"

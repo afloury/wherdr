@@ -72,8 +72,8 @@ it('offers only the agents its switch accepts: on a workflow without prefs.model
   const { store, deps, release } = await setup()
   const { models: _, ...prefs } = template.prefs!
   await store.saveWorkflow('WEB', { ...template, prefs })
-  // omp and Qwen take any provider's model.
-  expect(await switchable(deps, 'WEB-1', 'worker')).toEqual(['claude', 'omp', 'qwen'])
+  // omp, Qwen and Copilot take any provider's model.
+  expect(await switchable(deps, 'WEB-1', 'worker')).toEqual(['claude', 'omp', 'qwen', 'copilot'])
   await expect(switchAgent(deps, 'WEB-1', 'worker', 'codex')).rejects.toThrow(/Claude model; codex needs a Codex model/)
   release()
 })
