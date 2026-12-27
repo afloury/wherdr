@@ -30,7 +30,7 @@ import { branchFor } from '../../shared/pm/branchName'
 import { showIds, shownKey, shownTaskId } from '../../shared/pm/projectKey'
 import { namedAgents } from './settings'
 import { agentsMissing } from '../../shared/pm/namedAgents'
-import { LABEL, TMP_DIR, WS_FILES_SCRIPT, parseWsFiles, wsFilesSection, agentEnv, agentLine, hookGuards, outsideDirs, geminiTrust, geminiTrustFile, isAuthFailure, instructionsText, shotStep, startBase, taskPlan, workflowBaseNote, missingBaseNote, startMissing, reconcile, runLabels, sameAgent, taskPaths, tmpDirs, tmpRefusal, taskAgents, workerFallback, workerPlan, programName, type Run, type Task } from '../../shared/pm/run'
+import { LABEL, TMP_DIR, WS_FILES_SCRIPT, parseWsFiles, wsFilesSection, agentEnv, agentLine, hookGuards, outsideDirs, geminiTrust, geminiTrustFile, isAuthFailure, instructionsText, shotStep, startBase, taskPlan, workflowBaseNote, missingBaseNote, startMissing, reconcile, runLabels, sameAgent, taskPaths, tmpDirs, tmpRefusal, taskAgents, userPicked, workerFallback, workerPlan, programName, type Run, type Task } from '../../shared/pm/run'
 import { ownLast } from '../../shared/pm/attempts'
 import { isOpen, type Incident, type Recovery } from '../../shared/pm/incident'
 import { heldRuns, noteReach, recordGone, type CoreList } from './pmIncidents'
@@ -550,7 +550,8 @@ async function startOnce(deps: PmLaunchDeps, id: unknown, { handover, revive, mo
     return wait(store, task, (e as Error).message)
   }
   // The worker's account out on this machine, or its agent hit its usage limit at this step (pmAdvance.ts): its fallback starts instead.
-  const fallback = workerFallback(t, task, named)
+  // Never once the user picked the worker's agent at this step (Continue with…, task edit --agent).
+  const fallback = userPicked(task) ? undefined : workerFallback(t, task, named)
   const out = !fallback ? undefined : task.fellBack !== undefined && task.fellBack === task.step?.since ? `${programName(plan.program)} hit its usage limit`
     : accountOut(await (await import('./pmIncidents')).readAccounts(deps), plan.program, machine, Date.now())
   if (out && fallback) {

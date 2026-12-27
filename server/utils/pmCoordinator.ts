@@ -594,7 +594,9 @@ async function command(deps: Deps, token: unknown, body: CliBody, visit: { on?: 
         const misfit = t ? modelRefusal(t, { type: task.type, prefs }, await namedAgents()) : undefined
         if (misfit) throw new HerdrError('refused', misfit)
         const said = Object.entries(asked).map(([k, v]) => `${PREF_WORDS[k as keyof typeof asked]}: ${v || 'the workflow\'s'}`).join(', ')
-        const saved = await store.updateTask(task.id, x => ({ ...x, prefs }), { by, text: `agents: ${said}${started ? ', from its next start, in a new conversation' : ''} (${cmd.reason})` })
+        // A new worker agent or model on a started task holds for the rest of its step: no worker fallback after it.
+        const pick = started && ('agent' in asked || 'model' in asked)
+        const saved = await store.updateTask(task.id, x => ({ ...x, prefs, ...(pick && x.step ? { picked: x.step.since } : {}) }), { by, text: `agents: ${said}${started ? ', from its next start, in a new conversation' : ''} (${cmd.reason})` })
         if (cmd.title === undefined && cmd.description === undefined) return { task: saved }
       }
       const why = specChangeRefusal(turn)

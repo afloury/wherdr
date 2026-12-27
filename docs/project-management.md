@@ -835,8 +835,13 @@ templates) for no fallback: nothing changes, the review waits for the review
 agent.
 
 `fallbackAgent` and `fallbackModel`, always set together, do the same for the
-worker, under the same rules (another model than the worker's, or `"same"`)
-and the same checks at save; set them under the project sheet's Agents (the
+worker, under the same rules (another model than the worker's) and the same
+checks at save, plus two: never on the worker's own account (the same program
+as the worker is refused, unless one of them is a named agent, which may wrap
+another account), and, when the reviewer is another model than the worker,
+another model than the reviewer's (its work is what the reviewer reviews). A
+named agent as fallback is one the task's machine must have, as the worker's
+and the reviewer's are. Set them under the project sheet's Agents (the
 **Fallback** next to the worker) or for one task with
 `task add`/`task edit --fallback-agent <agent> --fallback-model <model>`:
 
@@ -850,7 +855,19 @@ and the same checks at save; set them under the project sheet's Agents (the
   note saying the earlier agent's work is there, as a stopped task's agent
   change does (*work: Claude hit its usage limit (claude claude-opus-5-5): the
   fallback worker takes the step over in the same worktree*). At most once per
-  step: a fallback that hits its own limit waits for the reset.
+  step: a fallback that hits its own limit waits for the reset. The limited
+  worker keeps the step until its terminal is confirmed ended: when it cannot
+  be ended, the fallback waits and the log says why (*work: Claude hit its usage
+  limit: the fallback worker waits, the limited worker's terminal could not be
+  ended (…)*), tried again on the next pass. A fallback that cannot start
+  (its machine out of reach) leaves the task waiting like any failed start;
+  its next start picks the worker again (or the fallback, while the worker's
+  account is out).
+- **The user's pick wins**: once you pick the worker's agent at a step
+  ([Continue with…](quotas.md#continue-with-another-agent) or
+  `task edit --agent`/`--model`), no fallback replaces it for the rest of that
+  step. A Continue with… while the engine is starting the fallback is refused
+  with *try again in a moment*, never lost.
 
 With no worker fallback set, nothing changes: the worker waits for its reset
 (and *Resume at reset*). omp has no quota reading, so no fallback ever starts
