@@ -693,7 +693,7 @@ answered says *Replaced*.
 #### Worker and reviewer agents
 
 `agent` and `reviewAgent` (and `fallbackAgent`, `reviewFallbackAgent`) are `claude`, `codex`,
-`omp`, `opencode`, `kilo`, `gemini` or `qwen`: the programs the engine starts with a pinned model and a first message
+`omp`, `opencode`, `kilo`, `gemini` or `qwen` (not Copilot yet, though its panes open in Conversation view): the programs the engine starts with a pinned model and a first message
 (`exec omp --model <model> '<message>'`; an omp model may be a fuzzy name or
 `provider/model`). wherdr records an omp worker's session file once omp has
 written it (with its first reply), and takes the same conversation up again

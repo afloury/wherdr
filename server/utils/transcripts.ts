@@ -37,6 +37,7 @@ import { createGeminiTranscripts } from './geminiTranscripts'
 import { qwenArgvIndex, qwenRoot, qwenSession } from './qwenSessions'
 import { createQwenTranscripts } from './qwenTranscripts'
 import { copilotRoot, copilotSession } from './copilotSessions'
+import { createCopilotTranscripts } from './copilotTranscripts'
 import { copilotArgvIndex } from '../../shared/agentKind'
 import { openClaudeJobs, readParsedJobs } from './claudeJobs'
 import { readOmpJobs } from './ompJobs'
@@ -1726,6 +1727,7 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
   const opencodeUnsupported = new Set<string>()
   const gemini = createGeminiTranscripts({ fs })
   const qwen = createQwenTranscripts({ fs })
+  const copilot = createCopilotTranscripts({ fs })
   const pi = createPiTranscripts({ home, fs, herdr, parse: (lines, h, cwd) => parseOmp(lines, h, [], cwd, 'pi') })
   // File -> state (size, generation) and when this server first saw it, for
   // whole-second mtimes (see SETTLE_MS); `file|size|gen` -> checksum of the
@@ -2177,9 +2179,8 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
         const file = proc ? await qwenSession(fs, root!, { pid: proc.pid, argv: proc.argv, argvExact: proc.argvExact, cwd: proc.cwd || pane.cwd, startedAt: proc.startedAt }) : null
         if (file) loc = { file, session: path.basename(file, '.jsonl') }
       } else if (pane.agent === 'copilot') {
-        // The session folder the terminal writes to, never a guess. Read by no
-        // view yet (copilot is not a transcript agent); COPILOT_HOME is not
-        // read from its process yet.
+        // The session folder the terminal writes to, never a guess. Copilot's
+        // own COPILOT_HOME is not read from its process yet.
         const root = copilotRoot({}, home)
         const proc = root ? await paneProcess(pane.id, 'copilot') : null
         const file = proc ? await copilotSession(fs, root!, { argv: proc.argv, argvExact: proc.argvExact, cwd: proc.cwd || pane.cwd, startedAt: proc.startedAt, reported: pane.agentSession }) : null
@@ -2571,6 +2572,7 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
     if (opencodeLike(pane.agent)) return opencode.search(opencodeLoc(loc, pane.agent), query, deadline)
     if (pane.agent === 'gemini') return gemini.search(loc, query, deadline)
     if (pane.agent === 'qwen') return qwen.search(loc, query, deadline)
+    if (pane.agent === 'copilot') return copilot.search(loc, query, deadline)
     if (pane.agent === 'pi') return pi.search(loc, query, deadline)
     // The transcript path tells the real kind (closed agent mislabeled).
     const kind = transcriptKind(loc.file) || pane.agent
@@ -2658,8 +2660,8 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
       for (const item of r.items || []) if (item.role === 'assistant' && item.ref) replyKeys.set(item, `${pane.agent}:${r.session}:${item.ref}`)
       return r
     }
-    if (pane.agent === 'gemini' || pane.agent === 'qwen') {
-      const r = await (pane.agent === 'qwen' ? qwen : gemini).chat(loc, opts)
+    if (pane.agent === 'gemini' || pane.agent === 'qwen' || pane.agent === 'copilot') {
+      const r = await (pane.agent === 'qwen' ? qwen : pane.agent === 'copilot' ? copilot : gemini).chat(loc, opts)
       if (!r.available) { locCache.delete(pane.id); lastLoc.delete(pane.id) }
       for (const item of r.items || []) if (item.role === 'assistant' && item.ref) replyKeys.set(item, `${pane.agent}:${r.session}:${item.ref}`)
       return r
@@ -2816,7 +2818,7 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
     // short-preview path carries generation evidence.
     if (pane.agent === 'cmd') return null
     if (pane.agent === 'agy' || pane.agent === 'hermes' || opencodeLike(pane.agent) || pane.agent === 'pi') return null // SQLite or branched tree, not linear JSONL.
-    if (pane.agent === 'gemini' || pane.agent === 'qwen') return null // Upserted messages or a branched tree: the end alone is not the conversation.
+    if (pane.agent === 'gemini' || pane.agent === 'qwen' || pane.agent === 'copilot') return null // Upserted messages, a branched tree or rewinds: the end alone is not the conversation.
     if (!hasTranscript(pane.agent)) return null
     const loc = await locate(pane)
     if (!loc) return null
@@ -2924,9 +2926,9 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
       const loc = await locate(pane)
       return loc ? pi.model(loc) : null
     }
-    if (pane.agent === 'gemini' || pane.agent === 'qwen') {
+    if (pane.agent === 'gemini' || pane.agent === 'qwen' || pane.agent === 'copilot') {
       const loc = await locate(pane)
-      return loc ? (pane.agent === 'qwen' ? qwen : gemini).model(loc) : null
+      return loc ? (pane.agent === 'qwen' ? qwen : pane.agent === 'copilot' ? copilot : gemini).model(loc) : null
     }
     if (!pane.agent || !['claude', 'codex', 'omp', 'cmd'].includes(pane.agent)) return null
     const loc = await locate(pane)
