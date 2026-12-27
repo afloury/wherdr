@@ -15,14 +15,15 @@ const ROOT_PROMPT = /^\s*(?:!(?=\s*[^\s=])\s*|[$%#]\s+|❯\s+)/
 const TRANSCRIPT_LANGS: Record<string, true> = { console: true, shellsession: true }
 
 // The quote a line of a command leaves open, from `quote` open at its start
-// (a comment and escaped characters left out).
+// (a comment left out). A backslash escapes the next character outside
+// quotes and in double quotes; in single quotes it is literal, as in sh.
 function openQuote(line: string, quote: string | null): string | null {
-  const s = line.replace(/\\[\s\S]/g, '')
-  for (let i = 0; i < s.length; i++) {
-    const c = s[i]!
-    if (quote) { if (c === quote) quote = null }
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i]!
+    if (c === '\\' && quote !== '\'') i++
+    else if (quote) { if (c === quote) quote = null }
     else if (c === '"' || c === '\'') quote = c
-    else if (c === '#' && (!i || /\s/.test(s[i - 1]!))) break
+    else if (c === '#' && (!i || /\s/.test(line[i - 1]!))) break
   }
   return quote
 }

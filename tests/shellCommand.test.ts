@@ -31,6 +31,9 @@ describe('blockCommand', () => {
     expect(blockCommand('# install\nnpm ci', 'bash')).toBe('# install\nnpm ci')
     expect(blockCommand('echo "usage:\n$ make"', 'bash')).toBe('echo "usage:\n$ make"')
     expect(blockCommand('$ echo "a\n$ b"\nout', 'console')).toBe('echo "a\n$ b"')
+    // A backslash is literal in single quotes: the string closes there.
+    expect(blockCommand('$ printf \'%s\\n\' \'a\\\'\noutput\n$ echo done', 'console')).toBe('printf \'%s\\n\' \'a\\\'\necho done')
+    expect(blockCommand('$ echo "say \\"hi\\""\nout\n$ ls', 'console')).toBe('echo "say \\"hi\\""\nls')
     // Output words with an apostrophe open nothing.
     expect(blockCommand('$ git status\nIt\'s clean\n$ make', 'console')).toBe('git status\nmake')
     expect(inlineCommand('% make build')).toBe('make build')
