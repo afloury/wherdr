@@ -23,7 +23,8 @@ watch(() => [props.pane.queueSendNow, props.pane.draft?.text], () => left?.())
 
 // Edit: Claude's field emptied (Clear), then its message in wherdr's field.
 async function act(action: 'send' | 'clear' | 'send-queued' | 'edit') {
-  if (busy.value) return
+  // Still connecting: Claude's field and queue may hold something else by now.
+  if (busy.value || connecting.value) return
   busy.value = action
   error.value = null
   const editing = action === 'edit' ? props.refused : null
@@ -63,7 +64,7 @@ const icon = (a: typeof busy.value, idle: string) => (busy.value === a ? 'i-luci
 
 <template>
   <div v-if="pane.queueSendNow && !pane.draft" class="queued-tag unsent-actions">
-    <button type="button" class="queued-cancel" data-testid="queue-send-now" :disabled="Boolean(busy)" @click="act('send-queued')">
+    <button type="button" class="queued-cancel" data-testid="queue-send-now" :disabled="Boolean(busy) || connecting" @click="act('send-queued')">
       <UIcon :name="icon('send-queued', 'i-lucide-send')" :class="{ spin: busy === 'send-queued' }" />{{ t('Send now') }}
     </button>
   </div>
@@ -96,13 +97,13 @@ const icon = (a: typeof busy.value, idle: string) => (busy.value === a ? 'i-luci
       <UIcon name="i-lucide-circle-alert" /><span>{{ t('Not sent — still in Claude’s input') }}</span>
     </div>
     <div v-if="!pane.sending" class="queued-tag unsent-actions">
-      <button v-if="refused" type="button" class="queued-cancel" data-testid="unsent-edit" :disabled="Boolean(busy)" @click="act('edit')">
+      <button v-if="refused" type="button" class="queued-cancel" data-testid="unsent-edit" :disabled="Boolean(busy) || connecting" @click="act('edit')">
         <UIcon :name="icon('edit', 'i-lucide-pencil')" :class="{ spin: busy === 'edit' }" />{{ t('Edit') }}
       </button>
-      <button type="button" class="queued-cancel" :disabled="Boolean(busy)" @click="act('send')">
+      <button type="button" class="queued-cancel" :disabled="Boolean(busy) || connecting" @click="act('send')">
         <UIcon :name="icon('send', 'i-lucide-send')" :class="{ spin: busy === 'send' }" />{{ t('Send now') }}
       </button>
-      <button type="button" class="queued-cancel" :disabled="Boolean(busy)" @click="act('clear')">
+      <button type="button" class="queued-cancel" :disabled="Boolean(busy) || connecting" @click="act('clear')">
         <UIcon :name="icon('clear', 'i-lucide-eraser')" :class="{ spin: busy === 'clear' }" />{{ t('Clear') }}
       </button>
     </div>

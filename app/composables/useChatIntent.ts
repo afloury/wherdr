@@ -16,7 +16,7 @@ const cache = createChatIntentCache((pane, signal) => {
   return read
 })
 let watching = false
-const allowed = (pane: Pane) => !locked.value && !netDown.value && !offlineView.value
+const allowed = (pane: Pane) => !locked.value && !netDown.value && !offlineView.value && !connecting.value
   && eventsOpen.value && !paneStale(pane) && Boolean(pane.agent)
 const key = (pane: Pane) => chatIntentKey(pane, herdrState.value.session)
 
@@ -25,7 +25,7 @@ export function useChatIntent() {
     watching = true
     effectScope(true).run(() => {
       // Outlive individual cards so lock/reconnect always invalidates pending reads.
-      watch([locked, netDown, offlineView, eventsOpen, () => herdrState.value.session], () => cache.clear(), { flush: 'sync' })
+      watch([locked, netDown, offlineView, connecting, eventsOpen, () => herdrState.value.session], () => cache.clear(), { flush: 'sync' })
       watch(() => JSON.stringify([herdrState.value.panes.map(key), herdrState.value.machines?.map(m => [m.key, m.status])]), () => cache.clear(), { flush: 'sync' })
     })
   }
