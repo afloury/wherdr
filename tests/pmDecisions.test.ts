@@ -209,6 +209,41 @@ describe('Allow / Deny on a permission', () => {
     } finally { await fs.rm(dir, { recursive: true, force: true }) }
   })
 
+  it('Allow on a file prompt (no command): the same file is allowed, another one or a Bash wait is refused', async () => {
+    const { answerPermission } = await import('../server/utils/pmPermission')
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pm-perm-'))
+    try {
+      const store = createPmStore(dir)
+      await store.setEnabled(true)
+      await fs.writeFile(store.files.projects, JSON.stringify({ v: 1, projects: [{ key: 'CO', name: 'CO', machine: '', path: '/src', addedAt: 1 }] }))
+      const t = await store.addTask({ project: 'CO', title: 'Fix', type: 'feature' })
+      await store.saveRun({ id: 'r1', task: t.id, role: 'worker', program: 'claude', model: 'opus', machine: '', worktree: '/w', branch: 'b', instructions: '', terminal: 'h/t3', attempt: 1, state: 'running', startedAt: 1 })
+      const keys: unknown[] = []
+      let file = 'app/title.ts'
+      const call = async (m: string, p: Record<string, unknown>) => {
+        if (m === 'terminal.keys') keys.push(p.keys)
+        return m === 'terminal.read'
+          ? { text: [`${'─'.repeat(60)}`, ' Edit file', ` ${file}`, '╌'.repeat(60), '  11 - const title = "Old"', '  11 + const title = "New"', '╌'.repeat(60), ' Do you want to make this edit to title.ts?', ' ❯ 1. Yes', '   2. Yes, allow all edits during this session (shift+tab)', '   3. No, and tell Claude what to do differently (esc)'].join('\n') }
+          : {}
+      }
+      const deps = { store, call } as unknown as Parameters<typeof answerPermission>[0]
+      const allow = async (waiting: string) => {
+        await store.saveTask({ ...t, state: 'waiting', waitKind: 'permission', waiting, run: 'r1' })
+        return answerPermission(deps, t.id, true, waiting)
+      }
+      file = 'app/other.ts'
+      await expect(allow('approve Edit: app/title.ts')).rejects.toMatchObject({ code: 'stale' })
+      await expect(allow('approve Bash')).rejects.toMatchObject({ code: 'stale' })
+      expect(keys).toEqual([])
+      file = 'app/title.ts'
+      expect(await allow('approve Edit: app/title.ts')).toMatchObject({ state: 'working' })
+      expect(await allow('approve Edit: /w/app/title.ts')).toMatchObject({ state: 'working' })
+      // herdr-core's status names no file: a file tool's wait takes the file prompt.
+      expect(await allow('approve Edit')).toMatchObject({ state: 'working' })
+      expect(keys).toEqual([['enter'], ['enter'], ['enter']])
+    } finally { await fs.rm(dir, { recursive: true, force: true }) }
+  })
+
   it('OpenCode: answers only the request the task shows, and forgets the API once the run ends', async () => {
     const { answerPermission } = await import('../server/utils/pmPermission')
     const { bindOpencodeTerminal, newOpencodeAccess, opencodeAt } = await import('../server/utils/opencodeApi')

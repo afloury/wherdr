@@ -818,11 +818,10 @@ async function perform(deps: PmLaunchDeps, task: Task, run: Run, move: Move, f: 
     }
     case 'ci-to-agent': return hand(redCiText(move.checks, f.head!))
     case 'ci-to-user': {
-      const t = (await deps.store.task(task.id))!
-      if (!t.step) return 'no step to hand to the user'
       const yourTurn = redOutTurn(move.checks)
-      await deps.store.saveTask({ ...t, step: { ...t.step, yourTurn } })
-      return `${yourTurn.error}: the user's turn`
+      // On the task as it is now: a press or another step meanwhile is not overwritten.
+      const t = await deps.store.updateTask(task.id, x => (x.step && x.step.since === task.step?.since && !x.step.acting ? { ...x, step: { ...x.step, yourTurn } } : null))
+      return t ? `${yourTurn.error}: the user's turn` : 'the step moved on: not handed to the user'
     }
   }
 }

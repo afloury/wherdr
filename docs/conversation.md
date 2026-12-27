@@ -16,8 +16,8 @@ Claude Code, Codex, omp, Devin, Command Code, Antigravity, Hermes Agent, OpenCod
   row or of its end-of-turn line (`✓ 27 s · 1 action … 21:39`), with the day for an earlier one (*Yesterday 21:39*, then a short
   date); hover or tap it for the full date and time. Reading a conversation never
   touches the terminal, so it never resizes it. A command the agent proposes (shell code block,
-  or inline `! command`) can be copied without its prompt (`$ `, `% `, `❯ `, and root's `# ` in a
-  `console` block), and, with Claude Code, Codex, omp or Pi,
+  or inline `! command`) can be copied without its prompt (`$ `, `❯ `, `% ` in a shell block, and root's `# ` in a
+  `console` block with no other prompt, where `# ` next to `$ ` stays a comment or output), and, with Claude Code, Codex, omp or Pi,
   run in the agent's shell mode with **▷ Run** (shown on every such block, after a confirmation).
   The button then says *Running…*, and *Ran at 16:42* once it has finished; it stays a button, to
   run the command again. The run shows at once in the conversation as omp shows its actions: a

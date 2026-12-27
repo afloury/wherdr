@@ -251,7 +251,8 @@ it('a note about a subject is no key: only a name that says it holds one stays',
 })
 
 it('login dotfiles are named like keys, ordinary dotfiles are not', () => {
-  const logins = ['.env', '.npmrc', '.netrc', '.pypirc', '.pgpass', '.git-credentials', '.htpasswd', '.env.local', 'id_rsa', 'credentials.json']
+  const logins = ['.env', '.npmrc', '.netrc', '.pypirc', '.pgpass', '.git-credentials', '.htpasswd', '.env.local', 'id_rsa', 'credentials.json',
+    '.yarnrc.yml', '.yarnrc', '.dockercfg', '.s3cfg', '.boto', '.terraformrc', 'terraform.tfvars', 'prod.auto.tfvars.json']
   expect(logins.filter(n => !privateName(n))).toEqual([])
   expect(['.gitignore', '.eslintrc.json', '.editorconfig', '.gitkeep', 'README.md'].filter(privateName)).toEqual([])
 })

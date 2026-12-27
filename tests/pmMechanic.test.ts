@@ -222,6 +222,15 @@ describe('mechanical moves', () => {
           expect(toHandle([c])).toHaveLength(1)
         }
       }
+      // Try again on checks still red: refused, the approval holds, and the card comes back, never silent.
+      const mech = { 'red:aaa': 1, 'red:bbb': 2, 'red-out:ddd0000': 3 }
+      const pressed = { ...onEvent(visual, { ...waiting, approved: { by: 'user' as const, at: 1 }, yourTurn: redOutTurn(['unit']) }, { kind: 'user' }, 20).state, acting: true }
+      const refused = onEvent(visual, pressed, { kind: 'action-result', ok: false, error: 'merge: 1 check(s) failed' }, 21).state
+      expect(refused).toMatchObject({ yourTurn: undefined, goesOn: { n: 1 } })
+      const again = facts({ plan: visual, head: 'ddd0000', pr: redPr, task: task({ step: refused, mech }) })
+      expect(nextMove(again)).toEqual({ key: 'red-out:ddd0000:21', move: { kind: 'ci-to-user', checks: ['unit'] } })
+      // At a review step, where Try again is refused: not handed to the user.
+      expect(nextMove({ ...again, task: task({ step: step(2), mech: { 'red:aaa': 1, 'red:bbb': 2 } }) })).toBeUndefined()
     })
 
     it('merges by itself after a catch-up, its checks or GitHub\'s lag, never asking to press again', () => {

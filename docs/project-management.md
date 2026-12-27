@@ -1963,7 +1963,8 @@ Every other card is solved in place too:
   **Deny**: the agent's own Yes or No is picked for you, and the task leaves the
   list. A request that changed or went in the meantime says so (*open the agent*)
   and stays, and so does an Allow whose agent's screen asks for another command
-  than the card names.
+  or another file than the card names. A file prompt (an edit, a new file) is
+  allowed when it names the card's file, or any file when the card names none.
 - **Work handed to a worker that ended** (*Waits for its agent: it ended*), at
   any step, has **Start the worker**: started again in its worktree with that
   work. A wait for its machine (offline, paused) or for room shows without a
@@ -2279,7 +2280,9 @@ the PR not at the task's latest commit, a conflict or an update with its base.
 The log says *no need to press again, it merges by itself on the user's
 approval once the PR is ready*, the task stays in the merge queue, and wherdr
 merges once the PR is ready, logging *merged by itself, as the user approved*.
-After three such refusals in a row it is yours again (*Try again*). A refusal
+After three such refusals in a row it is yours again (*Try again*). Red checks already handed to
+you after the agent's fixes (*Checks failed (…)*) come back in *Your turn* at once when your *Try again*
+is refused on them, never left waiting in silence; red CI is handed to you at the merge step only. A refusal
 by the branch rules (a required review, or a required check the step does not
 list) is never read as a conflict: no update with the base runs, the card says
 *GitHub's branch rules refuse the merge*, and your approval waits for you to

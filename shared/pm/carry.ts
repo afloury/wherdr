@@ -56,12 +56,13 @@ const OMP = /^(\d+\.[\w-]+\.log|changes\.jsonl|blobs\/[a-z0-9]{1,6}-[a-z0-9]{6,2
 // ends on (service-account, prod.env, but not accounts-page-plan). A note too many stays, named in the log.
 const PRIVATE_NAME = /credential|creds|secret|passw|passphrase|passkey|token|api-?key|private-?key|key-?(chain|store|ring)|kubeconfig|netrc|npmrc|pypirc|htpasswd|(^|-)(keys?|ssh|rsa|dsa|ecdsa|ed25519|pem|p12|pfx|ppk|jks|kdbx|gpg|pgp)(-|$)/
 const PRIVATE_END = /(^|-)(accounts?|settings?|config(uration)?s?|(dot)?envs?|o?auth\d*|logins?|pats?|certs?|certificates?)(-(\d+|v\d+|backup|bak|old|new|copy|final|prod|production|staging|stage|dev|test|local|live|export|dump))*$/
-// Login dotfiles, by their whole name.
-const PRIVATE_WHOLE = /^(env|envrc|pgpass|git-credentials)$/
+// Login dotfiles, by their whole name (.yarnrc.yml: its extension cut), and Terraform's variables (*.tfvars, *.tfvars.json).
+const PRIVATE_WHOLE = /^(env|envrc|pgpass|git-credentials|yarnrc|dockercfg|s3cfg|boto|terraformrc)$/
+const PRIVATE_EXT = /\.tfvars(\.json)?$/i
 export function privateName(name: string): boolean {
   // A name that starts with a dot and has no other (.npmrc) is all stem: no extension to cut.
   const words = (/^\.[^.]+$/.test(name) ? name.slice(1) : name.replace(/\.[^.]*$/, '')).replace(/([a-z0-9])([A-Z])/g, '$1-$2').replace(/([A-Z])([A-Z][a-z])/g, '$1-$2').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
-  return PRIVATE_WHOLE.test(words) || PRIVATE_NAME.test(words) || PRIVATE_END.test(words)
+  return PRIVATE_WHOLE.test(words) || PRIVATE_NAME.test(words) || PRIVATE_END.test(words) || PRIVATE_EXT.test(name)
 }
 export function carried(program: string, file: string, agents: ReadonlySet<string> = new Set()): boolean {
   // A toolu_ id is random letters: it says nothing.
