@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { applySettingsPatch, cleanSettingsPatch, SETTING_MAX } from '../shared/settings'
-import { loadSettings, onSettingsChange, patchSettings, readSettings } from '../server/utils/settings'
+import { loadSettings, namedAgents, onSettingsChange, patchSettings, readSettings } from '../server/utils/settings'
 import { chatFilesPolicy } from '../server/utils/chatFiles'
 
 describe('settings patch', () => {
@@ -58,6 +58,7 @@ describe('settings file', () => {
     expect(await readSettings(file)).toEqual({})
     // GET /api/settings and every decision read through loadSettings: an error, never {}.
     await expect(loadSettings(file)).rejects.toMatchObject({ code: 'settings_unreadable' })
+    await expect(namedAgents(file)).rejects.toMatchObject({ code: 'settings_unreadable' }) // the engine's task starts: never no named agent
     expect(await chatFilesPolicy(file)).toEqual({ level: 'home', protected: false })
   })
   it('writes atomically, private, and leaves no temporary file', async () => {

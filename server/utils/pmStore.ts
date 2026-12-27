@@ -17,6 +17,7 @@ import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import type { UiCard } from '../../shared/uiActions'
 import { allowedMachines, cleanProjectInput, isBranch, isGitBranch, machinesOf, isTemplateId, KEY_RE, type PmOverview, type Project, type ProjectUpdate, type TemplateInfo } from '../../shared/pm/project'
+import { changeReach } from '../../shared/pm/reach'
 import { defaultColor, keyClash, projectOf, renamed, showIds, shownKey, storedTaskId } from '../../shared/pm/projectKey'
 import type { RepoVisibility } from '../../shared/pm/visibility'
 import type { SharedInstall } from '../../shared/pm/sharedInstall'
@@ -411,6 +412,15 @@ export function createPmStore(dir = path.join(DATA_DIR, 'projects')) {
     return ex ? structuredClone(ex) as Template : knownTemplate(id)
   }
 
+  const workflowOf = async (key: string) => {
+    if (!KEY_RE.test(key)) return null
+    const list = await projects(), p = list.find(x => x.key === key), ws = p && workspaceOf(p, list)
+    const saved = await readJson<Template>(workflowFile(key)), shared = ws ? await readJson<Template>(workflowFile(ws.key)) : null
+    // With no accepted workflow (its own or its workspace's), the tasks run on the coordinator's own
+    // agent: a member's is its workspace's.
+    const c = saved || shared ? null : await readJson<CoordinatorRecord>(path.join(files.coordinators, `${ws?.key ?? key}.json`))
+    return effectiveWorkflow(key, saved, p, ws, shared, c?.ran ?? c?.agent)
+  }
   return {
     files,
     async overview(): Promise<PmOverview> {
@@ -445,21 +455,17 @@ export function createPmStore(dir = path.join(DATA_DIR, 'projects')) {
     // The project's own workflow (a Template), what its tasks follow: the
     // minimal default until the user accepts one. saved: the accepted one only (null: none yet).
     // A member without its own runs its workspace's (effectiveWorkflow).
-    workflow: async (key: string) => {
-      if (!KEY_RE.test(key)) return null
-      const list = await projects(), p = list.find(x => x.key === key), ws = p && workspaceOf(p, list)
-      const saved = await readJson<Template>(workflowFile(key)), shared = ws ? await readJson<Template>(workflowFile(ws.key)) : null
-      // With no accepted workflow (its own or its workspace's), the tasks run on the coordinator's own
-      // agent: a member's is its workspace's.
-      const c = saved || shared ? null : await readJson<CoordinatorRecord>(path.join(files.coordinators, `${ws?.key ?? key}.json`))
-      return effectiveWorkflow(key, saved, p, ws, shared, c?.ran ?? c?.agent)
-    },
+    workflow: workflowOf,
     savedWorkflow: (key: string) => (KEY_RE.test(key) ? readJson<Template>(workflowFile(key)) : Promise.resolve(null)),
     workflowLog: (key: string) => (KEY_RE.test(key) ? readLog(workflowLogFile(key)) : Promise.resolve([])),
     // by, said: as saveTemplate. Its id is always the project's (lowercased key).
     // A member's first one becomes its own: its tasks followed its workspace's.
+    // raw a function: a change of the workflow as it is now (the default, or its
+    // workspace's, until it has its own), read and saved in one step of the
+    // store's queue, so two changes at once (guards, agents, worktree setup) both stay.
     saveWorkflow: (key: string, raw: unknown, { by = 'user', said = '' } = {}) => write(async () => {
       const { list, i } = await findProject(key)
+      if (typeof raw === 'function') raw = (raw as (t: Template) => Template)((await workflowOf(list[i]!.key))!)
       const t = raw && typeof raw === 'object' && !Array.isArray(raw) ? ownWorkflow(raw as Template) : raw
       const errors = validateTemplate(t, await namedAgents())
       if (errors.length) throw badInput(errors)
@@ -767,7 +773,7 @@ export function createPmStore(dir = path.join(DATA_DIR, 'projects')) {
       // '' (or the project's own name) goes back to following the project's name.
       const coordinatorName = update.coordinatorName ?? list[i]!.coordinatorName
       // Only other projects that exist, never its own.
-      const reach = (update.reach ?? list[i]!.reach ?? []).filter(r => r.project !== rest.key && list.some(x => x.key === r.project))
+      const reach = (update.reach ?? changeReach(list[i]!.reach, update.reachChange)).filter(r => r.project !== rest.key && list.some(x => x.key === r.project))
       const ownName = coordinatorName && coordinatorName !== (update.name ?? rest.name) ? { coordinatorName } : {}
       const next = update.key ?? shownKey(list[i]!)
       const clash = keyClash(list, next, rest.key)

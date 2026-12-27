@@ -42,8 +42,10 @@ export async function readSettings(file = SETTINGS_FILE): Promise<SettingsMap> {
   return loadSettings(file).catch(() => ({}))
 }
 
-// The named agents (Settings › Agents) the engine starts tasks with.
-export const namedAgents = async (file = SETTINGS_FILE): Promise<NamedAgent[]> => readNamedAgents((await readSettings(file)).namedAgents)
+// The named agents (Settings › Agents) the engine starts tasks with. Decided
+// on: an unreadable file throws (the start waits for the engine's next try),
+// never an empty list that would make every named agent unknown.
+export const namedAgents = async (file = SETTINGS_FILE): Promise<NamedAgent[]> => readNamedAgents((await loadSettings(file)).namedAgents)
 
 const writeSettings = (settings: SettingsMap, file: string) => writeFileAtomic(file, JSON.stringify({ v: 1, settings }) + '\n')
 

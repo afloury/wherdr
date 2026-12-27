@@ -9,7 +9,7 @@ import { branchNameError, commitMessageError } from './branchName'
 import { cleanOnState, type OnStateChange } from './onState'
 import { ARCHIVE_DAYS } from './archive'
 import { MAX_RELEASE_IDLE_MIN, isReleaseIdle, type ReleaseIdle } from './releaseIdle'
-import { cleanReach, type Reach } from './reach'
+import { cleanReach, cleanReachChange, type Reach, type ReachLevel } from './reach'
 import type { SharedField, WorkspaceShared } from './workspace'
 
 import type { SharedInstall } from './sharedInstall'
@@ -81,7 +81,7 @@ export const isGitBranch = (b: string) => b !== '' && b !== '@' && !/[\x00-\x20\
 export const isTemplateId = (id: unknown): id is string => typeof id === 'string' && ID_RE.test(id)
 
 const KEY_HINT = '2 to 10 letters or digits, starting with a letter'
-export interface ProjectUpdate { name?: string, coordinatorName?: string, base?: string, key?: string, color?: ProjectColor, machines?: string[], clones?: Record<string, string>, paused?: string[], placement?: Strategy, branchName?: string, commitMessage?: string, onStateChange?: OnStateChange | '', archiveAfter?: number, deleteBranch?: boolean, releaseIdleMinutes?: ReleaseIdle, reach?: Reach[], instructionsFiles?: string[] | null, rootSkills?: boolean, stopWoken?: boolean | null }
+export interface ProjectUpdate { name?: string, coordinatorName?: string, base?: string, key?: string, color?: ProjectColor, machines?: string[], clones?: Record<string, string>, paused?: string[], placement?: Strategy, branchName?: string, commitMessage?: string, onStateChange?: OnStateChange | '', archiveAfter?: number, deleteBranch?: boolean, releaseIdleMinutes?: ReleaseIdle, reach?: Reach[], reachChange?: Record<string, ReachLevel | ''>, instructionsFiles?: string[] | null, rootSkills?: boolean, stopWoken?: boolean | null }
 
 // A project's coordinator is named after the project unless the user named it.
 export const projectCoordinatorName = (p: { name: string, coordinatorName?: string }) => p.coordinatorName || p.name
@@ -226,7 +226,12 @@ export function cleanProjectUpdate(raw: unknown): { update?: ProjectUpdate, erro
     if (typeof o.rootSkills !== 'boolean') errors.push({ path: 'rootSkills', message: 'true or false' })
     else update.rootSkills = o.rootSkills
   }
-  if (o.reach !== undefined) {
+  if (o.reach && typeof o.reach === 'object' && !Array.isArray(o.reach)) {
+    const r = cleanReachChange(o.reach)
+    if (r.error) errors.push({ path: 'reach', message: r.error })
+    else update.reachChange = r.change
+  }
+  else if (o.reach !== undefined) {
     const r = cleanReach(o.reach)
     if (r.error) errors.push({ path: 'reach', message: r.error })
     else update.reach = r.reach

@@ -61,7 +61,7 @@ const form = reactive({ name: '', coordinatorName: '', key: '', color: '', base:
 const others = computed(() => (props.projects ?? []).filter(x => x.key !== p.value.key))
 // The sheet's latest copy of the project (a save answers before the prop follows).
 const last = shallowRef(props.project)
-watch(() => props.project, (v) => { last.value = v })
+watch(() => props.project, (v) => { last.value = v; refresh() })
 // Only the latest read's answer counts: an older one, late, would bring back what a newer save changed.
 let reads = 0
 async function read() {
@@ -101,7 +101,7 @@ const installLines = computed(() => (setup.noShare ? [] : allowedMachines(p.valu
   .filter((x): x is string => !!x)))
 const fillSetup = (w: WorktreeSetup = {}) => Object.assign(setup, { copy: (w.copy ?? []).join('\n'), share: (w.share ?? []).join('\n'), noShare: !!w.share && !w.share.length, lockfile: w.lockfile ?? '', command: w.command ?? '', timeout: w.timeout ?? '' })
 const paths = (v: string) => v.split(/[\n,]/).map(x => x.trim()).filter(Boolean)
-const setupBody = () => ({ copy: paths(setup.copy), share: setup.noShare ? [] : paths(setup.share).length ? paths(setup.share) : undefined, lockfile: setup.lockfile.trim(), command: setup.command.trim(), timeout: setup.timeout.trim() })
+const setupBody = () => ({ copy: paths(setup.copy), share: setup.noShare ? [] : paths(setup.share).length ? paths(setup.share) : null, lockfile: setup.lockfile.trim(), command: setup.command.trim(), timeout: setup.timeout.trim() })
 // Workspace instructions files (workspace.ts), on a workspace or a member:
 // inherit (the workspace's, or on a workspace the default), off ([]), or these files.
 const wsKind = computed(() => (p.value.kind === 'workspace' ? 'workspace' : p.value.workspace ? 'member' : ''))
@@ -121,7 +121,7 @@ const instrItems = computed(() => [
 // The server's own rules on the setup (empty fields dropped), each error under its field's group (GROUP).
 const invalid = (): Record<string, string> => {
   const errs: WorkflowError[] = []
-  checkSetup(Object.fromEntries(Object.entries(setupBody()).filter(([, v]) => v !== '' && v !== undefined)), errs)
+  checkSetup(Object.fromEntries(Object.entries(setupBody()).filter(([, v]) => v !== '' && v != null)), errs)
   const out = Object.fromEntries(errs.map(e => [e.path.replace('worktree.', ''), tl(`${e.message[0]!.toUpperCase()}${e.message.slice(1)}.`)]))
   const files = instr.instrMode === 'files' ? paths(instr.instrFiles) : []
   if (files.length > 10 || !files.every(isRelPath)) out.instrMode = tl('Up to 10 paths under the workspace\'s root (no *, no .., not absolute).')
@@ -136,25 +136,39 @@ const follows = (f: SharedField) => !!p.value.workspace && !(last.value.override
 const followed = (x: Project) => {
   last.value = x
   emit('changed')
-  load(x).catch((e) => { error.value = (e as Error).message })
+  loadNow(x)
 }
 
-// Every field saves by itself (useAutosave): the whole form in one call, each
+// Every field saves by itself (useAutosave): one call, each
 // field's Saved mark on its group (agent and model together, key and color).
 // Only the fields the user changed are sent: a member's other fields keep
 // following its workspace (its working branch, agents, worktree setup...),
-// and an unchanged agent never writes a workflow.
+// an unchanged agent never writes a workflow, and another device's change to
+// another field stays (the server merges each agent pref, worktree field and
+// project's reach on its own: `prefs.model`, `reach.WEB` here, '' for off).
+const flat = (name: string, o: Record<string, unknown>) => Object.fromEntries(Object.entries(o).map(([k, v]) => [`${name}.${k}`, v]))
+const nest = (o: Record<string, unknown>) => {
+  const out: Record<string, unknown> = {}
+  for (const [k, v] of Object.entries(o)) {
+    const [a, b] = k.split('.') as [string, string?]
+    if (b === undefined) out[a] = v
+    else ((out[a] ??= {}) as Record<string, unknown>)[b] = v
+  }
+  return out
+}
 const fields = () => {
   const { name, coordinatorName, key: _k, color: _c, base, branchName, commitMessage, onStateCommand: _oc, onStateEvents: _oe, onStateRepeat: _or, archiveAfter, releaseIdle, deleteBranch, reach, stopWoken, ...prefs } = form
-  return { name, coordinatorName, base, branchName, commitMessage, onStateChange: onStateBody(), archiveAfter: Number(archiveAfter), releaseIdleMinutes: releaseIdle === 'never' ? 'never' : Number(releaseIdle), deleteBranch, reach: Object.entries(reach).map(([project, level]) => ({ project, level })), ...(workflow.value ? { prefs, worktree: setupBody() } : {}), ...(wsKind.value ? { instructionsFiles: instrBody() } : {}), ...(wsKind.value === 'workspace' ? { rootSkills: instr.rootSkills !== 'off' } : {}), ...(wsKind.value === 'member' ? { stopWoken: stopWoken === 'default' ? null : stopWoken === 'on' } : {}) } as Record<string, unknown>
+  return { name, coordinatorName, base, branchName, commitMessage, onStateChange: onStateBody(), archiveAfter: Number(archiveAfter), releaseIdleMinutes: releaseIdle === 'never' ? 'never' : Number(releaseIdle), deleteBranch, ...flat('reach', Object.fromEntries([...Object.keys(sentWas).filter(k => k.startsWith('reach.')).map(k => k.slice(6)), ...Object.keys(reach)].map(k => [k, reach[k] ?? '']))), ...(workflow.value ? { ...flat('prefs', prefs), ...flat('worktree', setupBody()) } : {}), ...(wsKind.value ? { instructionsFiles: instrBody() } : {}), ...(wsKind.value === 'workspace' ? { rootSkills: instr.rootSkills !== 'off' } : {}), ...(wsKind.value === 'member' ? { stopWoken: stopWoken === 'default' ? null : stopWoken === 'on' } : {}) } as Record<string, unknown>
 }
 const snap = (o: Record<string, unknown>) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, JSON.stringify(v)]))
 let sentWas: Record<string, string> = {}
+// Never before the first read: a blank form saved would wipe every field.
 const send = async () => {
+  if (!loaded.value) throw new Error(tl('The project\'s settings are not read yet: nothing was saved.'))
   const { key, color } = form
   const was = last.value
   const changed = Object.fromEntries(Object.entries(fields()).filter(([k, v]) => JSON.stringify(v) !== sentWas[k]))
-  const r = await api<{ project: Project }>('/api/pm/project-update', { key: was.key, ...changed, ...(color && color !== was.color ? { color } : {}), ...(key.toUpperCase() !== shownKey(was) ? { newKey: key } : {}) })
+  const r = await api<{ project: Project }>('/api/pm/project-update', { key: was.key, ...nest(changed), ...(color && color !== was.color ? { color } : {}), ...(key.toUpperCase() !== shownKey(was) ? { newKey: key } : {}) })
   sentWas = { ...sentWas, ...snap(changed) }
   // The form keeps what was typed; the shared lists that show its key, color and agents are read again.
   last.value = r.project
@@ -164,6 +178,20 @@ const send = async () => {
   loadTaskAgents()
 }
 const auto = useAutosave(send, invalid)
+// The project or its workflow changed (another device, this sheet's own save read
+// again): the form shows it, unless a change waits to be sent (auto.dirty) or a key is being typed.
+function refresh() {
+  if (!loaded.value || auto.dirty.value || Object.entries(fields()).some(([k, v]) => JSON.stringify(v) !== sentWas[k])) return
+  const typing = keyInput.value !== form.key
+  filling = true
+  fill(last.value, workflow.value?.prefs ?? {})
+  fillSetup(workflow.value?.worktree)
+  fillInstr(last.value)
+  sentWas = snap(fields())
+  filling = false
+  if (!typing) keyInput.value = form.key
+}
+watch(() => auto.dirty.value, (d) => { if (!d) refresh() })
 const GROUP: Record<string, string> = { instrFiles: 'instrMode', color: 'key', agent: 'worker', model: 'worker', reviewAgent: 'reviewer', reviewModel: 'reviewer', fallbackAgent: 'workerFallback', fallbackModel: 'workerFallback', reviewFallbackAgent: 'fallback', reviewFallbackModel: 'fallback', noShare: 'share', onStateCommand: 'onState', onStateEvents: 'onState', onStateRepeat: 'onState' }
 // The key is typed in keyInput and saved only on blur or Enter (commitKey): a
 // pause mid-rename would make a partial key a real rename and a former key for good.
@@ -173,7 +201,13 @@ const TYPED = ['name', 'coordinatorName', 'branchName', 'commitMessage', 'onStat
 let filling = false
 for (const [o, keys] of [[form, Object.keys(form)], [setup, Object.keys(setup)], [instr, Object.keys(instr)]] as const)
   for (const k of keys) watch(() => JSON.stringify((o as Record<string, unknown>)[k]), () => { if (!filling) auto.change(GROUP[k] ?? k, !TYPED.includes(k)) }, { flush: 'sync' })
-onMounted(() => { load().catch((e) => { error.value = (e as Error).message }); loadCoordinators() })
+// A failed first read leaves the forms out (a blank one saved would wipe every field): its error and Retry instead.
+const loadError = ref('')
+const loadNow = (x?: Project) => {
+  loadError.value = ''
+  load(x).catch((e) => { if (loaded.value) error.value = (e as Error).message; else loadError.value = (e as Error).message })
+}
+onMounted(() => { loadNow(); loadCoordinators() })
 
 async function run(what: string, fn: () => Promise<unknown>) {
   if (busy.value) return
@@ -242,7 +276,7 @@ const fromWorkflow = computed(() => (form.base ? undefined : Object.keys(workflo
 const base = computed({ get: () => orNone(form.base), set: (v: string) => { form.base = fromNone(String(v)) } })
 
 // The workflow changed (saved, started over): reload it here and the list.
-const workflowChanged = () => { load().catch((e) => { error.value = (e as Error).message }); emit('changed') }
+const workflowChanged = () => { loadNow(); emit('changed') }
 const workflowTab = ref<InstanceType<typeof ProjectWorkflow>>()
 
 const coordinator = computed(() => projectCoordinators.value.find(c => c.project === p.value.key))
@@ -299,7 +333,12 @@ async function remove() {
       </div>
 
       <div class="project-panel" role="tabpanel" :aria-labelledby="`project-tab-${tab}`" data-testid="project-panel">
-        <form v-if="tab === 'general'" class="sheet-form" :aria-busy="busy !== '' || auto.busy.value" data-testid="pm-general" @submit.prevent="commitKey(); auto.flush()" @focusout="commitKey(); auto.flush()">
+        <div v-if="loadError && !loaded" class="pm-load-failed" role="alert" data-testid="pm-load-failed">
+          <p class="form-error">{{ tl('The project\'s settings could not be read, so they cannot be changed yet.') }} {{ t(loadError) }}</p>
+          <UButton color="neutral" variant="outline" size="lg" icon="i-lucide-refresh-cw" data-testid="pm-load-retry" @click="loadNow()">{{ tl('Retry') }}</UButton>
+        </div>
+        <div v-else-if="tab === 'general' && !loaded" class="sheet-form" aria-busy="true"><span v-for="n in 4" :key="n" class="skel h-11" aria-hidden="true" /></div>
+        <form v-if="tab === 'general' && loaded" class="sheet-form" :aria-busy="busy !== '' || auto.busy.value" data-testid="pm-general" @submit.prevent="commitKey(); auto.flush()" @focusout="commitKey(); auto.flush()">
           <p v-if="wsKind === 'member'" class="muted pm-follow-intro" data-testid="pm-follow-intro">{{ tl(`Settings come from ${wsName} unless you change one here.`) }}</p>
           <div class="pm-cols">
             <span class="pm-col">
@@ -592,6 +631,7 @@ async function remove() {
 .pm-path { color: var(--muted); font-family: var(--font-mono, 'JetBrains Mono', monospace); font-size: 12px; overflow-wrap: anywhere; }
 .pm-later { margin-top: 18px; }
 .pm-follow-intro { margin: 0 2px 14px; }
+.pm-load-failed { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
 /* A field's save error, right under it. */
 .pm-field-error { display: block; margin: 4px 2px 0; font-size: 13px; }
 .pm-on-state-events { display: flex; flex-wrap: wrap; gap: 0 16px; }
