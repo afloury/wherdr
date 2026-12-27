@@ -333,6 +333,7 @@ its message under the field and keeps what you typed.
     `package.json`, for workspaces; not its sources), with the setup command,
     while tasks started at the same time wait for that one install, then all
     share it (*built the install cache with … (N s)*). A build that fails
+    or runs past the *Time limit* (then ended with all it started)
     leaves no entry, is not tried again for that lockfile for a day, and the
     task runs the command in its own worktree instead (*install cache not
     built*); so does a task whose branch changed the lockfile. *Share no folder* shares none (`"share": []`): the setup

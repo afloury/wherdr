@@ -166,6 +166,16 @@ describe('worktree setup', () => {
     expect((await fs.readdir(cache)).filter(f => f.startsWith(h))).toEqual([`${h}.failed`])
   })
 
+  it('a cache install past the time limit is ended, leaves no entry, and the task falls back', async () => {
+    const base = git(repo, 'rev-parse', '--abbrev-ref', 'HEAD').toString().trim()
+    await fs.writeFile(path.join(repo, 'package-lock.json'), '{"v":0}')
+    const cache = path.join(dir, 'deps', 'P'), at = Date.now()
+    const r = await prepareWorktree(deps, undefined, repo, wt, t({ command: '[ -f tracked.json ] || sleep 30; mkdir node_modules', timeout: '1s' }), cache, base)
+    expect(Date.now() - at).toBeLessThan(10000)
+    expect(r.log).toMatch(/^worktree setup: install cache not built \(past its 1s limit\); not shared .*; ran .*\(\d+ s\)$/)
+    expect(await fs.readdir(cache)).toEqual([`${createHash('sha256').update('{"v":1}').digest('hex')}.failed`])
+  }, 20000)
+
   it('a clone pulled but not reinstalled is stale even in the same second; a recorded hash of its lockfile shares it', async () => {
     const pad = (v: string) => ({ 'node_modules/left-pad': { version: v, resolved: `https://r.example/left-pad-${v}.tgz`, integrity: `sha512-${v}` } })
     const lock = (v: string) => JSON.stringify({ lockfileVersion: 3, packages: { '': { name: 'x' }, ...pad(v), 'node_modules/@x/other-os': { version: '1.0.0', optional: true } } })

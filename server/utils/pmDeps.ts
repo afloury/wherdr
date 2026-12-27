@@ -126,8 +126,9 @@ else tail -n 20 "$g/wherdr-setup.log" | sed 's/^/out /'; fi`
 // after which a lock is a dead one's). Ready only once complete (renamed into
 // place); a failure leaves no entry, and a mark that skips that lockfile for a day.
 // Prints `build ok <secs>`, `build ready` (built by another), `build skip`,
-// `build busy` (waited past the time limit) or `build failed <code|-> <secs>`
+// `build busy` (waited past the time limit) or `build failed <code|-|late> <secs>`
 // with the command's last output lines (`out <line>`).
+// (late: its install ran past the time limit, then was ended).
 export const BUILD_SCRIPT = `${PATH_SETUP}
 dir=$1 cmd=$2 lock=$3 share=$4 cache=$5 base=$6 secs=$7
 ${SHA}
@@ -152,8 +153,14 @@ IFS='
 '; set -f
 files=$(git -c core.quotePath=false -C "$dir" ls-tree -r --name-only "$ref" | grep -E '(^|/)(package\\.json|\\.npmrc|\\.yarnrc|\\.yarnrc\\.yml|pnpm-workspace\\.yaml)$' | grep -v 'node_modules/')
 start=$(date +%s) code=-
-GIT_LITERAL_PATHSPECS=1 git -C "$dir" archive --format=tar "$ref" -- "$lock" $files | tar -xf - -C "$tmp" \\
-  && { (cd "$tmp" && sh -c "$cmd") > "$lk/log" 2>&1 </dev/null; code=$?; }
+# The install, in its own process group, ended with all it started past the time limit (code late).
+if GIT_LITERAL_PATHSPECS=1 git -C "$dir" archive --format=tar "$ref" -- "$lock" $files | tar -xf - -C "$tmp"; then
+  set -m; (cd "$tmp" && exec sh -c "$cmd") > "$lk/log" 2>&1 </dev/null & pid=$!; set +m
+  (n=0; while kill -0 "$pid" 2>/dev/null; do
+    [ "$n" -lt "$secs" ] || { : > "$lk/late"; kill -TERM -"$pid" 2>/dev/null || kill -TERM "$pid"; sleep 5; kill -KILL -"$pid" 2>/dev/null; break; }
+    sleep 1; n=$((n + 1)); done) >/dev/null 2>&1 &
+  wait "$pid"; code=$?; [ -f "$lk/late" ] && code=late
+fi
 ok=; [ "$code" = 0 ] && ok=1; for f in $share; do [ -e "$tmp/$f" ] || ok=; done
 [ -n "$ok" ] && : > "$tmp/${CACHE_READY}" && mv "$tmp" "$e" && { echo "build ok $(( $(date +%s) - start ))"; exit 0; }
 : > "$e.failed"; echo "build failed $code $(( $(date +%s) - start ))"; tail -n 20 "$lk/log" 2>/dev/null | sed 's/^/out /'`
@@ -168,7 +175,7 @@ export interface SetupResult {
   copied: string[], skipped: { path: string, why: string }[], shared: { path: string, kept: boolean, cached?: boolean }[]
   notShared: { path: string, why: string, code: string }[], need: boolean, ran?: { code: number | null, secs: number, tail: string }
   clone?: { branch: string, behind?: number } // the clone's branch when a lockfile differs
-  built?: { how: string, code: number | null, secs: number } // the install cache's build (BUILD_SCRIPT), when tried
+  built?: { how: string, code: number | null, secs: number, late?: boolean } // the install cache's build (BUILD_SCRIPT), when tried
 }
 
 export function setupOf(out: string, w: WorktreeSetup): SetupResult {
@@ -196,7 +203,7 @@ export function setupOf(out: string, w: WorktreeSetup): SetupResult {
 // BUILD_SCRIPT's result; a timed-out run (code null) is past its time limit.
 export function builtOf(out: string, code: number | null): SetupResult['built'] {
   const [, how = 'failed', c, secs] = /^build (\w+)(?: (\S+))?(?: (\d+))?$/m.exec(out) ?? []
-  return { how: code === null ? 'failed' : how, code: code === null || !c || c === '-' ? null : Number(c), secs: Number(secs ?? 0) }
+  return { how: code === null ? 'failed' : how, code: code === null || !c || !/^\d+$/.test(c) ? null : Number(c), secs: Number(secs ?? 0), ...(c === 'late' ? { late: true } : {}) }
 }
 
 export function ranOf(out: string): { code: number | null, secs: number, tail: string } {
@@ -218,7 +225,7 @@ export function setupLog(r: SetupResult, w: WorktreeSetup): string {
     }),
     ...(r.built?.how === 'ok' ? [`built the install cache with ${w.command} (${r.built.secs} s)`] : []),
     ...(r.built?.how === 'busy' ? ['the install cache was still being built by another task'] : []),
-    ...(r.built?.how === 'failed' ? [`install cache not built${r.built.code ? ` (exit code ${r.built.code})` : ''}`] : []),
+    ...(r.built?.how === 'failed' ? [`install cache not built${r.built.late ? ` (past its ${w.timeout ?? SETUP_TIMEOUT} limit)` : r.built.code ? ` (exit code ${r.built.code})` : ''}`] : []),
     ...(quiet.length ? [`not shared ${quiet.map(x => `${x.path} (${x.why})`).join(', ')}`] : []),
     ...(r.ran ? [`ran ${w.command} (${r.ran.code === 0 ? `${r.ran.secs} s` : r.ran.code === null ? 'past its time limit' : `exit code ${r.ran.code}`})`] : []),
   ]
