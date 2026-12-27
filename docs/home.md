@@ -254,7 +254,7 @@ denies its `write_file` and `replace` tools; its shell can still write. Qwen Cod
 are offered for a project's coordinator but never picked for you: with no explicit choice, the first
 offered Claude or Codex is the default, even when omp, OpenCode, Kilo Code, Gemini CLI or Qwen Code is first in your order (the first
 of them is the default only when neither is offered). A task's worker and reviewer run with Claude,
-Codex, omp, OpenCode, Kilo Code, Gemini CLI or Qwen Code ([Worker and reviewer agents](project-management.md#worker-and-reviewer-agents)).
+Codex, omp, OpenCode, Kilo Code, Gemini CLI, Qwen Code or Copilot ([Worker and reviewer agents](project-management.md#worker-and-reviewer-agents)).
 Choices and order follow you on every device.
 
 ### Named agents

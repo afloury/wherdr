@@ -693,7 +693,7 @@ answered says *Replaced*.
 #### Worker and reviewer agents
 
 `agent` and `reviewAgent` (and `fallbackAgent`, `reviewFallbackAgent`) are `claude`, `codex`,
-`omp`, `opencode`, `kilo`, `gemini` or `qwen` (not Copilot yet, though its panes open in Conversation view): the programs the engine starts with a pinned model and a first message
+`omp`, `opencode`, `kilo`, `gemini`, `qwen` or `copilot`: the programs the engine starts with a pinned model and a first message
 (`exec omp --model <model> '<message>'`; an omp model may be a fuzzy name or
 `provider/model`). wherdr records an omp worker's session file once omp has
 written it (with its first reply), and takes the same conversation up again
@@ -778,6 +778,21 @@ API key in the environment or `~/.qwen/.env`: only their presence is checked). C
 Qwen 0.32.0 against a local test model. Its folder trust is off unless you turned it on;
 then its first start in a worktree asks in the terminal.
 
+`copilot` (GitHub Copilot CLI) takes any model your Copilot account or provider
+serves (Claude, GPT and Gemini models alike: no family is refused):
+`exec copilot --yolo --add-dir <task folder> --model <model> --session-id <id> -i
+'<message>'`, taken up again with the same `--session-id <id>` wherever a Claude
+worker's is. Its environment allows every tool and trusts the worktree with no dialog
+(`COPILOT_ALLOW_ALL=true`), turns its CLI and plugin updates off
+(`COPILOT_AUTO_UPDATE=false`) and its client telemetry (`COPILOT_TELEMETRY_DISABLED=true`),
+for that process only: `~/.copilot` is never changed. Copilot reads `AGENTS.md` itself.
+Its effort goes as `--reasoning-effort`. No quota reading, no login incident; the ready
+check says when no Copilot sign-in is found (`COPILOT_GITHUB_TOKEN`, `GH_TOKEN` or
+`GITHUB_TOKEN`, a provider in `COPILOT_PROVIDER_BASE_URL`, a signed-in account in
+`~/.copilot/config.json`, or the GitHub CLI's token: only their presence is checked).
+Checked on Copilot 1.0.129 against a local test model (start, task folder written,
+resume); the sign-in check was not run against a real account.
+
 They may also name a [named agent](home.md#named-agents) of Settings › Agents
 (`"agent": "omp-sub"`): the engine starts its command and options, then the
 program's usual arguments (`exec omp-sub '--thinking' 'medium' '--model' …`),
@@ -844,6 +859,7 @@ text fixes. Each program gets it its own way, in its launch line:
 | Claude Code | `--effort <level>` | low, medium, high, xhigh, max |
 | Codex | `-c model_reasoning_effort="<level>"` | low, medium, high, xhigh, max |
 | omp | `--thinking <level>` | off, minimal, low, medium, high, xhigh, max, auto |
+| Copilot | `--reasoning-effort <level>` | none, minimal, low, medium, high, xhigh, max (the model may support fewer) |
 
 All four levels exist in each, so none is mapped to another. `wherdr pm show`
 gives the effort of each agent (*effort: { worker: "high" }*), and the

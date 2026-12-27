@@ -39,7 +39,7 @@ describe('worker plan and command line', () => {
     expect(workerPlan(template, task({ prefs: { model: 'haiku' } }))).toEqual({ program: 'claude', model: 'haiku' })
     expect(workerPlan(template, task({ type: 'talk' }))).toEqual({ reason: 'Task type "talk" has no worker step' })
     expect(workerPlan({ ...template, prefs: { agent: 'claude' } }, task())).toMatchObject({ reason: expect.stringMatching(/^No model set/) })
-    expect(workerPlan(template, task({ prefs: { agent: 'pi' } }))).toEqual({ reason: 'The engine cannot start "pi": claude, codex, omp, opencode, kilo, gemini, qwen or a named agent of Settings › Agents' })
+    expect(workerPlan(template, task({ prefs: { agent: 'pi' } }))).toEqual({ reason: 'The engine cannot start "pi": claude, codex, omp, opencode, kilo, gemini, qwen, copilot or a named agent of Settings › Agents' })
     // omp starts with a pinned model too (a provider/model name is a valid model).
     expect(workerPlan(template, task({ prefs: { agent: 'omp', model: 'anthropic/claude-sonnet-5-5' } }))).toEqual({ program: 'omp', model: 'anthropic/claude-sonnet-5-5' })
     expect(workerPlan(template, task({ prefs: { model: 'x; rm -rf ~' } }))).toMatchObject({ reason: expect.stringMatching(/^Invalid model/) })
@@ -99,6 +99,16 @@ describe('worker plan and command line', () => {
     expect(agentEnv('/w', '/t/1', undefined, 'qwen')).toMatchObject({ DISABLE_AUTOUPDATER: '1', QWEN_CODE_SKIP_UPDATE_CHECK_ONCE: 'true' })
     // Any model of its provider: no family is refused.
     expect(workerPlan(template, task({ prefs: { agent: 'qwen', model: 'gpt-4o' } }))).toEqual({ program: 'qwen', model: 'gpt-4o' })
+  })
+
+  it('launches Copilot with its id pinned, yolo, its task folder added, -i, no update and its folder trusted', () => {
+    expect(agentLine({ program: 'copilot', effort: 'high' }, 'claude-sonnet-4.5', '/h/t/W-1/instructions.md', { id: 'u1' }, undefined, ['/h/ctx']))
+      .toBe(`exec copilot '--yolo' '--add-dir' '/h/t/W-1' '--add-dir' '/h/ctx' '--model' 'claude-sonnet-4.5' '--reasoning-effort' 'high' '--session-id' 'u1' '-i' 'Read /h/t/W-1/instructions.md and follow it.'`)
+    expect(agentLine('copilot', 'gpt-5', '/h/t/W-1/i.md', { id: 'u1', resume: true })).toMatch(/'--model' 'gpt-5' '--session-id' 'u1'$/)
+    expect(agentLine('copilot', 'gpt-5', '/h/t/W-1/i.md', { id: 'u1', resume: 'Go on.' })).toMatch(/'--session-id' 'u1' '-i' 'Go on.'$/)
+    expect(agentEnv('/w', '/t/1', undefined, 'copilot')).toMatchObject({ DISABLE_AUTOUPDATER: '1', COPILOT_ALLOW_ALL: 'true', COPILOT_AUTO_UPDATE: 'false', COPILOT_TELEMETRY_DISABLED: 'true' })
+    // Copilot serves Claude, GPT and Gemini models: no family is refused.
+    expect(workerPlan(template, task({ prefs: { agent: 'copilot', model: 'gemini-2.5-pro' } }))).toEqual({ program: 'copilot', model: 'gemini-2.5-pro' })
   })
 
   it("writes Gemini's trusted folders and no-update settings of its own, never touching the repository's or git", async () => {

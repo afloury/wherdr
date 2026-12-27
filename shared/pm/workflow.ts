@@ -91,11 +91,12 @@ export const PREF_KEYS = ['agent', 'model', 'reviewAgent', 'reviewModel', 'fallb
 export type TextPref = typeof PREF_KEYS[number]
 
 // Agents the engine knows how to start with a pinned model and a first message.
-export const PROGRAMS = ['claude', 'codex', 'omp', 'opencode', 'kilo', 'gemini', 'qwen'] as const
+export const PROGRAMS = ['claude', 'codex', 'omp', 'opencode', 'kilo', 'gemini', 'qwen', 'copilot'] as const
 export type Program = typeof PROGRAMS[number]
 // Reasoning effort levels, and how each program takes one (checked against each
 // one's own help: claude --help `--effort low|medium|high|xhigh|max`; omp --help
-// `--thinking off|minimal|low|medium|high|xhigh|max|auto`; codex: the setting
+// `--thinking off|minimal|low|medium|high|xhigh|max|auto`; copilot --help (1.0.129)
+// `--reasoning-effort none|minimal|low|medium|high|xhigh|max`; codex: the setting
 // model_reasoning_effort, by `-c`, and `codex debug models` lists low, medium,
 // high, xhigh and max for every model). Every level is one each program has, so
 // none is mapped to another; a program missing here is passed none (Gemini CLI
@@ -106,6 +107,7 @@ const EFFORT_ARGS: Record<string, (e: string) => string[]> = {
   claude: e => ['--effort', e],
   codex: e => ['-c', `model_reasoning_effort="${e}"`],
   omp: e => ['--thinking', e],
+  copilot: e => ['--reasoning-effort', e],
 }
 // The launch arguments for `effort` (none when unset or not supported).
 export const effortArgs = (program: string, effort?: string) => (effort && EFFORT_ARGS[program]?.(effort)) || []

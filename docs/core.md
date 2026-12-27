@@ -442,6 +442,9 @@ text field as that answer alone. Its input (`❯` between rules, its footer belo
 is recognised, so an idle pane does not open the terminal window; any other
 layout stays in the terminal. Copilot writes `permission.requested` to its log
 but not an `ask_user` request: the cards come from the screen only.
+A task's worker or reviewer can run on Copilot ([Worker and reviewer
+agents](project-management.md#worker-and-reviewer-agents)); its launch line pins
+the session with `--session-id`, which the rules above read first.
 
 Gemini CLI (`gemini`) opens in Conversation view, on this machine and on
 another one. Its process is recognised also as the node child it relaunches

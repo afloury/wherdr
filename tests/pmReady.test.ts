@@ -120,6 +120,26 @@ describe('READY_SCRIPT Qwen login', () => {
   }, 30_000)
 })
 
+describe('READY_SCRIPT Copilot login', () => {
+  it('warns with no sign-in found; ok once an account is signed in or a token is set', () => {
+    const root = mkdtempSync(join(tmpdir(), 'ready-'))
+    try {
+      const bin = join(root, 'bin')
+      mkdirSync(bin); mkdirSync(join(root, '.copilot'))
+      writeFileSync(join(bin, 'copilot'), '#!/bin/sh\n'); chmodSync(join(bin, 'copilot'), 0o755)
+      writeFileSync(join(bin, 'gh'), '#!/bin/sh\nexit 1\n'); chmodSync(join(bin, 'gh'), 0o755) // no GitHub CLI token
+      const { COPILOT_GITHUB_TOKEN: _c, GH_TOKEN: _g, GITHUB_TOKEN: _t, COPILOT_PROVIDER_BASE_URL: _p, COPILOT_HOME: _h, ...env } = process.env
+      const run = (more: Record<string, string> = {}) => execFileSync('sh', ['-c', READY_SCRIPT, 'sh', root, '', '', '0', '0', '0', 'copilot'], {
+        cwd: root, encoding: 'utf8', env: { ...env, PATH: `${bin}:${process.env.PATH}`, HOME: root, GIT_CEILING_DIRECTORIES: root, ...more },
+      }).split('\n').filter(l => l.startsWith('agent:copilot '))
+      expect(run()).toEqual(['agent:copilot warn no Copilot sign-in found: run copilot login, or set COPILOT_GITHUB_TOKEN'])
+      expect(run({ GH_TOKEN: 'x' })).toEqual(['agent:copilot ok '])
+      writeFileSync(join(root, '.copilot', 'config.json'), '{ "loggedInUsers": [{ "host": "https://github.com", "login": "someone" }] }')
+      expect(run()).toEqual(['agent:copilot ok '])
+    } finally { rmSync(root, { recursive: true, force: true }) }
+  }, 30_000)
+})
+
 describe('READY_SCRIPT browsers check', () => {
   // A visual task's check in a clone with these files, no Playwright anywhere (HOME and PATH bare but node).
   function browsers(files: Record<string, string>) {
