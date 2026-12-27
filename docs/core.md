@@ -398,6 +398,23 @@ request gone since then is refused. Several questions,
 checkboxes, an API that does not answer, or a wherdr restart (the password is
 gone) fall back to the screen as for one started by hand.
 
+GitHub Copilot CLI (`copilot`) is being added in steps and does not open in
+Conversation view yet. Its process is recognised as the `copilot` binary or the
+npm package's node loader (`node …/bin/copilot`, also past node flags), never
+`gh copilot` itself. Each session is one folder,
+`~/.copilot/session-state/<id>/` (`$COPILOT_HOME/session-state` when set),
+holding `workspace.yaml` (its `cwd` and `created_at`) and the event log
+`events.jsonl`. `server/utils/copilotSessions.ts` picks the terminal's session,
+read-only and never by a guess: the one `--session-id <id>` names, or
+`--resume <id>` (also a unique prefix of an id); else the session the pane
+reported to herdr; with `--continue`, the one older session of the folder
+written since the terminal started; with a bare `--resume` (its picker), the
+one older session, from any folder, written since then; else the one session
+of the terminal's folder created within 15 seconds of its start. Two such
+sessions (two Copilots started together in one folder) give none, and a
+session created later (`/clear`, `/resume` inside Copilot) is not followed yet.
+A `COPILOT_HOME` set only in Copilot's own environment is not followed yet.
+
 Gemini CLI (`gemini`) opens in Conversation view, on this machine and on
 another one. Its process is recognised also as the node child it relaunches
 (`node --max-old-space-size=N …/bin/gemini`). Each session is one JSONL file,
