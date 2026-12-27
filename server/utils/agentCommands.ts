@@ -85,8 +85,10 @@ OPENCODE_DISABLE_AUTOUPDATE=1 OPENCODE_SERVER_PASSWORD="$pw" opencode serve --pu
 pid=$!
 url=; i=0
 while [ $i -lt 200 ]; do
+  # Alive read before its output: a server that printed its address, then exited, is still read.
+  alive=1; kill -0 $pid 2>/dev/null || alive=
   url=$(grep -o 'http://[0-9.:]*' "$out" | head -n 1); [ -n "$url" ] && break
-  kill -0 $pid 2>/dev/null || break
+  [ -n "$alive" ] || break
   sleep 0.1; i=$((i+1))
 done
 [ -n "$url" ] && curl -s --max-time 15 -u "opencode:$pw" "$url/command"; echo
