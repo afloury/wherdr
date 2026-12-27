@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { actionFix, agentCatchingUp, refusalSaid, thrownReason, turnText, blockSaid, modelRefusal } from '../shared/pm/refusal'
+import { HOLDS_APPROVAL, actionFix, agentCatchingUp, refusalSaid, thrownReason, turnText, blockSaid, modelRefusal } from '../shared/pm/refusal'
 import { CoreError } from '../bin/lib/hc.mjs'
 import { initialState } from '../shared/pm/steps'
 
@@ -10,12 +10,17 @@ it('says each merge refusal in plain words, never a command', () => {
   expect(refusalSaid('merge: the PR conflicts with v3', 'updating').waits).toBe(true)
   expect(short('merge: the PR conflicts with v3', 'updated')).toBe('The agent brought the PR up to date with v3')
   expect(short('catch-up: conflict with v3 in app.vue')).toBe('The PR conflicts with v3')
-  expect(short('merge: X Pull request #5 is not mergeable')).toBe('The PR conflicts with its target branch')
+  expect(short('merge: X Pull request #5 is not mergeable: the merge commit cannot be cleanly created')).toBe('The PR conflicts with its target branch')
   expect(short('merge: 2 check(s) failed')).toBe('checks failed')
   expect(short('merge: checks still running')).toBe('checks still running')
   expect(short('merge: waiting for check smoke')).toBe('checks still running')
   expect(short('merge: the PR head is not the task\'s commit')).toBe('The PR is not at the task\'s latest commit')
   expect(short('merge: base branch policy prohibits the merge')).toBe('GitHub\'s branch rules refuse the merge')
+  // The branch rules are not a conflict: the approval waits for the user, no update runs.
+  const rules = 'merge: GitHub\'s branch rules refuse the merge (base branch policy prohibits the merge)'
+  expect(short(rules)).toBe('GitHub\'s branch rules refuse the merge')
+  expect(HOLDS_APPROVAL.test(rules)).toBe(false)
+  expect(short('checks still failing after 2 fixes by the agent: unit')).toBe('Checks still failing after 2 fixes (unit)')
   expect(short('merge: no open PR for this task')).toBe('no open PR')
   expect(refusalSaid('merge: github.merge was interrupted before its result was known: check by hand, then try again')).toEqual({
     short: 'The merge was interrupted', long: 'The merge was interrupted before wherdr knew its result: check the PR, then Try again.',

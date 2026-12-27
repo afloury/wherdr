@@ -499,7 +499,9 @@ by itself, so no agent is woken only to read *still running*. It checks every
 Green: the step ends, and the coordinator is not woken. Failed (which run and
 job, and the tail of the output) or past its timeout: the task's log and the
 coordinator get it once, and the step comes to you, or goes back to the worker
-with `"onFail": "worker"` (a timeout always comes to you). A timeout says so:
+with `"onFail": "worker"` (a timeout always comes to you). A machine that
+does not answer a poll (asleep, its connection dropped) fails nothing: the
+watch polls again later, until its timeout. A timeout says so:
 *The pipeline did not finish within its time limit (3h)*, the last output of
 the command under Details. Its first button is **Mark done** (the task ends
 without this step, after the usual confirmation); **Watch again, up to 3h**
@@ -951,7 +953,7 @@ In the **Guards** tab:
   wherdr asks GitHub where the PR stands.
   Merged, the task goes on (its log says *merged before the restart*); closed
   without a merge, it waits for you with that reason; still open, the merge
-  runs again, at most twice, then waits for you. A restart waits up to 20 s
+  runs again, as often as it is cut, reading the PR first. A restart waits up to 20 s
   for a merge that runs.
 - **Effect**: what each task type adds and, for each step that merges, whether
   it is left to you.
@@ -2271,7 +2273,10 @@ The log says *no need to press again, it merges by itself on the user's
 approval once the PR is ready*, the task stays in the merge queue, and wherdr
 merges once the PR is ready, logging *merged by itself, as the user approved*.
 After three such refusals in a row it is yours again (*Try again*). A refusal
-by the branch rules, a failed update with the base, a guard, or a change to
+by the branch rules (a required review, or a required check the step does not
+list) is never read as a conflict: no update with the base runs, the card says
+*GitHub's branch rules refuse the merge*, and your approval waits for you to
+press again once the rules allow it. That refusal, a failed update with the base, a guard, or a change to
 the interface you approved (*Look again, then merge*) still needs you.
 
 #### The merge queue
@@ -2319,7 +2324,9 @@ the mechanical blocks itself and wakes it only when that fails:
 - **red CI**: when the failed job's log shows an infrastructure error (an HTTP
   5xx, a download that timed out, a lost runner), wherdr runs the failed jobs
   again, once; otherwise, or red again after that, the failure goes to the
-  worker;
+  worker, twice per step at most. Red again after those two fixes, the task
+  comes to Tasks to review (*Checks failed (unit)*, with *Ask the agent to fix
+  it* and *Try again*) and the coordinator is woken at once;
 - **a push refused because the branch is behind its remote**: wherdr brings the
   remote's commits into the task's worktree (a fast-forward, else a merge; a
   conflict goes to the worker), then pushes again;

@@ -21,7 +21,7 @@ export function agentCatchingUp(c: ToldOf): Told | undefined {
 // the user to see: an update with its base (a conflict, behind), checks running or
 // red (the engine sends red ones to the agent), GitHub not showing a push yet, the
 // PR not at the task's latest commit. The approval holds: no Try again (steps.ts).
-export const HOLDS_APPROVAL = /the PR (?:conflicts with|is behind) |not mergeable|merge conflict|cannot be cleanly created|checks still running|waiting for check|check\(s\) failed|GitHub still shows the PR head|still waiting|the PR head is not the task's commit/i
+export const HOLDS_APPROVAL = /the PR (?:conflicts with|is behind) |merge conflict|cannot be cleanly created|checks still running|waiting for check|check\(s\) failed|GitHub still shows the PR head|still waiting|the PR head is not the task's commit/i
 
 // short: the card's status line. long: the sheet, with what to do next.
 // told: where the agent's catch-up stands; waits: nothing for the user to do yet.
@@ -53,19 +53,23 @@ const KNOWN: [RegExp, (m: RegExpMatchArray, told?: Told) => Said][] = [
     short: `GitHub did not show the push within ${m[1]} min`,
     long: `The merge waited ${m[1]} min for GitHub to show the PR's latest commits. Press again to wait again, or open the PR to check it.`,
   })],
+  [/checks still failing after (\d+) fixes by the agent: (.+)$/, m => ({
+    short: `Checks still failing after ${m[1]} fixes (${m[2]})`,
+    long: `CI still fails on ${m[2]} after ${m[1]} fixes by the agent: look at the PR's checks, then ask the agent to fix them again, or try again.`,
+  })],
   [/(\d+) check\(s\) failed/, m => ({ short: 'checks failed', long: `${m[1]} check(s) failed on the PR: the agent is asked to fix them. Press again once they are green.` })],
   [/checks still running|waiting for check/, () => ({ short: 'checks still running', long: 'The PR\'s checks have not finished. Press again once they are green.' })],
   // "the PR conflicts with v3" (pmActions.ts), "conflict with v3 in a.ts" (the catch-up), GitHub's own words.
-  [/conflicts? with (?!its )([\w./-]+)|conflict|not mergeable|cannot be cleanly created/i, (m, told) => {
+  [/base branch policy prohibits the merge|branch rules refuse|review is required|required status check/i, () => ({
+    short: 'GitHub\'s branch rules refuse the merge',
+    long: 'GitHub\'s rules for the target branch refuse the merge for now (a review or a check they require). Press again once they allow it.',
+  })],
+  [/conflicts? with (?!its )([\w./-]+)|conflict|cannot be cleanly created/i, (m, told) => {
     const base = m[1] ?? 'its target branch', short = `The PR conflicts with ${base}`
     if (told === 'updating') return { short: `${short}: the agent is updating it`, long: `${short}: the agent is updating it. Press again once it is done.`, waits: true }
     if (told === 'updated') return { short: `The agent brought the PR up to date with ${base}`, long: `The agent brought the PR up to date with ${base}: press again to merge.` }
     return { short, long: `${short}: the engine brings it up to date, or asks the agent to. Press again once it is.` }
   }],
-  [/base branch policy prohibits the merge|review is required|required status check/i, () => ({
-    short: 'GitHub\'s branch rules refuse the merge',
-    long: 'GitHub\'s rules for the target branch refuse the merge for now (a review or a check they require). Press again once they allow it.',
-  })],
   // pmActions.ts: "merge: github.merge was interrupted before its result was known" (a restart mid-action), or "… was interrupted 3 times".
   // Each action kind named in words, with what to check before trying again.
   [/(\S*) was interrupted( \d+ times)?/, (m) => {
@@ -103,7 +107,7 @@ export function refusalSaid(text: string, told?: Told): Said {
 // the call, the network, a timeout, the Git host's 5xx or rate limit, a machine
 // offline, or a setting only the user's: the working branch): Try again only. unknown: Try again first, the agent second.
 export type ActionFix = 'code' | 'outside' | 'unknown'
-const CODE_FIX = /conflicts? with|is behind|not mergeable|cannot be cleanly created|check\(s\) failed|refused|rejected\]|fast-forward|\(fetch first\)|since the review|head is not the task's commit|commits the task's worktree never had/i
+const CODE_FIX = /conflicts? with|is behind|cannot be cleanly created|check\(s\) failed|checks still failing|refused|rejected\]|fast-forward|\(fetch first\)|since the review|head is not the task's commit|commits the task's worktree never had/i
 const OUTSIDE_FIX = /herdr-core|unreachable|offline|machine_unknown|timed out|did not respond|interrupted|(?:HTTP|status|error)[ :]*5\d\d\b|bad gateway|service unavailable|could not resolve host|connection (reset|refused|timed out|closed)|remote end hung up|RPC failed|early EOF|rate limit|unreadable PR details|working branch in Settings|looking for beginning of value|end of JSON input/i
 export function actionFix(error: string | undefined): ActionFix {
   if (!error) return 'unknown'
