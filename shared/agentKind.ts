@@ -41,3 +41,19 @@ export const ompDirName = (home: string, cwd: string) => {
   const rel = cwd === home || cwd.startsWith(`${home}/`) ? cwd.slice(home.length).replace(/^\/+/, '') : null
   return rel !== null ? `-${rel.replace(/[/\\:]/g, '-')}` : `--${cwd.replace(/^\/+/, '').replace(/[/\\:]/g, '-')}--`
 }
+
+// Copilot is a native executable `copilot`, started directly or by the npm
+// package's node loader (`node …/bin/copilot` or `…/@github/copilot/npm-loader.js`),
+// which passes its arguments on to the binary. The index of the `copilot`
+// entry in argv, or -1.
+const NODE = /^(?:node|nodejs)(?:\d+)?(?:\.exe)?$/
+const base = (s: string | undefined) => (s || '').split('/').pop() || ''
+const isCopilot = (s: string | undefined) => /^copilot(?:\.exe)?$/.test(base(s)) || /\/@github\/copilot\/npm-loader\.js$/.test(s || '')
+export function copilotArgvIndex(argv: readonly string[] | undefined): number {
+  if (!argv?.length) return -1
+  if (isCopilot(argv[0])) return 0
+  if (!NODE.test(base(argv[0]))) return -1
+  let i = 1
+  while (i < argv.length && argv[i]!.startsWith('-')) i++
+  return isCopilot(argv[i]) ? i : -1
+}

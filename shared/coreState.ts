@@ -7,6 +7,7 @@ import { cleanTitle, maskCreds } from './paneTitle'
 import { LABEL, waitOf } from './pm/run'
 import { CODEX_UPDATED_LABEL, codexInstalling } from './codexLaunch'
 import { canonicalCmdAgent, cmdProgramFromArgv } from './cmdAliases'
+import { copilotArgvIndex } from './agentKind'
 
 // keeps_running_after_logout / logout_linger_user: herdr-core 0.1.21+, false when
 // systemd stops the user's programs at logout (no linger); absent elsewhere.
@@ -82,13 +83,15 @@ export function coreState(terminals: CoreTerminal[], machines: CoreMachine[], do
     }
     const activity = coreActivity(terminal)
     const commands = [terminal.template, terminal.status?.app, ...(terminal.foreground?.argv ?? []), ...(terminal.argv ?? [])]
+    // A `copilot` word in argv is Copilot CLI only as its program (`gh copilot` is not).
+    const copilotArgv = copilotArgvIndex(terminal.foreground?.argv) >= 0 || copilotArgvIndex(terminal.argv) >= 0
     // Codex exited after updating itself: a shell now, kept for its restart card.
     const updated = Boolean(terminal.labels?.[CODEX_UPDATED_LABEL]) && !terminal.agent
     const agent = updated ? 'codex'
       : canonicalAgent(terminal.agent)
         ?? declaredAgent(terminal.template) ?? declaredAgent(terminal.status?.app)
         ?? cmdProgramFromArgv(terminal.foreground?.argv) ?? cmdProgramFromArgv(terminal.argv)
-        ?? (commands.map(commandAgent).find(c => c && KNOWN_AGENTS.includes(c)) ?? null)
+        ?? (commands.map(commandAgent).find(c => c && KNOWN_AGENTS.includes(c) && (c !== 'copilot' || copilotArgv)) ?? null)
     if (!result.tabs!.some(t => t.id === tab)) {
       result.tabs!.push({ id: tab, workspace, machine, label: maskCreds(docTab?.name || coreTitle(terminal)), ...(docTab?.name ? { docName: true as const } : {}), number: result.tabs!.length + 1, layout: null })
       if (docTab) order.set(tab, space!.tabs!.indexOf(docTab))

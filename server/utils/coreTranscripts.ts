@@ -10,7 +10,7 @@ import type { ChatResponse, Pane } from '../../shared/types'
 import { DEVIN_PROCESS_SCRIPT, devinProcesses } from './devinProcesses'
 import { createCmdCore } from './commandCodeCore'
 import { geminiArgvIndex } from './geminiSessions'
-import { copilotArgvIndex } from './copilotSessions'
+import { copilotArgvIndex } from '../../shared/agentKind'
 import type { CodexHistory } from './codexDaemon'
 
 type Call = <T>(method: string, params: object, timeout: number) => Promise<T>

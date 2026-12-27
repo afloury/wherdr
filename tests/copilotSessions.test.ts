@@ -96,4 +96,9 @@ it('follows --continue to the one older session written since the start', async 
   expect(await find(['copilot', '--resume'])).toBeNull()
   // No session written since: none.
   expect(await find(['copilot', '--continue'], { at: '/work/elsewhere' })).toBeNull()
+  // The session the pane reported wins over the two candidates.
+  session('44444444-dddd-4ddd-8ddd-dddddddddddd', birth - 86_400_000, { mtimeMs: birth + 3000 })
+  expect(await find(['copilot', '--continue'])).toBeNull()
+  expect(await find(['copilot', '--continue'], { reported: B })).toBe(log(B))
+  expect(await find(['copilot', '--resume'], { reported: C })).toBe(log(C))
 })

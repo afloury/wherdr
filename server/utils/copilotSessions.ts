@@ -1,6 +1,7 @@
 import path from 'node:path'
 import type { MachineFs } from './fsx'
 import { isMissing } from './transcriptReader'
+import { copilotArgvIndex } from '../../shared/agentKind'
 
 // GitHub Copilot CLI (`copilot`): pane → session, read-only. Each session is
 // one folder, `<root>/session-state/<id>/`, holding `workspace.yaml` (its
@@ -20,21 +21,7 @@ export function copilotRoot(env: CopilotEnv, home: string): string | null {
   return path.posix.isAbsolute(base) ? base : null
 }
 
-// Copilot is a native executable `copilot`, started directly or by the npm
-// package's node loader (`node …/bin/copilot` or `…/@github/copilot/npm-loader.js`),
-// which passes its arguments on to the binary. The index of the `copilot`
-// entry in argv, or -1.
-const NODE = /^(?:node|nodejs)(?:\d+)?(?:\.exe)?$/
-const base = (s: string | undefined) => (s || '').split('/').pop() || ''
-const isCopilot = (s: string | undefined) => /^copilot(?:\.exe)?$/.test(base(s)) || /\/@github\/copilot\/npm-loader\.js$/.test(s || '')
-export function copilotArgvIndex(argv: readonly string[] | undefined): number {
-  if (!argv?.length) return -1
-  if (isCopilot(argv[0])) return 0
-  if (!NODE.test(base(argv[0]))) return -1
-  let i = 1
-  while (i < argv.length && argv[i]!.startsWith('-')) i++
-  return isCopilot(argv[i]) ? i : -1
-}
+export { copilotArgvIndex }
 
 // `--session-id <id>`, `--resume[=<id or unique prefix>]` (a bare one opens a
 // picker) and `--continue` (the most recent session of the folder).
@@ -133,13 +120,14 @@ export async function copilotSession(fs: MachineFs, root: string, term: CopilotT
   const names = (await fs.readdir(states).catch(missingAs([] as string[]))).filter(n => SESSION_ID.test(n))
   const isDir = async (name: string) => (await fs.statMany([path.posix.join(states, name)]))[0]?.isDir === true
 
-  // A named session: the folder of that id, or the one that id begins.
+  // A named session: the folder of that id, or the one that id begins. Else
+  // the session the pane reported, over what --continue or the picker took up.
   const named = pin && ('session' in pin || 'resume' in pin) ? ('session' in pin ? pin.session : pin.resume) : null
   if (named) {
     const hits = names.includes(named) ? [named] : 'resume' in pin! ? names.filter(n => n.startsWith(named)) : []
     return hits.length === 1 && await isDir(hits[0]!) ? logOf(path.posix.join(states, hits[0]!)) : null
   }
-  if (!pin && term.reported && SESSION_ID.test(term.reported) && names.includes(term.reported) && await isDir(term.reported))
+  if (term.reported && SESSION_ID.test(term.reported) && names.includes(term.reported) && await isDir(term.reported))
     return logOf(path.posix.join(states, term.reported))
 
   if (!Number.isFinite(term.startedAt) || !cwd) return null
