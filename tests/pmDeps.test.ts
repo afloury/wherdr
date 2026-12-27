@@ -1,9 +1,10 @@
 import { execFileSync, spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { prepareWorktree } from '../server/utils/pmDeps'
+import { LOCK_MARK, prepareWorktree } from '../server/utils/pmDeps'
 import { installLine, nextInstall } from '../shared/pm/sharedInstall'
 import { validateTemplate, type Template, type WorktreeSetup } from '../shared/pm/workflow'
 
@@ -69,6 +70,8 @@ describe('worktree setup', () => {
     expect(r.note).toContain('`mkdir node_modules && echo installed > node_modules/x` ran')
     expect(r.failed).toBeUndefined()
     expect(await fs.readFile(path.join(wt, 'node_modules', 'x'), 'utf8')).toBe('installed\n')
+    // Recorded: the lockfile this install is for, read back where it is a clone's.
+    expect(await fs.readFile(path.join(wt, 'node_modules', LOCK_MARK), 'utf8')).toBe(`${createHash('sha256').update('{"v":2}').digest('hex')}\n`)
     expect((await prepare(w)).log).toBe('') // kept, not run again
   })
 
@@ -95,6 +98,28 @@ describe('worktree setup', () => {
     expect(installLine(nextInstall(s, ok.install!, 'main', 3), 'mac')).toBeUndefined()
     // No folder to share: nothing said of the install.
     expect((await prepare({ share: [] })).install).toBeUndefined()
+  })
+
+  it('a clone pulled but not reinstalled is stale even in the same second; a recorded hash of its lockfile shares it', async () => {
+    const pad = (v: string) => ({ 'node_modules/left-pad': { version: v, resolved: `https://r.example/left-pad-${v}.tgz`, integrity: `sha512-${v}` } })
+    const lock = (v: string) => JSON.stringify({ lockfileVersion: 3, packages: { '': { name: 'x' }, ...pad(v), 'node_modules/@x/other-os': { version: '1.0.0', optional: true } } })
+    const hidden = path.join(repo, 'node_modules', '.package-lock.json')
+    const both = (text: string) => Promise.all([repo, wt].map(d => fs.writeFile(path.join(d, 'package-lock.json'), text)))
+    await both(lock('1.0.0'))
+    await fs.writeFile(hidden, JSON.stringify({ lockfileVersion: 3, packages: pad('1.0.0') })) // another platform's optional one left out
+    expect((await prepare()).install).toEqual({})
+    await fs.rm(path.join(wt, 'node_modules'), { recursive: true })
+
+    await both(lock('1.1.0')) // pulled in the second of the install, npm ci not run again
+    const now = new Date(Math.floor(Date.now() / 1000) * 1000)
+    await Promise.all([hidden, path.join(repo, 'package-lock.json')].map(f => fs.utimes(f, now, now)))
+    const stale = await prepare()
+    expect(stale.install).toEqual({ why: 'stale' })
+    await expect(fs.access(path.join(wt, 'node_modules'))).rejects.toThrow()
+
+    const sha = createHash('sha256').update(lock('1.1.0')).digest('hex')
+    await fs.writeFile(path.join(repo, 'node_modules', LOCK_MARK), `${sha}\n`)
+    expect((await prepare()).install).toEqual({})
   })
 
   it('a failing command: why, with its last output, and it runs again at the next start', async () => {
