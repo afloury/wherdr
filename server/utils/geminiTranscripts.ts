@@ -18,7 +18,7 @@ import { clip } from './transcriptText'
 export interface GeminiLoc { file: string, session: string }
 
 type Json = Record<string, any> // eslint-disable-line @typescript-eslint/no-explicit-any
-interface Tool { id: string, name: string, title: string, status: string, display: string, result: string }
+export interface Tool { id: string, name: string, title: string, status: string, display: string, result: string }
 interface Msg { id: string, type: string, ts: string | null, text: string, thoughts: string[], model: string, tools: Tool[] }
 interface Doc { ino?: number, size: number, read: number, msgs: Map<string, Msg>, steps?: PageStep[], gen?: string }
 
@@ -30,14 +30,14 @@ const HIDDEN = /^(?:\/|\?|<session_context>|<hook_context>)/
 
 
 // A PartListUnion's text: a string, a part, or a list of them.
-function partsText(v: unknown): string {
+export function partsText(v: unknown): string {
   if (typeof v === 'string') return v
   if (Array.isArray(v)) return v.map(partsText).filter(Boolean).join('')
   return v && typeof v === 'object' ? str((v as Json).text) : ''
 }
 
 // A tool's result as the model got it: its functionResponse output or error.
-function resultText(v: unknown): string {
+export function resultText(v: unknown): string {
   const parts = Array.isArray(v) ? v : v ? [v] : []
   return parts.map((p: Json) => {
     const r = p?.functionResponse?.response
@@ -115,7 +115,7 @@ export function applyGeminiRecord(msgs: Map<string, Msg>, r: Json) {
   }
 }
 
-function toolItem(t: Tool, ts: string | null, ref: string): ChatItem {
+export function toolItem(t: Tool, ts: string | null, ref: string): ChatItem {
   const item: ChatItem = { role: 'tool', name: t.name, text: clip(t.title), ts, ref, ...(t.id ? { toolId: t.id } : {}) }
   const out = t.display || t.result
   if (t.status === 'error') return { ...item, out: out || 'Error', error: true }
@@ -145,6 +145,31 @@ export function geminiSteps(msgs: Iterable<Msg>): PageStep[] {
   return steps
 }
 
+/**
+ * Parses each whole JSONL line between `from` and `size`, skipping malformed
+ * ones; returns where the last whole line ends.
+ */
+export async function readRecords(fs: MachineFs, file: string, from: number, size: number, onRecord: (r: Json) => void): Promise<number> {
+  let read = from
+  let carry: Buffer = Buffer.alloc(0)
+  for (let at = from; at < size;) {
+    const chunk = await fs.read(file, at, Math.min(CHUNK, size - at))
+    if (!chunk.length) break
+    const bufStart = at - carry.length
+    at += chunk.length
+    const buf = carry.length ? Buffer.concat([carry, chunk]) : chunk
+    const last = buf.lastIndexOf(10)
+    if (last < 0) { carry = buf; continue }
+    for (const line of buf.subarray(0, last).toString('utf8').split('\n')) {
+      if (!line.trim()) continue
+      try { onRecord(JSON.parse(line)) } catch { /* a malformed line, skipped as the agents do */ }
+    }
+    read = bufStart + last + 1
+    carry = buf.subarray(last + 1)
+  }
+  return read
+}
+
 export function createGeminiTranscripts({ fs = localFs }: { fs?: MachineFs } = {}) {
   const docs = new Map<string, Doc>()
   const reply = createChatReplies('Gemini')
@@ -160,23 +185,7 @@ export function createGeminiTranscripts({ fs = localFs }: { fs?: MachineFs } = {
     if (st.size === doc.size) { remember(docs, file, doc); return doc }
     // Applied to a copy: a failed read leaves the kept list as it was.
     const msgs = new Map([...doc.msgs].map(([id, m]) => [id, { ...m, tools: m.tools.map(t => ({ ...t })) }]))
-    let read = doc.read
-    let carry: Buffer = Buffer.alloc(0)
-    for (let at = doc.read; at < st.size;) {
-      const chunk = await fs.read(file, at, Math.min(CHUNK, st.size - at))
-      if (!chunk.length) break
-      const bufStart = at - carry.length
-      at += chunk.length
-      const buf = carry.length ? Buffer.concat([carry, chunk]) : chunk
-      const last = buf.lastIndexOf(10)
-      if (last < 0) { carry = buf; continue }
-      for (const line of buf.subarray(0, last).toString('utf8').split('\n')) {
-        if (!line.trim()) continue
-        try { applyGeminiRecord(msgs, JSON.parse(line)) } catch { /* a malformed line, as Gemini skips it */ }
-      }
-      read = bufStart + last + 1
-      carry = buf.subarray(last + 1)
-    }
+    const read = await readRecords(fs, file, doc.read, st.size, r => applyGeminiRecord(msgs, r))
     const next: Doc = { ino: st.ino, size: st.size, read, msgs }
     remember(docs, file, next)
     return next

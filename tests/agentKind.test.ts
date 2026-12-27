@@ -54,6 +54,7 @@ it('recognizes Antigravity conversation databases and enables the shared convers
   expect(transcriptKind('/home/user/.gemini/antigravity-cli/conversations/11111111-2222-4333-8444-555555555555.db')).toBe('agy')
   expect(transcriptKind('/home/user/.gemini/antigravity-cli/presence/11111111-2222-4333-8444-555555555555.lock')).toBeNull()
   expect(transcriptKind('/home/user/.gemini/tmp/project/chats/session-2026-01-01T00-10-11111111.jsonl')).toBe('gemini')
+  expect(transcriptKind('/home/user/.qwen/projects/-work-project/chats/11111111-2222-4333-8444-555555555555.jsonl')).toBe('qwen')
 })
 
 it('recognizes Command Code transcripts and enables the shared conversation view', async () => {

@@ -65,6 +65,14 @@ function confirmedGeminiInput(lines: string[]): boolean {
   return top >= 0 && end > top + 1 && /^\s*[>!*]\s/.test(lines[top + 1]!)
 }
 
+// Qwen Code 0.32's field: a `───…` row, the prompt (`>`, `!` in shell mode,
+// `*` in YOLO mode) and its draft lines, a `───…` row that may end in the mode.
+function confirmedQwenInput(lines: string[]): boolean {
+  const end = lines.findLastIndex(l => /^\s*─{8,}/.test(l))
+  const top = lines.findLastIndex((l, i) => i < end && /^\s*─{8,}\s*$/.test(l))
+  return top >= 0 && end > top + 1 && /^\s*[>!*]\s/.test(lines[top + 1]!)
+}
+
 // Search the full field, including long drafts and wrapped status bars. Native
 // recognition runs first, so a recognized menu cursor never becomes a field.
 export function confirmedInput(text: string, agent?: string | null): boolean {
@@ -72,6 +80,7 @@ export function confirmedInput(text: string, agent?: string | null): boolean {
   if (agent === 'pi') return confirmedPiInput(lines)
   if (agent === 'opencode') return confirmedOpencodeInput(lines)
   if (agent === 'gemini') return confirmedGeminiInput(lines)
+  if (agent === 'qwen') return confirmedQwenInput(lines)
   const at = lines.findLastIndex(l => /^\s*[❯›](?:\s|$)/.test(l) || /^!(?:\s|$)/.test(l) || /^╰─(?:\s|$)/.test(l)
     || (agent === 'devin' && /^\s*❭(?:\s|$)/.test(l)) || (agent === 'agy' && /^\s*>(?:\s|$)/.test(l)))
   if (at < 0) return false

@@ -34,6 +34,8 @@ import { isSqliteUnsupported } from './sqliteDb'
 import { opencodeDbPath, opencodeSelect, opencodeSession } from './opencodeSessions'
 import { geminiArgvIndex, geminiRoot, geminiSession } from './geminiSessions'
 import { createGeminiTranscripts } from './geminiTranscripts'
+import { qwenArgvIndex, qwenRoot, qwenSession } from './qwenSessions'
+import { createQwenTranscripts } from './qwenTranscripts'
 import { openClaudeJobs, readParsedJobs } from './claudeJobs'
 import { readOmpJobs } from './ompJobs'
 
@@ -1721,6 +1723,7 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
   // OpenCode panes whose machine cannot read OpenCode (no binary, no node:sqlite).
   const opencodeUnsupported = new Set<string>()
   const gemini = createGeminiTranscripts({ fs })
+  const qwen = createQwenTranscripts({ fs })
   const pi = createPiTranscripts({ home, fs, herdr, parse: (lines, h, cwd) => parseOmp(lines, h, [], cwd, 'pi') })
   // File -> state (size, generation) and when this server first saw it, for
   // whole-second mtimes (see SETTLE_MS); `file|size|gen` -> checksum of the
@@ -1810,8 +1813,8 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
   // ------------------------------------------------------------ localisation
   // Antigravity's binary and core's agent label use several names. OpenCode
   // is one compiled binary, `opencode` (its npm launcher is a node script).
-  // Gemini is a node script, matched past node's flags (geminiArgvIndex).
-  const PROCESS_NAMES: Record<string, string[]> = { agy: ['agy', 'antigravity', 'antigravity-cli'], hermes: ['hermes'], opencode: ['opencode'], gemini: [] }
+  // Gemini and Qwen Code are node scripts, matched past node's flags.
+  const PROCESS_NAMES: Record<string, string[]> = { agy: ['agy', 'antigravity', 'antigravity-cli'], hermes: ['hermes'], opencode: ['opencode'], gemini: [], qwen: [] }
   async function paneProcess(paneId: string, kind: string) {
     const r = await herdr('pane.process_info', { pane_id: paneId }, 4000)
     const procs: Json[] = (r.process_info && r.process_info.foreground_processes) || []
@@ -1819,8 +1822,8 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
     // Hermes is a Python script: `python …/bin/hermes`.
     const match = procs.find(p => names.includes(p.name) || names.includes(path.basename((p.argv && p.argv[0]) || ''))
       || (kind === 'hermes' && names.includes(path.basename((p.argv && p.argv[1]) || '')))
-      || (kind === 'gemini' && geminiArgvIndex(p.argv) >= 0))
-    return match || (['devin', 'agy', 'hermes', 'opencode', 'gemini'].includes(kind) ? null : procs[0]) || null
+      || (kind === 'gemini' && geminiArgvIndex(p.argv) >= 0) || (kind === 'qwen' && qwenArgvIndex(p.argv) >= 0))
+    return match || (['devin', 'agy', 'hermes', 'opencode', 'gemini', 'qwen'].includes(kind) ? null : procs[0]) || null
   }
 
   const encodeCwd = (cwd: string) => cwd.replace(/[^A-Za-z0-9]/g, '-')
@@ -2153,6 +2156,12 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
         const root = geminiRoot({}, home)
         const proc = root ? await paneProcess(pane.id, 'gemini') : null
         const file = proc ? await geminiSession(fs, root!, { argv: proc.argv, argvExact: proc.argvExact, cwd: proc.cwd || pane.cwd, startedAt: proc.startedAt }) : null
+        if (file) loc = { file, session: path.basename(file, '.jsonl') }
+      } else if (pane.agent === 'qwen') {
+        // The session the process names, never a guess.
+        const root = qwenRoot({}, home)
+        const proc = root ? await paneProcess(pane.id, 'qwen') : null
+        const file = proc ? await qwenSession(fs, root!, { pid: proc.pid, argv: proc.argv, argvExact: proc.argvExact, cwd: proc.cwd || pane.cwd, startedAt: proc.startedAt }) : null
         if (file) loc = { file, session: path.basename(file, '.jsonl') }
       } else if (pane.agent === 'codex') loc = await locateCodexPane(pane)
       else if (pane.agent === 'pi') loc = await pi.locate(pane, true)
@@ -2538,6 +2547,7 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
     if (pane.agent === 'hermes') return hermes.search(hermesLoc(loc), query, deadline)
     if (pane.agent === 'opencode') return opencode.search(opencodeLoc(loc), query, deadline)
     if (pane.agent === 'gemini') return gemini.search(loc, query, deadline)
+    if (pane.agent === 'qwen') return qwen.search(loc, query, deadline)
     if (pane.agent === 'pi') return pi.search(loc, query, deadline)
     // The transcript path tells the real kind (closed agent mislabeled).
     const kind = transcriptKind(loc.file) || pane.agent
@@ -2623,10 +2633,10 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
       for (const item of r.items || []) if (item.role === 'assistant' && item.ref) replyKeys.set(item, `opencode:${r.session}:${item.ref}`)
       return r
     }
-    if (pane.agent === 'gemini') {
-      const r = await gemini.chat(loc, opts)
+    if (pane.agent === 'gemini' || pane.agent === 'qwen') {
+      const r = await (pane.agent === 'qwen' ? qwen : gemini).chat(loc, opts)
       if (!r.available) { locCache.delete(pane.id); lastLoc.delete(pane.id) }
-      for (const item of r.items || []) if (item.role === 'assistant' && item.ref) replyKeys.set(item, `gemini:${r.session}:${item.ref}`)
+      for (const item of r.items || []) if (item.role === 'assistant' && item.ref) replyKeys.set(item, `${pane.agent}:${r.session}:${item.ref}`)
       return r
     }
     if (pane.agent === 'pi') {
@@ -2781,7 +2791,7 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
     // short-preview path carries generation evidence.
     if (pane.agent === 'cmd') return null
     if (pane.agent === 'agy' || pane.agent === 'hermes' || pane.agent === 'opencode' || pane.agent === 'pi') return null // SQLite or branched tree, not linear JSONL.
-    if (pane.agent === 'gemini') return null // Upserted messages: the end alone is not the conversation.
+    if (pane.agent === 'gemini' || pane.agent === 'qwen') return null // Upserted messages or a branched tree: the end alone is not the conversation.
     if (!hasTranscript(pane.agent)) return null
     const loc = await locate(pane)
     if (!loc) return null
@@ -2824,7 +2834,7 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
     if (!loc || path.basename(loc.file) !== fileId) return null
     if (pane.agent === 'devin') return devin.image({ ...pane, agentSession: loc.session }, fileId, ref, index)
     if (pane.agent === 'agy') return agy.image({ ...pane, agentSession: loc.session }, fileId, ref, index)
-    if (pane.agent === 'hermes' || pane.agent === 'opencode' || pane.agent === 'gemini') return null
+    if (pane.agent === 'hermes' || pane.agent === 'opencode' || pane.agent === 'gemini' || pane.agent === 'qwen') return null
     const m = /^(\d+):(\d+)$/.exec(String(ref || ''))
     if (!m) return null
     const off = Number(m[1])
@@ -2889,9 +2899,9 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
       const loc = await locate(pane)
       return loc ? pi.model(loc) : null
     }
-    if (pane.agent === 'gemini') {
+    if (pane.agent === 'gemini' || pane.agent === 'qwen') {
       const loc = await locate(pane)
-      return loc ? gemini.model(loc) : null
+      return loc ? (pane.agent === 'qwen' ? qwen : gemini).model(loc) : null
     }
     if (!pane.agent || !['claude', 'codex', 'omp', 'cmd'].includes(pane.agent)) return null
     const loc = await locate(pane)
