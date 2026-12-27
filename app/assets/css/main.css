@@ -3554,7 +3554,7 @@ body.kb .interactive-terminal { top: var(--vv-top, 0px); bottom: auto; height: v
 .slash-row.active { color: var(--text); background: var(--surface-2); }
 .slash-row.active::before { background: var(--mauve); }
 .slash-name { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 13px/1.4 var(--mono); color: var(--text); }
-.slash-hint { flex: none; font: 11px/1.4 var(--mono); color: var(--dim); }
+.slash-hint { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 11px/1.4 var(--mono); color: var(--dim); }
 .slash-desc { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 12.5px/1.4 var(--sans); color: var(--text-3); }
 .slash-kind { flex: none; margin-left: auto; font: 400 10.5px/1.2 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--dim); }
 .slash-state { display: flex; flex-direction: column; gap: 9px; padding: 12px 14px; }

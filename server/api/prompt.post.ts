@@ -1,3 +1,4 @@
+import { MESSAGE_BODY_MAX } from '../utils/coreInput'
 import { userMessageTo } from '../utils/pmCoordinator'
 import { pmStore } from '../utils/pmStore'
 import { userWrote } from '../utils/pmTalk'
@@ -30,4 +31,4 @@ export default defineApi(async (_event, b) => {
     },
     () => userRepliedTo(pmStore(), p?.coreAddress, text, Date.now(), target ?? null),
   )
-})
+}, { max: MESSAGE_BODY_MAX })

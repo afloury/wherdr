@@ -41,10 +41,15 @@ const SCRIPT_EXTS = new Set(['sh', 'bash', 'zsh', 'fish', 'py', 'rb', 'js', 'mjs
 // `./script --flag`, `/opt/bin/tool -v`): a command, not a path. A space inside
 // a folder name (`/Users/me/My Files/a.txt`) is not an argument: after the
 // path, only an option or a script's arguments say it is a command.
+// A script also when it is relative (`scripts/deploy.sh prod`) or its folders
+// hold spaces (`~/My Tools/update.sh 3.2.2`): its name ends at its extension.
+const SCRIPT_HEAD = new RegExp(`^([^\\s/]+/\\S*?|(?:/|~/|\\.{1,2}/).*?)\\.(?:${[...SCRIPT_EXTS].join('|')})(?=\\s+\\S)`, 'i')
 export function pathCommand(code: string): boolean {
   const raw = String(code || '').trim()
   const m = /^(\S+)\s+(\S[\s\S]*)$/.exec(raw)
   if (!m || raw.length > 1024 || /[\0\n\r]/.test(raw)) return false
+  const script = SCRIPT_HEAD.exec(raw)?.[0]
+  if (script && pathCandidate(script)) return true
   const [, head, rest] = m as unknown as [string, string, string]
   if (!/^(?:\/|~\/|\.{1,2}\/)/.test(head) || !pathCandidate(head)) return false
   if (head.startsWith('.')) return true

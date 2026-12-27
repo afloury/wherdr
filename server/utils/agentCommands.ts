@@ -278,13 +278,15 @@ function resolveGemini(files: GeminiFile[]): GeminiFile[] {
     return name
   }
   for (const f of files) {
-    if (!seen.has(f.name)) {
+    // A file named like one renamed before ("user.clear") does not take its place.
+    if (!seen.has(f.name) && !held.has(f.name)) {
       seen.add(f.name)
       held.set(f.name, f)
       continue
     }
     const name = renamed(f)
-    const owner = held.get(f.name)
+    // Only a file that kept its own name is renamed; one renamed already stays.
+    const owner = seen.has(f.name) ? held.get(f.name) : null
     if (owner) {
       const to = renamed(owner)
       held.delete(f.name)

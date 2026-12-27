@@ -1325,7 +1325,7 @@ function choiceRef(btn: HTMLElement): Reference | null {
   if (btn.dataset.q) return pointRef(btn.dataset.q, b.time, b.rid)
   // Quoted to the message: a card after the first adds its rank (utils/questionReply.ts markChoices).
   const card = btn.closest<HTMLElement>('.w-choices, .w-questions')?.dataset.card || null
-  return { ...messageRef(b.text.replace(/^```wherdr\n[\s\S]*?^```$/gm, ''), b.time, b.rid), n: card }
+  return { ...messageRef(b.text, b.time, b.rid), n: card }
 }
 function sentAnswer(key: string, ref: Reference): string | null {
   const at = blocks.value.findIndex(b => b.key === key)
