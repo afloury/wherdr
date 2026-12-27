@@ -607,7 +607,7 @@ async function startOnce(deps: PmLaunchDeps, id: unknown, { handover, revive, mo
   const skills = await linkSkills(deps, store, on, p, machine, paths.worktree, home)
   if (skills) task = await store.logTask(task, 'engine', skills)
   // The project's worktree setup (files copied, folders shared, its command); a failed command: the user's turn.
-  const setup = await prepareWorktree(deps, on, repo, paths.worktree, t, installCache(home, pmDir(), p.key))
+  const setup = await prepareWorktree(deps, on, repo, paths.worktree, t, installCache(home, pmDir(), p.key), startRef ?? base)
   if (setup.log) task = await store.logTask(task, 'engine', setup.log)
   // The project's shared install on this machine, and the card's badge when this task installs its own.
   if (setup.install) {

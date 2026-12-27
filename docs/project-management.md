@@ -327,7 +327,16 @@ its message under the field and keeps what you typed.
     holds an install for the worktree's very lockfile, the folders are copied
     from there (the log says *shared node_modules from the install cache*),
     whatever branch the clone is on; the clone is never touched. The last 3
-    entries used are kept, older ones removed. *Share no folder* shares none (`"share": []`): the setup
+    entries used are kept, older ones removed. When neither the cache nor the
+    clone has it and a *Setup command* is set, wherdr builds the cache's entry
+    once: from the base branch's lockfile and manifests only (every
+    `package.json`, for workspaces; not its sources), with the setup command,
+    while tasks started at the same time wait for that one install, then all
+    share it (*built the install cache with … (N s)*). A build that fails
+    or runs past the *Time limit* (then ended with all it started)
+    leaves no entry, is not tried again for that lockfile for a day, and the
+    task runs the command in its own worktree instead (*install cache not
+    built*); so does a task whose branch changed the lockfile. *Share no folder* shares none (`"share": []`): the setup
     command then runs for every new task.
   - *Setup command*: run in the worktree, such as `npm ci --prefer-offline`,
     when a folder could not be shared (the task's branch changed the lockfile,
