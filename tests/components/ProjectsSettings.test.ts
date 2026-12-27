@@ -41,13 +41,14 @@ registerEndpoint('/api/pm/overview', async (event) => {
   return { error: 'Overview unavailable' }
 })
 let saved: Record<string, unknown> = { protected: ['main'] } // the guards as saved
+let worktree: Record<string, unknown> = { share: [] } // the worktree setup as saved: each field sent merged
 // A read answers with the guards saved when it came in; held while `reads` is set (each waits for its own release).
 let reads: (() => void)[] | null = null
 registerEndpoint('/api/pm/project', async (event) => {
   const inherited = state.projects.find(p => p.key === getQuery(event).key)?.workspace // a member runs its workspace's
   const guards = { ...saved }
   if (reads) await new Promise<void>(r => reads!.push(r))
-  return { project: state.projects[0], workflow: { id: 'web', steps: [], taskTypes: {}, guards, prefs: { agent: 'claude', model: 'sonnet' }, worktree: { share: [] } }, log: [], ...(inherited ? { inherited } : {}) }
+  return { project: state.projects[0], workflow: { id: 'web', steps: [], taskTypes: {}, guards, prefs: { agent: 'claude', model: 'sonnet' }, worktree: { ...worktree } }, log: [], ...(inherited ? { inherited } : {}) }
 })
 registerEndpoint('/api/pm/branches', () => ({ branches: [], current: 'main', local: ['main'] })) // no origin
 // A member's overrides (shared/pm/workspace.ts): a field sent becomes its own; follow gives back the workspace's value.
@@ -64,7 +65,8 @@ let refuse = ''
 registerEndpoint('/api/pm/project-update', { method: 'POST', handler: async (event) => {
   const b = await readBody(event)
   calls.push({ url: '/api/pm/project-update', body: b })
-  if (!refuse) return edit(b, { ...own(b), ...(b.name !== undefined ? { name: b.name as string } : {}), ...(b.base !== undefined ? { base: b.base as string } : {}), ...(b.releaseIdleMinutes !== undefined ? { releaseIdleMinutes: b.releaseIdleMinutes as number } : {}), ...(b.branchName !== undefined ? { branchName: b.branchName as string } : {}), ...(b.newKey ? { label: b.newKey as string } : {}), ...(b.stopWoken !== undefined ? { stopWoken: b.stopWoken as boolean ?? undefined } : {}) })
+  if (!refuse) worktree = Object.fromEntries(Object.entries({ ...worktree, ...b.worktree as object }).filter(([k, v]) => (Array.isArray(v) ? v.length || k === 'share' : v !== '' && v !== null)))
+  if (!refuse) return edit(b, { ...(b.onStateChange !== undefined ? { onStateChange: b.onStateChange as Project['onStateChange'] } : {}), ...own(b), ...(b.name !== undefined ? { name: b.name as string } : {}), ...(b.base !== undefined ? { base: b.base as string } : {}), ...(b.releaseIdleMinutes !== undefined ? { releaseIdleMinutes: b.releaseIdleMinutes as number } : {}), ...(b.branchName !== undefined ? { branchName: b.branchName as string } : {}), ...(b.newKey ? { label: b.newKey as string } : {}), ...(b.stopWoken !== undefined ? { stopWoken: b.stopWoken as boolean ?? undefined } : {}) })
   setResponseStatus(event, 400)
   return { error: refuse }
 } })
@@ -91,7 +93,7 @@ post('/api/pm/project-visibility', b => edit(b, { visibility: { value: b.value a
 
 const inSheet = (id: string) => document.body.querySelector<HTMLElement>(`[data-testid="${id}"]`)
 let mounted: { unmount: () => void } | null = null
-afterEach(() => { mounted?.unmount(); mounted = null; reset(); refuse = ''; saved = { protected: ['main'] }; saveGate = Promise.resolve(); reads = null; newAgentOpen.value = false; newProjectOpen.value = false; gate = Promise.resolve(); down = false })
+afterEach(() => { mounted?.unmount(); mounted = null; reset(); refuse = ''; saved = { protected: ['main'] }; worktree = { share: [] }; saveGate = Promise.resolve(); reads = null; newAgentOpen.value = false; newProjectOpen.value = false; gate = Promise.resolve(); down = false })
 
 // WHR-328: while the overview loads, no off switch and no empty list: skeletons,
 // the buttons disabled; a failed read shows its error and Try again.
@@ -197,8 +199,8 @@ it('opens the project sheet on the URL\'s tab; Guards saves a branch added; Gene
   document.querySelector<HTMLElement>('[data-testid="pm-reach-pick-DOC"]')!.click()
   await vi.waitFor(() => expect(calls[0]).toEqual({ url: '/api/pm/project-update', body: {
     // Only what changed: the agents left alone are not sent (a member's never become its own).
-    key: 'WEB', name: 'Website', reach: [{ project: 'DOC', level: 'read' }],
-    worktree: { copy: ['.env', 'config/local.json'], share: [], lockfile: '', command: '', timeout: '' }, // share none kept
+    // Each worktree field and project's reach on its own: another device's change to another one stays.
+    key: 'WEB', name: 'Website', reach: { DOC: 'read' }, worktree: { copy: ['.env', 'config/local.json'] },
   } }))
 
   await vi.waitFor(() => expect(inSheet('pm-general')!.getAttribute('aria-busy')).toBe('false'))
@@ -285,7 +287,7 @@ it('the General tab saves by itself: typed text after a pause or on blur, a swit
 
   inSheet('pm-setup-no-share')!.click() // a switch: at once
   await vi.waitFor(() => expect(calls).toHaveLength(3))
-  expect((calls[2]!.body.worktree as Record<string, unknown>).share).toBeUndefined()
+  expect(calls[2]!.body.worktree).toEqual({ share: null }) // null: node_modules again
 
   type('pm-setup-timeout', '99m') // invalid: shown, not sent
   field('pm-setup-timeout').dispatchEvent(new FocusEvent('focusout', { bubbles: true }))

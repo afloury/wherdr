@@ -201,6 +201,13 @@ while it saves. An invalid value (a time limit over 10m) says why under the
 field and nothing is saved until it is fixed; a save the server refuses shows
 its message under the field and keeps what you typed.
 
+Each save sends only the fields you changed: an agent's model, one worktree
+setup field, one project's level in Other projects this coordinator may act
+on. Another device's change to another field stays, and the form shows it
+once nothing waits to be sent. Until the project's settings are read, the
+tab shows grey blocks; if that read fails, it says why with *Retry*, and
+nothing can be changed (a blank form saved would wipe every field).
+
 - **Name**, **Key** and **Color**. Task ids start with the key. Change it and every task,
   old ones too, shows the new key: on the board, and in what wherdr writes for you
   and its agents (wakes, notifications, task logs, PR titles, `wherdr pm` outputs,
