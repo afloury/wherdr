@@ -2,26 +2,51 @@
 // shell code block (```bash, ```console, or no language but command lines)
 // and inline code that reads as a command (`! gh pr merge 5`, `$ make`,
 // `npm test`). The command is returned without the prompt the agent wrote
-// in front of it ("! " for Claude Code's shell mode, "$ ", "❯ "), and a
+// in front of it ("! " for Claude Code's shell mode, "$ ", "% ", "❯ ", and
+// root's "# " in a console transcript, where it is no comment), and a
 // console transcript keeps its prompted lines only (the rest is output).
 import { pathCommand } from '../../shared/filePaths'
 import { codeKind } from './codeKind'
 
 const SHELL_LANGS: Record<string, true> = { bash: true, sh: true, zsh: true, shell: true, console: true, shellsession: true }
-// "! cmd", "!cmd", "$ cmd", "❯ cmd"; never "$VAR" or "!=".
-const PROMPT = /^\s*(?:!(?=\s*[^\s=])\s*|\$\s+|❯\s+)/
+// "! cmd", "!cmd", "$ cmd", "% cmd", "❯ cmd"; never "$VAR" or "!=".
+const PROMPT = /^\s*(?:!(?=\s*[^\s=])\s*|[$%]\s+|❯\s+)/
+const ROOT_PROMPT = /^\s*(?:!(?=\s*[^\s=])\s*|[$%#]\s+|❯\s+)/
+const TRANSCRIPT_LANGS: Record<string, true> = { console: true, shellsession: true }
 
-// Prompted lines and the lines they continue (trailing "\"); every line when
-// none is prompted. Blank lines around the command are dropped.
-function commandLines(lines: string[]): string | null {
-  const prompted = lines.some(l => PROMPT.test(l))
+// The quote a line of a command leaves open, from `quote` open at its start
+// (a comment left out). A backslash escapes the next character outside
+// quotes and in double quotes; in single quotes it is literal, as in sh.
+function openQuote(line: string, quote: string | null): string | null {
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i]!
+    if (c === '\\' && quote !== '\'') i++
+    else if (quote) { if (c === quote) quote = null }
+    else if (c === '"' || c === '\'') quote = c
+    else if (c === '#' && (!i || /\s/.test(line[i - 1]!))) break
+  }
+  return quote
+}
+
+// Prompted lines and the lines they continue (trailing "\", a string left
+// open); every line when none is prompted, a "$ " inside a string included.
+// Blank lines around the command are dropped.
+function commandLines(lines: string[], prompt = PROMPT): string | null {
+  let quote: string | null = null
+  const prompted = lines.some((l) => {
+    if (!quote && prompt.test(l)) return true
+    quote = openQuote(l, quote)
+    return false
+  })
   const out: string[] = []
   let cont = false
+  quote = null
   for (const line of lines) {
     if (!prompted || cont) out.push(line)
-    else if (PROMPT.test(line)) out.push(line.replace(PROMPT, ''))
+    else if (prompt.test(line)) out.push(line.replace(prompt, ''))
     else continue
-    cont = prompted && /\\\s*$/.test(line)
+    quote = openQuote(line, quote)
+    cont = prompted && (/\\\s*$/.test(line) || quote !== null)
   }
   const text = out.join('\n').replace(/^\s*\n|\s+$/g, '')
   return text.trim() ? text : null
@@ -31,7 +56,7 @@ function commandLines(lines: string[]): string | null {
 export function blockCommand(code: string, lang?: string | null): string | null {
   const l = String(lang || '').trim().split(/\s/)[0]!.toLowerCase()
   const lines = String(code || '').split('\n')
-  if (SHELL_LANGS[l]) return commandLines(lines)
+  if (SHELL_LANGS[l]) return commandLines(lines, TRANSCRIPT_LANGS[l] ? ROOT_PROMPT : PROMPT)
   if (l) return null
   // No language: every logical line (continuations joined, comments left
   // out) must read as a command, unless the lines carry a prompt.
@@ -46,7 +71,7 @@ export function blockCommand(code: string, lang?: string | null): string | null 
 export function inlineCommand(code: string): string | null {
   const s = String(code || '').trim()
   if (!s || s.includes('\n')) return null
-  const m = s.match(/^([!$❯])(\s*)(.+)$/)
+  const m = s.match(/^([!$❯]|%(?=\s))(\s*)(.+)$/)
   if (m) {
     const rest = m[3]!.trim()
     // "! cmd" / "$ cmd" are commands as written; "!cmd" only when cmd reads as one.

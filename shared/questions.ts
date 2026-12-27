@@ -83,7 +83,7 @@ export function decisionRows(header: string[], rows: string[][]): DecisionRow[] 
   const column = (i: number) => body.map(r => r[i]!)
   const label = (cell: string) => cell.replace(/[.)]$/, '')
   const num = head.findIndex((h, i) => NUM_HEAD.test(h) && column(i).every(c => NUM_CELL.test(c))
-    && new Set(column(i).map(c => label(c).toLowerCase())).size === body.length)
+    && new Set(column(i).map(c => label(c).toLowerCase().replace(/\d+/, d => String(Number(d))))).size === body.length)
   if (num < 0) return null
   const others = head.map((_, i) => i).filter(i => i !== num)
   const advice = others.filter(i => ADVICE_HEAD.test(head[i]!))
