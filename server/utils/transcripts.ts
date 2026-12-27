@@ -34,6 +34,7 @@ import { isSqliteUnsupported } from './sqliteDb'
 import { opencodeDbPath, opencodeSelect, opencodeSession } from './opencodeSessions'
 import { geminiArgvIndex, geminiRoot, geminiSession } from './geminiSessions'
 import { createGeminiTranscripts } from './geminiTranscripts'
+import { copilotArgvIndex, copilotRoot, copilotSession } from './copilotSessions'
 import { openClaudeJobs, readParsedJobs } from './claudeJobs'
 import { readOmpJobs } from './ompJobs'
 
@@ -1810,8 +1811,9 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
   // ------------------------------------------------------------ localisation
   // Antigravity's binary and core's agent label use several names. OpenCode
   // is one compiled binary, `opencode` (its npm launcher is a node script).
-  // Gemini is a node script, matched past node's flags (geminiArgvIndex).
-  const PROCESS_NAMES: Record<string, string[]> = { agy: ['agy', 'antigravity', 'antigravity-cli'], hermes: ['hermes'], opencode: ['opencode'], gemini: [] }
+  // Gemini is a node script, matched past node's flags (geminiArgvIndex);
+  // Copilot a binary or its npm node loader (copilotArgvIndex), never `gh copilot`.
+  const PROCESS_NAMES: Record<string, string[]> = { agy: ['agy', 'antigravity', 'antigravity-cli'], hermes: ['hermes'], opencode: ['opencode'], gemini: [], copilot: [] }
   async function paneProcess(paneId: string, kind: string) {
     const r = await herdr('pane.process_info', { pane_id: paneId }, 4000)
     const procs: Json[] = (r.process_info && r.process_info.foreground_processes) || []
@@ -1819,8 +1821,9 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
     // Hermes is a Python script: `python …/bin/hermes`.
     const match = procs.find(p => names.includes(p.name) || names.includes(path.basename((p.argv && p.argv[0]) || ''))
       || (kind === 'hermes' && names.includes(path.basename((p.argv && p.argv[1]) || '')))
-      || (kind === 'gemini' && geminiArgvIndex(p.argv) >= 0))
-    return match || (['devin', 'agy', 'hermes', 'opencode', 'gemini'].includes(kind) ? null : procs[0]) || null
+      || (kind === 'gemini' && geminiArgvIndex(p.argv) >= 0)
+      || (kind === 'copilot' && copilotArgvIndex(p.argv) >= 0))
+    return match || (['devin', 'agy', 'hermes', 'opencode', 'gemini', 'copilot'].includes(kind) ? null : procs[0]) || null
   }
 
   const encodeCwd = (cwd: string) => cwd.replace(/[^A-Za-z0-9]/g, '-')
@@ -2154,6 +2157,14 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
         const proc = root ? await paneProcess(pane.id, 'gemini') : null
         const file = proc ? await geminiSession(fs, root!, { argv: proc.argv, argvExact: proc.argvExact, cwd: proc.cwd || pane.cwd, startedAt: proc.startedAt }) : null
         if (file) loc = { file, session: path.basename(file, '.jsonl') }
+      } else if (pane.agent === 'copilot') {
+        // The session folder the terminal writes to, never a guess. Read by no
+        // view yet (copilot is not a transcript agent); COPILOT_HOME is not
+        // read from its process yet.
+        const root = copilotRoot({}, home)
+        const proc = root ? await paneProcess(pane.id, 'copilot') : null
+        const file = proc ? await copilotSession(fs, root!, { argv: proc.argv, argvExact: proc.argvExact, cwd: proc.cwd || pane.cwd, startedAt: proc.startedAt, reported: pane.agentSession }) : null
+        if (file) loc = { file, session: path.basename(path.dirname(file)) }
       } else if (pane.agent === 'codex') loc = await locateCodexPane(pane)
       else if (pane.agent === 'pi') loc = await pi.locate(pane, true)
       else if (pane.agentSession) {
@@ -2824,7 +2835,7 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
     if (!loc || path.basename(loc.file) !== fileId) return null
     if (pane.agent === 'devin') return devin.image({ ...pane, agentSession: loc.session }, fileId, ref, index)
     if (pane.agent === 'agy') return agy.image({ ...pane, agentSession: loc.session }, fileId, ref, index)
-    if (pane.agent === 'hermes' || pane.agent === 'opencode' || pane.agent === 'gemini') return null
+    if (pane.agent === 'hermes' || pane.agent === 'opencode' || pane.agent === 'gemini' || pane.agent === 'copilot') return null
     const m = /^(\d+):(\d+)$/.exec(String(ref || ''))
     if (!m) return null
     const off = Number(m[1])
