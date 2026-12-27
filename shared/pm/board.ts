@@ -146,8 +146,10 @@ export function cardOf(task: Task, plan: PlannedStep[], runs: Run[], now = Date.
   // In the merge queue, waiting its turn or out of line: a refused merge is the queue's, not the user's.
   const queue = task.queue && !s?.done ? task.queue : undefined
   const queueOut = queue ? task.queueOut : undefined
-  // A refused merge out of line is the user's: the engine does not try it again at that commit.
-  const queued = (queue ?? 0) > 1 || (!!queueOut && !queueOut.startsWith(MERGE_REFUSED))
+  // A refused merge out of line (red CI past the agent's fixes too) is the user's, whatever its place:
+  // the engine does not try it again at that commit.
+  const refused = !!queueOut?.startsWith(MERGE_REFUSED)
+  const queued = !refused && ((queue ?? 0) > 1 || !!queueOut)
   // Just updated with its base: the user's turn waits for GitHub's read of the new commit (prUpdating).
   const settling = !!s?.caughtUp && !caughtUpSettled(s.caughtUp, undefined, now)
   const needsHuman = s?.done || task.stopped ? undefined : needsHumanOpen(task)

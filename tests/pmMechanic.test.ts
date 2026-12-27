@@ -215,9 +215,12 @@ describe('mechanical moves', () => {
         const t = task({ step: { ...st, yourTurn: redOutTurn(['unit']) }, mech: { ...mech, [next.key]: 3 } })
         const out = queueOut({ ...f, task: t })
         expect(inMergeQueue(t, p, guards, redPr)).toBe(true)
-        const c = cardOf({ ...t, queue: 1, queueOut: out }, p, [], 4)
-        expect(c.yourTurn).toBe('Checks failed (unit)')
-        expect(toHandle([c])).toHaveLength(1)
+        // First in line or behind another task: the user's all the same.
+        for (const queue of [1, 2]) {
+          const c = cardOf({ ...t, queue, queueOut: out }, p, [], 4)
+          expect(c.yourTurn).toBe('Checks failed (unit)')
+          expect(toHandle([c])).toHaveLength(1)
+        }
       }
     })
 
