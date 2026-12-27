@@ -146,26 +146,31 @@ while [ $# -gt 0 ]; do
   o=$((o + $3)); shift 3
 done`
 
-// A copy's record, the folder <conversation>.wherdr-move beside it: `id` (the move's), `made` (each file the
-// copy writes, and each folder made for them) and `was/` (those files as they were before, set aside).
+// A copy's record, the folder <conversation>.wherdr-move beside it: `id` (the move's, written once the lists
+// below exist), `new` (the files it writes that were not there), `set` (those that were, each listed before it
+// is set aside in `was/`) and `dirs` (the folders made for them). Nothing else is ever removed: a file in `set`
+// whose copy is not in `was/` was never moved, and stays as it is.
 // back <record> <folder of the conversation>: those files as they were, the folders made gone when empty.
 const PUT_BACK = `back() {
-  list=$(sort -ru "$1/made") || return 1
-  printf '%s\\n' "$list" | while IFS= read -r p; do
-    [ -n "$p" ] || continue
+  [ -f "$1/new" ] && [ -f "$1/set" ] && [ -f "$1/dirs" ] || return 1
+  while IFS= read -r p; do [ -d "$p" ] && [ ! -L "$p" ] || rm -f "$p"; done < "$1/new"
+  while IFS= read -r p; do
     w=$1/was/\${p#"$2"/}
-    if [ -e "$w" ] || [ -L "$w" ]; then rm -f "$p"; mv "$w" "$p" || exit 1
-    elif [ ! -d "$p" ] || [ -L "$p" ]; then rm -f "$p"; fi
-  done || return 1
+    [ -e "$w" ] || [ -L "$w" ] || continue
+    if [ -d "$p" ] && [ ! -L "$p" ]; then rmdir "$p" || return 1; else rm -f "$p"; fi
+    mv "$w" "$p" || return 1
+  done < "$1/set"
+  dirs=$(sort -ru "$1/dirs")
   rm -rf "$1"
-  printf '%s\\n' "$list" | while IFS= read -r p; do [ ! -d "$p" ] || [ -L "$p" ] || rmdir "$p" 2>/dev/null; done
+  printf '%s\\n' "$dirs" | while IFS= read -r p; do [ -z "$p" ] || [ ! -d "$p" ] || [ -L "$p" ] || rmdir "$p" 2>/dev/null; done
   return 0
 }`
 const RECORD = `s=\${1%.jsonl}.wherdr-move d=\${1%/*}
 case $1 in *?.jsonl) ;; *) exit 0;; esac`
 // Before a copy to the conversation $2 (under $1, conversationRoot) for the move $3: the files it writes
-// (its input, one per line, the conversation first) recorded, those already there set aside. A former
-// record (its end not heard) is put back first.
+// (its input, one per line, the conversation first) recorded, those already there set aside. Refused, with
+// nothing changed, when a folder on the way is a link or something else than a folder. A former record (its
+// end not heard) is put back first.
 export const SET_ASIDE_SCRIPT = `${PUT_BACK}
 umask 077
 root=$1; shift
@@ -183,15 +188,18 @@ while IFS= read -r p; do
   x=$p
   while [ "$x" != "$root" ]; do
     [ ! -L "$x" ] || { echo "$x is a link" >&2; exit 1; }
-    [ "$x" = "$p" ] || [ -d "$x" ] || echo "$x"
+    if [ "$x" != "$p" ]; then
+      if [ -d "$x" ]; then :; elif [ -e "$x" ]; then echo "$x is not a folder" >&2; exit 1; else echo "$x"; fi
+    fi
     x=\${x%/*}
   done
 done < "$t" > "$t.d" || exit 1
-mkdir -p "$s/was" && echo "$2" > "$s/id" && cat "$t.d" "$t" > "$s/made" || exit 1
+mkdir -p "$s/was" && cp "$t.d" "$s/dirs" && : > "$s/new" && : > "$s/set" && echo "$2" > "$s/id" || exit 1
 while IFS= read -r p; do
-  [ -e "$p" ] || continue
-  w=$s/was/\${p#"$d"/}
-  mkdir -p "\${w%/*}" && mv "$p" "$w" || exit 1
+  if [ -e "$p" ]; then
+    w=$s/was/\${p#"$d"/}
+    printf '%s\\n' "$p" >> "$s/set" && mkdir -p "\${w%/*}" && mv "$p" "$w" || exit 1
+  else printf '%s\\n' "$p" >> "$s/new" || exit 1; fi
 done < "$t"`
 
 // A failed move's copy ($1, the move $2): only what it wrote goes, what was there comes back. The source's goes on.

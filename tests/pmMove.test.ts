@@ -15,7 +15,7 @@ import { reviveWorker } from '../server/utils/pmRelease'
 import { createPmStore } from '../server/utils/pmStore'
 import { resumeTask, stopTask } from '../server/utils/pmStop'
 import { DEFAULT_AUTOPILOT } from '../shared/pm/autopilot'
-import { CONVERSATION_FILES_SCRIPT, PRIVATE_FILES_SCRIPT, PRIVATE_TEXT, READ_PIECES_SCRIPT, WRITE_PIECES_SCRIPT, carried, conversationFile, movedLine, privateName } from '../shared/pm/carry'
+import { CONVERSATION_FILES_SCRIPT, DROP_CONVERSATION_SCRIPT, PRIVATE_FILES_SCRIPT, PRIVATE_TEXT, READ_PIECES_SCRIPT, SET_ASIDE_SCRIPT, WRITE_PIECES_SCRIPT, carried, conversationFile, movedLine, privateName } from '../shared/pm/carry'
 import { conversationOf } from '../server/utils/pmCarry'
 import { advanceTick } from '../server/utils/pmAdvance'
 import { github } from '../shared/pm/examples'
@@ -689,7 +689,27 @@ it('a failed move takes back only what it wrote there: what was beside the conve
   expect(fs.readFileSync(there, 'utf8')).toBe(before)
   expect(fs.readdirSync(there.replace('.jsonl', ''))).toEqual(['note.md'])
   expect([fs.existsSync(here.replace('.jsonl', '.wherdr-move')), fs.existsSync(there.replace('.jsonl', '.wherdr-move'))]).toEqual([false, false])
+  // A file there where the copy needs a folder: refused before anything is set aside, the file kept.
+  startFails = false
+  write(there.replace('.jsonl', '/subagents'), 'mine too')
+  await move()
+  expect((await task()).move?.failed).toContain('subagents is not a folder')
+  expect([fs.readFileSync(there, 'utf8'), fs.readFileSync(there.replace('.jsonl', '/subagents'), 'utf8')]).toEqual([before, 'mine too'])
+  expect(fs.readdirSync(there.replace('.jsonl', '')).sort()).toEqual(['note.md', 'subagents'])
 }, 20_000)
+
+it('a file that could not be set aside, or one after it, is never removed when the copy is taken back', () => {
+  const d = path.join(root, 'c/-w'), at = (f: string) => path.join(d, f)
+  write(at('a.jsonl'), 'old'); write(at('a/ro/f.txt'), 'f'); write(at('a/g.txt'), 'g')
+  fs.chmodSync(at('a/ro'), 0o500)
+  try {
+    const set = spawnSync('sh', ['-c', SET_ASIDE_SCRIPT, 'sh', path.join(root, 'c'), at('a.jsonl'), '7'], { input: ['a.jsonl', 'a/ro/f.txt', 'a/g.txt', 'a/new.txt'].map(f => `${at(f)}\n`).join(''), encoding: 'utf8' })
+    expect(set.status).not.toBe(0)
+    expect(spawnSync('sh', ['-c', DROP_CONVERSATION_SCRIPT, 'sh', at('a.jsonl'), '7']).status).toBe(0)
+  } finally { fs.chmodSync(at('a/ro'), 0o700) }
+  expect([at('a.jsonl'), at('a/ro/f.txt'), at('a/g.txt')].map(f => fs.readFileSync(f, 'utf8'))).toEqual(['old', 'f', 'g'])
+  expect(fs.existsSync(at('a.wherdr-move'))).toBe(false)
+})
 
 it('a conversation refused there: back to the source in it, no new agent there', async () => {
   await talks()
