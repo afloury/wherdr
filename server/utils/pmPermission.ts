@@ -1,6 +1,7 @@
 // One tap on an agent's permission request: the agent's screen
 // is read again and its prompt's own Yes or No option is chosen through
 // herdr-core, as when the user answers in the agent's terminal.
+import { askText, type Task } from '../../shared/pm/run'
 import type { Choices } from '../../shared/types'
 import type { CoreAdminDeps } from './coreCreate'
 import { keysFor, opencodeAllowLit } from './choices'
@@ -17,27 +18,41 @@ export function permissionKeys(choices: Choices | null, allow: boolean): string[
   return i >= 0 ? keysFor(choices, i) : allow ? null : ['esc']
 }
 
+const CHANGED = 'The agent\'s permission request changed: open the agent'
+
+// What the task's wait says is asked ("approve Bash: npm test"): its start, spaces and frames
+// left out as a wrapped screen breaks them, to find on the screen. undefined: no command named.
+function askedOnScreen(task: Pick<Task, 'waiting' | 'waitKind'>): string | undefined {
+  const m = task.waitKind === 'permission' ? /^approve [^:\n]+:\s*(.+)/i.exec(askText(task)) : null
+  return m ? flat(m[1]!.replace(/(…|\.\.\.)$/, '')).slice(0, 24) || undefined : undefined
+}
+const flat = (s: string) => s.replace(/[\s│┃|]/g, '')
+
 // `paint`: a terminal's colored screen (corePaint), for a prompt whose cursor only shows in color.
-export async function answerPermission(deps: CoreAdminDeps & { store: PmStore, paint?: (terminal: string) => Promise<string> }, id: unknown, allow: unknown) {
+// asked: the request as the user saw it (askText): answered or another one asked since, refused as stale.
+export async function answerPermission(deps: CoreAdminDeps & { store: PmStore, paint?: (terminal: string) => Promise<string> }, id: unknown, allow: unknown, asked?: unknown) {
   const { store } = deps
   const task = await store.task(id)
   if (!task) throw new HerdrError('not_found', 'Unknown task')
+  if (typeof asked === 'string' && (task.waitKind !== 'permission' || asked !== askText(task))) throw new HerdrError('stale', CHANGED)
   const run = (await store.runs()).find(r => r.id === task.run)
   if (!run?.terminal || run.state === 'ended') throw new HerdrError('not_found', 'The task\'s agent is not running')
   // An OpenCode wherdr started: the request the task shows, through its local API (the screen if that does not answer).
   const api = run.program === 'opencode' && task.waitAsk ? opencodeAt(run.terminal) : undefined
   const sent = api && await permitOpencode(api, allow === true, task.waitAsk!)
-  if (sent === false) throw new HerdrError('stale', 'The agent\'s permission request changed: open the agent')
-  if (!sent) await answerOnScreen(deps, run.terminal, run.program, allow === true)
+  if (sent === false) throw new HerdrError('stale', CHANGED)
+  if (!sent) await answerOnScreen(deps, run.terminal, run.program, allow === true, askedOnScreen(task))
   const saved = task.waitKind === 'permission' ? { ...task, state: 'working' as const, waiting: undefined, waitKind: undefined, waitAsk: undefined } : task
   return store.logTask(saved, 'user', allow === true ? 'allowed the agent\'s permission request' : 'denied the agent\'s permission request')
 }
 
-async function answerOnScreen(deps: CoreAdminDeps & { paint?: (terminal: string) => Promise<string> }, terminal: string, program: string, allow: boolean) {
+// command: what the task's wait names (askedOnScreen): an Allow on a screen that asks for something else is refused.
+async function answerOnScreen(deps: CoreAdminDeps & { paint?: (terminal: string) => Promise<string> }, terminal: string, program: string, allow: boolean, command?: string) {
   // The screen only (lines: 0), as every Claude screen read: herdr-core does not answer a history read of a Claude terminal.
-  const screen = await deps.call<{ text?: string }>('terminal.read', { terminal, lines: 0 }, 3000)
-  const choices = readCoreScreen(String(screen?.text || ''), program, 'blocked').choices
+  const text = String((await deps.call<{ text?: string }>('terminal.read', { terminal, lines: 0 }, 3000))?.text || '')
+  const choices = readCoreScreen(text, program, 'blocked').choices
   const keys = permissionKeys(choices, allow)
+  if (keys && allow && command && !flat(text).includes(command)) throw new HerdrError('stale', CHANGED)
   // OpenCode's Allow once is Enter on the highlighted button: only while that is still the first one.
   if (keys && allow && choices?.unseenCursor && !(deps.paint && opencodeAllowLit(await deps.paint(terminal).catch(() => '')))) {
     throw new HerdrError('stale', 'The selection moved in the agent\'s terminal: answer there')

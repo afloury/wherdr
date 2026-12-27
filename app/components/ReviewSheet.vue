@@ -345,7 +345,7 @@ async function reply(text: string) {
   const c = card.value
   if (!c || answering.value || done.value || gone.value) return
   await watched(c, async () => {
-    if (!await own(c, 'answer', () => api('/api/pm/answer', { id: c.id, text }))) return
+    if (!await own(c, 'answer', () => api('/api/pm/answer', { id: c.id, text, asked: c.asks?.text ?? '' }))) return
     sent.value = { id: c.id, text }
     await leave(c, 'answered')
     if (sent.value?.id === c.id) sent.value = undefined

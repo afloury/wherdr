@@ -162,6 +162,39 @@ describe('Allow / Deny on a permission', () => {
     } finally { await fs.rm(dir, { recursive: true, force: true }) }
   })
 
+  it('a stale Allow allows nothing: the request the card showed went or changed, or the screen asks for something else', async () => {
+    const { answerPermission } = await import('../server/utils/pmPermission')
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pm-perm-'))
+    try {
+      const store = createPmStore(dir)
+      await store.setEnabled(true)
+      await fs.writeFile(store.files.projects, JSON.stringify({ v: 1, projects: [{ key: 'CO', name: 'CO', machine: '', path: '/src', addedAt: 1 }] }))
+      const t = await store.addTask({ project: 'CO', title: 'Fix', type: 'feature' })
+      await store.saveRun({ id: 'r1', task: t.id, role: 'worker', program: 'claude', model: 'opus', machine: '', worktree: '/w', branch: 'b', instructions: '', terminal: 'h/t3', attempt: 1, state: 'running', startedAt: 1 })
+      const keys: unknown[] = []
+      let cmd = 'rm -rf ~/project/build ~/project/.env'
+      const call = async (m: string, p: Record<string, unknown>) => {
+        if (m === 'terminal.keys') keys.push(p.keys)
+        return m === 'terminal.read' ? { text: ` Bash command\n   ${cmd}\n Do you want to proceed?\n ❯ 1. Yes\n   2. No, and tell Claude what to do differently (esc)` } : {}
+      }
+      const deps = { store, call } as unknown as Parameters<typeof answerPermission>[0]
+      const asked = 'approve Bash: npm test'
+      // Answered on the computer: the task works again, the phone's Allow is stale.
+      await store.saveTask({ ...t, state: 'working', run: 'r1' })
+      await expect(answerPermission(deps, t.id, true, asked)).rejects.toMatchObject({ code: 'stale' })
+      // The next request read by the engine: another one than the card showed.
+      await store.saveTask({ ...t, state: 'waiting', waitKind: 'permission', waiting: 'approve Bash: rm -rf ~/project/build ~/project/.env', run: 'r1' })
+      await expect(answerPermission(deps, t.id, true, asked)).rejects.toMatchObject({ code: 'stale' })
+      // Not read yet: the task still names npm test, the screen asks for rm -rf.
+      await store.saveTask({ ...t, state: 'waiting', waitKind: 'permission', waiting: asked, run: 'r1' })
+      await expect(answerPermission(deps, t.id, true, asked)).rejects.toMatchObject({ code: 'stale' })
+      expect(keys).toEqual([])
+      cmd = 'npm test'
+      expect(await answerPermission(deps, t.id, true, asked)).toMatchObject({ state: 'working' })
+      expect(keys).toEqual([['enter']])
+    } finally { await fs.rm(dir, { recursive: true, force: true }) }
+  })
+
   it('OpenCode: answers only the request the task shows, and forgets the API once the run ends', async () => {
     const { answerPermission } = await import('../server/utils/pmPermission')
     const { bindOpencodeTerminal, newOpencodeAccess, opencodeAt } = await import('../server/utils/opencodeApi')

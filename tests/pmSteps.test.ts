@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { EXAMPLES, common, company, github, vibe, wherdr } from '../shared/pm/examples'
-import { currentStep, initialState, nextRecheck, type News, onEvent, pauseClock, planSteps, recheckNews, waitStep, stepLabels, withBase, type Effect, type StepEvent, type StepState } from '../shared/pm/steps'
+import { currentStep, initialState, nextRecheck, type News, onEvent, pauseClock, planSteps, recheckNews, staleStep, stepSeen, waitStep, stepLabels, withBase, type Effect, type StepEvent, type StepState } from '../shared/pm/steps'
 import { validateTemplate, type Template } from '../shared/pm/workflow'
 import type { Finding } from '../shared/pm/verdict'
 import { USERS_MERGE, instructionsText, startBase, taskBase, type Task } from '../shared/pm/run'
@@ -65,6 +65,34 @@ describe('the user sends a visual merge back', () => {
     expect(r.effects).toMatchObject([{ kind: 'instruct', step: 'work', holder: 'worker' }, { kind: 'log' }])
     expect(onEvent(plan, merge, { kind: 'back', note: ' ' }, 0).refused).toBe('Say what to change')
     expect(onEvent(plan, { ...merge, at: 3 }, { kind: 'back', note: 'x' }, 0).refused).toContain('does not wait for you')
+  })
+})
+
+describe('a stale press acts on nothing the user did not see', () => {
+  const plan = planSteps(wherdr, { type: 'visual' })
+  const merge: StepState = { ...initialState(), started: true, at: 4, since: 3, yourTurn: { reason: 'user', badge: 'Look at the screenshots, then merge' } }
+
+  it('a second Accept goes through the merge queue like the first; a failed merge is still tried again', () => {
+    const first = onEvent(plan, merge, { kind: 'user' }, 5)
+    expect([first.state.approved, first.state.acting, first.effects]).toEqual([{ by: 'user', at: 5 }, undefined, []])
+    expect(onEvent(plan, first.state, { kind: 'user' }, 6).refused).toBe('Already approved: it merges in its turn')
+    expect(staleStep(plan, first.state, stepSeen(plan, merge))).toBe('Already approved: it merges in its turn')
+    const failed = { ...first.state, yourTurn: { reason: 'action' as const, badge: 'Merge failed' } }
+    expect(onEvent(plan, failed, { kind: 'user' }, 7).state.acting).toBe(true)
+    expect(onEvent(plan, first.state, { kind: 'user', engine: true }, 7).state.acting).toBe(true)
+  })
+
+  it('a press on a step that has moved on (two user steps in a row, or the same step entered again) is stale', () => {
+    const v = wherdr.taskTypes.visual!.steps
+    const two = planSteps({ ...wherdr, taskTypes: { visual: { steps: [...v.slice(0, 4), { id: 'check', column: 'Review', ends: 'user', userLabel: 'It works' }, ...v.slice(4)] } } }, { type: 'visual' })
+    const check: StepState = { ...initialState(), started: true, at: 4, since: 3, yourTurn: { reason: 'user', badge: 'It works?' } }
+    const seen = stepSeen(two, check)
+    const next = onEvent(two, check, { kind: 'user' }, 5).state
+    expect(two[next.at]!.id).toBe('merge')
+    expect(staleStep(two, next, seen)).toBe('The task moved on since you looked: check it again')
+    expect(staleStep(two, { ...check, since: 9 }, seen)).toBe('The task moved on since you looked: check it again')
+    expect(staleStep(two, check, seen)).toBeUndefined()
+    expect(staleStep(two, next, undefined)).toBeUndefined()
   })
 })
 
