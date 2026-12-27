@@ -7,7 +7,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { mountSuspended, registerEndpoint } from '@nuxt/test-utils/runtime'
 import ChatView from '~/components/ChatView.vue'
-import { cachedAt, herdrState } from '~/composables/useHerdr'
+import { cachedAt, connecting, herdrState, netDown } from '~/composables/useHerdr'
 import { claimSend } from '~/composables/useOutbox'
 import type { ChatItem, Pane } from '#shared/types'
 
@@ -67,6 +67,24 @@ describe('choice buttons in the conversation', () => {
       await expect.poll(() => w.findAll('.w-choices').length).toBe(2)
       await expect.poll(() => w.findAll('.w-choices').every(g => g.classes().includes('done'))).toBe(true)
     } finally { w.unmount() }
+  })
+
+  it('while connecting the options are disabled, the card not closed', async () => {
+    herdrState.value = { ok: true, workspaces: [], panes: [pane] }
+    connecting.value = true
+    const w = await mount()
+    try {
+      const last = () => w.findAll('.w-choices').at(-1)!
+      await expect.poll(() => w.findAll('.w-choices').length).toBe(2)
+      await expect.poll(() => last().findAll('button').every(b => b.element.hasAttribute('disabled'))).toBe(true)
+      expect(last().classes()).not.toContain('done')
+      connecting.value = false
+      await expect.poll(() => live(last())).toBe(true)
+      // Offline straight from there.
+      cachedAt.value = Date.now()
+      netDown.value = true
+      await expect.poll(() => live(last())).toBe(false)
+    } finally { connecting.value = netDown.value = false; cachedAt.value = null; w.unmount() }
   })
 
   // WHR-802: cards of one message with no question before them each keep their own answer.
