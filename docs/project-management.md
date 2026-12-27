@@ -791,7 +791,9 @@ check says when no Copilot sign-in is found (`COPILOT_GITHUB_TOKEN`, `GH_TOKEN` 
 `GITHUB_TOKEN`, a provider in `COPILOT_PROVIDER_BASE_URL`, a signed-in account in
 `~/.copilot/config.json`, or the GitHub CLI's token: only their presence is checked).
 Checked on Copilot 1.0.129 against a local test model (start, task folder written,
-resume); the sign-in check was not run against a real account.
+resume); the sign-in check was not run against a real account. Alfred and a project's
+coordinator run on Copilot too: a project's coordinator has its file writes in the
+repository denied ([Conversations](core.md#conversations)).
 
 They may also name a [named agent](home.md#named-agents) of Settings › Agents
 (`"agent": "omp-sub"`): the engine starts its command and options, then the

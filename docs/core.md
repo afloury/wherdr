@@ -445,6 +445,19 @@ but not an `ask_user` request: the cards come from the screen only.
 A task's worker or reviewer can run on Copilot ([Worker and reviewer
 agents](project-management.md#worker-and-reviewer-agents)); its launch line pins
 the session with `--session-id`, which the rules above read first.
+Alfred or a project's coordinator on Copilot starts as `copilot [--model <model>]
+[--add-dir <repository>] [--deny-tool 'write(<repository>/**)'] [--resume=<id>] -i
+'<first message>'`, with `COPILOT_AUTO_UPDATE=false` and `COPILOT_TELEMETRY_DISABLED=true`
+but without a worker's allow-all: you answer its prompts, its folder trust the first time.
+The deny rule (a project's coordinator only; a workspace's root covers its members) wins
+over every allow, so its `create` and `edit` tools are refused in the repository; its own
+folder and its shell still write (checked on 1.0.129 against a local model). A resume takes
+up the newest session whose `workspace.yaml` names the coordinator's folder (by its
+`events.jsonl`'s last write), found on its machine, else starts a new one: Copilot's own
+`--continue` falls back to another folder's session. Copilot reads `AGENTS.md` itself. The
+New sheet's Copilot resumes with `--continue`. Typing `/` in a Copilot field lists its
+skills (`copilot skill list --json`, no model call; every skill is a `/<name>` command),
+then its common built-ins.
 
 Gemini CLI (`gemini`) opens in Conversation view, on this machine and on
 another one. Its process is recognised also as the node child it relaunches

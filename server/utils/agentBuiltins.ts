@@ -116,6 +116,31 @@ export const BUILTIN_COMMANDS: Record<SlashAgent, SlashCommand[]> = {
     command('bug', 'Submit a bug report'),
     command('quit', 'Exit the cli', undefined, ['exit']),
   ],
+  // Copilot CLI lists only its skills: the built-ins people use most, names and descriptions
+  // checked against 1.0.129 (`copilot help commands`).
+  copilot: [
+    command('help', 'Show help for interactive commands'),
+    command('new', 'Start a new conversation'),
+    command('clear', 'Abandon this session and start fresh'),
+    command('resume', 'Switch sessions by history ID, task ID or name', '[session]'),
+    command('compact', 'Summarize conversation history to reduce context window usage', '[focus]'),
+    command('context', 'Show context window token usage'),
+    command('model', 'Select the AI model for this session', '[model]'),
+    command('plan', 'Create an implementation plan before coding'),
+    command('agent', 'Browse and select agents', '[name]'),
+    command('skills', 'Manage skills'),
+    command('mcp', 'Manage MCP server configuration'),
+    command('init', 'Initialize instructions'),
+    command('diff', 'Review the changes made in the current directory'),
+    command('review', 'Run code review agent to analyze changes'),
+    command('permissions', 'Switch between permission modes'),
+    command('add-dir', 'Allow file access to a directory', '<directory>'),
+    command('rewind', 'Pick an earlier turn to rewind to'),
+    command('usage', 'Display session usage metrics and statistics'),
+    command('settings', 'Open the settings UI'),
+    command('login', 'Log in to Copilot'),
+    command('exit', 'Exit the CLI'),
+  ],
 }
 
 // The agent's own entries come first and win: a built-in is added only when no entry of the
