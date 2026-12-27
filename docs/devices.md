@@ -98,8 +98,11 @@
   Opening the app or coming back to it shows that state with a small **Connecting…** if the
   connection takes more than half a second; it says offline after 5 seconds without one, or at once
   when the browser has no network; **Retry** then starts a new attempt. Home says **Connecting…** in its
-  header. Messages, answers, Retry, terminal keys, **New**, **New tab** and split handles wait for
-  the live state.
+  header. Meanwhile **Send** keeps the message in the field, marked *Sends once connected*, and sends
+  it once then; tap again, or edit it, to cancel. Offline, or with another agent or another
+  conversation there by then, it stays as a draft. A Codex, Pi, OpenCode, Kilo, Gemini or Command Code pane, whose
+  conversation the server cannot confirm, says *Still connecting: try again in a moment* instead. Answers, Retry, terminal keys, **New**, **New tab**
+  and split handles wait for the live state.
 
 ### On an iPad
 
