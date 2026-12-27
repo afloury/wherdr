@@ -16,7 +16,7 @@ import { execFileSync } from 'node:child_process'
 import { trustKeys } from '../shared/pm/run'
 import { coordinatorStart, setupDone } from '../shared/pm/setup'
 import { WORKSPACE_FIRST } from '../shared/pm/workspace'
-import { FIRST_REPLY, MAIN, OMP_COORDINATOR_ROLE, OMP_COORDINATOR_TOOLS, canResume, canRunCoordinator, commandList, defaultProjectProgram, geminiTrusted, parseCommand, promptAsArg, roleFiles, coordinatorArgs, coordinatorEnv, withFirstMessage, tellTarget, updateNotice } from '../shared/pm/coordinator'
+import { COPILOT_LAST_SESSION, FIRST_REPLY, MAIN, OMP_COORDINATOR_ROLE, OMP_COORDINATOR_TOOLS, canResume, canRunCoordinator, commandList, defaultProjectProgram, geminiTrusted, parseCommand, promptAsArg, roleFiles, coordinatorArgs, coordinatorEnv, withFirstMessage, tellTarget, updateNotice } from '../shared/pm/coordinator'
 import pkg from '../package.json'
 import { EXAMPLES, common, company as example, github } from '../shared/pm/examples'
 import { DONE_CMD, reviewFile } from '../shared/pm/advance'
@@ -841,8 +841,8 @@ describe('role files', () => {
     expect((await setCoordinatorAgent(store, 'CO', { program: 'opencode', model: 'anthropic/claude-sonnet-5-5' })).agent).toEqual({ program: 'opencode', model: 'anthropic/claude-sonnet-5-5' })
     await setCoordinatorAgent(store, 'CO', { program: 'codex' })
     // The others start bare, so they run Alfred but not a project's coordinator.
-    await refused(setCoordinatorAgent(store, 'CO', { program: 'pi' }), 'claude, codex, omp, opencode, kilo, gemini or qwen')
-    await refused(startCoordinator(deps, 'CO', { program: 'pi' }, urls), 'claude, codex, omp, opencode, kilo, gemini or qwen')
+    await refused(setCoordinatorAgent(store, 'CO', { program: 'pi' }), 'claude, codex, omp, opencode, kilo, gemini, qwen or copilot')
+    await refused(startCoordinator(deps, 'CO', { program: 'pi' }, urls), 'claude, codex, omp, opencode, kilo, gemini, qwen or copilot')
     await setCoordinatorAgent(store, MAIN, { program: 'omp' })
     await refused(setCoordinatorAgent(store, 'CO', { program: 'cline' }), 'an agent that can coordinate')
     await refused(setCoordinatorAgent(store, 'NOPE', { program: 'claude', model: 'opus' }), 'Unknown project')
@@ -882,6 +882,36 @@ describe('role files', () => {
     expect(line()).not.toContain('--continue')
     await startCoordinator(deps, 'CO', { resume: true }, urls)
     expect(line()).toMatch(new RegExp(`exec 'omp' '--tools' '${OMP_COORDINATOR_TOOLS}' '--add-dir' '/src/co' '--append-system-prompt' '[^']*coordinator, not a worker[^']*' '--resume=/h/.omp/agent/sessions/x/CO.jsonl'$`))
+  })
+
+  it('a Copilot coordinator takes its first message with -i, and resumes its folder\'s newest session by id (none: a new one)', async () => {
+    const { runs, deps } = fakeCore()
+    let found = 'b225242c-50f6-464e-a0b0-11badd6f324a'
+    const copilot = { ...deps, call: (async (method: string, params: { argv?: string[] }) =>
+      method === 'machine.exec' && params.argv?.[2]?.includes('session-state') ? { code: 0, stdout: Buffer.from(found).toString('base64') } : deps.call(method, params)) as typeof deps.call }
+    const line = () => String(runs.filter(r => r.method === 'terminal.run').at(-1)!.line)
+    await startCoordinator(copilot, 'CO', { program: 'copilot', model: 'gpt-5.6' }, urls, ['A task was reported'])
+    expect(line()).toMatch(/exec 'copilot' '--model' 'gpt-5\.6' '--add-dir' '\/src\/co' '--deny-tool' 'write\(\/src\/co\/\*\*\)' '-i' '[^']*A task was reported[^']*'$/)
+    await startCoordinator(copilot, 'CO', { resume: true }, urls)
+    expect(line()).toMatch(/'--deny-tool' 'write\(\/src\/co\/\*\*\)' '--resume=b225242c-50f6-464e-a0b0-11badd6f324a'$/)
+    found = ''
+    await startCoordinator(copilot, 'CO', { resume: true }, urls)
+    expect(line()).not.toContain('--resume')
+  })
+
+  it('finds Copilot\'s newest session of a folder from its workspace.yaml', async () => {
+    const home = await fs.mkdtemp(path.join(os.tmpdir(), 'copilot-')), folder = path.join(home, 'co')
+    await fs.mkdir(folder)
+    const real = await fs.realpath(folder)
+    for (const [id, cwd, at] of [['old', real, 1000], ['new', real, 3000], ['other', '/elsewhere', 4000]] as const) {
+      await fs.mkdir(path.join(home, 'session-state', id), { recursive: true })
+      await fs.writeFile(path.join(home, 'session-state', id, 'workspace.yaml'), `id: ${id}\ncwd: ${cwd}\n`)
+      await fs.writeFile(path.join(home, 'session-state', id, 'events.jsonl'), '{}\n')
+      await fs.utimes(path.join(home, 'session-state', id, 'events.jsonl'), at, at)
+    }
+    const run = (f: string) => execFileSync('sh', ['-c', COPILOT_LAST_SESSION, 'sh', f], { env: { PATH: process.env.PATH, COPILOT_HOME: home } }).toString()
+    expect([run(folder), run(path.join(home, 'none'))]).toEqual(['new', ''])
+    await fs.rm(home, { recursive: true, force: true })
   })
 
   it('a restart of omp with no session file yet starts a new conversation, for a coordinator and for Alfred', async () => {
@@ -1057,6 +1087,11 @@ describe('role files', () => {
     expect(withFirstMessage('qwen', ['qwen'], 'Hi')).toEqual(['qwen', '-i', 'Hi'])
     expect([canResume('qwen'), promptAsArg('qwen', MAIN), canRunCoordinator('qwen', 'CO'), defaultProjectProgram(['qwen', 'codex'])]).toEqual([true, true, true, 'codex'])
     expect(coordinatorEnv('qwen', '/src/co')).toEqual({ QWEN_CODE_SKIP_UPDATE_CHECK_ONCE: 'true' })
+    // Copilot: its writes in the repository denied (not in a plain folder, nor for Alfred), no update, no
+    // telemetry and no allow-all (the user answers its prompts).
+    expect([coordinatorArgs('copilot', '/h/c', '/src/co/', true, true), coordinatorArgs('copilot', '/h/c', undefined, false, false, 'gpt-5.6')]).toEqual([['copilot', '--add-dir', '/src/co/'], ['copilot', '--model', 'gpt-5.6']])
+    expect([canResume('copilot'), promptAsArg('copilot', MAIN), canRunCoordinator('copilot', 'CO'), defaultProjectProgram(['copilot', 'claude'])]).toEqual([true, true, true, 'claude'])
+    expect(coordinatorEnv('copilot', '/src/co')).toEqual({ COPILOT_AUTO_UPDATE: 'false', COPILOT_TELEMETRY_DISABLED: 'true' })
     expect([files['QWEN.md'], JSON.parse(files['.qwen/settings.json']!)]).toEqual(['@AGENTS.md\n', { general: { enableAutoUpdate: false } }])
     expect(codex).not.toContain('--add-dir')
     expect(codex).not.toContain('-s') // a sandbox mode would bring back the profile-less sandbox, without network

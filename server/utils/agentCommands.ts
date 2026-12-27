@@ -1,4 +1,4 @@
-// The slash commands and skills an omp, Claude Code, OpenCode, pi or Gemini terminal really has,
+// The slash commands and skills an omp, Claude Code, OpenCode, pi, Gemini or Copilot terminal really has,
 // asked of the agent itself (Gemini: read from its files): which skills it loaded (user and project folders, imported Claude folders,
 // plugins), which commands, prompt templates, MCP prompts and built-ins it offers is only known
 // to the agent that runs.
@@ -9,8 +9,9 @@
 //    prompts and skills; a TUI without --port listens on nothing, so the running one cannot be asked);
 //  - pi: `pi --mode rpc --no-session --no-extensions --no-mcp` answers the `get_commands` request;
 //  - Gemini CLI has no listing to ask: its custom commands are TOML files (~/.gemini/commands and
-//    the folder's .gemini/commands), printed by a shell loop and read here, never run.
-// None is a model call: no turn, no cost, no conversation file. All five run on the terminal's
+//    the folder's .gemini/commands), printed by a shell loop and read here, never run;
+//  - Copilot CLI: `copilot skill list --json` (every skill is a slash command, /<name>).
+// None is a model call: no turn, no cost, no conversation file. All six run on the terminal's
 // machine (machine.exec, so a remote machine answers for itself), in the terminal's folder
 // (its project skills and commands count), with the PATH the machine's terminals have.
 // What the agent keeps to its own screen (omp's /new, /resume, /settings…, Claude's /resume,
@@ -55,6 +56,7 @@ const REQUEST: Record<Agent, string> = {
   opencode: '',
   pi: `{"id":"${REQUEST_ID}","type":"get_commands"}\n`,
   gemini: '',
+  copilot: '',
 }
 
 // The terminal's PATH (the one its agent was found on), mise's shims after it. The terminal's
@@ -105,6 +107,9 @@ for scope in user project; do
   done
 done
 printf '\\036end\\n'`,
+  // Its skills only (1.0.129): the project's, the user's, the plugins' and its own built-in ones.
+  copilot: `${HEAD}command -v copilot >/dev/null 2>&1 || exit 127
+COPILOT_AUTO_UPDATE=false COPILOT_TELEMETRY_DISABLED=true copilot skill list --json </dev/null 2>/dev/null`,
   // pi stays alive if its stdin stays open across machine.exec, so stop it once the "cmds" line arrives.
   pi: `${HEAD}command -v pi >/dev/null 2>&1 || exit 127
 d=$(mktemp -d "\${TMPDIR:-/tmp}/pi-cmds.XXXXXX") || exit 1
@@ -322,7 +327,18 @@ export function parseGeminiCommands(stdout: string): SlashCommand[] | null {
   return finish(resolveGemini(files).map(f => ({ name: f.name, kind: 'command', aliases: undefined, desc: f.desc, hint: undefined })))
 }
 
-const PARSE: Record<Agent, (stdout: string) => SlashCommand[] | null> = { omp: parseOmpCommands, claude: parseClaudeCommands, opencode: parseOpencodeCommands, pi: parsePiCommands, gemini: parseGeminiCommands }
+// Copilot CLI 1.0.129: `[{name,description,source,path,enabled}]`, pretty-printed; a turned-off skill is left out.
+export function parseCopilotCommands(stdout: string): SlashCommand[] | null {
+  let list: unknown
+  try { list = JSON.parse(stdout.slice(stdout.indexOf('['))) } catch { return null }
+  if (!Array.isArray(list)) return null
+  return finish(list.flatMap((entry): SlashCommand[] => {
+    const c = asRecord(entry)
+    return c && validName(c.name) && c.enabled !== false ? [{ name: c.name, kind: 'skill', aliases: undefined, desc: text(c.description), hint: undefined }] : []
+  }))
+}
+
+const PARSE: Record<Agent, (stdout: string) => SlashCommand[] | null> = { omp: parseOmpCommands, claude: parseClaudeCommands, opencode: parseOpencodeCommands, pi: parsePiCommands, gemini: parseGeminiCommands, copilot: parseCopilotCommands }
 
 async function ask(exec: ShellExec, agent: Agent, cwd: string, agentDir = ''): Promise<SlashList> {
   const args = agent === 'pi' && agentDir ? [cwd, agentDir] : [cwd]

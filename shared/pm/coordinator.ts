@@ -5,7 +5,7 @@ import { isGitBranch, type Project } from './project'
 import { resolveAgent } from './namedAgents'
 import { reachLines } from './reach'
 import { EFFORTS, WEIGHTS, isDefaultWorkflow, isWeight, isContextError, parseContext, validModel, type ContextSpec, type Effort, type Holder, type Prefs, type Template, type Weight } from './workflow'
-import { QWEN_ENV, SPEC_RULE, type Run, type Task } from './run'
+import { COPILOT_ENV, QWEN_ENV, SPEC_RULE, type Run, type Task } from './run'
 import { taskRun } from './attempts'
 import { wasReleased } from './release'
 import { CODEX_NO_UPDATE } from '../codexLaunch'
@@ -59,15 +59,17 @@ export const isCoordinatorProgram = (v: unknown): v is CoordinatorProgram => COO
 // write tool is gone, its shell still writes), and Kilo, its fork. Gemini too: its write_file and
 // replace tools denied by a policy file (GEMINI_POLICY, --policy). Qwen: its write_file and edit
 // tools turned off (--exclude-tools, QWEN_NO_WRITE; verified on 0.32.0, yolo and its tool_call
-// bridge included: it also turns off notebook_edit). The others start bare, so they
+// bridge included: it also turns off notebook_edit). Copilot: its file-writing tools denied in
+// the repository (--deny-tool 'write(<repo>/**)', which wins over every allow; verified on
+// 1.0.129: create and edit refused there, its own folder still written). The others start bare, so they
 // run Alfred (its own home, no repository) but not a project coordinator.
 export const GUARDED_PROGRAMS = ['claude', 'codex'] as const satisfies readonly CoordinatorProgram[]
-export const TOOL_GUARDED_PROGRAMS = ['omp', 'opencode', 'kilo', 'gemini', 'qwen'] as const satisfies readonly CoordinatorProgram[]
+export const TOOL_GUARDED_PROGRAMS = ['omp', 'opencode', 'kilo', 'gemini', 'qwen', 'copilot'] as const satisfies readonly CoordinatorProgram[]
 export const canRunCoordinator = (program: unknown, key: string): program is CoordinatorProgram =>
   key === MAIN ? isCoordinatorProgram(program) : ([...GUARDED_PROGRAMS, ...TOOL_GUARDED_PROGRAMS] as readonly unknown[]).includes(program)
 // The program a project coordinator starts with when nobody chose one: the first
 // of the offered programs (the user's order) that wherdr itself guards, and only
-// when none is offered, the first tool-guarded one (omp, OpenCode, Kilo, Gemini and Qwen are never the default).
+// when none is offered, the first tool-guarded one (omp, OpenCode, Kilo, Gemini, Qwen and Copilot are never the default).
 export function defaultProjectProgram(offered: readonly string[]): CoordinatorProgram | undefined {
   const among = (list: readonly CoordinatorProgram[]) => offered.find((p): p is CoordinatorProgram => (list as readonly string[]).includes(p))
   return among(GUARDED_PROGRAMS) ?? among(TOOL_GUARDED_PROGRAMS)
@@ -676,6 +678,10 @@ export const OMP_COORDINATOR_ROLE = 'You are a wherdr coordinator, not a worker.
 // that folder (userPolicies, found on its machine) is passed again beside wherdr's.
 // Qwen: -m, --include-directories, its file-writing tools turned off for a project's
 // coordinator, -c: the newest session of its folder (0.32, sessions kept per folder).
+// Copilot: --model, the repository with --add-dir, its writes there denied for a project's
+// coordinator (a workspace's root covers its members), --resume=<id>: the session to take up
+// (resume, found by COPILOT_LAST_SESSION: its own --continue falls back to any folder's session).
+// Copilot reads AGENTS.md itself.
 export function coordinatorArgs(program: CoordinatorProgram, folder: string, repo?: string, works = false, resume: boolean | string = false, model?: string, userPolicies?: string): string[] {
   const m = model ? ['--model', model] : []
   if (program === 'claude') return ['claude', ...m, ...(resume ? ['--continue'] : []), ...(repo ? ['--add-dir', repo] : [])]
@@ -684,38 +690,45 @@ export function coordinatorArgs(program: CoordinatorProgram, folder: string, rep
   if (program === 'opencode' || program === 'kilo') return [program, ...(model ? ['-m', model] : []), ...(resume ? ['-c'] : [])]
   if (program === 'gemini') return ['gemini', ...(model ? ['-m', model] : []), ...(repo ? ['--include-directories', repo] : []), ...(repo && !works ? ['--policy', `${folder}/${GEMINI_POLICY}`, ...(userPolicies ? ['--policy', userPolicies] : [])] : []), ...(resume ? ['-r', 'latest'] : [])]
   if (program === 'qwen') return ['qwen', ...(model ? ['-m', model] : []), ...(repo ? ['--include-directories', repo] : []), ...(repo && !works ? ['--exclude-tools', QWEN_NO_WRITE] : []), ...(resume ? ['-c'] : [])]
+  if (program === 'copilot') return ['copilot', ...m, ...(repo ? ['--add-dir', repo] : []), ...(repo && !works ? ['--deny-tool', `write(${repo.replace(/\/$/, '')}/**)`] : []), ...(typeof resume === 'string' ? [`--resume=${resume}`] : [])]
   return [program]
 }
 const QWEN_NO_WRITE = 'write_file,edit,notebook_edit'
+// The id of Copilot's newest session (by its log's last write) started in folder $1, on the machine
+// that runs it; none: a new conversation. workspace.yaml holds its folder (`cwd: <path>`).
+export const COPILOT_LAST_SESSION = 'f=$(cd "$1" 2>/dev/null && pwd -P) || exit 0; d="${COPILOT_HOME:-$HOME/.copilot}/session-state"; ls -t "$d"/*/events.jsonl 2>/dev/null | while IFS= read -r l; do s=${l%/events.jsonl}; if grep -qxF -e "cwd: $f" -e "cwd: $1" "$s/workspace.yaml" 2>/dev/null; then printf %s "${s##*/}"; break; fi; done'
 // What a coordinator's program needs in its environment beside wherdr's. Gemini:
 // its trusted folders file (GEMINI_TRUST, written at its start). OpenCode:
 // no self-update; a project's coordinator has its edit permission denied (no edit
 // or write tool, as omp's list) and may read its repository without a prompt
 // (external_directory); a plain folder (works) is its to change. Kilo: the same
 // variables named KILO_, off any running `kilo daemon` (which would not read them).
-// Qwen: its startup update check skipped, as a worker's (QWEN_ENV).
+// Qwen: its startup update check skipped, as a worker's (QWEN_ENV). Copilot: no CLI or plugin
+// update, no telemetry (a worker's COPILOT_ENV, without its allow-all: the user answers its prompts).
 export function coordinatorEnv(program: CoordinatorProgram, repo?: string, works = false, folder?: string): Record<string, string> {
   if (program === 'gemini' && folder) return { GEMINI_CLI_TRUSTED_FOLDERS_PATH: `${folder}/${GEMINI_TRUST}` }
   if (program === 'qwen') return { ...QWEN_ENV }
+  if (program === 'copilot') return { COPILOT_AUTO_UPDATE: COPILOT_ENV.COPILOT_AUTO_UPDATE, COPILOT_TELEMETRY_DISABLED: COPILOT_ENV.COPILOT_TELEMETRY_DISABLED }
   if (program !== 'opencode' && program !== 'kilo') return {}
   const dir = repo?.replace(/\/$/, '')
   const permission = { ...(dir && !works ? { edit: 'deny' } : {}), ...(dir ? { external_directory: { [dir]: 'allow', [`${dir}/*`]: 'allow' } } : {}) }
   const p = program === 'kilo' ? 'KILO' : 'OPENCODE'
   return { [`${p}_DISABLE_AUTOUPDATE`]: '1', ...(program === 'kilo' ? { KILO_NO_DAEMON: '1' } : {}), ...(dir ? { [`${p}_PERMISSION`]: JSON.stringify(permission) } : {}) }
 }
-// Claude, Codex, omp, OpenCode, Kilo, Gemini and Qwen can take up their last conversation again. Alfred's
+// Claude, Codex, omp, OpenCode, Kilo, Gemini, Qwen and Copilot can take up their last conversation again. Alfred's
 // resume types no greeting (its start prompt is for a new conversation) and its
-// AGENTS.md is rewritten at each start, so resuming omp, OpenCode, Gemini or Qwen is safe for it.
-export const canResume = (program: CoordinatorProgram) => program === 'claude' || program === 'codex' || program === 'omp' || program === 'opencode' || program === 'kilo' || program === 'gemini' || program === 'qwen'
-// Claude, Codex, OpenCode and Kilo (--prompt) and Gemini and Qwen (-i), and omp for a project's coordinator, take the
+// AGENTS.md is rewritten at each start, so resuming omp, OpenCode, Gemini, Qwen or Copilot is safe for it.
+export const canResume = (program: CoordinatorProgram) => program === 'claude' || program === 'codex' || program === 'omp' || program === 'opencode' || program === 'kilo' || program === 'gemini' || program === 'qwen' || program === 'copilot'
+// Claude, Codex, OpenCode and Kilo (--prompt) and Gemini, Qwen and Copilot (-i), and omp for a project's coordinator, take the
 // first message as an argument; the others (Alfred on omp too) get it typed once they are ready.
-export const promptAsArg = (program: CoordinatorProgram, key: string) => program === 'claude' || program === 'codex' || program === 'opencode' || program === 'kilo' || program === 'gemini' || program === 'qwen' || (program === 'omp' && key !== MAIN)
+export const promptAsArg = (program: CoordinatorProgram, key: string) => program === 'claude' || program === 'codex' || program === 'opencode' || program === 'kilo' || program === 'gemini' || program === 'qwen' || program === 'copilot' || (program === 'omp' && key !== MAIN)
 // A command line with its first message as the last argument. Claude's
 // --add-dir takes every word after it as a folder (`--add-dir <directories...>`),
 // the message included: `--` ends its options first. OpenCode takes it with --prompt,
-// Gemini and Qwen with -i, which stays interactive (their --include-directories takes a list too).
+// Gemini, Qwen and Copilot with -i, which stays interactive (their --include-directories and
+// Copilot's --deny-tool take a list too).
 export const withFirstMessage = (program: CoordinatorProgram, argv: string[], message: string): string[] =>
-  [...argv, ...(program === 'claude' && argv.includes('--add-dir') ? ['--'] : program === 'opencode' || program === 'kilo' ? ['--prompt'] : program === 'gemini' || program === 'qwen' ? ['-i'] : []), message]
+  [...argv, ...(program === 'claude' && argv.includes('--add-dir') ? ['--'] : program === 'opencode' || program === 'kilo' ? ['--prompt'] : program === 'gemini' || program === 'qwen' || program === 'copilot' ? ['-i'] : []), message]
 
 // `wherdr` in the coordinator's folder (bin/, first in its PATH): the project's
 // machine may have no wherdr installed, and a build ships none. sh, base64 and

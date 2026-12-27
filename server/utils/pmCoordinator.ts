@@ -9,7 +9,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { projectPlace } from '../../shared/pm/places'
 import { notesStore, runNotes, type NotesStore } from './notesStore'
-import { COORDINATOR_PROGRAMS, FIRST_REPLY, MAIN, PREF_WORDS, canResume, canRunCoordinator, coordinatorBy, commandList, coordinatorArgs, coordinatorEnv, GEMINI_TRUST, GEMINI_USER_POLICIES, geminiTrusted, updateNotice, isCoordinatorProgram, promptAsArg, withFirstMessage, mainRoleFiles, OWN_ROLE_FILES, parseCommand, roleFiles, ROOT_RULE_FILES, isPlainFolder, citedSpecChange, specChangeRefusal, specChangedText, specDiff, tellTarget, stepBackRefusal, stepDoneEvent, templateDiff, templateEditRefusal, type CoordinatorAgent, type CoordinatorProgram, type CoordinatorView, type Proposal, type ProposalAnswer, type ProposalOutcome, type Turn, PROPOSAL_ANSWERS, workCounts, workspaceView, type WorkCounts } from '../../shared/pm/coordinator'
+import { COORDINATOR_PROGRAMS, FIRST_REPLY, MAIN, PREF_WORDS, canResume, canRunCoordinator, coordinatorBy, commandList, coordinatorArgs, COPILOT_LAST_SESSION, coordinatorEnv, GEMINI_TRUST, GEMINI_USER_POLICIES, geminiTrusted, updateNotice, isCoordinatorProgram, promptAsArg, withFirstMessage, mainRoleFiles, OWN_ROLE_FILES, parseCommand, roleFiles, ROOT_RULE_FILES, isPlainFolder, citedSpecChange, specChangeRefusal, specChangedText, specDiff, tellTarget, stepBackRefusal, stepDoneEvent, templateDiff, templateEditRefusal, type CoordinatorAgent, type CoordinatorProgram, type CoordinatorView, type Proposal, type ProposalAnswer, type ProposalOutcome, type Turn, PROPOSAL_ANSWERS, workCounts, workspaceView, type WorkCounts } from '../../shared/pm/coordinator'
 import { FEATURE, WORKSPACE_FIRST, coordinatorKey, handledBy, isWorkspace, membersOf, ownWorkflow } from '../../shared/pm/workspace'
 import { initialState, onEvent, planSteps, currentStep, durationMs, onlyPolling, waitStep } from '../../shared/pm/steps'
 import { templateChanges } from '../../shared/pm/templateText'
@@ -773,12 +773,12 @@ export async function answerProposal(deps: Deps, key: unknown, accept: unknown) 
   return { accepted: true }
 }
 
-// A program, and its model when one is given (Claude, Codex, omp, OpenCode, Kilo, Gemini and Qwen take one).
+// A program, and its model when one is given (Claude, Codex, omp, OpenCode, Kilo, Gemini, Qwen and Copilot take one).
 const agentOf = (v: { program?: unknown, model?: unknown }): CoordinatorAgent | null => (isCoordinatorProgram(v.program)
-  ? { program: v.program, ...(typeof v.model === 'string' && validModel(v.program, v.model) && (v.program === 'claude' || v.program === 'codex' || v.program === 'omp' || v.program === 'opencode' || v.program === 'kilo' || v.program === 'gemini' || v.program === 'qwen') ? { model: v.model } : {}) }
+  ? { program: v.program, ...(typeof v.model === 'string' && validModel(v.program, v.model) && (v.program === 'claude' || v.program === 'codex' || v.program === 'omp' || v.program === 'opencode' || v.program === 'kilo' || v.program === 'gemini' || v.program === 'qwen' || v.program === 'copilot') ? { model: v.model } : {}) }
   : null)
 const BAD_AGENT = 'program: an agent that can coordinate (claude, codex, omp…)'
-const BAD_PROJECT_AGENT = 'program: claude, codex, omp, opencode, kilo, gemini or qwen (a project coordinator needs one that is kept out of the repository: by wherdr for Claude and Codex, by its tools for the others)'
+const BAD_PROJECT_AGENT = 'program: claude, codex, omp, opencode, kilo, gemini, qwen or copilot (a project coordinator needs one that is kept out of the repository: by wherdr for Claude and Codex, by its tools for the others)'
 // No agent chosen yet: Claude, as before (the client sends the user's first agent).
 const FALLBACK: CoordinatorAgent = { program: 'claude' }
 
@@ -1011,9 +1011,9 @@ export async function prepareCoordinator(deps: Deps, key: string, program: Coord
   const token = await issueToken(deps.store, key)
   if (key === MAIN) await issueAlfredToken(deps.store, folder!)
   let session: string | undefined
-  if (resumeAsked && program === 'omp') session = (await exec(deps, on, OMP_LAST_SESSION, [folder])).out || undefined
-  // omp with no session file yet (stuck before its first reply): a new conversation, so a restart still unblocks it.
-  const resume = resumeAsked && (program !== 'omp' || !!session)
+  if (resumeAsked && (program === 'omp' || program === 'copilot')) session = (await exec(deps, on, program === 'omp' ? OMP_LAST_SESSION : COPILOT_LAST_SESSION, [folder])).out || undefined
+  // omp (Copilot) with no session file yet (stuck before its first reply): a new conversation, so a restart still unblocks it.
+  const resume = resumeAsked && ((program !== 'omp' && program !== 'copilot') || !!session)
   // Alfred starts with its greeting (startPrompt); a resumed conversation had it already.
   const prompt = key === MAIN && !resume ? [startPrompt(first, await readAlfredName(deps), v2, none)] : []
   if (program === 'gemini' && (await exec(deps, on, WRITE_SCRIPT, [`${folder}/${GEMINI_TRUST}`], geminiTrusted(folder!, p?.path))).code !== 0) throw new HerdrError('core', `Could not write ${GEMINI_TRUST}`)
@@ -1061,7 +1061,7 @@ export async function startCoordinatorHeld(deps: Deps, key: string, agent: Start
   if (!a) throw new HerdrError('bad_input', BAD_AGENT)
   if (!canRunCoordinator(a.program, key)) throw new HerdrError('bad_input', BAD_PROJECT_AGENT)
   const { program } = a
-  if (resumeAsked && !canResume(program)) throw new HerdrError('bad_input', 'Only a Claude, Codex, omp, OpenCode, Kilo, Gemini or Qwen conversation can be resumed: start a new one')
+  if (resumeAsked && !canResume(program)) throw new HerdrError('bad_input', 'Only a Claude, Codex, omp, OpenCode, Kilo, Gemini, Qwen or Copilot conversation can be resumed: start a new one')
   const c = await prepareCoordinator(deps, key, program, urls, resumeAsked, a.model)
   const { resume } = c
   // What the user applied on its cards while it did not run, said once (a resume too).

@@ -3,7 +3,7 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSy
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { createAgentCommands, parseClaudeCommands, parseOmpCommands, parseGeminiCommands, parseOpencodeCommands, parsePiCommands } from '../server/utils/agentCommands'
+import { createAgentCommands, parseClaudeCommands, parseOmpCommands, parseGeminiCommands, parseCopilotCommands, parseOpencodeCommands, parsePiCommands } from '../server/utils/agentCommands'
 import { BUILTIN_COMMANDS, withBuiltins } from '../server/utils/agentBuiltins'
 import { CoreError } from '../server/utils/core'
 import { HerdrError } from '../server/utils/herdr'
@@ -696,6 +696,28 @@ describe('Gemini CLI command files', () => {
     // A project file named like the user's renamed one keeps both.
     const clash = parseGeminiCommands('\x1Euser clear.toml\nprompt = "x"\ndescription = "mine"\n\x1Eproject user.clear.toml\nprompt = "y"\ndescription = "project"\n\x1Eend\n')!
     expect(clash.map(c => [c.name, c.desc]).sort()).toEqual([['user.clear', 'mine'], ['workspace.user.clear', 'project']])
+  })
+})
+
+// Copilot CLI 1.0.129's `skill list --json` (shape of a real run, invented skills).
+describe('Copilot CLI skills', () => {
+  const out = `${JSON.stringify([
+    { name: 'release-notes', description: 'Draft release notes from the commits since the last tag.', source: 'project', path: '/p/.github/skills/release-notes', enabled: true },
+    { name: 'off', description: 'Turned off', source: 'personal', path: '/h/.copilot/skills/off', enabled: false },
+    { name: 'review', description: 'My own review', source: 'personal', path: '/h/.copilot/skills/review', enabled: true },
+  ], null, 2)}\n`
+
+  it('lists its enabled skills, then the built-ins it does not shadow', async () => {
+    const { core, commands } = setup([pane('w1:p7', 't7', 'copilot', '/tmp')])
+    core.install('copilot', out)
+    const list = await commands.list('w1:p7')
+    expect(list.commands.slice(0, 2)).toEqual([
+      { name: 'release-notes', kind: 'skill', desc: 'Draft release notes from the commits since the last tag.', hint: undefined, aliases: undefined },
+      { name: 'review', kind: 'skill', desc: 'My own review', hint: undefined, aliases: undefined },
+    ])
+    expect(list.commands.slice(2).map(c => c.name)).toEqual(BUILTIN_COMMANDS.copilot.map(c => c.name).filter(n => n !== 'review'))
+    expect(core.ran('copilot').args).toBe('skill list --json')
+    expect(parseCopilotCommands('Error: not signed in\n')).toBeNull()
   })
 })
 
