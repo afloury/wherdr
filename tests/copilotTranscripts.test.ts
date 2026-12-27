@@ -60,17 +60,23 @@ it('shows messages, reasoning and tool steps, follows appends and rewinds', asyn
   expect(await reader.model(loc)).toMatchObject({ id: 'gpt-5.2' })
   expect((await reader.search(loc, 'readme title', Date.now() + 5000)).hits).toMatchObject([{ role: 'user' }])
 
-  // A rewind rewrites the history in place, longer than what was read: the
-  // dropped events go, the replacement shows. A same-size rewrite too.
+  // A rewind rewrites the history in place, maybe keeping its end: a
+  // rewrite to a larger size, to the same size, then with an event more all
+  // show what the file now holds.
   const head = readFileSync(path.join(STATES, ID, 'events.jsonl'), 'utf8').split('\n')[0]
-  const pad = 'x'.repeat(statSync(f).size)
-  writeFileSync(f, `${head}\n${ev('user.message', { content: `${pad} Start over` }, { id: 'r1' })}`)
-  expect(texts(await reader.chat(loc))).toEqual([`user:${pad} Start over`])
+  const shared = 'Shared output line.\n'.repeat(500)
+  const reply = (id: string, text: string) => ev('assistant.message', { messageId: id, content: `${text} ${shared}` }, { id })
+  const lead = (r: ChatResponse) => texts(r).map(t => t.split('.')[0])
+  writeFileSync(f, `${head}\n${reply('r1', 'Discarded reply.')}`)
+  expect(lead(await reader.chat(loc))).toEqual(['assistant:Discarded reply'])
   const size = statSync(f).size
-  writeFileSync(f, `${head}\n${ev('user.message', { content: `${pad}Start again` }, { id: 'r2' })}`)
+  writeFileSync(f, `${head}\n${reply('r2', 'Corrected reply.')}`)
   expect(statSync(f).size).toBe(size)
   utimesSync(f, new Date(), new Date(Date.now() + 2000))
-  expect(texts(await reader.chat(loc))).toEqual([`user:${pad}Start again`])
+  expect(lead(await reader.chat(loc))).toEqual(['assistant:Corrected reply'])
+  expect((await reader.search(loc, 'corrected', Date.now() + 5000)).hits).toHaveLength(1)
+  writeFileSync(f, `${head}\n${reply('r1', 'Discarded reply.')}${ev('user.message', { content: 'Next' })}`)
+  expect(lead(await reader.chat(loc))).toEqual(['assistant:Discarded reply', 'user:Next'])
 })
 
 it('opens the session a Copilot pane of another machine reported', async () => {

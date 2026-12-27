@@ -6,9 +6,9 @@
 // and events of a sub-agent (`agentId`) are its own conversation, left out: its
 // `task` tool call shows in the main one. A rewind or a truncation of the
 // history rewrites the file (its `session.snapshot_rewind` notice is
-// ephemeral), maybe to the same inode and size or larger: the bytes last read
-// up to are checked before reading on from there, else it is read again from
-// its start. Read like Gemini's: incrementally, in 2 MiB chunks, each event
+// ephemeral), maybe to the same inode and size or larger: the checksum of
+// every byte read so far, taken where the file is, must be unchanged to read
+// on from there, else it is read again from its start. Read like Gemini's: incrementally, in 2 MiB chunks, each event
 // trimmed to what the view shows. Not checked against a real Copilot log yet.
 import path from 'node:path'
 import type { ChatResponse, ModelInfo } from '../../shared/types'
@@ -31,11 +31,9 @@ type Ev =
   | { kind: 'done', ts: string | null, id: string, status: string, display: string, result: string }
   | { kind: 'notice', ts: string | null, name: string, text: string }
   | { kind: 'model', ts: string | null, model: string }
-interface Doc { ino?: number, size: number, mtimeMs: number, read: number, guard: Buffer, evs: Map<string, Ev>, steps?: PageStep[], gen?: string }
+interface Doc { ino?: number, size: number, mtimeMs: number, read: number, prefix: string | null, evs: Map<string, Ev>, steps?: PageStep[], gen?: string }
 
 const MAX_BYTES = 64 * 1024 * 1024
-// The bytes before the read offset that must be unchanged to read on from it.
-const GUARD = 4096
 // Copilot's own bookkeeping call, shown by it as the turn's status line.
 const HIDDEN_TOOLS = new Set(['report_intent'])
 
@@ -118,23 +116,25 @@ export function createCopilotTranscripts({ fs = localFs }: { fs?: MachineFs } = 
   const docs = new Map<string, Doc>()
   const reply = createChatReplies('Copilot')
 
-  const guardOf = (file: string, read: number) => read ? fs.read(file, Math.max(0, read - GUARD), Math.min(GUARD, read)) : Promise.resolve(Buffer.alloc(0))
+  // A checksum of the first `len` bytes, or null when the machine cannot take one.
+  const prefixOf = (file: string, len: number) => fs.digest && len ? fs.digest(file, len) : Promise.resolve(null)
 
   // What was appended since the last read; a file shrunk, replaced or
-  // rewritten before the read offset is read again from its start.
+  // rewritten before the read offset (or that cannot be checked) is read
+  // again from its start.
   async function load(file: string): Promise<Doc> {
     const st = await fs.stat(file)
     if (!st.isFile) throw Object.assign(new Error('not a file'), { code: 'ENOENT' })
     if (st.size > MAX_BYTES) throw new Error('Copilot session exceeds the supported size')
-    const fresh = (): Doc => ({ ino: st.ino, size: 0, mtimeMs: 0, read: 0, guard: Buffer.alloc(0), evs: new Map() })
+    const fresh = (): Doc => ({ ino: st.ino, size: 0, mtimeMs: 0, read: 0, prefix: null, evs: new Map() })
     let doc = docs.get(file)
     if (!doc || st.size < doc.read || (doc.ino !== undefined && st.ino !== undefined && st.ino !== doc.ino)) doc = fresh()
     if (st.size === doc.size && st.mtimeMs === doc.mtimeMs) { remember(docs, file, doc); return doc }
-    if (doc.read && !(await guardOf(file, doc.read)).equals(doc.guard)) doc = fresh()
+    if (doc.read && (doc.prefix === null || await prefixOf(file, doc.read) !== doc.prefix)) doc = fresh()
     // Events are replaced, never changed: a failed read leaves the kept map as it was.
     const evs = new Map(doc.evs)
     const read = await readRecords(fs, file, doc.read, st.size, r => applyCopilotEvent(evs, r))
-    const next: Doc = { ino: st.ino, size: st.size, mtimeMs: st.mtimeMs, read, guard: read === doc.read ? doc.guard : await guardOf(file, read), evs }
+    const next: Doc = { ino: st.ino, size: st.size, mtimeMs: st.mtimeMs, read, prefix: read === doc.read ? doc.prefix : await prefixOf(file, read), evs }
     remember(docs, file, next)
     return next
   }
