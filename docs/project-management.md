@@ -319,8 +319,9 @@ its message under the field and keeps what you typed.
     disk allows it, so the task's own changes never reach the clone) only when
     the *Lockfile* (default `package-lock.json`) is the same in the worktree
     and the clone, and the clone's install is up to date with it (checked by
-    content: npm's `node_modules/.package-lock.json` against the lockfile, or
-    by date for other package managers). Empty:
+    content: the lockfile's hash recorded in the folder when wherdr's setup
+    command installed it, else npm's `node_modules/.package-lock.json` against
+    the lockfile, else by date). Empty:
     `node_modules`. *Share no folder* shares none (`"share": []`): the setup
     command then runs for every new task.
   - *Setup command*: run in the worktree, such as `npm ci --prefer-offline`,

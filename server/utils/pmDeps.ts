@@ -33,6 +33,8 @@ const LOCK_CMP = 'const f=require("fs"),[a,b]=process.argv.slice(1).map(p=>JSON.
   + 's=(x,y)=>["version","resolved","integrity","link"].every(k=>x[k]===y[k]);'
   + 'process.exit(Object.keys(b).every(k=>a[k]&&s(a[k],b[k]))&&Object.keys(a).every(k=>!k.includes("node_modules/")||b[k]||a[k].optional||a[k].devOptional)?0:1)'
 
+const SHA = 'sha() { { sha256sum "$1" || shasum -a 256 "$1"; } 2>/dev/null | cut -c1-64; }'
+
 export const SETUP_SCRIPT = `${PATH_SETUP}
 repo=$1 dir=$2 lock=$3 copy=$4 share=$5
 g=$(git -C "$dir" rev-parse --absolute-git-dir) || exit 1
@@ -41,7 +43,7 @@ need= said=; [ -n "$share" ] || need=1
 # In or holding another git repository than the clone's (a workspace member under its root's own).
 nested() { [ -d "$1" ] && in=$1 || in=$(dirname "$1")
   [ "$(git -C "$in" rev-parse --show-toplevel 2>/dev/null)" != "$top" ] || { [ -d "$1" ] && [ -n "$(find "$1" -mindepth 1 -name .git -print -quit 2>/dev/null)" ]; }; }
-sha() { { sha256sum "$1" || shasum -a 256 "$1"; } 2>/dev/null | cut -c1-64; }
+${SHA}
 # The clone's folder installed for the clone's lockfile, by content: the hash wherdr
 # recorded, else npm's hidden lockfile; by date only when neither is there (pnpm, yarn).
 installed() { if [ -f "$1/${LOCK_MARK}" ]; then [ "$(cat "$1/${LOCK_MARK}")" = "$(sha "$repo/$lock")" ]
@@ -83,17 +85,22 @@ done
 [ -n "$need" ] && echo need
 exit 0`
 
-// The setup command, in the worktree: prints `run <code> <seconds>`, then its
+// The setup command, in the worktree: once it succeeds, each shared folder it
+// left gets the hash of the lockfile it installed for (LOCK_MARK). Prints `run <code> <seconds>`, then its
 // last output lines (`out <line>`) when it fails. Its output stays in the git
 // folder (wherdr-setup.log), read back when it runs past its time. PATH_SETUP:
 // node and the rest from Homebrew or nvm, as a login shell would find them.
 export const RUN_SCRIPT = `${PATH_SETUP}
-dir=$1 cmd=$2
+dir=$1 cmd=$2 lock=$3 share=$4
+${SHA}
 g=$(git -C "$dir" rev-parse --absolute-git-dir) || exit 1
 : > "$g/wherdr-setup.failed"; start=$(date +%s)
 (cd "$dir" && sh -c "$cmd") > "$g/wherdr-setup.log" 2>&1 </dev/null; code=$?
 echo "run $code $(( $(date +%s) - start ))"
-if [ "$code" = 0 ]; then rm -f "$g/wherdr-setup.failed"; : > "$g/wherdr-setup"; else tail -n 20 "$g/wherdr-setup.log" | sed 's/^/out /'; fi`
+if [ "$code" = 0 ]; then rm -f "$g/wherdr-setup.failed"; : > "$g/wherdr-setup"
+  h=$(sha "$dir/$lock"); IFS='
+'; for f in $share; do [ -n "$h" ] && [ -d "$dir/$f" ] && echo "$h" > "$dir/$f/${LOCK_MARK}"; done
+else tail -n 20 "$g/wherdr-setup.log" | sed 's/^/out /'; fi`
 const TAIL_SCRIPT = 'tail -n 20 "$(git -C "$1" rev-parse --absolute-git-dir)/wherdr-setup.log"'
 
 // No share list: node_modules, said nothing of in a project without the lockfile.
@@ -183,7 +190,7 @@ export async function prepareWorktree(deps: Pick<CoreAdminDeps, 'call'>, on: str
   const r = setupOf(out.out, w)
   if (w.command?.trim() && r.need) {
     const secs = durationSecs(w.timeout ?? SETUP_TIMEOUT)
-    const ran = await exec(deps, on, RUN_SCRIPT, [worktree, w.command], undefined, secs).catch(() => ({ code: null, out: '' }))
+    const ran = await exec(deps, on, RUN_SCRIPT, [worktree, w.command, lockOf(w), shareOf(w).join('\n')], undefined, secs).catch(() => ({ code: null, out: '' }))
     r.ran = ranOf(ran.out)
     if (r.ran.code === null) r.ran.tail = (await exec(deps, on, TAIL_SCRIPT, [worktree]).catch(() => ({ out: '' }))).out
   }

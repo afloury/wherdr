@@ -70,6 +70,8 @@ describe('worktree setup', () => {
     expect(r.note).toContain('`mkdir node_modules && echo installed > node_modules/x` ran')
     expect(r.failed).toBeUndefined()
     expect(await fs.readFile(path.join(wt, 'node_modules', 'x'), 'utf8')).toBe('installed\n')
+    // Recorded: the lockfile this install is for, read back where it is a clone's.
+    expect(await fs.readFile(path.join(wt, 'node_modules', LOCK_MARK), 'utf8')).toBe(`${createHash('sha256').update('{"v":2}').digest('hex')}\n`)
     expect((await prepare(w)).log).toBe('') // kept, not run again
   })
 
