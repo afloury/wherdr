@@ -345,11 +345,13 @@ sheet's OpenCode takes `-c` for *Resume the last conversation* and its first mes
 `--prompt`.
 
 Alfred or a project's coordinator on Gemini CLI starts as
-`gemini [-m <model>] [--include-directories <repo> --policy <folder>/.gemini/wherdr-policy.toml] [-r latest] -i '<first message>'`:
+`gemini [-m <model>] [--include-directories <repo> --policy <folder>/.gemini/wherdr-policy.toml [--policy ~/.gemini/policies]] [-r latest] -i '<first message>'`:
 its first message with `-i` (it stays interactive), `-r latest` to take up the newest
 session of its own folder (a resume types any message once it is ready). The policy file
 denies its `write_file` and `replace` tools for a project's coordinator (its shell can
-still write; a plain folder keeps them). `GEMINI_CLI_TRUSTED_FOLDERS_PATH` points at
+still write; a plain folder keeps them). A `--policy` replaces your own policies folder, so
+`~/.gemini/policies` (under `GEMINI_CLI_HOME` when set) is passed again when it exists on
+the coordinator's machine: your own rules still apply. `GEMINI_CLI_TRUSTED_FOLDERS_PATH` points at
 `.gemini/trusted.json` in its folder, which trusts that folder and the repository for this
 process only, so no trust dialog shows (an older Gemini that ignores it gets its folder
 dialog answered, as Claude's and Codex's are); `.gemini/settings.json` there turns its
