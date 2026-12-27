@@ -46,7 +46,7 @@ export interface CoordinatorAgent { program: CoordinatorProgram, model?: string 
 // The harnesses that can carry a coordinator or Alfred: each reads its role
 // from AGENTS.md in its folder, or from its own file that imports it
 // (ROLE_POINTERS). Others (no known instructions file) are not offered there.
-export const COORDINATOR_PROGRAMS = ['claude', 'codex', 'omp', 'pi', 'opencode', 'kimi', 'gemini', 'qwen', 'copilot', 'amp', 'droid'] as const
+export const COORDINATOR_PROGRAMS = ['claude', 'codex', 'omp', 'pi', 'opencode', 'kilo', 'kimi', 'gemini', 'qwen', 'copilot', 'amp', 'droid'] as const
 export type CoordinatorProgram = typeof COORDINATOR_PROGRAMS[number]
 export const isCoordinatorProgram = (v: unknown): v is CoordinatorProgram => COORDINATOR_PROGRAMS.includes(v as CoordinatorProgram)
 // A project's coordinator must not change the project's repository: only
@@ -56,16 +56,16 @@ export const isCoordinatorProgram = (v: unknown): v is CoordinatorProgram => COO
 // deny, that leaves the shell able to write: an omp coordinator is the opt-in,
 // never the default. OpenCode is held the same way: its edit permission denied
 // (coordinatorEnv), so it has no edit or write tool (verified on 1.19.6: its
-// write tool is gone, its shell still writes). Gemini too: its write_file and
+// write tool is gone, its shell still writes), and Kilo, its fork. Gemini too: its write_file and
 // replace tools denied by a policy file (GEMINI_POLICY, --policy). The others start bare, so they
 // run Alfred (its own home, no repository) but not a project coordinator.
 export const GUARDED_PROGRAMS = ['claude', 'codex'] as const satisfies readonly CoordinatorProgram[]
-export const TOOL_GUARDED_PROGRAMS = ['omp', 'opencode', 'gemini'] as const satisfies readonly CoordinatorProgram[]
+export const TOOL_GUARDED_PROGRAMS = ['omp', 'opencode', 'kilo', 'gemini'] as const satisfies readonly CoordinatorProgram[]
 export const canRunCoordinator = (program: unknown, key: string): program is CoordinatorProgram =>
   key === MAIN ? isCoordinatorProgram(program) : ([...GUARDED_PROGRAMS, ...TOOL_GUARDED_PROGRAMS] as readonly unknown[]).includes(program)
 // The program a project coordinator starts with when nobody chose one: the first
 // of the offered programs (the user's order) that wherdr itself guards, and only
-// when none is offered, the first tool-guarded one (omp, OpenCode and Gemini are never the default).
+// when none is offered, the first tool-guarded one (omp, OpenCode, Kilo and Gemini are never the default).
 export function defaultProjectProgram(offered: readonly string[]): CoordinatorProgram | undefined {
   const among = (list: readonly CoordinatorProgram[]) => offered.find((p): p is CoordinatorProgram => (list as readonly string[]).includes(p))
   return among(GUARDED_PROGRAMS) ?? among(TOOL_GUARDED_PROGRAMS)
@@ -665,6 +665,7 @@ export const OMP_COORDINATOR_ROLE = 'You are a wherdr coordinator, not a worker.
 // terminal it runs in, which is new at each start, so it would open a new one).
 // OpenCode: -m provider/model; -c takes up the last session of its folder
 // (verified on 1.19.6: not another folder's). Its guard is in its environment (coordinatorEnv).
+// Kilo: the same flags (7.11.3, read from its source, not run).
 // Gemini: -m, the repository with --include-directories, its policy file for a
 // project's coordinator, -r latest: the newest session of its folder (Gemini keeps them per folder).
 // A --policy replaces the user's policies folder (0.74.1, getPolicyDirectories), so
@@ -674,7 +675,7 @@ export function coordinatorArgs(program: CoordinatorProgram, folder: string, rep
   if (program === 'claude') return ['claude', ...m, ...(resume ? ['--continue'] : []), ...(repo ? ['--add-dir', repo] : [])]
   if (program === 'codex') return ['codex', ...CODEX_NO_UPDATE, ...m, '-C', folder, ...(repo && works ? ['--add-dir', repo] : []), '-c', 'default_permissions="wherdr"', '-c', 'permissions.wherdr.extends=":workspace"', '-c', 'permissions.wherdr.network.enabled=true', ...(resume ? ['resume', '--last'] : [])]
   if (program === 'omp') return ['omp', ...m, ...(repo && !works ? ['--tools', OMP_COORDINATOR_TOOLS] : []), ...(repo ? ['--add-dir', repo] : []), ...(repo && !works ? ['--append-system-prompt', OMP_COORDINATOR_ROLE] : []), ...(resume ? [`--resume=${resume}`] : [])]
-  if (program === 'opencode') return ['opencode', ...(model ? ['-m', model] : []), ...(resume ? ['-c'] : [])]
+  if (program === 'opencode' || program === 'kilo') return [program, ...(model ? ['-m', model] : []), ...(resume ? ['-c'] : [])]
   if (program === 'gemini') return ['gemini', ...(model ? ['-m', model] : []), ...(repo ? ['--include-directories', repo] : []), ...(repo && !works ? ['--policy', `${folder}/${GEMINI_POLICY}`, ...(userPolicies ? ['--policy', userPolicies] : [])] : []), ...(resume ? ['-r', 'latest'] : [])]
   return [program]
 }
@@ -682,27 +683,29 @@ export function coordinatorArgs(program: CoordinatorProgram, folder: string, rep
 // its trusted folders file (GEMINI_TRUST, written at its start). OpenCode:
 // no self-update; a project's coordinator has its edit permission denied (no edit
 // or write tool, as omp's list) and may read its repository without a prompt
-// (external_directory); a plain folder (works) is its to change.
+// (external_directory); a plain folder (works) is its to change. Kilo: the same
+// variables named KILO_, off any running `kilo daemon` (which would not read them).
 export function coordinatorEnv(program: CoordinatorProgram, repo?: string, works = false, folder?: string): Record<string, string> {
   if (program === 'gemini' && folder) return { GEMINI_CLI_TRUSTED_FOLDERS_PATH: `${folder}/${GEMINI_TRUST}` }
-  if (program !== 'opencode') return {}
+  if (program !== 'opencode' && program !== 'kilo') return {}
   const dir = repo?.replace(/\/$/, '')
   const permission = { ...(dir && !works ? { edit: 'deny' } : {}), ...(dir ? { external_directory: { [dir]: 'allow', [`${dir}/*`]: 'allow' } } : {}) }
-  return { OPENCODE_DISABLE_AUTOUPDATE: '1', ...(dir ? { OPENCODE_PERMISSION: JSON.stringify(permission) } : {}) }
+  const p = program === 'kilo' ? 'KILO' : 'OPENCODE'
+  return { [`${p}_DISABLE_AUTOUPDATE`]: '1', ...(program === 'kilo' ? { KILO_NO_DAEMON: '1' } : {}), ...(dir ? { [`${p}_PERMISSION`]: JSON.stringify(permission) } : {}) }
 }
-// Claude, Codex, omp, OpenCode and Gemini can take up their last conversation again. Alfred's
+// Claude, Codex, omp, OpenCode, Kilo and Gemini can take up their last conversation again. Alfred's
 // resume types no greeting (its start prompt is for a new conversation) and its
 // AGENTS.md is rewritten at each start, so resuming omp, OpenCode or Gemini is safe for it.
-export const canResume = (program: CoordinatorProgram) => program === 'claude' || program === 'codex' || program === 'omp' || program === 'opencode' || program === 'gemini'
-// Claude, Codex, OpenCode (its --prompt) and Gemini (-i), and omp for a project's coordinator, take the
+export const canResume = (program: CoordinatorProgram) => program === 'claude' || program === 'codex' || program === 'omp' || program === 'opencode' || program === 'kilo' || program === 'gemini'
+// Claude, Codex, OpenCode and Kilo (--prompt) and Gemini (-i), and omp for a project's coordinator, take the
 // first message as an argument; the others (Alfred on omp too) get it typed once they are ready.
-export const promptAsArg = (program: CoordinatorProgram, key: string) => program === 'claude' || program === 'codex' || program === 'opencode' || program === 'gemini' || (program === 'omp' && key !== MAIN)
+export const promptAsArg = (program: CoordinatorProgram, key: string) => program === 'claude' || program === 'codex' || program === 'opencode' || program === 'kilo' || program === 'gemini' || (program === 'omp' && key !== MAIN)
 // A command line with its first message as the last argument. Claude's
 // --add-dir takes every word after it as a folder (`--add-dir <directories...>`),
 // the message included: `--` ends its options first. OpenCode takes it with --prompt,
 // Gemini with -i, which stays interactive (its --include-directories takes a list too).
 export const withFirstMessage = (program: CoordinatorProgram, argv: string[], message: string): string[] =>
-  [...argv, ...(program === 'claude' && argv.includes('--add-dir') ? ['--'] : program === 'opencode' ? ['--prompt'] : program === 'gemini' ? ['-i'] : []), message]
+  [...argv, ...(program === 'claude' && argv.includes('--add-dir') ? ['--'] : program === 'opencode' || program === 'kilo' ? ['--prompt'] : program === 'gemini' ? ['-i'] : []), message]
 
 // `wherdr` in the coordinator's folder (bin/, first in its PATH): the project's
 // machine may have no wherdr installed, and a build ships none. sh, base64 and

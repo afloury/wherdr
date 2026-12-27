@@ -39,7 +39,7 @@ describe('worker plan and command line', () => {
     expect(workerPlan(template, task({ prefs: { model: 'haiku' } }))).toEqual({ program: 'claude', model: 'haiku' })
     expect(workerPlan(template, task({ type: 'talk' }))).toEqual({ reason: 'Task type "talk" has no worker step' })
     expect(workerPlan({ ...template, prefs: { agent: 'claude' } }, task())).toMatchObject({ reason: expect.stringMatching(/^No model set/) })
-    expect(workerPlan(template, task({ prefs: { agent: 'pi' } }))).toEqual({ reason: 'The engine cannot start "pi": claude, codex, omp, opencode, gemini or a named agent of Settings › Agents' })
+    expect(workerPlan(template, task({ prefs: { agent: 'pi' } }))).toEqual({ reason: 'The engine cannot start "pi": claude, codex, omp, opencode, kilo, gemini or a named agent of Settings › Agents' })
     // omp starts with a pinned model too (a provider/model name is a valid model).
     expect(workerPlan(template, task({ prefs: { agent: 'omp', model: 'anthropic/claude-sonnet-5-5' } }))).toEqual({ program: 'omp', model: 'anthropic/claude-sonnet-5-5' })
     expect(workerPlan(template, task({ prefs: { model: 'x; rm -rf ~' } }))).toMatchObject({ reason: expect.stringMatching(/^Invalid model/) })
@@ -60,6 +60,17 @@ describe('worker plan and command line', () => {
     expect(env).toMatchObject({ DISABLE_AUTOUPDATER: '1', OPENCODE_DISABLE_AUTOUPDATE: '1', OPENCODE_SERVER_USERNAME: 'opencode', OPENCODE_SERVER_PASSWORD: 'pw' })
     expect(JSON.parse(env.OPENCODE_PERMISSION!)).toEqual({ external_directory: { '/h/t/W-1': 'allow', '/h/t/W-1/*': 'allow', '/h/ctx': 'allow', '/h/ctx/*': 'allow' } })
     expect(agentEnv('/w', '/t/1')).not.toHaveProperty('OPENCODE_SERVER_PASSWORD')
+  })
+
+  it('launches Kilo as OpenCode, with --auto and its KILO_ variables off any running daemon', () => {
+    expect(workerPlan(template, task({ prefs: { agent: 'kilo', model: 'sonnet' } }))).toMatchObject({ misfit: true, reason: expect.stringMatching(/kilo needs a provider\/model id/) })
+    expect(agentLine('kilo', 'kilo/auto', '/h/i.md', undefined, undefined, [], ['--port', '20001']))
+      .toBe(`exec kilo '--auto' '--port' '20001' '--model' 'kilo/auto' '--prompt' 'Read /h/i.md and follow it.'`)
+    expect(agentLine('kilo', 'kilo/auto', '/h/i.md', { id: 'ses_1', resume: true })).toBe(`exec kilo '--auto' '--model' 'kilo/auto' '--session' 'ses_1'`)
+    const env = agentEnv('/w', '/t/1', { password: 'pw', allow: ['/h/t'], kilo: true })
+    expect(env).toMatchObject({ KILO_DISABLE_AUTOUPDATE: '1', KILO_NO_DAEMON: '1', KILO_SERVER_USERNAME: 'opencode', KILO_SERVER_PASSWORD: 'pw' })
+    expect(JSON.parse(env.KILO_PERMISSION!)).toEqual({ external_directory: { '/h/t': 'allow', '/h/t/*': 'allow' } })
+    expect(env).not.toHaveProperty('OPENCODE_SERVER_PASSWORD')
   })
 
   it('starts Gemini on a Gemini model only, and refuses one for another program', () => {

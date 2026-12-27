@@ -841,8 +841,8 @@ describe('role files', () => {
     expect((await setCoordinatorAgent(store, 'CO', { program: 'opencode', model: 'anthropic/claude-sonnet-5-5' })).agent).toEqual({ program: 'opencode', model: 'anthropic/claude-sonnet-5-5' })
     await setCoordinatorAgent(store, 'CO', { program: 'codex' })
     // The others start bare, so they run Alfred but not a project's coordinator.
-    await refused(setCoordinatorAgent(store, 'CO', { program: 'pi' }), 'claude, codex, omp or opencode')
-    await refused(startCoordinator(deps, 'CO', { program: 'pi' }, urls), 'claude, codex, omp or opencode')
+    await refused(setCoordinatorAgent(store, 'CO', { program: 'pi' }), 'claude, codex, omp, opencode, kilo or gemini')
+    await refused(startCoordinator(deps, 'CO', { program: 'pi' }, urls), 'claude, codex, omp, opencode, kilo or gemini')
     await setCoordinatorAgent(store, MAIN, { program: 'omp' })
     await refused(setCoordinatorAgent(store, 'CO', { program: 'cline' }), 'an agent that can coordinate')
     await refused(setCoordinatorAgent(store, 'NOPE', { program: 'claude', model: 'opus' }), 'Unknown project')
@@ -1024,6 +1024,13 @@ describe('role files', () => {
     expect(JSON.parse(coordinatorEnv('opencode', '/src/co/').OPENCODE_PERMISSION!)).toEqual({ edit: 'deny', external_directory: { '/src/co': 'allow', '/src/co/*': 'allow' } })
     expect(JSON.parse(coordinatorEnv('opencode', '/src/co', true).OPENCODE_PERMISSION!).edit).toBeUndefined()
     expect([coordinatorEnv('opencode'), coordinatorEnv('claude', '/src/co')]).toEqual([{ OPENCODE_DISABLE_AUTOUPDATE: '1' }, {}])
+    // Kilo: OpenCode's flags and guard, its variables named KILO_, off any running daemon.
+    expect(canRunCoordinator('kilo', 'CO')).toBe(true)
+    expect(coordinatorArgs('kilo', '/h/c', '/src/co', false, true, 'kilo/auto')).toEqual(['kilo', '-m', 'kilo/auto', '-c'])
+    expect(withFirstMessage('kilo', ['kilo'], 'Hi')).toEqual(['kilo', '--prompt', 'Hi'])
+    expect([canResume('kilo'), promptAsArg('kilo', MAIN)]).toEqual([true, true])
+    expect(coordinatorEnv('kilo', '/src/co')).toEqual({ KILO_DISABLE_AUTOUPDATE: '1', KILO_NO_DAEMON: '1',
+      KILO_PERMISSION: JSON.stringify({ edit: 'deny', external_directory: { '/src/co': 'allow', '/src/co/*': 'allow' } }) })
     expect(canRunCoordinator('pi', MAIN)).toBe(true)
     // Nobody chose: a Claude or Codex first, even when the user's order puts omp first; omp only when it is all there is.
     expect(defaultProjectProgram(['omp', 'codex', 'claude'])).toBe('codex')

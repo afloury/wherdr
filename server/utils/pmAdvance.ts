@@ -4,6 +4,7 @@
 // first round); an engine action the task entered starts (outside the tick); a done task's agents
 // stop. All of it is read again from the task's state, so a restart loses
 // nothing (shared/pm/advance.ts holds the rules).
+import { opencodeLike } from '../../shared/agentKind'
 import { namedAgents } from './settings'
 import { agentsMissing } from '../../shared/pm/namedAgents'
 import { randomUUID } from 'node:crypto'
@@ -471,7 +472,7 @@ async function reviewer(deps: PmLaunchDeps, { task, p, t, on }: Ctx, text: strin
   let address: string
   const dirs = [...ctx.folders.map(f => f.dir), ...tmpDirs(plan.program, tmp.link)]
   // OpenCode: its local API on a port of its own, with a password of its own (opencodeApi.ts).
-  const oc = plan.program === 'opencode' ? newOpencodeAccess(run.id) : undefined
+  const oc = opencodeLike(plan.program) ? newOpencodeAccess(run.id) : undefined
   const gem = plan.program === 'gemini' ? await prepareGemini(deps, on, worker.worktree, outsideDirs(files.review, dirs)) : {}
   if (gem.why) {
     await store.saveRun({ ...run, state: 'ended', endedBy: 'exit' })
@@ -479,7 +480,7 @@ async function reviewer(deps: PmLaunchDeps, { task, p, t, on }: Ctx, text: strin
   }
   try {
     address = await runTerminal(deps.call, {
-      cwd: worker.worktree, ...(on ? { on } : {}), no_parent: true, wait: false, env: agentEnv(worker.worktree, tmp.tmp, oc && { password: oc.password, allow: outsideDirs(files.review, dirs) }, plan.program === 'gemini'),
+      cwd: worker.worktree, ...(on ? { on } : {}), no_parent: true, wait: false, env: agentEnv(worker.worktree, tmp.tmp, oc && { password: oc.password, kilo: plan.program === 'kilo', allow: outsideDirs(files.review, dirs) }, plan.program === 'gemini'),
       labels: runLabels(await store.install(), run), line: `${PATH_SETUP}; ${agentLine(plan, plan.model, files.review, undefined, said, dirs, oc ? ['--port', String(oc.port)] : [])}`,
     })
   } catch (e) {
