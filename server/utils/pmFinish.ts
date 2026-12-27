@@ -2,7 +2,6 @@
 // notification type (shared/notificationRules.ts), or nothing.
 import { askedLines } from '../../shared/askedLines'
 import type { NotificationEvent } from '../../shared/notificationRules'
-import { needsHumanOpen } from '../../shared/pm/needsHuman'
 import { LABEL } from '../../shared/pm/run'
 import type { CoordinatorRecord, PmStore } from './pmStore'
 
@@ -26,8 +25,9 @@ export async function finishOf(store: Store, address: string, labels: Record<str
   const id = labels?.[LABEL.task]
   if (id) {
     const t = await store.task(id).catch(() => null)
-    // It ended its turn on a need the user was already told of, and that still waits.
-    if (t && (needsHumanOpen(t)?.told || (t.state === 'waiting' && t.waitKind && asked.has(id)))) return null
+    // It ended its turn on a wait the user was already told of, and that still waits. A told
+    // needs-human is left to holdFinish: a turn begun after it (follow-up work) still tells its finish.
+    if (t && t.state === 'waiting' && t.waitKind && asked.has(id)) return null
     return { event: t?.auto ? 'scheduled' : 'task-finished', task: id }
   }
   const c = (await store.coordinators().catch(() => [])).find(x => x.terminal === address)
@@ -82,7 +82,7 @@ const DAY = 24 * 3600_000
 export const handedOver = (task: string, at: number) => {
   // A turn begun a day before a finish is not followed.
   for (const [k, t] of handed) if (at - t > DAY) handed.delete(k)
-  handed.set(task, at)
+  handed.set(task, Math.max(at, handed.get(task) ?? at))
 }
 export const stillAsked = (tasks: ReadonlySet<string>) => { asked = tasks }
 export const resetTold = () => { handed.clear(); asked = new Set() }
@@ -91,7 +91,8 @@ const told = (task: string, since: number) => since <= (handed.get(task) ?? -1)
 export const holdFinish = (task: string, send: () => Promise<unknown>, at = Date.now(), since = 0) => {
   if (!told(task, since)) held.push({ task, at, since, send })
 }
-export const dropFinishes = (task: string) => { held = held.filter(f => f.task !== task) }
+// The finishes of turns begun up to at (a needs-human said then): a later turn's stays.
+export const dropFinishes = (task: string, at: number) => { held = held.filter(f => f.task !== task || f.since > at) }
 export function dueFinishes(now: number, tasks: ReadonlySet<string> = new Set(), later: ReadonlySet<string> = new Set()) {
   held = held.filter(f => !(tasks.has(f.task) && told(f.task, f.since)))
   const due = held.filter(f => now - f.at >= FINISH_HOLD_MS && !later.has(f.task))

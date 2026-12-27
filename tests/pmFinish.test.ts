@@ -276,11 +276,17 @@ it('a login gives way or not as its own push did, whatever the switches say late
     await decisionsTick(store, notify, async () => !allowed, now)
     if (allowed) holdFinish(task.id, send, now)
     await needsHumanTick(store, now + 5000, login, async () => allowed)
-    const late = await finishOf(store, 't9', { 'wherdr.task': task.id }, async () => '')
-    expect(late === null).toBe(allowed)
-    if (late) holdFinish(task.id, send, now + 8000)
+    // The turn that said it (begun before) ends after the push.
+    expect(await finishOf(store, 't9', { 'wherdr.task': task.id }, async () => '')).toEqual({ event: 'task-finished', task: task.id })
+    holdFinish(task.id, send, now + 8000, now - 1000)
     for (const at of [30_000, 120_000]) await decisionsTick(store, notify, async () => !allowed, now + at)
     expect([login.mock.calls.length, send.mock.calls.length]).toEqual(allowed ? [1, 0] : [0, 1])
+    // Follow-up work while the login still waits: that later turn's finish goes, after a restart too.
+    resetDecisionsTold()
+    await needsHumanTick(store, now + 130_000, login, async () => allowed)
+    holdFinish(task.id, send, now + 150_000, now + 140_000)
+    await decisionsTick(store, notify, async () => !allowed, now + 150_000 + FINISH_HOLD_MS)
+    expect(send).toHaveBeenCalledTimes(allowed ? 1 : 2)
   }
 })
 

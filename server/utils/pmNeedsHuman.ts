@@ -61,11 +61,13 @@ export async function needsHumanTick(store: PmStore, now = Date.now(), notify: N
     const n = task.needsHuman
     if (!n) continue
     if (task.step?.done || task.stopped || task.archived || !needsHumanOpen(task)) { await store.logTask({ ...task, needsHuman: undefined }, 'engine', `needs a person: over (${n.kind})`); continue }
+    // Its finish gives way for the turn that said it, never a later one (also after a restart).
+    if (n.told) handedOver(task.id, n.at)
     if (!needsHumanDue(n, now)) continue
     const allowed = await allow(task).catch(() => false)
     await store.saveTask({ ...task, needsHuman: { ...n, pushed: n.pushed + 1, ...(allowed ? { told: true as const } : {}) } })
     if (!allowed) continue
-    if (await notify(task, n, shownTaskId(projects, task.id), n.pushed > 0).catch(() => 0)) { dropFinishes(task.id); handedOver(task.id, now) }
+    if (await notify(task, n, shownTaskId(projects, task.id), n.pushed > 0).catch(() => 0)) { dropFinishes(task.id, n.at); handedOver(task.id, n.at) }
     // No device reached: told only if an earlier one did.
     else if (!n.told) await store.updateTask(task.id, t => t.needsHuman?.at === n.at ? { ...t, needsHuman: { ...t.needsHuman, told: undefined } } : null)
   }
