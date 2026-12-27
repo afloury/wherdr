@@ -457,10 +457,18 @@ the conversation is the branch from the last conversation record up through
 `parentUuid`, so a retried turn drops the old one. The view shows your messages,
 the replies with their thoughts folded, each tool call with its result (an edit's
 diff, a shell command's output), paging, search and the model; Qwen's input box
-is recognised, so an idle pane does not open the terminal window. Not yet:
-`QWEN_HOME` or `QWEN_RUNTIME_DIR` set only in Qwen's own environment or settings,
-its question and permission boxes (they stay in the terminal), and Qwen as a task
-worker, reviewer or project coordinator.
+is recognised, so an idle pane does not open the terminal window. Its questions and
+permissions are not Gemini's boxes but Claude-style numbered lists (`›`/`❯` cursor), read by
+`parseQwenPrompt` (checked on screens of a real 0.32.0 run): a permission's tool, description and
+command or diff from the lines under its `? <Tool> …` title; a question's tabs, its last
+option *Type something...* typed in place, checkboxes (box before the number) toggled with
+Space and a *Confirm* card for its Enter, and the last step's answers under *Submit answers*.
+Alfred or a project's coordinator on Qwen starts as `qwen [-m <model>] [--include-directories
+<repository>] [--exclude-tools write_file,edit,notebook_edit] [-c] -i '<first message>'` (the
+tools turned off for a project's coordinator, `-c` its folder's newest session), with
+`QWEN_CODE_SKIP_UPDATE_CHECK_ONCE=true` and wherdr's no-update `.qwen/settings.json` in its
+folder; the New sheet's Qwen takes `-c` too. Not yet: `QWEN_HOME` or `QWEN_RUNTIME_DIR` set
+only in Qwen's own environment or settings.
 
 Pi (`pi`, `pi-coding-agent`) is read on `herdr-core` from its tree-branched JSONL sessions under `~/.pi/agent/sessions/<encoded-cwd>/` (or `--agent-dir` / `--session-dir` and `/proc/<pid>/environ` allowlisted exclusively to `PI_CODING_AGENT_DIR` and `PI_CODING_AGENT_SESSION_DIR`). Session matching checks the running `pi` process (including `MainThread` and ancestor shell wrappers) for `--no-session`, `--session`, `--session-id`, and `-c`/`--continue`/`-r`/`--resume`, never guessing past the creation-time slack when no resume flag is present. Transcript reads follow the `id`/`parentId` tree to the latest leaf via an incremental branch index so abandoned branches never leak into messages, search, model, or pending tools, and `compaction` / `branch_summary` entries render as conversation notices. Settings, keys, prompts (`auth.json`, `models.json`, `settings.json`, `prompts/`), and `~/.omp/agent/blobs/` are never accessed; live `pi` panes open in Conversation view with a read-only model status badge and serialized prompt input.
 

@@ -39,7 +39,7 @@ describe('worker plan and command line', () => {
     expect(workerPlan(template, task({ prefs: { model: 'haiku' } }))).toEqual({ program: 'claude', model: 'haiku' })
     expect(workerPlan(template, task({ type: 'talk' }))).toEqual({ reason: 'Task type "talk" has no worker step' })
     expect(workerPlan({ ...template, prefs: { agent: 'claude' } }, task())).toMatchObject({ reason: expect.stringMatching(/^No model set/) })
-    expect(workerPlan(template, task({ prefs: { agent: 'pi' } }))).toEqual({ reason: 'The engine cannot start "pi": claude, codex, omp, opencode, kilo, gemini or a named agent of Settings › Agents' })
+    expect(workerPlan(template, task({ prefs: { agent: 'pi' } }))).toEqual({ reason: 'The engine cannot start "pi": claude, codex, omp, opencode, kilo, gemini, qwen or a named agent of Settings › Agents' })
     // omp starts with a pinned model too (a provider/model name is a valid model).
     expect(workerPlan(template, task({ prefs: { agent: 'omp', model: 'anthropic/claude-sonnet-5-5' } }))).toEqual({ program: 'omp', model: 'anthropic/claude-sonnet-5-5' })
     expect(workerPlan(template, task({ prefs: { model: 'x; rm -rf ~' } }))).toMatchObject({ reason: expect.stringMatching(/^Invalid model/) })
@@ -87,9 +87,18 @@ describe('worker plan and command line', () => {
       .toBe(`exec gemini '--approval-mode' 'yolo' '--include-directories' '/h/t/W-1' '--include-directories' '/h/ctx' '--model' 'gemini-2.5-pro' '--session-id' 'u1' '--prompt-interactive' 'Read /h/t/W-1/instructions.md and follow it.'`)
     expect(agentLine('gemini', 'gemini-2.5-pro', '/h/t/W-1/i.md', { id: 'u1', resume: true })).toBe(`exec gemini '--approval-mode' 'yolo' '--include-directories' '/h/t/W-1' '--model' 'gemini-2.5-pro' '--resume' 'u1'`)
     expect(agentLine('gemini', 'gemini-2.5-pro', '/h/t/W-1/i.md', { id: 'u1', resume: 'Go on.' })).toMatch(/'--resume' 'u1' '--prompt-interactive' 'Go on\.'$/)
-    expect(agentEnv('/w', '/t/1', undefined, true)).toMatchObject({ DISABLE_AUTOUPDATER: '1', GEMINI_CLI_TRUSTED_FOLDERS_PATH: '/w/.wherdr-tmp/gemini-trusted.json', GEMINI_CLI_SYSTEM_SETTINGS_PATH: '/w/.wherdr-tmp/gemini/settings.json' })
+    expect(agentEnv('/w', '/t/1', undefined, 'gemini')).toMatchObject({ DISABLE_AUTOUPDATER: '1', GEMINI_CLI_TRUSTED_FOLDERS_PATH: '/w/.wherdr-tmp/gemini-trusted.json', GEMINI_CLI_SYSTEM_SETTINGS_PATH: '/w/.wherdr-tmp/gemini/settings.json' })
     expect(agentEnv('/w', '/t/1')).not.toHaveProperty('GEMINI_CLI_TRUSTED_FOLDERS_PATH')
     expect(JSON.parse(geminiTrust('/w', outsideDirs('/h/t/W-1/i.md', ['/h/ctx'])))).toEqual({ '/w': 'TRUST_FOLDER', '/h/t/W-1': 'TRUST_FOLDER', '/h/ctx': 'TRUST_FOLDER' })
+  })
+
+  it('launches Qwen as Gemini: pinned session, yolo, its task folder included, no update check', () => {
+    expect(agentLine('qwen', 'qwen3-coder-plus', '/h/t/W-1/instructions.md', { id: 'u1' }, undefined, ['/h/ctx']))
+      .toBe(`exec qwen '--approval-mode' 'yolo' '--include-directories' '/h/t/W-1' '--include-directories' '/h/ctx' '--model' 'qwen3-coder-plus' '--session-id' 'u1' '--prompt-interactive' 'Read /h/t/W-1/instructions.md and follow it.'`)
+    expect(agentLine('qwen', 'qwen3-coder-plus', '/h/t/W-1/i.md', { id: 'u1', resume: true })).toMatch(/'--model' 'qwen3-coder-plus' '--resume' 'u1'$/)
+    expect(agentEnv('/w', '/t/1', undefined, 'qwen')).toMatchObject({ DISABLE_AUTOUPDATER: '1', QWEN_CODE_SKIP_UPDATE_CHECK_ONCE: 'true' })
+    // Any model of its provider: no family is refused.
+    expect(workerPlan(template, task({ prefs: { agent: 'qwen', model: 'gpt-4o' } }))).toEqual({ program: 'qwen', model: 'gpt-4o' })
   })
 
   it("writes Gemini's trusted folders and no-update settings of its own, never touching the repository's or git", async () => {
