@@ -79,6 +79,22 @@ it('shows messages, reasoning and tool steps, follows appends and rewinds', asyn
   expect(lead(await reader.chat(loc))).toEqual(['assistant:Discarded reply', 'user:Next'])
 })
 
+it('checks the read prefix when a whole-second mtime cannot tell a rewrite', async () => {
+  // A coarse stat (whole seconds) shows the same size and mtime after a
+  // rewrite within that second.
+  const f = path.join(home, 'coarse.jsonl')
+  const second = new Date('2026-01-01T00:12:00Z')
+  const write = (text: string) => { writeFileSync(f, ev('assistant.message', { messageId: 'm1', content: text }, { id: 'c1' })); utimesSync(f, second, second) }
+  const reader = createCopilotTranscripts()
+  const loc = { file: f, session: ID }
+  write('Discarded reply.')
+  const first = await reader.chat(loc)
+  expect(texts(first)).toEqual(['assistant:Discarded reply.'])
+  write('Corrected reply.')
+  expect(texts(await reader.chat(loc, { since: first.token }))).toEqual(['assistant:Corrected reply.'])
+  expect((await reader.chat(loc, { since: (await reader.chat(loc)).token })).unchanged).toBe(true)
+})
+
 it('opens the session a Copilot pane of another machine reported', async () => {
   cpSync(STATES, path.join(home, '.copilot/session-state'), { recursive: true })
   const exec: ShellExec = (script, args = [], opts = {}) => new Promise(resolve => {

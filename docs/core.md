@@ -424,7 +424,8 @@ one chosen). Streaming events are never written, a sub-agent's own events are
 left out (its `task` call shows), and a log rewritten by a rewind or a
 truncation (also to the same size or larger) is read again from its start: a
 checksum of everything read so far, taken on the machine that holds the file,
-must still match before reading on. A
+must still match before reading on, and is checked at each read when the
+machine gives modification times in whole seconds only. A
 long session that rolled over to a numbered journal shows from its latest file
 only. The event shapes come from the `@github/copilot-sdk` types, not yet from a
 real Copilot log.

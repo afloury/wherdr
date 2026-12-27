@@ -129,8 +129,12 @@ export function createCopilotTranscripts({ fs = localFs }: { fs?: MachineFs } = 
     const fresh = (): Doc => ({ ino: st.ino, size: 0, mtimeMs: 0, read: 0, prefix: null, evs: new Map() })
     let doc = docs.get(file)
     if (!doc || st.size < doc.read || (doc.ino !== undefined && st.ino !== undefined && st.ino !== doc.ino)) doc = fresh()
-    if (st.size === doc.size && st.mtimeMs === doc.mtimeMs) { remember(docs, file, doc); return doc }
+    // A whole-second mtime may be a coarse stat's (fsx STAT_SCRIPT's
+    // fallback): a rewrite within that second keeps it, so only a finer one
+    // proves the file unchanged; else the checksum decides.
+    if (st.size === doc.size && st.mtimeMs === doc.mtimeMs && st.mtimeMs % 1000 !== 0) { remember(docs, file, doc); return doc }
     if (doc.read && (doc.prefix === null || await prefixOf(file, doc.read) !== doc.prefix)) doc = fresh()
+    else if (doc.read && st.size === doc.size && doc.read === doc.size) { doc.mtimeMs = st.mtimeMs; remember(docs, file, doc); return doc }
     // Events are replaced, never changed: a failed read leaves the kept map as it was.
     const evs = new Map(doc.evs)
     const read = await readRecords(fs, file, doc.read, st.size, r => applyCopilotEvent(evs, r))
