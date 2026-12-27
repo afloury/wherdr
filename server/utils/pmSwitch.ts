@@ -4,7 +4,7 @@
 // with the workflow's model for that program), and the task goes on (Continue)
 // in the same worktree, in a new conversation told that the earlier work is there.
 import { HerdrError } from './herdr'
-import type { PmLaunchDeps } from './pmLaunch'
+import { holdStart, type PmLaunchDeps } from './pmLaunch'
 import { currentStep } from '../../shared/pm/steps'
 import { switchPrefs, taskPlan, type Run, type Task } from '../../shared/pm/run'
 import { PROGRAMS } from '../../shared/pm/workflow'
@@ -42,20 +42,23 @@ export async function switchAgent(deps: SwitchDeps, id: unknown, role: unknown, 
   const what = `the user's switch to ${agent.trim()}`
   const release = holdSwitch(asked.id, what)
   if (!release) throw new HerdrError('refused', `${asked.id} is moving (${moving.get(asked.id)}): try again in a moment`)
-  let task: Task, from: string
-  try { ({ task, from } = await checked(deps, asked.id, role, agent.trim())) } catch (e) {
+  // No start of that agent runs meanwhile (a Continue, the engine's, with its own pick of agent):
+  // its older copy of the task would be saved over the pick. Freed before the switch's own start.
+  const unstart = holdStart(asked.id, role, what)
+  if (!unstart) {
     release()
-    throw e
+    throw new HerdrError('refused', `${asked.id}'s ${role} is starting: try again in a moment`)
   }
-  let saved: Task | null
+  let task: Task, from: string, saved: Task | null
   try {
+    ({ task, from } = await checked(deps, asked.id, role, agent.trim()))
     if (!task.stopped) await deps.stop(task.id)
     // The user's pick holds for the rest of the step: no worker fallback after it.
     saved = await store.updateTask(task.id, x => ({ ...x, prefs: task.prefs, ...(role === 'worker' && x.step ? { picked: x.step.since } : {}) }), { by: 'user', text: `switched the ${role} from ${from} to ${agent.trim()} (${LIMIT_WHY}), in a new conversation` })
   } catch (e) {
     release()
     throw e
-  }
+  } finally { unstart() }
   void deps.resume(task.id)
     .catch(async (e: Error) => { const x = await store.task(task.id); if (x) await store.logTask(x, 'engine', `could not start ${agent.trim()}: ${e.message}`) })
     .catch(() => {})

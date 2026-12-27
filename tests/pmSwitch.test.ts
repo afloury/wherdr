@@ -77,3 +77,12 @@ it('offers only the agents its switch accepts: on a workflow without prefs.model
   await expect(switchAgent(deps, 'WEB-1', 'worker', 'codex')).rejects.toThrow(/Claude model; codex needs a Codex model/)
   release()
 })
+
+it('picks the agent of the task\'s own fallback: not checked against the pick, the fallback is off for the step', async () => {
+  const { store, deps, release } = await setup()
+  const fallback = { fallbackAgent: 'codex', fallbackModel: 'gpt-6.1-sol' }
+  await store.saveTask({ ...(await store.task('WEB-1'))!, prefs: fallback })
+  expect(await switchable(deps, 'WEB-1', 'worker')).toContain('codex')
+  expect(await switchAgent(deps, 'WEB-1', 'worker', 'codex')).toMatchObject({ prefs: { ...fallback, agent: 'codex' }, picked: 5 })
+  release()
+})

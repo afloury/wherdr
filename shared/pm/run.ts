@@ -460,12 +460,15 @@ export const userPicked = (task: Pick<Task, 'picked' | 'step'>) => task.picked !
 
 // Continue with another agent (pmSwitch.ts): the task's prefs with `agent` for
 // its worker or reviewer and the workflow's model for that program, checked as
-// task edit --agent checks them, or why it is refused.
+// task edit --agent checks them, or why it is refused. The task's own fallback
+// is not checked against the pick: a worker picked by the user has none for the
+// rest of the step (userPicked), so its fallback's account may be the one picked.
 export function switchPrefs(t: Template, task: Pick<Task, 'type' | 'prefs'>, role: 'worker' | 'reviewer', agent: string, named: readonly NamedAgent[]): { prefs?: Prefs } | { reason: string } {
   const [a, m] = role === 'worker' ? ['agent', 'model'] as const : ['reviewAgent', 'reviewModel'] as const
   const r = taskPrefsOf({ ...task.prefs, [a]: agent, [m]: '' }, named)
   if ('errors' in r) return { reason: r.errors.map(e => e.message).join('; ') }
-  const misfit = modelRefusal(t, { type: task.type, ...r }, named)
+  const { fallbackAgent: _a, fallbackModel: _m, ...rest } = r.prefs ?? {}
+  const misfit = modelRefusal(t, { type: task.type, prefs: rest }, named)
   return misfit ? { reason: misfit } : r
 }
 

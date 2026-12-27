@@ -45,7 +45,7 @@ describe('the worker fallback on the server', () => {
   afterEach(() => fs.rm(dir, { recursive: true, force: true }))
 
   // A task on m1 whose Claude account is `out` (the engine's reading), its panes' usage limits in `limited`.
-  async function setup(prefs: Prefs, out = false, opts: { kill?: () => Promise<unknown>, run?: (n: number) => void } = {}) {
+  async function setup(prefs: Prefs, out = false, opts: { kill?: () => Promise<unknown>, run?: (n: number) => void, read?: () => Promise<unknown> } = {}) {
     const store = createPmStore(path.join(dir, String(++n)))
     await store.setEnabled(true)
     await store.saveTemplate({ ...wherdr, prefs: { ...wherdr.prefs, ...prefs } })
@@ -69,7 +69,7 @@ describe('the worker fallback on the server', () => {
       throw new Error(`unexpected ${method}`)
     }
     const install = await store.install(), now = Date.now()
-    const quotas = async () => ({ claude: out ? { at: now, five: null, week: null, limited: { resetsAt: now + 3_600_000 } } : null, codex: null, accounts: [] })
+    const quotas = async () => (await opts.read?.(), { claude: out ? { at: now, five: null, week: null, limited: { resetsAt: now + 3_600_000 } } : null, codex: null, accounts: [] })
     const panes = () => [...limited].map(coreAddress => ({ coreAddress, usageLimit: { program: 'claude', resetsAt: null, automatic: false, source: 'screen' } }))
     const deps = { call, store, quotas, panes, machines: () => [{ key: 'm1', label: 'm1', local: false, status: 'online' }], launchWatchMs: 0 } as unknown as PmLaunchDeps
     const started = () => calls.filter(c => c[0] === 'terminal.run').map(c => String(c[1].line).match(/exec (\w+) /)?.[1])
@@ -147,6 +147,19 @@ describe('the worker fallback on the server', () => {
     expect(other.started()).toEqual(['claude'])
     stopped!()
     expect((await switching).picked).toBe((await other.store.task('WH-1'))!.step!.since)
+  })
+
+  it('a Continue with… while the worker starts (its fallback picked, the quota read pending) is refused, not saved under that start', async () => {
+    let reading: (() => void) | undefined
+    const read = () => new Promise<void>((r) => { reading = r })
+    const { store, deps, started } = await setup(FALLBACK, true, { read })
+    const first = startTask(deps, 'WH-1')
+    await vi.waitFor(() => expect(reading).toBeDefined())
+    const sw = { store, named: async () => [], limited: () => true, stop: async (id: string) => (await store.task(id))!, resume: async (id: string) => (await store.task(id))! }
+    await expect(switchAgent(sw, 'WH-1', 'worker', 'claude')).rejects.toThrow('WH-1\'s worker is starting: try again in a moment')
+    reading!()
+    await first
+    expect(started()).toEqual(['codex'])
   })
 
   it('a failed kill of the limited worker: it keeps the step, the fallback waits and the log says why, once', async () => {
