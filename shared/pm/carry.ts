@@ -56,9 +56,12 @@ const OMP = /^(\d+\.[\w-]+\.log|changes\.jsonl|blobs\/[a-z0-9]{1,6}-[a-z0-9]{6,2
 // ends on (service-account, prod.env, but not accounts-page-plan). A note too many stays, named in the log.
 const PRIVATE_NAME = /credential|creds|secret|passw|passphrase|passkey|token|api-?key|private-?key|key-?(chain|store|ring)|kubeconfig|netrc|npmrc|pypirc|htpasswd|(^|-)(keys?|ssh|rsa|dsa|ecdsa|ed25519|pem|p12|pfx|ppk|jks|kdbx|gpg|pgp)(-|$)/
 const PRIVATE_END = /(^|-)(accounts?|settings?|config(uration)?s?|(dot)?envs?|o?auth\d*|logins?|pats?|certs?|certificates?)(-(\d+|v\d+|backup|bak|old|new|copy|final|prod|production|staging|stage|dev|test|local|live|export|dump))*$/
+// Login dotfiles, by their whole name.
+const PRIVATE_WHOLE = /^(env|envrc|pgpass|git-credentials)$/
 export function privateName(name: string): boolean {
-  const words = name.replace(/\.[^.]*$/, '').replace(/([a-z0-9])([A-Z])/g, '$1-$2').replace(/([A-Z])([A-Z][a-z])/g, '$1-$2').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
-  return PRIVATE_NAME.test(words) || PRIVATE_END.test(words)
+  // A name that starts with a dot and has no other (.npmrc) is all stem: no extension to cut.
+  const words = (/^\.[^.]+$/.test(name) ? name.slice(1) : name.replace(/\.[^.]*$/, '')).replace(/([a-z0-9])([A-Z])/g, '$1-$2').replace(/([A-Z])([A-Z][a-z])/g, '$1-$2').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
+  return PRIVATE_WHOLE.test(words) || PRIVATE_NAME.test(words) || PRIVATE_END.test(words)
 }
 export function carried(program: string, file: string, agents: ReadonlySet<string> = new Set()): boolean {
   // A toolu_ id is random letters: it says nothing.
@@ -143,8 +146,64 @@ while [ $# -gt 0 ]; do
   o=$((o + $3)); shift 3
 done`
 
-// A failed move's copy: the source's is the one that goes on.
-export const DROP_CONVERSATION_SCRIPT = `case $1 in *?.jsonl) rm -rf "$1" "\${1%.jsonl}";; esac`
+// A copy's record, the folder <conversation>.wherdr-move beside it: `id` (the move's), `made` (each file the
+// copy writes, and each folder made for them) and `was/` (those files as they were before, set aside).
+// back <record> <folder of the conversation>: those files as they were, the folders made gone when empty.
+const PUT_BACK = `back() {
+  list=$(sort -ru "$1/made") || return 1
+  printf '%s\\n' "$list" | while IFS= read -r p; do
+    [ -n "$p" ] || continue
+    w=$1/was/\${p#"$2"/}
+    if [ -e "$w" ] || [ -L "$w" ]; then rm -f "$p"; mv "$w" "$p" || exit 1
+    elif [ ! -d "$p" ] || [ -L "$p" ]; then rm -f "$p"; fi
+  done || return 1
+  rm -rf "$1"
+  printf '%s\\n' "$list" | while IFS= read -r p; do [ ! -d "$p" ] || [ -L "$p" ] || rmdir "$p" 2>/dev/null; done
+  return 0
+}`
+const RECORD = `s=\${1%.jsonl}.wherdr-move d=\${1%/*}
+case $1 in *?.jsonl) ;; *) exit 0;; esac`
+// Before a copy to the conversation $2 (under $1, conversationRoot) for the move $3: the files it writes
+// (its input, one per line, the conversation first) recorded, those already there set aside. A former
+// record (its end not heard) is put back first.
+export const SET_ASIDE_SCRIPT = `${PUT_BACK}
+umask 077
+root=$1; shift
+${RECORD}
+case $1 in "$root"/*) ;; *) echo "$1 is not in $root" >&2; exit 1;; esac
+if [ -e "$s" ] || [ -L "$s" ]; then
+  [ -d "$s" ] && [ ! -L "$s" ] && back "$s" "$d" || { echo "what a former move set aside in $s could not be put back" >&2; exit 1; }
+fi
+t=$(mktemp) || exit 1
+trap 'rm -f "$t" "$t.d"' EXIT
+cat > "$t" || exit 1
+while IFS= read -r p; do
+  case $p in "$d"/*) ;; *) echo "$p is not beside $1" >&2; exit 1;; esac
+  case /$p/ in */../*|*/./*) echo "$p is not beside $1" >&2; exit 1;; esac
+  x=$p
+  while [ "$x" != "$root" ]; do
+    [ ! -L "$x" ] || { echo "$x is a link" >&2; exit 1; }
+    [ "$x" = "$p" ] || [ -d "$x" ] || echo "$x"
+    x=\${x%/*}
+  done
+done < "$t" > "$t.d" || exit 1
+mkdir -p "$s/was" && echo "$2" > "$s/id" && cat "$t.d" "$t" > "$s/made" || exit 1
+while IFS= read -r p; do
+  [ -e "$p" ] || continue
+  w=$s/was/\${p#"$d"/}
+  mkdir -p "\${w%/*}" && mv "$p" "$w" || exit 1
+done < "$t"`
+
+// A failed move's copy ($1, the move $2): only what it wrote goes, what was there comes back. The source's goes on.
+export const DROP_CONVERSATION_SCRIPT = `${PUT_BACK}
+${RECORD}
+[ -d "$s" ] && [ ! -L "$s" ] && [ "$(cat "$s/id" 2>/dev/null)" = "$2" ] || exit 0
+back "$s" "$d"`
+
+// A move that went through: what its copy set aside is no longer needed.
+export const KEEP_CONVERSATION_SCRIPT = `${RECORD}
+[ -d "$s" ] && [ ! -L "$s" ] && [ "$(cat "$s/id" 2>/dev/null)" = "$2" ] && rm -rf "$s"
+exit 0`
 
 export const parseFiles = (out: string) => out.split('\n').flatMap((l) => {
   const m = /^(\d+) (\/.+)$/.exec(l)

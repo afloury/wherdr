@@ -28,7 +28,7 @@ import { taskGuards } from '../../shared/pm/actions'
 import { afterIds, runFiles } from '../../shared/pm/advance'
 import { countMove, wakeMoveRefusal, type Autopilot } from '../../shared/pm/autopilot'
 import { lostToRestart } from '../../shared/coreInventory'
-import { DROP_CONVERSATION_SCRIPT, conversationFile, conversationRoot, parseFiles, type Folders } from '../../shared/pm/carry'
+import { DROP_CONVERSATION_SCRIPT, KEEP_CONVERSATION_SCRIPT, conversationFile, conversationRoot, parseFiles, type Folders } from '../../shared/pm/carry'
 import { agentsMissing } from '../../shared/pm/namedAgents'
 import { BESIDE, KEYS, MOVE_CHECK_SCRIPT, MOVE_COMMIT_SCRIPT, MOVE_OUTGOING_SCRIPT, MOVE_PUSH_SCRIPT, MOVE_UNDO_SCRIPT, MOVE_UNMAKE_SCRIPT, MOVE_WORKTREE_SCRIPT, keyFiles, leftLines, leftText, moveFailedText, moveRefusal, movedNote, movedText, movingNow, movingText, parseCommit, type Move } from '../../shared/pm/move'
 import { isNeedsHuman, parseNeedsHuman } from '../../shared/pm/needsHuman'
@@ -211,7 +211,7 @@ async function carry(deps: PmLaunchDeps, task: Task, move: Move, worker: Run, cl
     step = 'committing its work'
     const source = runOn(deps, worker)
     await note({ base: await run(deps, source, 'git -C "$1" rev-parse -q --verify "refs/heads/$2"', [worker.worktree, worker.branch]) })
-    const keys = keyFiles(await run(deps, source, 'git -C "$1" -c core.quotePath=false ls-files -o --exclude-standard', [worker.worktree]))
+    const keys = keyFiles(await run(deps, source, 'git -C "$1" ls-files -z -o --exclude-standard', [worker.worktree]))
     const work = parseCommit(await run(deps, source, MOVE_COMMIT_SCRIPT, [worker.worktree, worker.branch, wipText(task.id), TMP_DIR, ...keys], LONG))
     await note({ ...(work.wip ? { wip: work.wip } : {}), ...(work.left.length ? { left: work.left } : {}), ...(keys.length ? { keys } : {}) })
     if (!/^[0-9a-f]{40,}$/.test(work.head)) throw new Error('its last commit could not be read')
@@ -241,7 +241,7 @@ async function carry(deps: PmLaunchDeps, task: Task, move: Move, worker: Run, cl
       const file = conversationFile(last.program, home, paths.worktree, talk.session)
       await note({ talk: { file, session: last.program === 'omp' ? file : talk.session }, stays: talk.stays })
       const folders: Folders = [[worker.worktree, paths.worktree], [`${await homeOf(deps, source)}/${pmDir()}`, `${home}/${pmDir()}`]]
-      const images = await carryConversation(deps, source, on, talk.files, file, conversationRoot(last.program, home), folders)
+      const images = await carryConversation(deps, source, on, talk.files, file, conversationRoot(last.program, home), folders, String(move.at))
       if (images.length) await note({ stays: [...talk.stays, ...images] })
     }
     step = `starting its agent on ${move.toLabel}`
@@ -341,6 +341,7 @@ async function finish(deps: PmLaunchDeps, id: string, m: Move, worker: Run) {
     ...(t.step && same(t) ? { step: { ...t.step, told: t.step.since } } : {}),
   }), { by: m.by, text: `moved it from ${m.fromLabel} to ${m.toLabel}${m.why ? ` (${m.why})` : ''}: ${m.wip ? `its uncommitted work is in the commit ${m.wip.slice(0, 10)} (WIP)` : 'nothing was uncommitted'}; ${m.talk ? 'it goes on there in its conversation' : `its conversation stays on ${m.fromLabel}${m.fresh ? ` (${m.fresh})` : ''}, a new agent read a handover note`}${left ? `; ${left}` : ''}` })
   await carryReport(deps, m, worker.terminal)
+  if (m.talk) await exec(deps, machineOn(deps, m.to).on, KEEP_CONVERSATION_SCRIPT, [m.talk.file, String(m.at)]).catch(() => {})
 }
 
 // The task goes on at the source: its agent still there, or its conversation taken up again
@@ -382,7 +383,7 @@ async function back(deps: PmLaunchDeps, id: string, m: Move, why: string) {
   }
   const off = <T>(ask: () => Promise<T>) => Promise.resolve().then(ask).catch(() => undefined)
   let rest = ''
-  if (m.talk) await off(() => exec(deps, machineOn(deps, m.to).on, DROP_CONVERSATION_SCRIPT, [m.talk!.file]))
+  if (m.talk) await off(() => exec(deps, machineOn(deps, m.to).on, DROP_CONVERSATION_SCRIPT, [m.talk!.file, String(m.at)]))
   if (m.made) {
     const made = m.made
     const r = await off(() => exec(deps, machineOn(deps, m.to).on, MOVE_UNMAKE_SCRIPT, [made.repo, made.worktree, source.branch, made.head], undefined, LONG))

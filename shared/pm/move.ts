@@ -147,8 +147,10 @@ n=$(($(wc -c < "$t")))
 [ "$n" -le 60000000 ] || fail "the commits to push are too large to be checked for leaks ($((n / 1000000)) MB)"
 echo "$n $t"`
 
-// The commit $3 as the branch $2. Never forced: origin refuses what is not ahead of it.
-export const MOVE_PUSH_SCRIPT = `${HEAD}out=$(git -C "$1" push --no-follow-tags origin "$3:refs/heads/$2" 2>&1) || no "git push was refused: $(printf %s "$out" | tail -n 3 | tr '\\n' ' ')"`
+// The commit $3 as the branch $2. Never forced: origin refuses what is not ahead of it. Recorded
+// in the clone (wherdrmoved): a worktree left at that commit has nothing of its own (MOVE_WORKTREE_SCRIPT).
+export const MOVE_PUSH_SCRIPT = `${HEAD}out=$(git -C "$1" push --no-follow-tags origin "$3:refs/heads/$2" 2>&1) || no "git push was refused: $(printf %s "$out" | tail -n 3 | tr '\\n' ' ')"
+git -C "$1" config "branch.$2.wherdrmoved" "$3" || :`
 
 // The WIP commit ($2; '': its answer was lost, known by its message $4) undone, its changes
 // back as they were: only this move's, on the task's branch ($3) right after its last commit ($5).
@@ -173,17 +175,20 @@ git reset -q "$5" && echo undone`
 // The worktree on the target ($1 its clone, $2 the folder, $3 the branch, $4 the pushed
 // commit, $5 and $6 the source's wherdrstart and wherdrtaken). One already there (the task was
 // here before) or a local branch is only moved forward, to that very commit; its new files (keys the
-// move left there) stay, and git refuses a merge that would overwrite one.
+// move left there) stay, and git refuses a merge that would overwrite one. A worktree still at the commit
+// a move pushed from here (the branch rewritten elsewhere since: amend, rebase) is reset to it instead.
 export const MOVE_WORKTREE_SCRIPT = `${HEAD}repo=$1 dir=$2 b=$3 sha=$4
 out=$(git -C "$repo" fetch -q origin "+refs/heads/$b:refs/remotes/origin/$b" 2>&1) || no "git fetch failed there: $(printf %s "$out" | tail -n 2 | tr '\\n' ' ')"
 [ "$(git -C "$repo" rev-parse "refs/remotes/origin/$b")" = "$sha" ] || no "origin's $b is not at the commit just pushed"
 if [ -e "$dir/.git" ]; then
   [ "$(git -C "$dir" symbolic-ref -q --short HEAD)" = "$b" ] && [ -z "$(git -C "$dir" status --porcelain --untracked-files=no)" ] || no "an older worktree of the task there has changes or another branch: $dir"
-  git -C "$dir" merge-base --is-ancestor HEAD "$sha" && git -C "$dir" merge -q --ff-only "$sha" >/dev/null 2>&1 || no "an older worktree of the task there has commits of its own: $dir"
+  if git -C "$dir" merge-base --is-ancestor HEAD "$sha"; then git -C "$dir" merge -q --ff-only "$sha" >/dev/null 2>&1
+  elif [ "$(git -C "$dir" rev-parse HEAD)" = "$(git -C "$repo" config "branch.$b.wherdrmoved")" ]; then git -C "$dir" reset -q --keep "$sha" >/dev/null 2>&1
+  else false; fi || no "an older worktree of the task there has commits of its own: $dir"
 else
   mkdir -p "$(dirname "$dir")" || exit 1
   if git -C "$repo" rev-parse -q --verify "refs/heads/$b" >/dev/null; then
-    git -C "$repo" merge-base --is-ancestor "refs/heads/$b" "$sha" || no "the clone there has a branch $b with commits of its own"
+    git -C "$repo" merge-base --is-ancestor "refs/heads/$b" "$sha" || [ "$(git -C "$repo" rev-parse "refs/heads/$b")" = "$(git -C "$repo" config "branch.$b.wherdrmoved")" ] || no "the clone there has a branch $b with commits of its own"
     new=-B
   else new=-b; fi
   out=$(git -C "$repo" worktree add --no-track $new "$b" "$dir" "$sha" 2>&1) || no "git worktree failed there: $(printf %s "$out" | tail -n 2 | tr '\\n' ' ')"
@@ -208,8 +213,8 @@ export function parseCommit(out: string) {
 const IGNORED = 'ignored files left behind'
 export const BESIDE = 'files beside its conversation left behind'
 export const KEYS = 'new files named like keys or logins left behind'
-// The new files (untracked, not ignored: one path per line) the WIP commit leaves out.
-export const keyFiles = (untracked: string) => untracked.split('\n').filter(f => f && privateName(f.split('/').pop()!))
+// The new files (untracked, not ignored: `git ls-files -z`, NUL-separated, so that no name comes quoted) the WIP commit leaves out.
+export const keyFiles = (untracked: string) => untracked.split('\0').filter(f => f && privateName(f.split('/').pop()!))
 export const leftText = (left: string[] | undefined, what = IGNORED) =>
   left?.length ? `${what} on it: ${left.slice(0, 20).join(', ')}${left.length > 20 ? ` and ${left.length - 20} more` : ''}` : ''
 
