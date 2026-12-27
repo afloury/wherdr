@@ -399,8 +399,8 @@ checkboxes, an API that does not answer, or a wherdr restart (the password is
 gone) fall back to the screen as for one started by hand.
 
 GitHub Copilot CLI (`copilot`) is being added in steps. It opens in
-Conversation view, on this machine and on another one; its question and
-permission boxes stay in its terminal for now. Its process is recognised as the `copilot` binary or the
+Conversation view, on this machine and on another one, its questions and
+permissions as cards. Its process is recognised as the `copilot` binary or the
 npm package's node loader (`node …/bin/copilot`, also past node flags), never
 `gh copilot` itself. Each session is one folder,
 `~/.copilot/session-state/<id>/` (`$COPILOT_HOME/session-state` when set),
@@ -429,6 +429,19 @@ machine gives modification times in whole seconds only. A
 long session that rolled over to a numbered journal shows from its latest file
 only. The event shapes come from the `@github/copilot-sdk` types, not yet from a
 real Copilot log.
+Its screens are read by `parseCopilotPrompt` (checked on screens of a real 1.0.129
+run, offline against a local model): a permission or the folder trust is a box at
+the bottom of the screen with numbered options (a long one wrapped under its
+number), its detail the shell command and the intention above it, the file with
+its `+N -N` and diff, or the folder; an `ask_user` form (*Copilot needs
+information.*, between rules) gives its message and the field asked for (kept in the question: a text field's card shows no tabs), its tabs (several fields, the
+one shown in brackets), unnumbered options, checkboxes (`•`/`✓`) toggled with
+Space and a *Confirm* card for its Enter, *Other* as *Type your answer* (the
+cursor moves there and the text goes to the field it opens, Enter sends) and a
+text field as that answer alone. Its input (`❯` between rules, its footer below)
+is recognised, so an idle pane does not open the terminal window; any other
+layout stays in the terminal. Copilot writes `permission.requested` to its log
+but not an `ask_user` request: the cards come from the screen only.
 
 Gemini CLI (`gemini`) opens in Conversation view, on this machine and on
 another one. Its process is recognised also as the node child it relaunches

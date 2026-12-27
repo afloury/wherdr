@@ -242,7 +242,7 @@ in every picker. Programs only: each starts with its own default model, changed 
 agent. Alfred runs with any of Claude, Codex, OMP, Pi, OpenCode, Kilo Code, Kimi, Gemini CLI, Qwen Code,
 Copilot, Amp and Droid (other programs are left out of its picker: wherdr knows no instructions
 file they read). A Qwen Code pane opens in Conversation view, its questions and permissions as cards;
-a Copilot pane opens in Conversation view, its question and permission boxes still in its terminal.
+a Copilot pane opens in Conversation view, its questions, permissions and folder trust as cards.
 A project's coordinator runs with Claude, Codex, omp, OpenCode, Kilo Code, Gemini CLI or Qwen Code only: those are the ones that
 can be kept out of the project's repository. wherdr does it for Claude (a deny rule) and Codex (the
 sandbox). omp is kept out by its tool list: it starts without an edit tool (and without

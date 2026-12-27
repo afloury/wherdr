@@ -73,6 +73,17 @@ function confirmedQwenInput(lines: string[]): boolean {
   return top >= 0 && end > top + 1 && /^\s*[>!*]\s/.test(lines[top + 1]!)
 }
 
+// Copilot CLI 1.0's field: `❯` between full-width rules, its footer below
+// (`… · / commands · ? help …`, shortened by the width). The field an ask_user
+// "Other" opens has no footer; the form's own text field ends in "enter accept".
+function confirmedCopilotInput(lines: string[]): boolean {
+  const end = lines.findLastIndex(l => /^─{8,}\s*$/.test(l))
+  const top = lines.findLastIndex((l, i) => i < end && /^─{8,}\s*$/.test(l))
+  const footer = lines.slice(end + 1).filter(l => l.trim())
+  return top >= 0 && end > top + 1 && /^❯(?:\s|$)/.test(lines[top + 1]!)
+    && footer.length > 0 && footer.length <= 2 && !footer.some(l => /\benter accept\b/.test(l))
+}
+
 // Search the full field, including long drafts and wrapped status bars. Native
 // recognition runs first, so a recognized menu cursor never becomes a field.
 export function confirmedInput(text: string, agent?: string | null): boolean {
@@ -81,6 +92,7 @@ export function confirmedInput(text: string, agent?: string | null): boolean {
   if (opencodeLike(agent)) return confirmedOpencodeInput(lines)
   if (agent === 'gemini') return confirmedGeminiInput(lines)
   if (agent === 'qwen') return confirmedQwenInput(lines)
+  if (agent === 'copilot') return confirmedCopilotInput(lines)
   const at = lines.findLastIndex(l => /^\s*[❯›](?:\s|$)/.test(l) || /^!(?:\s|$)/.test(l) || /^╰─(?:\s|$)/.test(l)
     || (agent === 'devin' && /^\s*❭(?:\s|$)/.test(l)) || (agent === 'agy' && /^\s*>(?:\s|$)/.test(l)))
   if (at < 0) return false

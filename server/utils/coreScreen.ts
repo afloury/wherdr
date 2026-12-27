@@ -8,7 +8,7 @@ import { codexError } from '../../shared/codexError'
 import { checkLimit, machineReadings, screenLimit, type PaneLimit } from '../../shared/usageLimit'
 import { hasTranscript, opencodeLike } from '../../shared/agentKind'
 import { parseOmpStatus } from '../../shared/ompStatus'
-import { parseChoices, parseOmpPrompt, parseOpencodePrompt, parseGeminiPrompt, parseQwenPrompt, opencodeAllowLit, looseIdentity, callIdentity, pickCall, completeClaudeAsk, completeGeminiAsk, type ClaudeAsked } from './choices'
+import { parseChoices, parseOmpPrompt, parseOpencodePrompt, parseGeminiPrompt, parseQwenPrompt, parseCopilotPrompt, opencodeAllowLit, looseIdentity, callIdentity, pickCall, completeClaudeAsk, completeGeminiAsk, type ClaudeAsked } from './choices'
 import type { PendingCall } from './promptDetail'
 import { completeCodexAsk, parseCodexQueued } from './codexAsk'
 import { queueSendNow, readDraft, sameText } from './coreDraft'
@@ -76,7 +76,7 @@ export function readCoreScreen(text: string, agent: string | null | undefined, s
     || tail.split('\n').some(l => SPINNER.test(l))
   let choices: Choices | null = null
   if (!working) {
-    choices = agent === 'omp' ? parseOmpPrompt(text) : opencodeLike(agent) ? parseOpencodePrompt(text) : agent === 'gemini' ? parseGeminiPrompt(text) : agent === 'qwen' ? parseQwenPrompt(text, false, status !== 'blocked') : parseChoices(text, {
+    choices = agent === 'omp' ? parseOmpPrompt(text) : opencodeLike(agent) ? parseOpencodePrompt(text) : agent === 'gemini' ? parseGeminiPrompt(text) : agent === 'qwen' ? parseQwenPrompt(text, false, status !== 'blocked') : agent === 'copilot' ? parseCopilotPrompt(text) : parseChoices(text, {
       agent,
       strict: status !== 'blocked'
         && !(agent === 'claude' && asksTrust(text))
