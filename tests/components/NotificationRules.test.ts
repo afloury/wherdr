@@ -94,6 +94,12 @@ describe('notification settings: a default and exceptions', () => {
     w.unmount()
   })
 
+  it('compares an agent’s exception on its own two types only', async () => {
+    const w = await mount(policy(LEVEL_EVENTS.custom, agent('w3:p1', 'Standalone agent', { events: LEVEL_EVENTS.all })))
+    expect(w.find('[data-testid="notification-exception"]').text()).toContain('Same as the default (Custom)')
+    w.unmount()
+  })
+
   it('after a timed mute ends, the agent can be added again and the old record goes', async () => {
     const w = await mount(policy([], agent('w3:p1', 'Standalone agent', { events: null, until: Date.now() - 1000 })))
     expect(w.findAll('[data-testid="notification-exception"]')).toHaveLength(0)

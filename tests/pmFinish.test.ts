@@ -18,8 +18,8 @@ beforeEach(async () => {
   await store.saveCoordinator({ project: 'GH', tokenHash: '', terminal: 't1' })
 })
 afterEach(async () => { vi.restoreAllMocks(); await fs.rm(dir, { recursive: true, force: true }) })
-it('a coordinator\'s finish is its answer to the user only in a turn the user started', async () => {
-  for (const [kind, event] of [['wake', 'scheduled'], ['user', 'finished'], ['relay', 'scheduled'], ['card', 'scheduled']] as const) {
+it('a coordinator\'s finish is its answer to the user only in a turn the user started (a message or a click on its card)', async () => {
+  for (const [kind, event] of [['wake', 'scheduled'], ['user', 'finished'], ['relay', 'scheduled'], ['card', 'finished']] as const) {
     await noteTurn(store, 'GH', kind)
     expect(await finishOf(store, 't1', undefined)).toBe(event)
   }

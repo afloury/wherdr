@@ -47,11 +47,13 @@ exceptions to that default**. Each is one of three:
 | **An agent asks you something** | a question, a permission or a login; a coordinator's proposal; a usage limit lifted, or a resume at the reset that did not go through | on |
 | **A task is ready for you** | a step waits for your button (review, approve, merge), or for your choice after failed reviews; a webhook's task is set aside for you | on |
 | **A task is stuck** | it stopped, stalled, failed an action or passed its time limit; its plan lines were not ticked; its coordinator does not answer | on |
-| **An agent you talk to finished** | your own agents; Alfred or a coordinator, in a turn your message started; your message sent at the reset | on |
+| **An agent you talk to finished** | your own agents; Alfred or a coordinator, in a turn your message or a click on one of its cards started; your message sent at the reset | on |
 | **A task's worker or reviewer finished** | each time one ends its turn | off |
 | **An automation or scheduled run finished** | an agent of a task an automation added; a coordinator's turn started by wherdr or another agent | off |
 
-Settings saved before this keep sending the same pushes: with everything off they are None, with
+The first four types on is a new install's default. An install from before these choices that
+never changed its notifications keeps sending what it did: Custom with all six types on. Settings
+saved before this keep sending the same pushes too: with everything off they are None, with
 everything on All, and any other choice is Custom with the same types on.
 
 The screen reads top to bottom:

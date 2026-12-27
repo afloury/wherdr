@@ -15,7 +15,7 @@ import { type PushDelivery, type PushDeviceView, classifyPushError, expiredLongA
 
 const fsp = fs.promises
 const VAPID_FILE = path.join(DATA_DIR, 'vapid.json')
-const SUBS_FILE = path.join(DATA_DIR, 'push.json')
+export const SUBS_FILE = path.join(DATA_DIR, 'push.json')
 const QUIET_FILE = path.join(DATA_DIR, 'quiet.json')
 
 export interface PushSub {

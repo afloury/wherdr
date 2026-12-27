@@ -31,7 +31,9 @@ function difference(e: NotificationException) {
   if (until) return e.events === null
     ? tl(`Muted until ${fmtDateTime(until)}, then back to the default (${base})`, `Muet jusqu’au ${fmtDateTime(until)}, puis retour au défaut (${base})`)
     : tl(`Muted until ${fmtDateTime(until)}, then ${levelLabel(e.level)}`, `Muet jusqu’au ${fmtDateTime(until)}, puis ${levelLabel(e.level)}`)
-  const c = compareEvents(e.events ?? defaultEvents.value, defaultEvents.value)
+  // An agent's exception sends only its two types: the default's others do not count.
+  const only = (events: readonly NotificationEvent[]) => e.kind === 'conversation' ? events.filter(x => AGENT_TYPES.includes(x)) : events
+  const c = compareEvents(only(e.events ?? defaultEvents.value), only(defaultEvents.value))
   return c === 1 ? tl(`Louder than the default (${base})`, `Plus que le défaut (${base})`)
     : c === -1 ? tl(`Quieter than the default (${base})`, `Moins que le défaut (${base})`)
       : c === 0 ? tl(`Same as the default (${base})`, `Identique au défaut (${base})`)

@@ -65,8 +65,10 @@ export interface NotificationSource {
 }
 
 export const EXCEPTIONS_MAX = 100
-export const defaultNotifications = (): NotificationSettings => ({
-  version: 3, default: { ...chooseLevel('custom'), subagents: false }, exceptions: [],
+// custom: a new install's switches. An install from before None, All and Custom
+// that never saved a choice keeps what it sent then: every type (server/utils/notificationRules.ts).
+export const defaultNotifications = (custom: readonly NotificationEvent[] = LEVEL_EVENTS.custom): NotificationSettings => ({
+  version: 3, default: { ...chooseLevel('custom', custom), subagents: false }, exceptions: [],
 })
 export const coordinatorKey = (c: Pick<LinkedCoordinator, 'level' | 'repo' | 'session'>) => `${c.session ?? ''}/${c.level}/${c.repo ?? ''}`
 // Today's coordinators: Alfred (the main one, MAIN) and one per project, by

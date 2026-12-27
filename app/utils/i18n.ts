@@ -6,11 +6,8 @@ const FR: Record<string, string> = {
   'Experimental finger tracking and inertia. Saved on this device.': 'Suivi du doigt et inertie expérimentaux. Enregistré sur cet appareil.',
   // Notifications: a default and exceptions (NotificationRules.vue)
   'Too many exceptions. Remove an old one first.': 'Trop d’exceptions. Retire d’abord une ancienne.',
-  'None': 'Aucune',
   'Custom': 'Personnalisé',
   'No exceptions: everything follows the default. Add one for an agent, or use Notifications in its menu.': 'Aucune exception : tout suit le défaut. Ajoute-en une pour un agent, ou passe par Notifications dans son menu.',
-  'Finished': 'Terminé',
-  'New message': 'Nouveau message',
   'Scheduled task': 'Tâche planifiée',
   'Mute for 1 hour': 'Muet pendant 1 h',
   'Mute for 8 hours': 'Muet pendant 8 h',

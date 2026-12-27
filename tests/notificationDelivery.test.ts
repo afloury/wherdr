@@ -2,7 +2,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { NOTIFICATION_EVENTS, chooseLevel, coordinatorTarget, defaultNotifications, type NotificationSettings } from '../shared/notificationRules'
 
 const deps = vi.hoisted(() => ({ readSettings: vi.fn(), pushSend: vi.fn(), allowed: vi.fn(), findPane: vi.fn() }))
-vi.mock('../server/utils/settings', () => ({ readSettings: deps.readSettings, loadSettings: deps.readSettings }))
+vi.mock('../server/utils/settings', () => ({ readSettings: deps.readSettings, loadSettings: deps.readSettings, patchSettings: async () => ({}), SETTINGS_FILE: '' }))
+vi.mock('../server/utils/push', () => ({ SUBS_FILE: '' }))
 vi.mock('../server/utils/machines', () => ({ getMachine: () => undefined, machineOfPane: () => undefined }))
 
 import { notificationAllowed, notificationPresence, projectNotificationAllowed } from '../server/utils/notificationRules'
