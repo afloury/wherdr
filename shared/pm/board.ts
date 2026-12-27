@@ -379,6 +379,7 @@ export function statusText(s: CardStatus, when: (at: number) => string, dated = 
   return [approval, s.at ? `${s.text} ${when(s.at)}` : s.text].filter(Boolean).join(' · ')
 }
 const MERGES = MERGE_KINDS
+export const CATCHING_UP = 'bringing the PR up to date, then merging: no need to press again'
 const bad = (text: string): CardStatus => ({ text, tone: 'bad' })
 // Its checks red at its merge step, as "Checks failed (smoke)"; undefined otherwise.
 export function redAtMerge(c: Pick<Card, 'plan' | 'state' | 'prNow' | 'queueOut'>): string | undefined {
@@ -421,6 +422,8 @@ export function cardStatus(c: Pick<Card, 'plan' | 'state' | 'stopped' | 'prNow' 
   const red = redAtMerge(c)
   if (red) return !s.agent ? bad(red) : s.agent.waits ? bad(`${red}: waits for its worker, ${waitsShort(s.agent.waits)}`) : { text: `${red}: fixing: the worker is on it`, tone: 'wait' }
   if (s.agent?.waits) return { text: s.agent.waits, tone: 'bad' }
+  // Approved, its PR brought up to date with its base (by the engine, or its worker on a conflict): it merges after, no new click.
+  if (s.approved && !s.acting && waitsToMerge(c.plan[s.at]) && (s.catchUp || s.agent?.kind === 'catch-up')) return { text: CATCHING_UP, tone: 'wait', approved: s.approved.at }
   // In the merge queue: its place in line, or why it stepped out.
   if (c.queueOut) return { text: `in merge queue, out of line: ${c.queueOut}`, tone: c.queueOut === 'checks failed' ? 'bad' : 'wait', ...(s.approved && !s.acting ? { approved: s.approved.at } : {}) }
   const updating = prUpdating(c)

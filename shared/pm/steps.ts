@@ -9,6 +9,7 @@ import { taskGuards, type Unapproved } from './actions'
 import { noChangeRefusal, noChangeText, skippedByNoChange, type NoChange, type NoChangeClaim } from './noChange'
 import { needsShots, POINTED_SHOTS, shotsMissing, shotsText, shotMode, type Shot } from './shots'
 import { advise, blocking, weight, reviewText, sendBackText, type Advice, type Choice, type Finding, type Round } from './verdict'
+import { HOLDS_APPROVAL } from './refusal'
 
 // text: what the holder is told at the start. guarded: a merge only the user may do.
 export interface PlannedStep extends Step { text: string, guarded?: true }
@@ -69,11 +70,16 @@ export interface StepState {
   catchUp?: CatchUp // the PR conflicts with or is behind its base: being updated, one at a time
   caughtUp?: CaughtUp // updated with its base: not the user's turn until GitHub reads the PR clean (caughtUpSettled)
   lookAgain?: LookAgain // why an approval was dropped: shown until the user approves again
+  goesOn?: GoesOn // an approved merge refused for a mechanical reason (HOLDS_APPROVAL): it merges by itself once the PR is ready
   unseen?: { at: number } // its merge step, waiting for the user's look, ended merged on GitHub without it: in Tasks to review until Approved
 }
 
 // The user's Accept, kept: who, when, at which reviewed commit.
 export interface Approval { by: 'user', at: number, commit?: string }
+// why: the refusal, at: when, n: how many in a row since the step began or the user pressed (GOES_ON_MAX).
+export interface GoesOn { why: string, at: number, n: number }
+// Past this many mechanical refusals in a row, the approved merge is the user's again (Try again).
+export const GOES_ON_MAX = 3
 // Why the user is asked to look again: the engine's words (files, commits), the worker's reason when it gave one.
 export interface LookAgain { why: string, at: number, since?: string, head?: string, files?: string[], reason?: string }
 // The engine's words for an interface change since the approval.
@@ -275,7 +281,7 @@ function act(s: StepState, step: PlannedStep, effects: Effect[], now: number): S
 // and, after a report of nothing to change, a step that works on the branch or PR.
 function enter(plan: PlannedStep[], prev: StepState, i: number, now: number, effects: Effect[]): StepState {
   const step = plan[i]
-  const s: StepState = { ...prev, at: Math.min(i, plan.length - 1), started: true, since: now, deadline: undefined, paused: undefined, recheckAt: undefined, rechecks: undefined, news: undefined, waitUser: undefined, acting: undefined, watch: undefined, mergeWait: undefined, mergeBy: undefined, yourTurn: undefined, agent: undefined, fix: undefined, rereview: undefined, catchUp: undefined, caughtUp: undefined }
+  const s: StepState = { ...prev, at: Math.min(i, plan.length - 1), started: true, since: now, deadline: undefined, paused: undefined, recheckAt: undefined, rechecks: undefined, news: undefined, waitUser: undefined, acting: undefined, watch: undefined, mergeWait: undefined, mergeBy: undefined, yourTurn: undefined, agent: undefined, fix: undefined, rereview: undefined, catchUp: undefined, caughtUp: undefined, goesOn: undefined }
   if (!step) return effects.push({ kind: 'done' }), { ...s, done: true }
   if (!step.ends || (s.noChange && skippedByNoChange(step))) return i === plan.length - 1 ? (effects.push({ kind: 'done' }), { ...s, done: true }) : enter(plan, s, i + 1, now, effects)
   if (step.timeout) s.deadline = now + durationMs(step.timeout)
@@ -444,7 +450,8 @@ export function onEvent(plan: PlannedStep[], state: StepState, ev: StepEvent, no
       const retry = step.ends === 'action' && !state.acting && state.yourTurn?.reason === 'action'
       if (step.ends !== 'user' && !retry) return refuse(`Step "${step.id}" does not wait for you`)
       if (state.acting) return refuse('Already checking')
-      state = { ...state, caughtUp: undefined }
+      // The user's press counts the mechanical refusals afresh; the engine running it again does not.
+      state = { ...state, caughtUp: undefined, ...(ev.engine ? {} : { goesOn: undefined }) }
       // Accept is an approval that stays, at the reviewed commit, whatever the PR's state
       // (a conflict, behind, checks running or red, its worker ended): the task leaves
       // Your turn and the merge queue merges it in its own order once the PR is ready.
@@ -519,6 +526,13 @@ export function onEvent(plan: PlannedStep[], state: StepState, ev: StepEvent, no
         const fix = `${error}.${w && ev.detail ? `\n\n${ev.detail}\n\n` : ' '}Fix it, commit, then say you are done.`
         effects.push({ kind: 'instruct', step: plan[back]!.id, holder: 'worker', text: fix })
         return { state: { ...enter(plan, { ...state, proofs, noChange: undefined }, back, now, []), fix }, effects }
+      }
+      // Approved, refused for a mechanical reason (checks running or red, GitHub's lag on a push, the PR not at
+      // the task's commit, a conflict): the approval holds, the engine merges by itself once the PR is ready (mechanic.ts).
+      const held = state.goesOn?.n ?? 0
+      if (waitsToMerge(step) && state.approved && error && HOLDS_APPROVAL.test(error) && held < GOES_ON_MAX) {
+        effects.push({ kind: 'log', text: `${step.id}: ${error}: no need to press again, it merges by itself on the user's approval once the PR is ready` })
+        return { state: { ...state, proofs, acting: undefined, watch: undefined, goesOn: { why: error, at: now, n: held + 1 } }, effects }
       }
       // The step stays open; the badge says what went wrong.
       const badge = failureText(step, error, proofLink(plan, state))

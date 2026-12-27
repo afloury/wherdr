@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { nextMove, redCiText, type MechFacts, type PrState } from '../shared/pm/mechanic'
 import { combineGuards } from '../shared/pm/guards'
-import { caughtUpSettled, onEvent, SETTLE_MS, type PlannedStep, type StepState } from '../shared/pm/steps'
-import { boardLanes, cardOf, cardStatus, mayAccept, statusText, toHandle } from '../shared/pm/board'
-import { inMergeQueue } from '../shared/pm/mergeQueue'
+import { caughtUpSettled, GOES_ON_MAX, MERGE_WAIT, onEvent, SETTLE_MS, type PlannedStep, type StepState } from '../shared/pm/steps'
+import { boardLanes, CATCHING_UP, cardOf, cardStatus, mayAccept, statusText, toHandle } from '../shared/pm/board'
+import { inMergeQueue, queueOut } from '../shared/pm/mergeQueue'
 import { agentBack, handToAgent } from '../shared/pm/release'
 import { addShot } from '../shared/pm/shots'
 import { stoppedTask } from '../shared/pm/stop'
@@ -184,7 +184,7 @@ describe('mechanical moves', () => {
       expect(onEvent(visual, waiting, { kind: 'user', engine: true }, 10).state.approved).toBeUndefined()
       const refused = onEvent(visual, clicked, { kind: 'action-result', ok: false, error: 'merge: the PR conflicts with v3', catchUp: { base: 'v3', head: 'abc1234' } }, 11).state
       expect(refused).toMatchObject({ acting: undefined, yourTurn: undefined, catchUp: { base: 'v3', from: 'abc1234' } })
-      expect(status(refused)).toBe('Approved on 10, merges by itself · updating with v3')
+      expect(status(refused)).toBe(`Approved on 10, merges by itself · ${CATCHING_UP}`)
       const clean = onEvent(visual, refused, { kind: 'caught-up', head: 'fff0000' }, 12).state
       expect(clean.yourTurn).toBeUndefined()
       expect(nextMove(at(clean, { head: 'fff0000', pr: pr({ headRefOid: 'fff0000' }) }))).toEqual({ key: 'merge:fff0000', move: { kind: 'merge', url: 'https://gh/pr/7', base: 'v3' } })
@@ -202,6 +202,38 @@ describe('mechanical moves', () => {
       const sentBack = onEvent(visual, failed, { kind: 'back', note: 'make the button blue' }, 15)
       expect(sentBack.state).toMatchObject({ at: 0, approved: undefined })
       expect(sentBack.effects).toContainEqual({ kind: 'log', text: 'merge: sent back by the user, approval dropped. make the button blue' })
+    })
+
+    it('merges by itself after a catch-up, its checks or GitHub\'s lag, never asking to press again', () => {
+      const clicked = { ...onEvent(visual, waiting, { kind: 'user' }, 10).state, acting: true, tries: { merge: 1 } }
+      const result = (st: StepState, error: string, now = 20, later = false) =>
+        onEvent(visual, { ...st, acting: true }, { kind: 'action-result', ok: false, error, ...(later ? { later: true } : {}) }, now)
+      // Brought up to date, then its checks outlast the merge's wait: the approval holds, no Try again.
+      const timedOut = result({ ...clicked, watch: { from: 0, next: 0 } }, 'merge: checks still running', MERGE_WAIT.timeout, true)
+      expect(timedOut.state).toMatchObject({ acting: undefined, watch: undefined, yourTurn: undefined, approved: { at: 10 }, goesOn: { n: 1 } })
+      expect(timedOut.effects).toEqual([{ kind: 'log', text: 'merge: merge: checks still running after 15 min: no need to press again, it merges by itself on the user\'s approval once the PR is ready' }])
+      const held = timedOut.state, tried = { mech: { 'merge:abc1234': 1 } }
+      expect(cardOf(task({ step: held }), visual, [], 20).yourTurn).toBeUndefined()
+      // In line, not out of it as refused; merged by the engine once its checks are green.
+      expect(queueOut({ task: task({ step: held, ...tried }), plan: visual, pr: pr(), head: 'abc1234', agentBusy: false })).toBeUndefined()
+      const mech = (st: StepState, p: PrState) => nextMove(at(st, { pr: p, task: task({ step: st, ...tried }) }))
+      expect(mech(held, pr({ statusCheckRollup: [{ name: 'unit', status: 'IN_PROGRESS' }] }))).toBeUndefined()
+      expect(mech(held, pr())).toEqual({ key: 'merge:abc1234:on1', move: { kind: 'merge', url: 'https://gh/pr/7', base: 'v3' } })
+      expect(onEvent(visual, { ...held, acting: true }, { kind: 'action-result', ok: true }, 30).state.done).toBe(true)
+      // GitHub not showing the push, the PR not at the task's commit: the same, up to GOES_ON_MAX in a row, then Try again.
+      let st = held
+      for (const error of ['merge: GitHub still shows the PR head at abc1234, origin/task/CO-1 is at def5678 after 15 min', 'merge: the PR head is not the task\'s commit']) st = result(st, error).state
+      expect(st).toMatchObject({ yourTurn: undefined, goesOn: { n: GOES_ON_MAX } })
+      const theirs = result(st, 'merge: checks still running after 15 min').state
+      expect(theirs.yourTurn).toMatchObject({ reason: 'action' })
+      // The user's Try again counts afresh; a refusal no update ends (the branch rules) stays theirs; a failed catch-up too.
+      expect(onEvent(visual, theirs, { kind: 'user' }, 40).state).toMatchObject({ acting: true, goesOn: undefined })
+      expect(result(clicked, 'merge: base branch policy prohibits the merge').state.yourTurn).toMatchObject({ reason: 'action' })
+      const updating = onEvent(visual, clicked, { kind: 'action-result', ok: false, error: 'merge: the PR conflicts with v3', catchUp: { base: 'v3', head: 'abc1234' } }, 11).state
+      expect(onEvent(visual, updating, { kind: 'caught-up', error: 'update with v3: push refused' }, 12).state.yourTurn).toMatchObject({ reason: 'action', error: 'update with v3: push refused' })
+      // Never without the user's approval: a refusal before it (the user's Try again) is theirs.
+      const { approved: _, ...unapproved } = clicked
+      expect(result(unapproved, 'merge: checks still running after 15 min').state).toMatchObject({ yourTurn: { reason: 'action' }, goesOn: undefined })
     })
 
     it('keeps the approval through a red CI fix; new screenshots drop it', () => {
