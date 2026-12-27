@@ -735,10 +735,13 @@ export function createPmStore(dir = path.join(DATA_DIR, 'projects')) {
 
     // A member's own agents (prefs) or worktree setup, from its General tab,
     // without a workflow of its own: kept on the member, never a workflow copy.
-    // The same as its workspace's (or none): back to the workspace's.
-    setMemberSetup: (key: unknown, setup: Pick<Project, 'prefs' | 'worktree'>) => write(async () => {
+    // The same as its workspace's (or none): back to the workspace's. setup a
+    // function: a change of its agents and setup as it runs them now, read and
+    // saved in one step of the queue, so two devices' changes at once both stay.
+    setMemberSetup: (key: unknown, raw: MemberSetup | ((t: Template) => MemberSetup)) => write(async () => {
       const { list, i } = await findProject(key)
       const p = list[i]!, ws = workspaceOf(p, list)
+      const setup = typeof raw === 'function' ? raw((await workflowOf(p.key))!) : raw
       const own = new Set(p.overrides ?? []), next = { ...p } as Project
       // The workspace's value as its members get it: its shared field, else its workflow's.
       const theirs = sharedSetup(ws, ws ? await readJson<Template>(workflowFile(ws.key)) : null)
@@ -912,5 +915,6 @@ export function createPmStore(dir = path.join(DATA_DIR, 'projects')) {
 }
 
 export type PmStore = ReturnType<typeof createPmStore>
+type MemberSetup = Pick<Project, 'prefs' | 'worktree'>
 let store: PmStore | null = null
 export const pmStore = () => (store ??= createPmStore())

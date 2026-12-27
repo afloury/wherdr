@@ -1,7 +1,7 @@
 // The board's data, and the user's button on a step that waits for them.
 import { boardColumns, cardOf, shownTexts, unseenMerge, type Board, type BoardMachine, type BoardProject, type Card } from '../../shared/pm/board'
 import { SUMMARY_VERSION, summaryCard, summaryProject, type BoardSummary, type SummaryCards } from '../../shared/pm/boardSummary'
-import { initialState, onEvent, planSteps, reviewedCommit, reworkSince, staleStep, waitsToMerge, type PlannedStep, type StepEvent } from '../../shared/pm/steps'
+import { initialState, onEvent, planSteps, reviewedCommit, reworkSince, staleStep, stepSeen, waitsToMerge, type PlannedStep, type StepEvent } from '../../shared/pm/steps'
 import { endsMerged, taskGuards, type ActionResult } from '../../shared/pm/actions'
 import type { MergeBy, Template } from '../../shared/pm/workflow'
 import { addShot, isImage, needsShots, POINTED_SHOTS, SEND_BACK_SHOTS, SEND_BACK_SHOTS_TEXT, SHOT_FILE_RE, SHOT_TOKEN_HEADER, SHOT_TYPES, shotUrl, type Shot } from '../../shared/pm/shots'
@@ -275,7 +275,14 @@ async function stepActionOf(deps: CoreAdminDeps & { store: PmStore }, task: Task
     : onEvent(plan, cur, by === 'engine' ? { kind: 'user', engine: true } : { kind: 'user' }, Date.now())
   if ('refused' in r && r.refused) throw new HerdrError('refused', r.refused)
   let state = r.state
-  if (state.approved && !cur.approved) task = await store.logTask({ ...task, step: state }, 'user', `approved the merge${state.approved.commit ? ` at ${state.approved.commit.slice(0, 7)}` : ''}: it merges by itself once the PR is ready`)
+  // The approval is written against the task as it is now: a screenshot or send-back since it was read refuses it.
+  if (state.approved && !cur.approved) {
+    const read = stepSeen(plan, task.step), log = { by: 'user', text: `approved the merge${state.approved.commit ? ` at ${state.approved.commit.slice(0, 7)}` : ''}: it merges by itself once the PR is ready` }
+    task = await store.updateTask(task.id, (now) => {
+      if (stepSeen(plan, now.step) !== read) throw new HerdrError('stale', staleStep(plan, now.step, read)!)
+      return { ...now, step: state }
+    }, log) ?? task
+  }
   // An approved merge the engine carries out stays the user's: their guard applies.
   const approved = !!state.approved && waitsToMerge(step)
   const act = r.effects.find(e => e.kind === 'action')

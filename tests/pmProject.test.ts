@@ -185,4 +185,17 @@ describe('a member project\'s sheet', () => {
     expect(await store.project('PAY')).toMatchObject({ overrides: ['base'] })
     expect((await store.workflow('PAY'))?.prefs).toEqual({ agent: 'claude', model: 'opus' })
   })
+
+  // Two devices at once, each changing another field: both stay (merged in the store's queue).
+  it('keeps both devices\' agent and worktree setup changes saved at once', async () => {
+    const ok = async (_m: string, f: string) => ({ path: f, git: !f.endsWith('work') })
+    await store.addProject({ key: 'WS', name: 'Work', machine: '', path: '~/work', kind: 'workspace' }, ok)
+    await store.addProject({ key: 'PAY', machine: '', path: '~/work/payroll-api', workspace: 'WS' }, ok)
+    await store.saveWorkflow('WS', { ...company, id: 'ws', prefs: { agent: 'claude', model: 'opus' } })
+    await Promise.all([updateProject(store, 'PAY', { prefs: { model: 'device-a-model' } }), updateProject(store, 'PAY', { prefs: { reviewModel: 'device-b-model' } })])
+    await Promise.all([updateProject(store, 'PAY', { worktree: { command: 'npm ci' } }), updateProject(store, 'PAY', { worktree: { timeout: '10m' } })])
+    expect(await store.workflow('PAY')).toMatchObject({ prefs: { agent: 'claude', model: 'device-a-model', reviewModel: 'device-b-model' }, worktree: { command: 'npm ci', timeout: '10m' } })
+    expect(await store.savedWorkflow('PAY')).toBeNull()
+    await expect(updateProject(store, 'PAY', { worktree: { timeout: 'soon' } })).rejects.toThrow('worktree.timeout')
+  })
 })
