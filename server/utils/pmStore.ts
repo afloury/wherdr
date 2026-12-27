@@ -11,6 +11,7 @@
 // Atomic writes (temp file + rename), one at a time. Switched off, every
 // write is refused except turning it back on.
 import type { WokenBy } from './pmCoordinatorRest'
+import type { Pushed } from './pmFinish'
 import { namedAgents } from './settings'
 import fs from 'node:fs/promises'
 import path from 'node:path'
@@ -65,6 +66,8 @@ export interface CoordinatorRecord {
   // kept before there were several).
   agent?: CoordinatorAgent, ran?: CoordinatorAgent, proposal?: Proposal, answers?: ProposalAnswer[], answered?: ProposalAnswer
   // userAt: the user's last message. seen: each task's status at the last tick; ranAt: the last interval wake.
+  // wroteAt: when the user's own last message reached it (userWroteTo); relayedAt: a relay's or a card's. pushed: what was told of its turns (pmFinish.ts).
+  wroteAt?: number, relayedAt?: number, pushed?: Pushed
   userAt?: number, autopilot?: Autopilot, seen?: Record<string, TaskStatus>, ranAt?: number
   atRan?: number // before routines: the last wake at autopilot.at, read as routine 'at''s
   routineRan?: Record<string, number> // each routine's last slot (run or skipped), or when its time was set
@@ -80,7 +83,7 @@ export interface CoordinatorRecord {
   cards?: UiCard[] // the action buttons it put in its replies (shared/uiActions.ts), newest first
   cardNotes?: string[] // what the user did with its cards while it did not run, said at its next start (cardOutcome.ts)
   visits?: { at: number, by: string, what: string }[] // what other coordinators did on its project since its last wake (reach.ts)
-  undelivered?: { texts: string[], why: string, at: number, queued?: true } // first messages its session never got; queued: still being typed (coordinatorFirst.ts)
+  undelivered?: { texts: string[], why: string, at: number, queued?: true, user?: true } // first messages its session never got; queued: still being typed; user: the user's own among them (coordinatorFirst.ts)
   openTab?: string // Alfred's: the home tab the user had open at their last message (a note scope: all, *group:…, machine:…)
   briefs?: Record<string, number> // Alfred's: when it last ran `brief` for each scope
   wokenBy?: WokenBy // started by a wake while stopped: stops again once at rest (pmCoordinatorRest.ts)
@@ -91,6 +94,12 @@ export interface CoordinatorRecord {
 // A whole-record save from an older copy does not drop the Stop saved meanwhile.
 const keepRested = (c: CoordinatorRecord, now: CoordinatorRecord | null): CoordinatorRecord =>
   now?.rested && now.rested.terminal === c.terminal && (c.rested?.terminal !== c.terminal || c.rested!.guessed) ? { ...c, rested: now.rested } : c
+// What was told of its turns, and the user's last message to it, are only ever changed in
+// place (pmFinish.ts): kept from disk, for its conversation only. A new one starts with none.
+const keepPushed = (c: CoordinatorRecord, now: CoordinatorRecord | null): CoordinatorRecord => {
+  const { pushed: _, wroteAt: __, ...rest } = c
+  return now && now.terminal === c.terminal ? { ...rest, ...(now.pushed ? { pushed: now.pushed } : {}), ...(now.wroteAt !== undefined ? { wroteAt: now.wroteAt } : {}) } : rest
+}
 const PAST_TERMINALS = 100
 const keepPast = (c: CoordinatorRecord, now: CoordinatorRecord | null): CoordinatorRecord => {
   const { since: _, past: __, ...rest } = c
@@ -537,13 +546,13 @@ export function createPmStore(dir = path.join(DATA_DIR, 'projects')) {
     saveCoordinator: (c: CoordinatorRecord) => (c.project === MAIN ? serial : write)(async () => {
       const file = path.join(files.coordinators, `${c.project}.json`)
       const now = await readJson<CoordinatorRecord>(file)
-      await writeJson(file, keepPast(keepRested(c, now), now))
+      await writeJson(file, keepPushed(keepPast(keepRested(c, now), now), now))
     }),
     // Its record back as it was, when what changed it is undone (Make Home): it held its terminal all along.
-    // A Stop saved meanwhile stays.
+    // A Stop saved meanwhile stays, and so does what was told of its turns.
     restoreCoordinator: (c: CoordinatorRecord) => write(async () => {
-      const file = path.join(files.coordinators, `${c.project}.json`)
-      await writeJson(file, keepRested(c, await readJson<CoordinatorRecord>(file)))
+      const file = path.join(files.coordinators, `${c.project}.json`), now = await readJson<CoordinatorRecord>(file)
+      await writeJson(file, keepPushed(keepRested(c, now), now))
     }),
     // A change of a coordinator's record as it is on disk, in the store's queue: two changes at once both stay. null: none.
     updateCoordinator: (key: string, change: (c: CoordinatorRecord) => CoordinatorRecord | null) => (key === MAIN ? serial : write)(async () => {

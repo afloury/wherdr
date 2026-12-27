@@ -386,6 +386,8 @@ describe('the main coordinator (WHR-398)', () => {
     await startCoordinator(d, MAIN, {}, { local: 'http://127.0.0.1:7690' })
     expect(runs[3]!.line).toMatch(/as Jeeves\.\n\nFrom the card: since your last conversation, on your cards: Applied: New project WEB'$/)
     expect(await store.coordinator(MAIN)).toMatchObject({ turn: { kind: 'card' } })
+    // Those clicks are the user's: its reply is told as an answer to them once its session is up (pmFinish.ts).
+    await vi.waitFor(async () => expect((await store.coordinator(MAIN))!.wroteAt).toBeTypeOf('number'))
     expect((await store.coordinator(MAIN))!.cardNotes).toBeUndefined()
     await expect(startCoordinator(d, MAIN, { program: 'cline' }, { local: 'http://127.0.0.1:7690' })).rejects.toThrow('program')
     const view = await coordinatorsView(store)
@@ -600,6 +602,12 @@ describe('Ask the coordinator', () => {
     await store.saveTask({ ...task, state: 'working', step: state(5, { since: 1, rechecks: 4, yourTurn: over }) })
     const plan = planSteps(company, { type: 'feature' })
     expect(toHandle([cardOf((await store.task(task.id))!, plan, [])])).toHaveLength(1)
+    // The user's own message once it may have reached the coordinator, never when it was refused.
+    for (const kind of ['blocked', 'timeout']) {
+      const lost = async (m: string) => { if (m === 'terminal.send') throw new CoreError(kind, kind); return { state: 'idle' } }
+      await expect(askCoordinator({ ...d, call: lost as never }, task.id, urls)).rejects.toMatchObject({ kind })
+      expect(typeof (await store.coordinator('CO'))!.wroteAt).toBe(kind === 'timeout' ? 'number' : 'undefined')
+    }
     const saved = await askCoordinator(d, task.id, urls)
     expect(sent).toEqual([{ terminal: 'host/t9', text: 'Check where CO-1 (Fix) stands at its deploy step and end the step or tell me what blocks it.' }])
     expect((await store.coordinator('CO'))!.turn).toMatchObject({ kind: 'user' })
