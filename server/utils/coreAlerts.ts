@@ -31,7 +31,10 @@ export function createCoreAlerts(deps: CoreAlertDeps) {
       const kind: CoreAlertKind | null = (now === 'blocked' || now === 'error') && was !== 'blocked' && was !== 'error' ? 'needs-you'
         : (now === 'idle' || now === 'done') && was === 'working' ? 'finished' : null
       // Back to work before the settle: the same work goes on.
-      if (now === 'working' && was !== 'working' && !(timers.has(address) && (was === 'idle' || was === 'done'))) began.set(address, Date.now())
+      if (now === 'working' && was !== 'working' && !(timers.has(address) && (was === 'idle' || was === 'done'))) {
+        if (began.size > 2000) began.clear()
+        began.set(address, Date.now())
+      }
       const since = began.get(address) ?? 0
       clearTimeout(timers.get(address))
       timers.delete(address)

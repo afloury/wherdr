@@ -31,11 +31,14 @@ Every push goes through the same rules: the grouped *decisions wait for you* pus
 the types switched off and the projects whose coordinator is muted, and *the coordinator is not
 answering* follows that coordinator's exception, like an agent's push.
 
-One thing sends one push. A task that waits for you tells it itself: its agent's own push is
-left out. To know, the finish of a worker or reviewer is held 90 seconds, longer while its
-question is left to its coordinator; the switches count as they are when it is sent. It is
-dropped when a push about its task went out, before or after it, for what that same turn handed
-over or still asks; not when that push was switched off or reached no device.
+One thing sends one push, and every new need pushes. A task that waits for you tells it itself:
+its agent's own push is left out. A permission or question that begins while its task's *needs
+you now* push is open is a new need: it goes into the grouped push. To know, the finish of a
+worker or reviewer is held 90 seconds, longer while its question is left to its coordinator; the
+switches count as they are when it is sent. It is dropped when a push about its task went out,
+before or after it, for what that same turn handed over or still asks; not when that push was
+switched off or reached no device, and not for a turn that began after it. A finish still held
+when the server restarts is lost.
 
 The server's log has a line for each push, with its tag, title (the generic one under Private
 notifications) and number of devices.

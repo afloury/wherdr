@@ -44,9 +44,9 @@ export async function decisionsTick(store: PmStore, notify: Notify = pushNotify,
   const key = (d: typeof ds[number]) => `${decisionEvent(d)} ${d.project}`
   for (const d of ds) if (!ok.has(key(d))) ok.set(key(d), await allow(d.project, decisionEvent(d)).catch(() => false))
   const shown = ds.filter(d => ok.get(key(d)))
-  // Told by a push of their own: a coordinator not answering (pmWakes.ts), a task that needs a person (pmNeedsHuman.ts).
-  const person = new Set((await store.tasks()).filter(t => t.needsHuman?.told).map(t => t.id))
-  const own = new Set(ds.filter(d => d.group === 'coordinator' || (d.group === 'agent' && person.has(d.task!))).map(d => d.id))
+  // Told by a push of its own: a coordinator not answering (pmWakes.ts). Every other new need pushes,
+  // an agent's wait while its task needs a person too (pmNeedsHuman.ts).
+  const own = new Set(ds.filter(d => d.group === 'coordinator').map(d => d.id))
   const p = told && decisionsPush(shown, new Set([...told, ...own]))
   // The first look takes what waits as told before the restart.
   const fresh = shown.filter(d => !told?.has(d.id) && !own.has(d.id))
@@ -55,13 +55,13 @@ export async function decisionsTick(store: PmStore, notify: Notify = pushNotify,
   const sent = !p || await notify(showIds(await store.projects(), p), shown.length).catch(() => 0) !== 0
   if (!sent) fresh.length = 0
   pushed = new Set([...[...pushed].filter(id => told!.has(id)), ...fresh.map(d => d.id)])
-  for (const d of fresh) if (d.task && d.group !== 'agent' && d.group !== 'overdue') handedOver(d.task, now)
+  for (const d of fresh) if (d.task && d.group !== 'overdue') handedOver(d.task, now)
   const by = ds.filter(d => pushed.has(d.id))
   stillAsked(new Set(by.flatMap(d => d.group === 'agent' ? d.task! : [])))
   // Told now, its agent's finish goes, even once the user has answered; to be told later, the finish waits to know.
   // Whatever the switches say now: they count once it shows.
   const later = new Set(heldWaits(input).map(c => c.id))
-  for (const f of dueFinishes(now, new Set([...person, ...by.flatMap(d => d.task ?? [])]), later)) await f.send().catch(() => {})
+  for (const f of dueFinishes(now, new Set(by.flatMap(d => d.task ?? [])), later)) await f.send().catch(() => {})
   return p
 }
 export const resetDecisionsTold = () => { told = null; pushed = new Set(); resetTold() }

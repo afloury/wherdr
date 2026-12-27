@@ -67,25 +67,33 @@ export const asksNotTold = async (store: Pick<PmStore, 'coordinators' | 'updateC
 
 // The finish of a task's agent, held until the engine has read its report (a pass
 // every minute): a task that then waits for the user says it itself, in one push
-// (pmDecisions.ts). told: tasks told already, whose finish goes. later: those whose
-// question is left to its coordinator, whose finish stays held until it is told or answered.
+// (pmDecisions.ts). told: tasks told already, whose finish of a turn begun before that
+// goes. later: those whose question is left to its coordinator, whose finish stays held
+// until it is told or answered. In memory: a restart drops what is held.
 export const FINISH_HOLD_MS = 90_000
-let held: { task: string, at: number, send: () => Promise<unknown> }[] = []
+let held: { task: string, at: number, since: number, send: () => Promise<unknown> }[] = []
 // What the user was told, for a finish that comes after it (the agent's last words, the settle):
-// handed: when a task was last told as handed over (a review, a stop); the finish of a turn begun
-// before is that hand-over's, answered or not. asked: the tasks whose agent's wait was told and still waits.
+// handed: when a task was last told of (a review, a stop, its agent's wait, a needs-human push);
+// the finish of a turn begun before is that tell's, answered or not. asked: the tasks whose
+// agent's wait was told and still waits.
 const handed = new Map<string, number>()
 let asked: ReadonlySet<string> = new Set()
-export const handedOver = (task: string, at: number) => { handed.set(task, at) }
+const DAY = 24 * 3600_000
+export const handedOver = (task: string, at: number) => {
+  // A turn begun a day before a finish is not followed.
+  for (const [k, t] of handed) if (at - t > DAY) handed.delete(k)
+  handed.set(task, at)
+}
 export const stillAsked = (tasks: ReadonlySet<string>) => { asked = tasks }
 export const resetTold = () => { handed.clear(); asked = new Set() }
+const told = (task: string, since: number) => since <= (handed.get(task) ?? -1)
 // since: when the turn that ended began (0: not known, before wherdr saw it).
 export const holdFinish = (task: string, send: () => Promise<unknown>, at = Date.now(), since = 0) => {
-  if (since > (handed.get(task) ?? -1)) held.push({ task, at, send })
+  if (!told(task, since)) held.push({ task, at, since, send })
 }
 export const dropFinishes = (task: string) => { held = held.filter(f => f.task !== task) }
-export function dueFinishes(now: number, told: ReadonlySet<string> = new Set(), later: ReadonlySet<string> = new Set()) {
-  held = held.filter(f => !told.has(f.task))
+export function dueFinishes(now: number, tasks: ReadonlySet<string> = new Set(), later: ReadonlySet<string> = new Set()) {
+  held = held.filter(f => !(tasks.has(f.task) && told(f.task, f.since)))
   const due = held.filter(f => now - f.at >= FINISH_HOLD_MS && !later.has(f.task))
   held = held.filter(f => !due.includes(f))
   return due

@@ -8,7 +8,7 @@ import type { PmLaunchDeps } from './pmLaunch'
 import type { PmStore } from './pmStore'
 import { notificationAllowed } from './notificationRules'
 import { HerdrError } from './herdr'
-import { dropFinishes } from './pmFinish'
+import { dropFinishes, handedOver } from './pmFinish'
 import { pushSend } from './push'
 
 export async function needsHumanReport(deps: PmLaunchDeps, run: Run, label: string, now: number) {
@@ -65,7 +65,7 @@ export async function needsHumanTick(store: PmStore, now = Date.now(), notify: N
     const allowed = await allow(task).catch(() => false)
     await store.saveTask({ ...task, needsHuman: { ...n, pushed: n.pushed + 1, ...(allowed ? { told: true as const } : {}) } })
     if (!allowed) continue
-    if (await notify(task, n, shownTaskId(projects, task.id), n.pushed > 0).catch(() => 0)) dropFinishes(task.id)
+    if (await notify(task, n, shownTaskId(projects, task.id), n.pushed > 0).catch(() => 0)) { dropFinishes(task.id); handedOver(task.id, now) }
     // No device reached: told only if an earlier one did.
     else if (!n.told) await store.updateTask(task.id, t => t.needsHuman?.at === n.at ? { ...t, needsHuman: { ...t.needsHuman, told: undefined } } : null)
   }

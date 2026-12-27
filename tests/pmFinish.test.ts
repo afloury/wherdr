@@ -121,41 +121,54 @@ it('gives each waiting decision its type', () => {
     .toEqual(['ask', 'ask', 'review', 'review', 'stuck', 'stuck', 'stuck', 'stuck'])
 })
 
-it('one push for one thing: a task that waits for the user speaks for its agent; a type switched off does not', async () => {
+it('one push for one thing: a task that waits for the user speaks for its agent; a type switched off does not; every new need pushes', async () => {
   resetDecisionsTold()
   const notify = vi.fn(async () => {}), send = vi.fn(async () => {}), now = Date.now()
-  let types = ['ask']
-  const tick = (at = now) => decisionsTick(store, notify, async (_, e) => types.includes(e), at)
+  let types = ['ask'], base = 0
+  const tick = (at = 0) => decisionsTick(store, notify, async (_, e) => types.includes(e), now + base + at)
+  // A turn that began at this segment's start ends.
+  const hold = () => holdFinish(task.id, send, now + base, now + base)
+  const counts = () => [notify.mock.calls.length, send.mock.calls.length]
   const task = await store.addTask({ project: 'GH', title: 'Fix it', type: 'simple' })
+  const waits = { ...task, state: 'waiting' as const, waitKind: 'question' as const, waiting: 'Which port?' }
   await tick()
-  holdFinish(task.id, send, now)
-  await store.saveTask({ ...task, state: 'waiting', waitKind: 'question', waiting: 'Which port?' })
+  hold()
+  await store.saveTask(waits)
   await tick()
-  await tick(now + FINISH_HOLD_MS)
-  expect([notify.mock.calls.length, send.mock.calls.length]).toEqual([1, 0])
+  await tick(FINISH_HOLD_MS)
+  expect(counts()).toEqual([1, 0])
   // Never told, its type being off, even if it is switched on since: the finish is.
+  base += 1_000_000
   await store.saveTask(task)
   await tick()
   types = []
-  await store.saveTask({ ...task, state: 'waiting', waitKind: 'question', waiting: 'Which port?' })
-  holdFinish(task.id, send, now)
+  await store.saveTask(waits)
+  hold()
   await tick()
   types = ['ask']
-  await tick(now + 30_000)
+  await tick(30_000)
   expect(send).not.toHaveBeenCalled()
-  await tick(now + FINISH_HOLD_MS)
-  expect([notify.mock.calls.length, send.mock.calls.length]).toEqual([1, 1])
-  // Its own needs-human push tells it already.
-  await store.saveTask({ ...task, state: 'waiting', waitKind: 'permission', needsHuman: { kind: 'login', at: 1, pushed: 1, step: 0, told: true } })
-  holdFinish(task.id, send, now)
+  await tick(FINISH_HOLD_MS)
+  expect(counts()).toEqual([1, 1])
+  // A permission while a told needs-human is open is a new need: pushed, and its turn's finish gives way.
+  base += 1_000_000
+  const step = { at: 0, started: true, since: 1, proofs: {}, rounds: {} }, login = { kind: 'login', at: now + base, pushed: 1, step: 0, told: true as const }
+  await store.saveTask({ ...task, step, needsHuman: login })
   await tick()
-  await tick(now + FINISH_HOLD_MS)
-  expect([notify.mock.calls.length, send.mock.calls.length]).toEqual([1, 1])
-  // That push was switched off: the finish is told.
+  hold()
+  await store.saveTask({ ...task, step, needsHuman: login, state: 'waiting', waitKind: 'permission', waitAt: now + base })
+  await tick(30_000)
+  // The needs-human ends while the permission still waits: no second push.
+  await store.saveTask({ ...task, step, state: 'waiting', waitKind: 'permission', waitAt: now + base })
+  await tick(60_000)
+  await tick(FINISH_HOLD_MS + 30_000)
+  expect(counts()).toEqual([2, 1])
+  // A needs-human push switched off told nothing: the finish is told.
+  base += 1_000_000
   await store.saveTask({ ...task, needsHuman: { kind: 'login', at: 1, pushed: 1, step: 0 } })
-  holdFinish(task.id, send, now)
-  await tick(now + FINISH_HOLD_MS)
-  expect([notify.mock.calls.length, send.mock.calls.length]).toEqual([1, 2])
+  hold()
+  await tick(FINISH_HOLD_MS)
+  expect(counts()).toEqual([2, 2])
 })
 
 it('told, then answered before the finish was due: still one push', async () => {
@@ -174,14 +187,15 @@ it('told, then answered before the finish was due: still one push', async () => 
 
 it('a question left to its coordinator holds the finish: one push, the question\'s, or the finish once it was answered', async () => {
   const notify = vi.fn(async () => {}), send = vi.fn(async () => {}), now = Date.now()
-  let ask = true
-  const tick = (at: number) => decisionsTick(store, notify, async (_, e) => e !== 'ask' || ask, now + at)
+  let ask = true, base = 0
+  const tick = (at: number) => decisionsTick(store, notify, async (_, e) => e !== 'ask' || ask, now + base + at)
   await store.saveCoordinator({ project: 'GH', tokenHash: '', terminal: 't1', autopilot: { on: true } as never })
   const task = await store.addTask({ project: 'GH', title: 'Fix it', type: 'simple' })
   const counts = () => [notify.mock.calls.length, send.mock.calls.length]
+  // Each segment is a turn begun at its start, that ends on a question.
   const asks = async () => {
-    await store.saveTask({ ...task, state: 'waiting', waitKind: 'question', waiting: 'Which port?', waitAt: now })
-    holdFinish(task.id, send, now)
+    await store.saveTask({ ...task, state: 'waiting', waitKind: 'question', waiting: 'Which port?', waitAt: now + base })
+    holdFinish(task.id, send, now + base, now + base)
   }
   resetDecisionsTold()
   await tick(0)
@@ -191,12 +205,14 @@ it('a question left to its coordinator holds the finish: one push, the question\
   await tick(HOLD.question + 1000)
   await tick(HOLD.question + 31_000)
   expect(counts()).toEqual([1, 0])
+  base += 1_000_000
   await asks()
   await tick(FINISH_HOLD_MS)
   await store.saveTask(task)
   await tick(FINISH_HOLD_MS + 30_000)
   expect(counts()).toEqual([1, 1])
   // Muted for now, the question may be told once it shows: still held. Then it is.
+  base += 1_000_000
   ask = false
   await asks()
   await tick(FINISH_HOLD_MS)
@@ -206,6 +222,7 @@ it('a question left to its coordinator holds the finish: one push, the question\
   await tick(HOLD.question + 31_000)
   expect(counts()).toEqual([2, 1])
   // Still off once it shows: the finish is told.
+  base += 1_000_000
   await store.saveTask(task)
   await tick(0)
   ask = false
@@ -241,6 +258,12 @@ it('told before its agent\'s finish: that finish says nothing, the next turn\'s 
   expect(await of()).toBeNull()
   await store.saveTask(task)
   expect(await of()).toEqual({ event: 'task-finished', task: task.id })
+  // Stopped and told at 400 s; asked for a fix, the worker's turn begun at 450 s ends while the stop still waits: it goes.
+  await store.saveTask({ ...task, stopped: { by: 'coordinator', why: 'x', at: 2 } })
+  await tick(400_000)
+  holdFinish(task.id, send, now + 500_000, now + 450_000)
+  await tick(500_000 + FINISH_HOLD_MS)
+  expect(counts()).toEqual([3, 2])
 })
 
 it('a login gives way or not as its own push did, whatever the switches say later', async () => {
