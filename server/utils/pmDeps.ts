@@ -142,6 +142,8 @@ export function setupNote(r: SetupResult, w: WorktreeSetup): string | undefined 
   const lines = [
     ...(ready.length ? [`Worktree setup done by wherdr: ${ready.join('; ')}. Do not reinstall: run the install again only if ${lock} changes.`] : []),
     ...(todo.length && !r.ran ? [`Not prepared: ${todo.map(x => `${x.path} (${x.why})`).join(', ')}: ${lock === 'package-lock.json' ? 'run npm ci first' : 'set it up first'}.${drift}`] : []),
+    // The command ran instead: still why the clone's could not be shared.
+    ...(drift && r.ran ? [`Not shared from the clone: ${todo.map(x => `${x.path} (${x.why})`).join(', ')}.${drift}`] : []),
   ]
   return lines.length ? lines.join('\n') : undefined
 }

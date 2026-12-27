@@ -519,7 +519,7 @@ async function remove() {
         <template v-if="tab === 'general'">
           <span class="field-label pm-later">{{ tl('Machines') }}</span>
           <ProjectFollow :project="last" field="machines" :workspace="wsName" @followed="followed" />
-          <ProjectMachines :project="p" :ready="ready" :workspace="wsName" :no-share="setup.noShare" @changed="emit('changed')" />
+          <ProjectMachines :project="p" :ready="ready" :workspace="wsName" :no-share="setup.noShare" :lockfile="setup.lockfile" @changed="emit('changed')" />
           <span class="field-label pm-later">{{ tl('Shown in') }}</span>
           <ProjectShownIn :project="p" />
         </template>

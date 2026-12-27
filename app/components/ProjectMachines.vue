@@ -22,15 +22,15 @@ import type { Weight } from '#shared/pm/weight'
 import { homeRefusal } from '#shared/pm/homeMove'
 
 // workspace: a member's workspace name, for its placement's ProjectFollow mark.
-// noShare: its workflow shares no folder, so no shared install to speak of.
-const props = defineProps<{ project: Project, ready?: Record<string, string>, workspace?: string, noShare?: boolean }>()
+// noShare: its workflow shares no folder, so no shared install to speak of; lockfile: its workflow's, named in the warning.
+const props = defineProps<{ project: Project, ready?: Record<string, string>, workspace?: string, noShare?: boolean, lockfile?: string }>()
 const emit = defineEmits<{ changed: [] }>()
 const p = computed(() => props.project)
 
 const labelOf = (key: string) => machines.value.find(m => m.key === key)?.label ?? (key || tl('This machine'))
 const others = computed(() => allowedMachines(p.value).slice(1))
 // Its shared install out of date on that machine (sharedInstall.ts), from the last task set up there.
-const installOf = (k: string) => (props.noShare ? undefined : installLine(p.value.installs?.[k], labelOf(k)))
+const installOf = (k: string) => (props.noShare ? undefined : installLine(p.value.installs?.[k], labelOf(k), props.lockfile || undefined))
 onMounted(loadMemory)
 const memOf = (k: string) => {
   const mem = memoryRows.value?.find(r => r.key === k)?.mem
