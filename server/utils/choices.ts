@@ -55,6 +55,7 @@
 //   ↑/↓ to navigate · enter to select · esc to cancel
 //
 // Its last step lists the answers ("Colour:  Red") above "1. Submit answers".
+import { opencodeLike } from '../../shared/agentKind'
 import { createHash } from 'node:crypto'
 import type { ChoiceOption, Choices, PromptDetail } from '../../shared/types'
 import { geminiPendingTools, isPermissionQuestion, screenDetail, type PendingCall } from './promptDetail'
@@ -1327,7 +1328,7 @@ const VOLATILE = /will automatically block this request in|^\s*[↑↓]\s*\d+\s+
 const identity = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
 export function promptIdentity(screen: string | null | undefined, agent?: string | null): string {
   const text = screen?.split('\n').filter(l => !VOLATILE.test(l)).join('\n')
-  const c = agent === 'omp' ? parseOmpPrompt(text, true) : agent === 'opencode' ? parseOpencodePrompt(text, true) : agent === 'gemini' ? parseGeminiPrompt(text, true) : agent ? parseChoices(text, { full: true, agent }) : parseChoices(text, { full: true }) || parseOmpPrompt(text, true)
+  const c = agent === 'omp' ? parseOmpPrompt(text, true) : opencodeLike(agent) ? parseOpencodePrompt(text, true) : agent === 'gemini' ? parseGeminiPrompt(text, true) : agent ? parseChoices(text, { full: true, agent }) : parseChoices(text, { full: true }) || parseOmpPrompt(text, true)
   return identity(c ? { question: c.question, options: c.options.map(({ label, hint, n, free }) => ({ label, hint, n, free })), detail: c.detail, multi: c.multi, tabs: c.tabs } : null)
 }
 
@@ -1381,7 +1382,7 @@ export function pickCall(calls: PendingCall[], text: string, c: Choices): Pendin
 // On-screen prompt re-read before choose/nav; Claude questions can be
 // completed by the pending transcript call after their screen identity is set.
 export function screenChoices(text: string | null | undefined, agent: string | null | undefined, asked: ClaudeAsked[] = []): Choices | null {
-  const c = agent === 'omp' ? parseOmpPrompt(text) : agent === 'opencode' ? parseOpencodePrompt(text) : agent === 'gemini' ? parseGeminiPrompt(text) : parseChoices(text, { agent }) || parseChoices(text, { strict: true, agent })
+  const c = agent === 'omp' ? parseOmpPrompt(text) : opencodeLike(agent) ? parseOpencodePrompt(text) : agent === 'gemini' ? parseGeminiPrompt(text) : parseChoices(text, { agent }) || parseChoices(text, { strict: true, agent })
   if (c) c.identity = looseIdentity(c)
   return c && agent === 'claude' ? completeClaudeAsk(c, asked) : c
 }

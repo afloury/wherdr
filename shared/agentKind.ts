@@ -15,14 +15,16 @@ export function paneAgentKind(raw: Json, entry?: Json | null): string | null {
 }
 
 // Agents whose transcript wherdr reads ("Conversation" view, previews, search).
-export const TRANSCRIPT_AGENTS = ['claude', 'codex', 'omp', 'pi', 'devin', 'cmd', 'agy', 'hermes', 'opencode', 'gemini'] as const
+export const TRANSCRIPT_AGENTS = ['claude', 'codex', 'omp', 'pi', 'devin', 'cmd', 'agy', 'hermes', 'opencode', 'kilo', 'gemini'] as const
 export type TranscriptAgent = typeof TRANSCRIPT_AGENTS[number]
+// OpenCode and its fork Kilo Code: one storage, API and launch flags, renamed (opencodeSessions.ts).
+export const opencodeLike = (kind: string | null | undefined): kind is 'opencode' | 'kilo' => kind === 'opencode' || kind === 'kilo'
 export const hasTranscript = (kind: string | null | undefined): kind is TranscriptAgent =>
   (TRANSCRIPT_AGENTS as readonly string[]).includes(kind || '')
 
 // Agents whose active session only a session id from the agent's integration names: a daemon pin,
 // launch arguments or a folder match do not.
-const GUESSED_SESSION = ['codex', 'pi', 'opencode', 'gemini']
+const GUESSED_SESSION = ['codex', 'pi', 'opencode', 'kilo', 'gemini']
 // The server can say which conversation the pane is in right now (/api/chat?identity=1): a message
 // sent while connecting may wait for it (Composer.vue); otherwise it is not offered.
 export const confirmsConversation = (p: { agent?: string | null, agentSession?: string | null }) =>
