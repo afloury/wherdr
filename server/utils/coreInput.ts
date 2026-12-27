@@ -42,7 +42,10 @@ export interface CoreInputDeps {
 }
 
 const KEY_RE = /^[a-z0-9+\-]{1,24}$/i
-const MAX_TEXT = 256 * 1024
+export const MAX_TEXT = 256 * 1024
+// Body of a message's request: its longest text once JSON-escaped (6 bytes a
+// character at worst, "\u0001"), and room for the other fields.
+export const MESSAGE_BODY_MAX = MAX_TEXT * 6 + 64 * 1024
 
 export function coreInputDeps(held?: CoreInputDeps['held']): CoreInputDeps {
   return {

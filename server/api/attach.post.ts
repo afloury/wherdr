@@ -7,4 +7,4 @@ export default defineApi((event, b) => {
   const q = getQuery(event)
   // Core ids (`s<hex>:p<n>`): corePutAttachment checks the pane itself.
   return corePutAttachment(coreInputDeps(), String(q.pane || ''), String(q.name || '').slice(0, 255), b.data)
-}, { raw: /^application\/octet-stream$/, max: ATTACH_MAX, tooLarge: 'File too large (30 MB max)' })
+}, { raw: /^application\/octet-stream$/, max: ATTACH_MAX, tooLarge: 'File too large (8 MB max)' })

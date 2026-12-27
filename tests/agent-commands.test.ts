@@ -693,6 +693,9 @@ describe('Gemini CLI command files', () => {
     expect(parseGeminiCommands('\x1Eend\n')).toEqual([])
     // upgrade is built in (Google sign-in), ide is not outside an IDE.
     expect(parseGeminiCommands('\x1Euser upgrade.toml\nprompt = "x"\n\x1Euser ide.toml\nprompt = "y"\n\x1Eend\n')!.map(c => c.name).sort()).toEqual(['ide', 'user.upgrade'])
+    // A project file named like the user's renamed one keeps both.
+    const clash = parseGeminiCommands('\x1Euser clear.toml\nprompt = "x"\ndescription = "mine"\n\x1Eproject user.clear.toml\nprompt = "y"\ndescription = "project"\n\x1Eend\n')!
+    expect(clash.map(c => [c.name, c.desc]).sort()).toEqual([['user.clear', 'mine'], ['workspace.user.clear', 'project']])
   })
 })
 

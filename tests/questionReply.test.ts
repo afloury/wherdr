@@ -294,6 +294,7 @@ describe('decisionRows', () => {
     // The "#" column does not number: text, a repeated number, a long one.
     expect(decisionRows(['#', 'Question'], [['a', 'Merge now?']])).toBeNull()
     expect(decisionRows(['#', 'Question'], [['1', 'Merge now?'], ['1', 'Tag it?']])).toBeNull()
+    expect(decisionRows(['#', 'Question'], [['1', 'Merge now?'], ['01', 'Tag it?']])).toBeNull()
     expect(decisionRows(['#', 'Question'], [['1234', 'Merge now?']])).toBeNull()
     expect(decisionRows(['Count', 'Question'], [['1', 'Merge now?']])).toBeNull()
     // Only some cells ask, and no header or advice says more.

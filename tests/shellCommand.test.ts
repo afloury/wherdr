@@ -24,6 +24,18 @@ describe('blockCommand', () => {
     expect(blockCommand(code, 'console')).toBe('docker run --rm \\\n    -v "$PWD":/app node:22\necho done')
   })
 
+  it('other prompts: zsh "%", root "#" in a transcript; a "$" inside a string is not one', () => {
+    expect(blockCommand('% make build\nok', 'console')).toBe('make build')
+    expect(blockCommand('# apt install jq\nReading package lists...', 'console')).toBe('apt install jq')
+    // In a script, "#" is a comment.
+    expect(blockCommand('# install\nnpm ci', 'bash')).toBe('# install\nnpm ci')
+    expect(blockCommand('echo "usage:\n$ make"', 'bash')).toBe('echo "usage:\n$ make"')
+    expect(blockCommand('$ echo "a\n$ b"\nout', 'console')).toBe('echo "a\n$ b"')
+    // Output words with an apostrophe open nothing.
+    expect(blockCommand('$ git status\nIt\'s clean\n$ make', 'console')).toBe('git status\nmake')
+    expect(inlineCommand('% make build')).toBe('make build')
+  })
+
   it('no language: only when every line reads as a command', () => {
     expect(blockCommand('git fetch origin\ngit rebase origin/main', '')).toBe('git fetch origin\ngit rebase origin/main')
     expect(blockCommand('# update\nnpm ci \\\n  --no-audit', null)).toBe('# update\nnpm ci \\\n  --no-audit')
@@ -60,6 +72,11 @@ describe('inlineCommand', () => {
     expect(inlineCommand('./script')).toBeNull()
     expect(inlineCommand('/Users/demo/My Files/a.txt')).toBeNull()
     expect(inlineCommand('/Users/demo/My Files')).toBeNull()
+    // Relative, or its folders holding spaces: still a script run with arguments.
+    expect(inlineCommand('scripts/deploy.sh prod')).toBe('scripts/deploy.sh prod')
+    expect(inlineCommand('~/My Tools/update.sh 3.2.2')).toBe('~/My Tools/update.sh 3.2.2')
+    expect(inlineCommand('scripts/deploy.sh')).toBeNull()
+    expect(inlineCommand('/Users/demo/My Files/a.txt notes')).toBeNull()
   })
 
   it('leaves slash commands, paths, plain code and "!" operators alone', () => {
