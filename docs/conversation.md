@@ -76,7 +76,7 @@ Claude Code, Codex, omp, Devin, Command Code, Antigravity, Hermes Agent, OpenCod
 - <a id="live-status-cards"></a>**Live status cards**: a code fence labelled `wherdr` whose lines are all `status …` shows one
   card per line, read from wherdr's own data, never from what the agent wrote:
   `status machine:<key or name>` (online or offline, free memory, load, agents),
-  `status quota:claude` or `status quota:codex` (5-hour and week windows left),
+  `status quota:claude` or `status quota:codex` (5-hour and week windows, each number marked *left*),
   `status pr:<KEY>#<n>` (the PR of a task of project KEY, as the engine last read it) and
   `status op:<task id>` (the step the task's engine runs now, such as a watched pipeline, and
   since when). Up to 8 lines. Cards refresh every 15 s while they are on screen; a source that
