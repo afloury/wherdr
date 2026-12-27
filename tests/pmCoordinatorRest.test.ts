@@ -408,7 +408,8 @@ describe('a wake of a stopped coordinator', () => {
 
   it('past its starts of the day, the wake waits and the log says so once', async () => {
     await store.saveCoordinator({ ...(await rec()), wakeStarts: { day: dayKey(Date.now()), n: WAKE.STARTS_PER_DAY } })
-    await wake()
+    // An incident wake waits first: the user's Wake now still goes past it.
+    await store.saveWakes([enqueue(await store.wakes(), 'CO', ['Machine lost'], Date.now(), 'w1', false, { kind: 'incident', about: 'i1' })])
     await wakeTick(deps())
     await wakeTick(deps())
     expect(runs).toEqual([])

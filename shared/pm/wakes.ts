@@ -228,7 +228,9 @@ export const addSkip = (skips: WakeSkip[] | undefined, s: WakeSkip): WakeSkip[] 
 // delivered, not tried yet. A project counts when it gave a reason once the coordinator was stopped (one queued while it
 // ran does not undo the user's Stop) and the user chose so for it (on).
 export function startingWake(q: Wake[], coordinator: string, now: number, stoppedAt: number, on: (project: string) => boolean): { wake: Wake, projects: string[] } | undefined {
-  for (const wake of pendings(q, coordinator)) {
+  // The user's Wake now first: it goes past the daily cap (pmCoordinatorRest.ts), another wake before it does not.
+  const all = pendings(q, coordinator)
+  for (const wake of [...all.filter(w => w.now), ...all.filter(w => !w.now)]) {
     if (wake.started || now - wake.createdAt >= WAKE.TIMEOUT_MS) continue
     const projects = Object.entries(askedOf(wake)).flatMap(([k, at]) => at >= stoppedAt && on(k) ? [k] : [])
     if (projects.length) return { wake, projects }
