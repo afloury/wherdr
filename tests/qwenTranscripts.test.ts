@@ -69,3 +69,19 @@ it('opens the session a Qwen pane of another machine registered', async () => {
   expect(texts(r).at(-1)).toBe('assistant:Done: the command printed hi.')
   expect(await reader.model(pane)).toMatchObject({ id: 'mock-model' })
 })
+
+it('shows what the user typed: display text over hook context, and messages sent mid-turn', async () => {
+  const f = path.join(home, 'typed.jsonl')
+  const hook = '<qwen:user-prompt-submit-context>\nInjected hook context\n</qwen:user-prompt-submit-context>'
+  writeFileSync(f, [
+    rec('u1', '', { parentUuid: null, type: 'user', message: { role: 'user', parts: [{ text: 'Hello' }, { text: hook }] }, systemPayload: { displayText: 'Hello', hookContext: 'Injected hook context' } }),
+    rec('a1', 'u1', { type: 'assistant', message: { role: 'model', parts: [{ text: 'Working' }] } }),
+    rec('u2', 'a1', { type: 'user', subtype: 'mid_turn_user_message', message: { role: 'user', parts: [{ text: 'Also check the tests' }] }, systemPayload: { displayText: 'Also check the tests' } }),
+    rec('u3', 'u2', { type: 'user', message: { role: 'user', parts: [{ text: 'Go on' }, { text: hook }] } }),
+    rec('n1', 'u3', { type: 'user', subtype: 'notification', message: { role: 'user', parts: [{ text: 'Task done' }] }, systemPayload: { displayText: 'Task done' } }),
+  ].map(line).join(''))
+  const reader = createQwenTranscripts()
+  expect(texts(await reader.chat({ file: f, session: ID }))).toEqual(['user:Hello', 'assistant:Working', 'user:Also check the tests', 'user:Go on'])
+  expect((await reader.search({ file: f, session: ID }, 'also check', Date.now() + 5000)).hits).toHaveLength(1)
+  expect((await reader.search({ file: f, session: ID }, 'injected', Date.now() + 5000)).hits).toHaveLength(0)
+})

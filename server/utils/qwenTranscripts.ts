@@ -28,6 +28,26 @@ const MAX_BYTES = 64 * 1024 * 1024
 // System records outside the conversation: they never move its end.
 const SIDE = /^(?:session_sources_snapshot|generated_ui_state|managed_session_\w+|session_artifact_(?:event|snapshot))$/
 
+// A hook's context appended to a prompt (transcript-records.ts isUserPromptSubmitContextPartText).
+const OPEN = '<qwen:user-prompt-submit-context>'
+const CLOSE = '</qwen:user-prompt-submit-context>'
+function isHookContext(part: Json | undefined): boolean {
+  const t = typeof part?.text === 'string' ? part.text.trim() : ''
+  if (!t.startsWith(`${OPEN}\n`) || !t.endsWith(`\n${CLOSE}`)) return false
+  const body = t.slice(OPEN.length + 1, -CLOSE.length - 1)
+  return !body.includes(OPEN) && !body.includes(CLOSE)
+}
+
+// What the user typed, as Qwen shows it (projectUserTranscriptForDisplay):
+// the payload's displayText of a prompt that carries hook context or of a
+// message sent mid-turn, else the parts without a trailing hook context.
+function userText(r: Json, parts: Json[]): string {
+  const p = r.systemPayload && typeof r.systemPayload === 'object' && !Array.isArray(r.systemPayload) ? r.systemPayload : null
+  const hooked = parts.length > 1 && isHookContext(parts.at(-1))
+  if (p && typeof p.displayText === 'string' && (typeof p.hookContext === 'string' || hooked || r.subtype === 'mid_turn_user_message')) return p.displayText
+  return partsText((!p && hooked ? parts.slice(0, -1) : parts).filter(x => !x.thought && typeof x.text === 'string'))
+}
+
 function slim(r: Json): Rec {
   const parts: Json[] = (Array.isArray(r.message?.parts) ? r.message.parts : []).filter((p: unknown) => p && typeof p === 'object')
   const t = r.toolCallResult && typeof r.toolCallResult === 'object' ? r.toolCallResult : null
@@ -40,7 +60,7 @@ function slim(r: Json): Rec {
     subtype: str(r.subtype),
     ts: str(r.timestamp) || null,
     model: str(r.model),
-    text: partsText(parts.filter(p => !p.thought && typeof p.text === 'string')),
+    text: r.type === 'user' ? userText(r, parts) : partsText(parts.filter(p => !p.thought && typeof p.text === 'string')),
     thoughts: parts.filter(p => p.thought && str(p.text).trim()).map(p => clip(str(p.text))),
     calls: parts.filter(p => p.functionCall && typeof p.functionCall === 'object').map(p => {
       const name = str(p.functionCall.name) || 'tool'
@@ -76,8 +96,8 @@ export function qwenSteps(recs: Map<string, Rec>, leaf: string | null): PageStep
   for (const m of chain) {
     const step: PageStep = { idx: ++n, fp: '', items: [] }
     const ref = () => `${step.idx}:${step.items.length}`
-    // Only what the user typed: agent messages and mentions are users with a subtype.
-    if (m.type === 'user' && !m.subtype && m.text.trim()) step.items.push(...saidItems({ role: 'user', text: clip(m.text), ts: m.ts, ref: ref() }, m.text))
+    // Only what the user typed: agent messages, mentions, notifications are users with another subtype.
+    if (m.type === 'user' && (!m.subtype || m.subtype === 'mid_turn_user_message') && m.text.trim()) step.items.push(...saidItems({ role: 'user', text: clip(m.text), ts: m.ts, ref: ref() }, m.text))
     else if (m.type === 'assistant') {
       for (const t of m.thoughts) step.items.push({ role: 'thinking', text: t, ts: m.ts, ref: ref() })
       if (m.text.trim()) step.items.push({ role: 'assistant', text: clip(m.text), ts: m.ts, ref: ref() })
