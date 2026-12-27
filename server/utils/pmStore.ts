@@ -19,6 +19,7 @@ import type { UiCard } from '../../shared/uiActions'
 import { allowedMachines, cleanProjectInput, isBranch, isGitBranch, machinesOf, isTemplateId, KEY_RE, type PmOverview, type Project, type ProjectUpdate, type TemplateInfo } from '../../shared/pm/project'
 import { defaultColor, keyClash, projectOf, renamed, showIds, shownKey, storedTaskId } from '../../shared/pm/projectKey'
 import type { RepoVisibility } from '../../shared/pm/visibility'
+import type { SharedInstall } from '../../shared/pm/sharedInstall'
 import { WEIGHTS, defaultWorkflow, isContextError, isWeight, readContext, startOverFrom, validateTemplate, type Template } from '../../shared/pm/workflow'
 import { checkTaskContext } from '../../shared/pm/context'
 import { templateChanges, type LogEntry } from '../../shared/pm/templateText'
@@ -846,6 +847,14 @@ export function createPmStore(dir = path.join(DATA_DIR, 'projects')) {
       const { git, visibility, ...rest } = list[i]!
       if (git !== false || isWorkspace(rest) || rest.workspace) return list[i]!
       list[i] = { ...rest, ...(visibility && (visibility.by === 'user' || visibility.value !== 'unknown') ? { visibility } : {}) }
+      await saveProjects(list)
+      return list[i]!
+    }),
+
+    // The project's shared install on a machine, from a task's worktree setup there (sharedInstall.ts).
+    setInstall: (key: unknown, machine: string, change: (s: SharedInstall | undefined) => SharedInstall) => write(async () => {
+      const { list, i } = await findProject(key)
+      list[i] = { ...list[i]!, installs: { ...list[i]!.installs, [machine]: change(list[i]!.installs?.[machine]) } }
       await saveProjects(list)
       return list[i]!
     }),

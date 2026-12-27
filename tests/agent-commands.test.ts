@@ -691,6 +691,8 @@ describe('Gemini CLI command files', () => {
     expect(await commands.list('w1:p5')).toEqual({ agent: 'gemini', commands: [], error: 'not_installed' })
     expect(parseGeminiCommands('\x1Euser a.toml\nprompt = "x"\n')).toBeNull()
     expect(parseGeminiCommands('\x1Eend\n')).toEqual([])
+    // upgrade is built in (Google sign-in), ide is not outside an IDE.
+    expect(parseGeminiCommands('\x1Euser upgrade.toml\nprompt = "x"\n\x1Euser ide.toml\nprompt = "y"\n\x1Eend\n')!.map(c => c.name).sort()).toEqual(['ide', 'user.upgrade'])
   })
 })
 

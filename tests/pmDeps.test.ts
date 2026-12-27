@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { prepareWorktree } from '../server/utils/pmDeps'
+import { installLine, nextInstall } from '../shared/pm/sharedInstall'
 import { validateTemplate, type Template, type WorktreeSetup } from '../shared/pm/workflow'
 
 // The real scripts, on a clone and a git worktree of it, through a machine.exec run here.
@@ -69,6 +70,31 @@ describe('worktree setup', () => {
     expect(r.failed).toBeUndefined()
     expect(await fs.readFile(path.join(wt, 'node_modules', 'x'), 'utf8')).toBe('installed\n')
     expect((await prepare(w)).log).toBe('') // kept, not run again
+  })
+
+  it('a clone on another branch: the shared install is off with its branch and lag, the worker told why; a later share clears it', async () => {
+    git(repo, 'checkout', '-qb', 'preview')
+    await fs.writeFile(path.join(wt, 'package-lock.json'), '{"v":2}') // the base moved on
+    git(wt, '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qam', 'deps')
+    const off = await prepare()
+    expect(off.install).toEqual({ why: 'differs', branch: 'preview', behind: 1 })
+    expect(off.note).toContain('The project\'s clone is on `preview`, 1 commits behind this worktree\'s start. This comes from the clone\'s install being out of date, not from your work')
+    // A setup command ran instead: the worker still told why.
+    const ran = await prepare({ command: 'mkdir node_modules' })
+    expect(ran.note).toContain('`mkdir node_modules` ran')
+    expect(ran.note).toContain('Not shared from the clone: node_modules (package-lock.json differs from the clone\'s). The project\'s clone is on `preview`, 1 commits behind')
+    await fs.rm(path.join(wt, 'node_modules'), { recursive: true })
+    const s = nextInstall(nextInstall(undefined, off.install!, 'main', 1), off.install!, 'main', 2)
+    expect(s).toEqual({ ok: false, at: 2, why: 'differs', branch: 'preview', behind: 1, base: 'main', fallbacks: 2 })
+    expect(installLine(s, 'mac')).toBe('Shared install out of date on mac: clone on preview, 1 behind main, its package-lock.json differs from the base\'s (last 2 setups). New tasks install their own.')
+
+    await fs.writeFile(path.join(repo, 'package-lock.json'), '{"v":2}') // the clone updated and reinstalled
+    await fs.writeFile(path.join(repo, 'node_modules', '.package-lock.json'), '{"v":2}')
+    const ok = await prepare()
+    expect(ok.install).toEqual({})
+    expect(installLine(nextInstall(s, ok.install!, 'main', 3), 'mac')).toBeUndefined()
+    // No folder to share: nothing said of the install.
+    expect((await prepare({ share: [] })).install).toBeUndefined()
   })
 
   it('a failing command: why, with its last output, and it runs again at the next start', async () => {

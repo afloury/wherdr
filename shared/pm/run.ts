@@ -92,6 +92,7 @@ export interface Task {
   held?: string // an automatic start waits for memory on its machine (memory.ts): the engine starts it once memory is back
   machineWait?: string // the engine's start found this machine (key) unreachable: held, it starts once a machine that fits is back (startHeld, startChained)
   sentinel?: Sentinel // the liveness sentinel's tries at its current step (sentinel.ts)
+  ownInstall?: string // its worktree setup could not share the clone's install: why (sharedInstall.ts installReason), for its card's badge
   fellBack?: number // the step (its since) at which its worker hit its usage limit and the fallback worker took over: once per step
   picked?: number // the step (its since) at which the user picked its worker's agent (Continue with…, task edit --agent): no fallback for the rest of it
   reviewWait?: string // the reviewer account its review waits on, in that account's queue (reviewQueue.ts)
@@ -257,17 +258,20 @@ export const TMP_DIR = '.wherdr-tmp'
 // opencode: an OpenCode run's local API password (server-side only, never in
 // the line, a log or the board) and the folders outside its worktree it may
 // write without a permission prompt (outsideDirs).
-// gemini: a Gemini run, which reads its trusted folders from wherdr's file (geminiTrust).
+// gemini: a Gemini run, which reads its trusted folders (geminiTrust) and
+// wherdr's settings (geminiSettingsFile) from wherdr's files.
 export const agentEnv = (worktree: string, tmpdir: string, opencode?: { password: string, allow: string[] }, gemini = false) => {
   const tmp = `${worktree}/${TMP_DIR}`
   return { DISABLE_AUTOUPDATER: '1', TMPDIR: tmpdir, CLAUDE_CODE_TMPDIR: tmp, NODE_COMPILE_CACHE: tmp, ...(opencode ? opencodeEnv(opencode.password, opencode.allow) : {}),
-    ...(gemini ? { GEMINI_CLI_TRUSTED_FOLDERS_PATH: geminiTrustFile(worktree) } : {}) }
+    ...(gemini ? { GEMINI_CLI_TRUSTED_FOLDERS_PATH: geminiTrustFile(worktree), GEMINI_CLI_SYSTEM_SETTINGS_PATH: geminiSettingsFile(worktree) } : {}) }
 }
 // Gemini CLI asks whether to trust its folder, and each --include-directories
 // one, even in yolo mode; this file (GEMINI_CLI_TRUSTED_FOLDERS_PATH, for that
 // process only: the user's own list stays as it is) trusts the worktree and the
 // folders it works in beside it (outsideDirs), so no dialog shows.
 export const geminiTrustFile = (worktree: string) => `${worktree}/${TMP_DIR}/gemini-trusted.json`
+// Gemini's system settings for that process only, with wherdr's keys (GEMINI_SCRIPT).
+export const geminiSettingsFile = (worktree: string) => `${worktree}/${TMP_DIR}/gemini/settings.json`
 export const geminiTrust = (worktree: string, outside: string[]) =>
   `${JSON.stringify(Object.fromEntries([worktree, ...outside].map(d => [d, 'TRUST_FOLDER'])), null, 2)}\n`
 // OpenCode asks before it touches a folder outside its project (external_directory):

@@ -515,12 +515,12 @@ sent it with `hc send`:
 
 A message sent with `hc send` names its sender: the task and role (*SHOP-12 worker*), the coordinator
 (*Shop coordinator*), else the terminal (*t7*, *host-b/t7* on another machine), also once that terminal
-is finished. It keeps its time (on a phone, once opened), its photos and files. While it waits in Claude's queue it is not shown.
+is finished. A long sender shows whole on hover, and wraps once the message is open. It keeps its time (on a phone, once opened), its photos and files. While it waits in Claude's queue it is not shown.
 Open, it has **Copy** and **Reply**, and a selected passage can be quoted, as in the agent's own replies.
 A wrapper (`<hc from=…>`) you send from wherdr yourself stays your message, also once the conversation goes on in
 another terminal (a restarted worker, a moved task, a coordinator's new terminal). Several wrappers in one text are
 one message from the first sender (herdr-core does not escape what it wraps, so a message cannot pass for another
-sender's), unless Claude queued them apart.
+sender's), unless Claude queued them apart; the `<hc …>` and `</hc>` tags left in it show as code, folded or open.
 
 Advisor findings, errors, compaction and branch summaries look the same with both, and so does
 every other agent's own notice (Gemini's info, warnings and errors).

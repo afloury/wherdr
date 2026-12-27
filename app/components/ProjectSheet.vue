@@ -16,7 +16,8 @@
 // review (ProposalReview), opened at once when the URL asks (`review=1`).
 // Workflow and Autopilot start with their name, what each is and a link to the
 // other (PartHead).
-import type { Project } from '#shared/pm/project'
+import { allowedMachines, type Project } from '#shared/pm/project'
+import { installLine } from '#shared/pm/sharedInstall'
 import { PROJECT_COLORS, shownKey } from '#shared/pm/projectKey'
 import { ARCHIVE_DAYS, archiveDays } from '#shared/pm/archive'
 import { DEFAULT_RELEASE_IDLE_MIN, minutesText, isReleaseIdle } from '#shared/pm/releaseIdle'
@@ -94,6 +95,10 @@ const toggleEvent = (e: StateEvent, on: boolean) => { form.onStateEvents = STATE
 // The worktree setup: paths one per line (or comma separated). Folders to
 // share: empty is node_modules (no `share`), noShare is none (`share: []`).
 const setup = reactive({ copy: '', share: '', noShare: false, lockfile: '', command: '', timeout: '' })
+// Its shared install, out of date on a machine (sharedInstall.ts): one line each, none while it shares no folder.
+const installLines = computed(() => (setup.noShare ? [] : allowedMachines(p.value)
+  .map(k => installLine(p.value.installs?.[k], machines.value.find(m => m.key === k)?.label ?? (k || tl('this machine')), setup.lockfile || undefined))
+  .filter((x): x is string => !!x)))
 const fillSetup = (w: WorktreeSetup = {}) => Object.assign(setup, { copy: (w.copy ?? []).join('\n'), share: (w.share ?? []).join('\n'), noShare: !!w.share && !w.share.length, lockfile: w.lockfile ?? '', command: w.command ?? '', timeout: w.timeout ?? '' })
 const paths = (v: string) => v.split(/[\n,]/).map(x => x.trim()).filter(Boolean)
 const setupBody = () => ({ copy: paths(setup.copy), share: setup.noShare ? [] : paths(setup.share).length ? paths(setup.share) : undefined, lockfile: setup.lockfile.trim(), command: setup.command.trim(), timeout: setup.timeout.trim() })
@@ -462,6 +467,7 @@ async function remove() {
               <small>{{ tl('Files to copy: ignored files taken from the project\'s clone (a tracked or missing one is skipped).') }}</small>
               <small>{{ tl('Folders to share: taken from the clone while the lockfile is the same in both; otherwise the setup command runs, at most 10m. Empty: node_modules.') }}</small>
             </span>
+            <p v-for="line in installLines" :key="line" class="pm-install" role="status" data-testid="pm-setup-install"><UIcon name="i-lucide-triangle-alert" aria-hidden="true" />{{ tl(line) }}</p>
             <div class="pm-setup">
               <span class="pm-col pm-agent">
                 <label class="field-label" for="pmCopy">{{ tl('Files to copy') }}<SavedMark :s="auto.state.copy" /></label>
@@ -513,7 +519,7 @@ async function remove() {
         <template v-if="tab === 'general'">
           <span class="field-label pm-later">{{ tl('Machines') }}</span>
           <ProjectFollow :project="last" field="machines" :workspace="wsName" @followed="followed" />
-          <ProjectMachines :project="p" :ready="ready" :workspace="wsName" @changed="emit('changed')" />
+          <ProjectMachines :project="p" :ready="ready" :workspace="wsName" :no-share="setup.noShare" :lockfile="setup.lockfile" @changed="emit('changed')" />
           <span class="field-label pm-later">{{ tl('Shown in') }}</span>
           <ProjectShownIn :project="p" />
         </template>
@@ -596,6 +602,8 @@ async function remove() {
 .pm-help { display: grid; gap: 2px; margin-bottom: 10px; }
 .pm-setup { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, max(260px, calc(50% - 10px))), 1fr)); gap: 12px 20px; align-items: start; }
 .pm-wide { grid-column: 1 / -1; }
+.pm-install { display: flex; align-items: flex-start; gap: 6px; margin: 0 0 10px; color: var(--ochre); overflow-wrap: anywhere; }
+.pm-install > .iconify { flex: none; margin-top: 3px; }
 .pm-setup .toggle-row { margin-top: 0; }
 /* Two fields side by side where there is room (name and key, worker and
    reviewer), one under the other on the phone. */

@@ -23,6 +23,7 @@ import { isPublic } from '../../shared/pm/visibility'
 import { cloneOn, taskMachine } from '../../shared/pm/project'
 import { ensureVisibility, readLeakCheck } from './pmVisibility'
 import { prepareWorktree } from './pmDeps'
+import { installReason, nextInstall, type SharedInstall } from '../../shared/pm/sharedInstall'
 import { ensureReady } from './pmReady'
 import { refreshGit } from './pmFolder'
 import { fileConflict, filesSection, pastAgents } from '../../shared/pm/files'
@@ -30,7 +31,7 @@ import { branchFor } from '../../shared/pm/branchName'
 import { showIds, shownKey, shownTaskId } from '../../shared/pm/projectKey'
 import { namedAgents } from './settings'
 import { agentsMissing } from '../../shared/pm/namedAgents'
-import { LABEL, TMP_DIR, WS_FILES_SCRIPT, parseWsFiles, wsFilesSection, agentEnv, agentLine, hookGuards, outsideDirs, geminiTrust, geminiTrustFile, isAuthFailure, instructionsText, shotStep, startBase, taskPlan, workflowBaseNote, missingBaseNote, startMissing, reconcile, runLabels, sameAgent, taskPaths, tmpDirs, tmpRefusal, taskAgents, userPicked, workerFallback, workerPlan, programName, type Run, type Task } from '../../shared/pm/run'
+import { LABEL, TMP_DIR, WS_FILES_SCRIPT, parseWsFiles, wsFilesSection, agentEnv, agentLine, hookGuards, outsideDirs, geminiTrust, geminiTrustFile, geminiSettingsFile, isAuthFailure, instructionsText, shotStep, startBase, taskPlan, workflowBaseNote, missingBaseNote, startMissing, reconcile, runLabels, sameAgent, taskPaths, tmpDirs, tmpRefusal, taskAgents, userPicked, workerFallback, workerPlan, programName, type Run, type Task } from '../../shared/pm/run'
 import { ownLast } from '../../shared/pm/attempts'
 import { isOpen, type Incident, type Recovery } from '../../shared/pm/incident'
 import { heldRuns, noteReach, recordGone, type CoreList } from './pmIncidents'
@@ -270,37 +271,35 @@ export async function prepareTmp(deps: Pick<CoreAdminDeps, 'call'>, on: string |
 }
 // Gemini CLI (0.74) has no option nor environment variable that keeps it from
 // updating itself (an npm install does, in the background) or makes it read
-// AGENTS.md: its workspace settings (<worktree>/.gemini/settings.json, over the
-// user's) do both. wherdr's keys are set in that file, made if missing, kept
-// with the rest of a repository's own (its context files first): new, it is
-// ignored through info/exclude; the repository's, its change is hidden from
-// git (skip-worktree), so neither is ever committed. Its trusted folders
-// (geminiTrust, the input) go to $2. Prints `own` for the repository's file.
-const GEMINI_MERGE = `const fs = require("fs"), f = process.argv[1], obj = v => v && typeof v === "object" && !Array.isArray(v)
-const s = fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, "utf8")) : {}
-if (!obj(s)) throw new Error(f + " is not a JSON object")
+// AGENTS.md, only settings. wherdr's go in a system settings file of its own
+// ($3, GEMINI_CLI_SYSTEM_SETTINGS_PATH for that process only, agentEnv): the
+// repository's .gemini/settings.json, the user's and git are never touched.
+// System settings win over the others and context.fileName is not merged, so
+// that file starts from the real system file and takes the list Gemini would
+// use (system, else workspace, else user), AGENTS.md and GEMINI.md added. Files
+// are read as Gemini reads them (comments allowed); one that does not parse
+// counts as empty. The system defaults are looked for next to the system file,
+// so the real ones are copied there. Its trusted folders (geminiTrust, the input) go to $2.
+const GEMINI_MERGE = String.raw`const fs = require("fs"), [out, sys, ws, user] = process.argv.slice(1), obj = v => v && typeof v === "object" && !Array.isArray(v)
+const read = f => { try { const s = JSON.parse(fs.readFileSync(f, "utf8").replace(/("(?:\\.|[^"\\])*")|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, (m, q) => q ?? "")); return obj(s) ? s : {} } catch { return {} } }
+const names = f => obj(f.context) ? f.context.fileName : undefined, s = read(sys)
 const g = s.general = obj(s.general) ? s.general : {}, c = s.context = obj(s.context) ? s.context : {}
 g.enableAutoUpdate = false; g.enableAutoUpdateNotification = false
-c.fileName = [...new Set([...[].concat(c.fileName ?? []), "AGENTS.md", "GEMINI.md"])]
-fs.writeFileSync(f, JSON.stringify(s, null, 2) + "\\n")`
-export const GEMINI_SCRIPT = `dir=$1 s=$1/.gemini/settings.json
+c.fileName = [...new Set([...[].concat(names(s) ?? names(read(ws)) ?? names(read(user)) ?? []), "AGENTS.md", "GEMINI.md"])]
+fs.writeFileSync(out, JSON.stringify(s, null, 2) + "\n")`
+export const GEMINI_SCRIPT = `dir=$1 g=$(dirname "$3") sys=$GEMINI_CLI_SYSTEM_SETTINGS_PATH
 mkdir -p "$(dirname "$2")" && cat > "$2" || exit 1
-mkdir -p "$dir/.gemini" && node -e '${GEMINI_MERGE}' "$s" || exit 1
-if git -C "$dir" ls-files --error-unmatch .gemini/settings.json >/dev/null 2>&1; then
-  git -C "$dir" update-index --skip-worktree .gemini/settings.json && echo own; exit
-fi
-x=$(git -C "$dir" rev-parse --git-path info/exclude) || exit 1
-case $x in /*) ;; *) x=$dir/$x;; esac
-grep -qxF /.gemini/settings.json "$x" 2>/dev/null && exit 0
-mkdir -p "$(dirname "$x")" || exit 1
-[ -s "$x" ] && [ -n "$(tail -c1 "$x")" ] && echo >> "$x"
-echo /.gemini/settings.json >> "$x"`
+[ -n "$sys" ] || case $(uname) in Darwin) sys="/Library/Application Support/GeminiCli/settings.json";; *) sys=/etc/gemini-cli/settings.json;; esac
+def=\${GEMINI_CLI_SYSTEM_DEFAULTS_PATH:-$(dirname "$sys")/system-defaults.json}
+mkdir -p "$g" || exit 1
+if [ -f "$def" ]; then cp "$def" "$g/system-defaults.json" || exit 1; else rm -f "$g/system-defaults.json"; fi
+node -e '${GEMINI_MERGE}' "$3" "$sys" "$dir/.gemini/settings.json" "\${GEMINI_CLI_HOME:-$HOME}/.gemini/settings.json"`
 // Before a Gemini worker or reviewer starts (node found as the agent's line finds it).
-// why: it may not start; note: for the task's log.
-export async function prepareGemini(deps: Pick<CoreAdminDeps, 'call'>, on: string | undefined, worktree: string, outside: string[]) {
-  const r = await exec(deps, on, `${PATH_SETUP}; ${GEMINI_SCRIPT}`, [worktree, geminiTrustFile(worktree)], geminiTrust(worktree, outside))
+// why: it may not start.
+export async function prepareGemini(deps: Pick<CoreAdminDeps, 'call'>, on: string | undefined, worktree: string, outside: string[]): Promise<{ why?: string }> {
+  const r = await exec(deps, on, `${PATH_SETUP}; ${GEMINI_SCRIPT}`, [worktree, geminiTrustFile(worktree), geminiSettingsFile(worktree)], geminiTrust(worktree, outside))
   if (r.code !== 0) return { why: `Could not write Gemini's trusted folders and no-update settings in the worktree: ${(r.err || r.out).split('\n').slice(-3).join(' ') || `exit code ${r.code}`}` }
-  return r.out.includes('own') ? { note: "Gemini: auto-update off and AGENTS.md set in the repository's own .gemini/settings.json, a change hidden from git (skip-worktree)" } : {}
+  return {}
 }
 const NOT_FOUND = '127' // the shell found no such program: starting again cannot help
 
@@ -610,6 +609,12 @@ async function startOnce(deps: PmLaunchDeps, id: unknown, { handover, revive, mo
   // The project's worktree setup (files copied, folders shared, its command); a failed command: the user's turn.
   const setup = await prepareWorktree(deps, on, repo, paths.worktree, t)
   if (setup.log) task = await store.logTask(task, 'engine', setup.log)
+  // The project's shared install on this machine, and the card's badge when this task installs its own.
+  if (setup.install) {
+    const at = Date.now(), change = (prev?: SharedInstall) => nextInstall(prev, setup.install!, base, at)
+    const s = (await store.setInstall(p.key, machine, change).catch(() => undefined))?.installs?.[machine] ?? change()
+    task = { ...task, ownInstall: s.ok ? undefined : installReason(s, t.worktree?.lockfile || undefined) }
+  }
   if (setup.failed) return wait(store, task, setup.failed)
   const depsLine = setup.note
   // A visual task: the worker's key to upload its screenshots, kept with the task.
@@ -656,7 +661,6 @@ async function startOnce(deps: PmLaunchDeps, id: unknown, { handover, revive, mo
   const extra = program === 'claude' ? ['--settings', gate ? CLAUDE_GATED : CLAUDE_HOOK] : []
   const gem = program === 'gemini' ? await prepareGemini(deps, on, paths.worktree, outsideDirs(paths.instructions, dirs)) : {}
   if (gem.why) return wait(store, task, gem.why)
-  if (gem.note) task = await store.logTask(task, 'engine', gem.note)
   for (;;) {
     await store.saveRun(run) // the receipt, before the terminal exists
     await store.saveTask({ ...task, state: 'working', waiting: undefined, waitKind: undefined, stopped: undefined, held: undefined, sameFiles: undefined, machineWait: undefined, run: run.id, step, base, branch: paths.branch, branchStart: task.branchStart ?? paths.branch, ...(shotToken ? { shotToken } : {}) })

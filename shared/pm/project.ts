@@ -12,6 +12,8 @@ import { MAX_RELEASE_IDLE_MIN, isReleaseIdle, type ReleaseIdle } from './release
 import { cleanReach, type Reach } from './reach'
 import type { SharedField, WorkspaceShared } from './workspace'
 
+import type { SharedInstall } from './sharedInstall'
+
 export interface Project {
   key: string // the fixed id (see projectKey.ts): task ids are <key>-<n>: WHR-344
   label?: string // the key shown and edited, when it is not the id
@@ -56,6 +58,7 @@ export interface Project {
   prefs?: Prefs // a member's own agents, set in its General tab without a workflow of its own (overrides: prefs)
   worktree?: WorktreeSetup // the same for its worktree setup
   instructionsFiles?: string[] // a member's own workspace instructions files, when it overrides them ([]: none)
+  installs?: Record<string, SharedInstall> // machine key → its shared install, from its last worktree setup there (sharedInstall.ts); set by the engine
   addedAt: number
 }
 

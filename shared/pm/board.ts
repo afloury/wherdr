@@ -67,6 +67,7 @@ export interface Card {
   branch?: string // its working branch, once an agent worked on it
   pr?: { base: string, commits?: number } // its PR's base and commit count, as the engine last read them
   held?: string // waits for memory on its machine
+  ownInstall?: string // its worktree setup installed its own: why the clone's could not be shared (Task.ownInstall), until it is done
   sameFiles?: string // to do behind this started task, which touches its files (files.ts)
   machine?: string // the machine it went to, named, when its project allows several
   move?: CardMove // "Move to…": started, its project allows several machines (move.ts)
@@ -190,6 +191,7 @@ export function cardOf(task: Task, plan: PlannedStep[], runs: Run[], now = Date.
     // Waiting for the engine to resume it after an incident, or for its agent to start again (watchdog.ts): shown as a wait, not the user's turn.
     ...(move ? { held: movingText(move) } : task.held && (task.state === 'todo' || task.state === 'working') ? { held: task.held } : recovering(task) ? { held: task.held || task.waiting || 'Waiting' } : s?.mergeWait && s.acting && !s.done ? { held: s.mergeWait } : {}),
     ...(task.sameFiles && task.state === 'todo' ? { sameFiles: task.sameFiles } : {}),
+    ...(task.ownInstall && !s?.done ? { ownInstall: task.ownInstall } : {}),
     ...(task.report ? { report: task.report } : {}),
     ...(task.tldrHeld ? { tldrWaits: true as const } : task.tldr?.text ? { tldr: task.tldr.text } : {}),
     ...(notStarted(task, runs) && !waited.has(task.id) ? { removable: true as const } : {}),

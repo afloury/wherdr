@@ -330,6 +330,17 @@ its message under the field and keeps what you typed.
   command with its time; the worker's instructions say what is ready. A
   command that fails or runs past its limit puts the task under *Your turn*
   with its last output lines; *Try again* runs it again.
+
+  wherdr keeps each machine's *shared install* state from the last task set up
+  there. When the clone's folders could not be shared (the clone is on another
+  branch or behind the base and its lockfile differs, or its install is older
+  than its lockfile), Worktree setup and that machine's row under Machines say
+  so: *Shared install out of date on Laptop: clone on preview, 12 behind main,
+  its package-lock.json differs from the base's (last 3 setups). New tasks
+  install their own.* The next task that shares the folders again clears it,
+  and *Share no folder* hides it. That task's card shows an *Own install* badge
+  until it is done (its tooltip says why), and its worker is told the cause is
+  the clone, not its own work. wherdr never changes the clone to fix it.
   ```json
   "worktree": { "copy": [".env"], "share": ["node_modules"], "command": "npm ci --prefer-offline", "timeout": "5m" }
   ```
@@ -694,7 +705,8 @@ read and answered through that API (*Allow once*, *Allow always*, *Reject*), and
 task's one-tap allow or deny; no key reaches its terminal ([Conversations](core.md#conversations)).
 Like omp, it has no quota reading and opens no login incident.
 
-`gemini` (Gemini CLI) works too, on a `gemini-*` model or `auto` (its own router):
+`gemini` (Gemini CLI) works too, on a `gemini-*` model, one of its aliases (`pro`,
+`flash`, `flash-lite`) or a router (`auto`, `auto-gemini-3`, `auto-gemini-2.5`):
 any other name is refused. It starts in yolo mode, like Codex and omp, with its
 conversation id pinned as Claude's (`exec gemini --approval-mode yolo
 --include-directories <task folder> --model <model> --session-id <id>
@@ -704,14 +716,15 @@ Claude worker's is: after a pause for room, a park, a release or an incident. Th
 worktree are trusted for that process only (`GEMINI_CLI_TRUSTED_FOLDERS_PATH`, a
 file in the worktree's `.wherdr-tmp`; your own trusted folders are left as they
 are), so no trust dialog shows. Gemini has no option to stop it from updating
-itself, nor to read `AGENTS.md`: wherdr sets them in the worktree's
-`.gemini/settings.json` (auto-update and its notice off, `AGENTS.md` and
-`GEMINI.md` added to the context files), which wins over `~/.gemini`. A new file is
-ignored by git; in a repository that has its own, the rest of it is kept and
-the change is hidden from git (`git update-index --skip-worktree`), so it is
-never committed, and the task's log says so. A file that is not plain JSON
-(comments) cannot be changed: the agent is not started, and the task waits saying why. `~/.gemini` is never
-changed. Gemini has no effort option (the task shows *effort not supported*),
+itself, nor to read `AGENTS.md`: wherdr sets them in a system settings file of
+its own, for that process only (`GEMINI_CLI_SYSTEM_SETTINGS_PATH`, in the
+worktree's `.wherdr-tmp`): auto-update and its notice off, `AGENTS.md` and
+`GEMINI.md` added to the context files. It starts from the machine's own system
+settings and keeps the context files Gemini would use (the system's, else the
+repository's `.gemini/settings.json`, else yours; comments allowed); the system
+defaults file is copied beside it. The repository's `.gemini/settings.json`,
+`~/.gemini` and git's ignore lists are never changed, so a worker commits, merges
+and rebases that file as any other. Gemini has no effort option (the task shows *effort not supported*),
 no quota reading, and opens no login incident; the
 ready check (*Start on…* below) says when no Gemini login is found (an API
 key, its sign-in file or macOS keychain item: only their presence is checked),
@@ -741,8 +754,8 @@ and at the start (*model sonnet is a Claude model; codex needs a Codex model:
 set --model or prefs.models.codex*): Claude's are `claude-*`, `sonnet`, `opus`,
 `haiku`, Codex's `gpt-*` and `o3`-style names. omp takes any provider's model,
 and a name of no known family is allowed. OpenCode needs a `provider/model` id
-(`anthropic/claude-sonnet-4-5`), whatever the name; Gemini a `gemini-*` name or
-`auto`, and a `gemini-*` model is refused for Claude and Codex. The reviewer follows the same rule:
+(`anthropic/claude-sonnet-4-5`), whatever the name; Gemini a `gemini-*` name, `pro`,
+`flash`, `flash-lite` or a router (`auto`, `auto-gemini-*`), and those (but `auto`) are refused for Claude and Codex. The reviewer follows the same rule:
 a Codex reviewer needs a Codex `reviewModel`.
 
 One task may use another agent than its workflow says: its coordinator adds it
@@ -1232,8 +1245,9 @@ stopped it does not start it again. One never started is started too, with its
 own agent, once you have chosen that agent or turned its autopilot on. Each
 start uses tokens to read the
 conversation again: wakes start it 12 times a day at most. Past that, its wakes
-wait for it as with the setting off, and the project's log says so once that
-day. *When it is stopped, wake it*, in the project's Autopilot
+wait for it as with the setting off (dropped after an hour), and the project's
+log says so once that day. Your own *Wake now* still starts it, and does not
+count toward the 12. *When it is stopped, wake it*, in the project's Autopilot
 settings, is that project's own choice: *Default*, *On* or *Off*. A workspace's
 choice covers its members; a member's own choice, in its Autopilot tab, decides
 for the wakes about its tasks.

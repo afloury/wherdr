@@ -471,7 +471,6 @@ async function reviewer(deps: PmLaunchDeps, { task, p, t, on }: Ctx, text: strin
   // OpenCode: its local API on a port of its own, with a password of its own (opencodeApi.ts).
   const oc = plan.program === 'opencode' ? newOpencodeAccess(run.id) : undefined
   const gem = plan.program === 'gemini' ? await prepareGemini(deps, on, worker.worktree, outsideDirs(files.review, dirs)) : {}
-  if (gem.note) await store.logTask((await store.task(task.id))!, 'engine', gem.note)
   if (gem.why) {
     await store.saveRun({ ...run, state: 'ended', endedBy: 'exit' })
     return void await waitFor(deps, task.id, `The reviewer was not started: ${gem.why}`)

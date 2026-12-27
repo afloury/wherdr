@@ -13,7 +13,7 @@ import { sentSplit } from '~/utils/attachTiles'
 import { folderGuesses } from '~/utils/pathFallback'
 import { uploadNames, uploadSrc } from '#shared/queuedMatch'
 import { userMessageParts } from '~/utils/userMessage'
-import { AGENT_MESSAGE, isAgentMessage, senderOf } from '#shared/agentMessage'
+import { AGENT_MESSAGE, isAgentMessage, senderOf, showWrappers } from '#shared/agentMessage'
 import { type CarriedBubble, type PendingMessage, type WaitingOn, carryBubbles, inputShown, pendingLabel, pendingQueue, rememberSent, rolledBack, withoutRolledBack } from '~/utils/pendingQueue'
 import { clampRange, createSelectionSettler, lastLineRect, selectionReplyPos } from '~/utils/selectionReply'
 import { addAnswer, addQuote, answerEnd, answerOf, forgetReply, isQuoted, replyTargets, rowOf, rowRef, rowSettled, tableRank, tableRef, tappedAnswer, toggleOkAll, unansweredCount, withQuestions, type Answer } from '~/utils/questionReply'
@@ -852,7 +852,7 @@ const noticeLine = weakMemo((b: NoticeBlock) => {
   const m = first.match(/^\[([^\]/]+\/)([^\]#]+)(#\d+)\]\((https:\/\/[^)\s]+)\) — (".*")(?: — ([^"]+))?$/)
   return {
     pr: m ? { owner: m[1], repo: m[2], number: m[3], url: m[4] } : null,
-    html: md(m?.[5] ?? first, { inline: true }),
+    html: md(m?.[5] ?? (b.from ? showWrappers(first) : first), { inline: true }),
     state: m?.[6] ?? '',
   }
 })
@@ -1073,7 +1073,7 @@ const blocks = computed<Block[]>(() => {
       const [label, icon] = NOTICE[AGENT_MESSAGE]!, { name, role } = senderOf(it)
       const { text, srcs, files } = userMessageParts(it.text, itemImageSrcs(it))
       const time = it.ts ? fmtTime(it.ts) : null, rid = messageId(it)
-      out.push(lazyHtml({ k: 'notice' as const, key, label: t(label), icon, text, folds: true, long: false, time, rid, from: role ? `${name} ${t(role)}` : name, srcs, files, ts: it.ts, ...msOf(it) }, () => md(text)))
+      out.push(lazyHtml({ k: 'notice' as const, key, label: t(label), icon, text, folds: true, long: false, time, rid, from: role ? `${name} ${t(role)}` : name, srcs, files, ts: it.ts, ...msOf(it) }, () => md(showWrappers(text))))
       replies.push({ key, time, text, rid })
     } else if (it.role === 'notice') {
       const [label, icon] = NOTICE[it.name || ''] || [it.name || 'Note', 'i-lucide-info']
@@ -2384,7 +2384,7 @@ defineExpose({ scrollToEnd, reload: () => setTimeout(loadChat, 400), focusSearch
                 <div class="msg-notice-line" @click="onNoticeLine($event, b)">
                   <UIcon :name="b.icon" class="msg-notice-icon" />
                   <span class="msg-notice-label">{{ b.label }}</span>
-                  <span v-if="b.from" class="msg-notice-from">{{ b.from }}<template v-if="!noticeShown(b)">:</template></span>
+                  <span v-if="b.from" class="msg-notice-from" :title="b.from">{{ b.from }}<template v-if="!noticeShown(b)">:</template></span>
                   <template v-if="!noticeShown(b)">
                     <a v-if="noticeLine(b).pr" class="msg-notice-pr" :href="noticeLine(b).pr!.url" target="_blank" rel="noopener noreferrer"><span class="msg-notice-repo"><span class="msg-notice-owner">{{ noticeLine(b).pr!.owner }}</span>{{ noticeLine(b).pr!.repo }}</span><span>{{ noticeLine(b).pr!.number }}</span></a>
                     <!-- eslint-disable vue/no-v-html -- HTML sanitized by DOMPurify (utils/markdown.ts) -->
@@ -2404,7 +2404,7 @@ defineExpose({ scrollToEnd, reload: () => setTimeout(loadChat, 400), focusSearch
                 </template>
               </div>
               <div v-else-if="b.k === 'notice'" class="msg-notice" :class="{ long: b.long, open: isOpen(b.key), scheduled: b.scheduled }" :data-hit-key="b.from ? b.key : undefined">
-                <div class="msg-notice-head"><UIcon :name="b.icon" /><span>{{ b.label }}</span><span v-if="b.from" class="msg-notice-from">{{ b.from }}</span><MsgStamp v-if="b.ts" :ts="b.ts" /></div>
+                <div class="msg-notice-head"><UIcon :name="b.icon" /><span>{{ b.label }}</span><span v-if="b.from" class="msg-notice-from" :title="b.from">{{ b.from }}</span><MsgStamp v-if="b.ts" :ts="b.ts" /></div>
                 <ChatMarkdown v-if="b.text || !b.from" class="msg-notice-body md" :html="b.html" :typing="null" />
                 <MsgAttachments v-if="b.from" :srcs="b.srcs!" :files="b.files!" text="" :offline="readOnly" @file="openPathMenu" />
                 <div v-if="b.from" class="msg-actions"><MsgCopyReply :copy-label="t('Copy message')" :reply="!readOnly" @reply="replyTo(b.key)" @copy="copyText(b.text)" /></div>

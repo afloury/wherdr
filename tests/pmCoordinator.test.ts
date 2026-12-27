@@ -1034,6 +1034,8 @@ describe('role files', () => {
     // Gemini: its model with -m, the repository included, its write tools denied by its policy file
     // (not in a plain folder, nor for Alfred), -r latest for its folder's newest session, the first message with -i.
     expect(coordinatorArgs('gemini', '/h/c', '/src/co', false, false, 'gemini-2.5-pro')).toEqual(['gemini', '-m', 'gemini-2.5-pro', '--include-directories', '/src/co', '--policy', '/h/c/.gemini/wherdr-policy.toml'])
+    // The user's own policies are kept: a --policy replaces their folder.
+    expect(coordinatorArgs('gemini', '/h/c', '/src/co', false, false, undefined, '/h/.gemini/policies')).toEqual(['gemini', '--include-directories', '/src/co', '--policy', '/h/c/.gemini/wherdr-policy.toml', '--policy', '/h/.gemini/policies'])
     expect([coordinatorArgs('gemini', '/h/c', '/src/co', true, true), coordinatorArgs('gemini', '/h/c')]).toEqual([['gemini', '--include-directories', '/src/co', '-r', 'latest'], ['gemini']])
     expect(files['.gemini/wherdr-policy.toml']).toMatch(/toolName = \["write_file", "replace"\]\ndecision = "deny"/)
     expect(withFirstMessage('gemini', ['gemini', '--include-directories', '/src/co'], 'Hi')).toEqual(['gemini', '--include-directories', '/src/co', '-i', 'Hi'])
