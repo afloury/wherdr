@@ -642,13 +642,13 @@ async function startOnce(deps: PmLaunchDeps, id: unknown, { handover, revive, mo
   const first = onEvent(taskPlan(t, task, p), initialState(), { kind: 'start' }, Date.now()).state
   const step = task.step?.started ? task.step : { ...first, told: first.since }
   const install = await store.install()
-  // Claude's and Gemini's conversation id, pinned: a later resume takes it up again. Codex, OpenCode: only one found.
+  // Claude's, Gemini's and Qwen's conversation id, pinned: a later resume takes it up again. Codex, OpenCode: only one found.
   // omp's: checked on the plan started here, which may have changed since the caller read the task.
   const changed = resume?.program === 'omp' && !sameAgent(resume, plan)
   if (resume?.only && (changed || resume.program !== plan.program)) return wait(store, task, `its conversation could not be taken up again (${AGENT_CHANGED})`)
   if (changed) task = await store.logTask(task, 'engine', `its conversation could not be taken up again (${AGENT_CHANGED}): a new agent reads a handover note`)
-  const taken = !changed && (!out || (!!resume && sameAgent(resume, plan))) && (resume?.program ?? 'claude') === plan.program && ['claude', 'codex', 'opencode', 'kilo', 'omp', 'gemini'].includes(plan.program) ? resume : undefined
-  const session = () => (plan.program === 'claude' || plan.program === 'gemini' ? { session: randomUUID() } : {})
+  const taken = !changed && (!out || (!!resume && sameAgent(resume, plan))) && (resume?.program ?? 'claude') === plan.program && ['claude', 'codex', 'opencode', 'kilo', 'omp', 'gemini', 'qwen'].includes(plan.program) ? resume : undefined
+  const session = () => (plan.program === 'claude' || plan.program === 'gemini' || plan.program === 'qwen' ? { session: randomUUID() } : {})
   const { command: _command, ...who } = plan
   let run: Run = { id: randomUUID().replace(/-/g, '').slice(0, 12), task: task.id, role: 'worker', ...who, machine, ...paths, attempt: 1, state: 'starting', startedAt: Date.now(), ...(taken ? { session: taken.session } : session()), ...(ctx.folders.length ? { context: ctx.folders } : {}) }
   // herdr-core resumes the worker's conversation itself after a reboot or a crash (OSC 7577, programResume.ts):
@@ -678,7 +678,7 @@ async function startOnce(deps: PmLaunchDeps, id: unknown, { handover, revive, mo
     try {
       address = await runTerminal(deps.call, {
         cwd: paths.worktree, ...(on ? { on } : {}), no_parent: true, wait: false,
-        env: { ...agentEnv(paths.worktree, tmp.tmp, oc && { password: oc.password, kilo: program === 'kilo', allow: outsideDirs(paths.instructions, dirs) }, program === 'gemini'), ...(program === 'claude' ? { [SESSION_VAR]: sessionFile(run) } : {}), ...(gate ? gateEnv(gate) : {}), ...kept?.env }, labels: runLabels(install, run),
+        env: { ...agentEnv(paths.worktree, tmp.tmp, oc && { password: oc.password, kilo: program === 'kilo', allow: outsideDirs(paths.instructions, dirs) }, program), ...(program === 'claude' ? { [SESSION_VAR]: sessionFile(run) } : {}), ...(gate ? gateEnv(gate) : {}), ...kept?.env }, labels: runLabels(install, run),
         line: kept?.line ?? `${PATH_SETUP}; ${start}`,
       })
     } catch (e) {

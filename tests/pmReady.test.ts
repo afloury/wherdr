@@ -102,6 +102,24 @@ describe('READY_SCRIPT Gemini auto-update', () => {
   }, 30_000)
 })
 
+describe('READY_SCRIPT Qwen login', () => {
+  it('warns with no sign-in found; ok once an auth type is chosen in its settings', () => {
+    const root = mkdtempSync(join(tmpdir(), 'ready-'))
+    try {
+      const bin = join(root, 'bin')
+      mkdirSync(bin); mkdirSync(join(root, '.qwen'))
+      writeFileSync(join(bin, 'qwen'), '#!/bin/sh\n'); chmodSync(join(bin, 'qwen'), 0o755)
+      const { OPENAI_API_KEY: _o, DASHSCOPE_API_KEY: _d, QWEN_HOME: _h, ...env } = process.env
+      const run = () => execFileSync('sh', ['-c', READY_SCRIPT, 'sh', root, '', '', '0', '0', '0', 'qwen'], {
+        cwd: root, encoding: 'utf8', env: { ...env, PATH: `${bin}:${process.env.PATH}`, HOME: root, GIT_CEILING_DIRECTORIES: root },
+      }).split('\n').filter(l => l.startsWith('agent:qwen '))
+      expect(run()).toEqual(['agent:qwen warn no Qwen sign-in found: run qwen once and choose how to sign in, or set OPENAI_API_KEY'])
+      writeFileSync(join(root, '.qwen', 'settings.json'), '{ "security": { "auth": { "selectedType": "openai" } } }')
+      expect(run()).toEqual(['agent:qwen ok '])
+    } finally { rmSync(root, { recursive: true, force: true }) }
+  }, 30_000)
+})
+
 describe('READY_SCRIPT browsers check', () => {
   // A visual task's check in a clone with these files, no Playwright anywhere (HOME and PATH bare but node).
   function browsers(files: Record<string, string>) {

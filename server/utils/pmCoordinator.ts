@@ -773,12 +773,12 @@ export async function answerProposal(deps: Deps, key: unknown, accept: unknown) 
   return { accepted: true }
 }
 
-// A program, and its model when one is given (Claude, Codex, omp, OpenCode, Kilo and Gemini take one).
+// A program, and its model when one is given (Claude, Codex, omp, OpenCode, Kilo, Gemini and Qwen take one).
 const agentOf = (v: { program?: unknown, model?: unknown }): CoordinatorAgent | null => (isCoordinatorProgram(v.program)
-  ? { program: v.program, ...(typeof v.model === 'string' && validModel(v.program, v.model) && (v.program === 'claude' || v.program === 'codex' || v.program === 'omp' || v.program === 'opencode' || v.program === 'kilo' || v.program === 'gemini') ? { model: v.model } : {}) }
+  ? { program: v.program, ...(typeof v.model === 'string' && validModel(v.program, v.model) && (v.program === 'claude' || v.program === 'codex' || v.program === 'omp' || v.program === 'opencode' || v.program === 'kilo' || v.program === 'gemini' || v.program === 'qwen') ? { model: v.model } : {}) }
   : null)
 const BAD_AGENT = 'program: an agent that can coordinate (claude, codex, omp…)'
-const BAD_PROJECT_AGENT = 'program: claude, codex, omp, opencode, kilo or gemini (a project coordinator needs one that is kept out of the repository: by wherdr for Claude and Codex, by its tools for the others)'
+const BAD_PROJECT_AGENT = 'program: claude, codex, omp, opencode, kilo, gemini or qwen (a project coordinator needs one that is kept out of the repository: by wherdr for Claude and Codex, by its tools for the others)'
 // No agent chosen yet: Claude, as before (the client sends the user's first agent).
 const FALLBACK: CoordinatorAgent = { program: 'claude' }
 
@@ -1061,7 +1061,7 @@ export async function startCoordinatorHeld(deps: Deps, key: string, agent: Start
   if (!a) throw new HerdrError('bad_input', BAD_AGENT)
   if (!canRunCoordinator(a.program, key)) throw new HerdrError('bad_input', BAD_PROJECT_AGENT)
   const { program } = a
-  if (resumeAsked && !canResume(program)) throw new HerdrError('bad_input', 'Only a Claude, Codex, omp, OpenCode, Kilo or Gemini conversation can be resumed: start a new one')
+  if (resumeAsked && !canResume(program)) throw new HerdrError('bad_input', 'Only a Claude, Codex, omp, OpenCode, Kilo, Gemini or Qwen conversation can be resumed: start a new one')
   const c = await prepareCoordinator(deps, key, program, urls, resumeAsked, a.model)
   const { resume } = c
   // What the user applied on its cards while it did not run, said once (a resume too).

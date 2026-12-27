@@ -841,8 +841,8 @@ describe('role files', () => {
     expect((await setCoordinatorAgent(store, 'CO', { program: 'opencode', model: 'anthropic/claude-sonnet-5-5' })).agent).toEqual({ program: 'opencode', model: 'anthropic/claude-sonnet-5-5' })
     await setCoordinatorAgent(store, 'CO', { program: 'codex' })
     // The others start bare, so they run Alfred but not a project's coordinator.
-    await refused(setCoordinatorAgent(store, 'CO', { program: 'pi' }), 'claude, codex, omp, opencode, kilo or gemini')
-    await refused(startCoordinator(deps, 'CO', { program: 'pi' }, urls), 'claude, codex, omp, opencode, kilo or gemini')
+    await refused(setCoordinatorAgent(store, 'CO', { program: 'pi' }), 'claude, codex, omp, opencode, kilo, gemini or qwen')
+    await refused(startCoordinator(deps, 'CO', { program: 'pi' }, urls), 'claude, codex, omp, opencode, kilo, gemini or qwen')
     await setCoordinatorAgent(store, MAIN, { program: 'omp' })
     await refused(setCoordinatorAgent(store, 'CO', { program: 'cline' }), 'an agent that can coordinate')
     await refused(setCoordinatorAgent(store, 'NOPE', { program: 'claude', model: 'opus' }), 'Unknown project')
@@ -974,7 +974,7 @@ describe('role files', () => {
 
   it('say who it is, its commands, each plan and the user\'s instructions, all inside its own folder', () => {
     const files = roleFiles({ key: 'CO', name: 'Company', machine: '', path: '/src/co', from: { template: 'company', version: 1 }, addedAt: 1 }, company, EXAMPLES)
-    expect(Object.keys(files).sort()).toEqual(['.claude/settings.json', '.claude/skills/wherdr-pm/SKILL.md', '.gemini/settings.json', '.gemini/wherdr-policy.toml', 'AGENTS.md', 'CLAUDE.md', 'GEMINI.md', 'QWEN.md', 'bin/wherdr'])
+    expect(Object.keys(files).sort()).toEqual(['.claude/settings.json', '.claude/skills/wherdr-pm/SKILL.md', '.gemini/settings.json', '.gemini/wherdr-policy.toml', '.qwen/settings.json', 'AGENTS.md', 'CLAUDE.md', 'GEMINI.md', 'QWEN.md', 'bin/wherdr'])
     const agents = files['AGENTS.md']!
     expect(agents).toContain('You coordinate project CO only')
     expect(agents).toContain('`memory.md` in your folder is yours')
@@ -1050,6 +1050,14 @@ describe('role files', () => {
     expect(coordinatorEnv('gemini', '/src/co', false, '/h/c')).toEqual({ GEMINI_CLI_TRUSTED_FOLDERS_PATH: '/h/c/.gemini/trusted.json' })
     expect(JSON.parse(geminiTrusted('/h/c', '/src/co/'))).toEqual({ '/h/c': 'TRUST_FOLDER', '/src/co': 'TRUST_FOLDER' })
     expect(defaultProjectProgram(['gemini', 'claude'])).toBe('claude')
+    // Qwen: -m, the repository included, its file-writing tools turned off (not in a plain folder,
+    // nor for Alfred), -c for its folder's newest session, the first message with -i, no self-update.
+    expect(coordinatorArgs('qwen', '/h/c', '/src/co', false, false, 'qwen3-coder-plus')).toEqual(['qwen', '-m', 'qwen3-coder-plus', '--include-directories', '/src/co', '--exclude-tools', 'write_file,edit,notebook_edit'])
+    expect([coordinatorArgs('qwen', '/h/c', '/src/co', true, true), coordinatorArgs('qwen', '/h/c')]).toEqual([['qwen', '--include-directories', '/src/co', '-c'], ['qwen']])
+    expect(withFirstMessage('qwen', ['qwen'], 'Hi')).toEqual(['qwen', '-i', 'Hi'])
+    expect([canResume('qwen'), promptAsArg('qwen', MAIN), canRunCoordinator('qwen', 'CO'), defaultProjectProgram(['qwen', 'codex'])]).toEqual([true, true, true, 'codex'])
+    expect(coordinatorEnv('qwen', '/src/co')).toEqual({ QWEN_CODE_SKIP_UPDATE_CHECK_ONCE: 'true' })
+    expect([files['QWEN.md'], JSON.parse(files['.qwen/settings.json']!)]).toEqual(['@AGENTS.md\n', { general: { enableAutoUpdate: false } }])
     expect(codex).not.toContain('--add-dir')
     expect(codex).not.toContain('-s') // a sandbox mode would bring back the profile-less sandbox, without network
     expect(codex).toEqual(expect.arrayContaining(['default_permissions="wherdr"', 'permissions.wherdr.extends=":workspace"', 'permissions.wherdr.network.enabled=true']))
