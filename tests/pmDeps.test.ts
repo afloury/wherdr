@@ -126,6 +126,11 @@ describe('worktree setup', () => {
     expect({ status: git(repo, 'status', '--porcelain').toString(), head: git(repo, 'rev-parse', 'HEAD').toString(), at: (await fs.stat(path.join(repo, 'node_modules', 'left-pad', 'index.js'))).mtimeMs }).toEqual(before)
     // The entry just used counts as the newest: the oldest other one goes.
     expect((await fs.readdir(cache)).sort()).toEqual([used, ...old.slice(1)].map(e => path.basename(e)).sort())
+    // A cache copy that fails falls back to a matching clone.
+    await fs.rm(path.join(wt, 'node_modules'), { recursive: true })
+    await fs.writeFile(path.join(repo, 'package-lock.json'), '{"v":2}')
+    await fs.chmod(path.join(used, 'node_modules', 'left-pad', 'index.js'), 0)
+    expect((await prepare(undefined, cache)).log).toBe('worktree setup: shared node_modules from the clone')
   })
 
   it('a clone pulled but not reinstalled is stale even in the same second; a recorded hash of its lockfile shares it', async () => {

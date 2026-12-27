@@ -62,13 +62,13 @@ installed() { if [ -f "$1/${LOCK_MARK}" ]; then [ "$(cat "$1/${LOCK_MARK}")" = "
 # The cache entry for the worktree's lockfile, when ready (the same lockfile, by content); marked used.
 hit=; if [ -n "$cache" ] && [ -f "$dir/$lock" ]; then e=$cache/$(sha "$dir/$lock")
   [ -f "$e/${CACHE_READY}" ] && cmp -s "$e/$lock" "$dir/$lock" && touch "$e/${CACHE_READY}" && hit=$e; fi
-# A copy of $1 to the worktree's $f, copy-on-write where the disk allows it; why stays empty when done.
+# A copy of $1 to the worktree's $f, copy-on-write where the disk allows it; fails (why set) when no copy worked.
 share() { why=failed tmp=$dir/$f.wherdr-partial
   for how in "-a --reflink=auto" "-cRp" "-Rp"; do
     rm -rf "$tmp"; unset IFS; cp $how "$1" "$tmp" 2>/dev/null && mv "$tmp" "$dir/$f" && { why=; break; }
   done
   IFS='
-'; rm -rf "$tmp"; }
+'; rm -rf "$tmp"; [ -z "$why" ]; }
 IFS='
 '
 for f in $copy; do
