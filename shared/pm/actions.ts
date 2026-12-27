@@ -180,26 +180,46 @@ printf '%s\\n' "\${cur#* }"`,
   // \n of a commit message into a line break, cutting the JSON. Commits are
   // kept to their oids. Only gh's JSON line is read, its stderr apart; none:
   // gh's output as it was, unreadable, tried again.
-  // $2: the PR its worker linked, when no step of the engine opened it: that one
-  // only, never another PR of the branch; merged, it is found from any branch;
-  // open while the branch lists another open PR, it is read by itself (same fields).
+  // Without a link only the first PR is used. For a linked merge ($2), any
+  // open PR on the branch allows reading the link; with none, only a linked
+  // merge counts. For the branch line ($3 = base), the link must be among
+  // the branch's first 30 open PRs or, with none, match its selected merge.
   prInfo: `${IN} h=$(git rev-parse HEAD) || exit 1
-o=$(gh pr list --head "$1" --state open -L 1 --json ${PR_FIELDS} -q 'map(.commits |= map({oid}))' 2>"$_e") || { cat "$_e"; exit 1; }
+link=$2
+if [ -n "$link" ]; then
+  n=1; [ "$3" = base ] && n=30
+  o=$(gh pr list --head "$1" --state open -L "$n" --json url 2>"$_e")
+else
+  o=$(gh pr list --head "$1" --state open -L 1 --json ${PR_FIELDS} -q 'map(.commits |= map({oid}))' 2>"$_e")
+fi || { cat "$_e"; exit 1; }
 j=$(printf '%s\\n' "$o" | grep '^\\[' | tail -1)
 [ -n "$j" ] || { printf '%s\\n' "$h" "$o"; exit 0; }
-if [ -n "$2" ]; then
-  case "$j" in *"\\"url\\":\\"$2\\""*) ;; *)
-    v=$(gh pr view "$2" --json state,url,baseRefName,headRefOid -q '.state+" "+.headRefOid+" "+.url+" "+({url,baseRefName,headRefOid,merged:true} | tojson)' 2>"$_e") || { cat "$_e"; exit 1; }
-    v=$(printf '%s\\n' "$v" | grep -E '^[A-Z]+ [0-9a-f]{40} ' | tail -1)
-    read -r s p u pj <<EOF
+if [ "$3" = base ]; then
+  case "$j" in
+    '[]') link=;;
+    *'"url":"'"$link"'"'*) ;;
+    '[{'*'}]') printf '%s\\n' "$h" '[]'; exit 0;;
+  esac
+fi
+if [ -n "$link" ]; then
+  case "$j" in
+    '[]') fields=url,baseRefName,headRefOid;;
+    '[{'*'}]') fields=${PR_FIELDS};;
+    *) printf '%s\\n' "$h" "unreadable PR list"; exit 0;;
+  esac
+  v=$(gh pr view "$link" --json "state,$fields" -q '.state+" "+.headRefOid+" "+(
+    if .state == "MERGED" then {url,baseRefName,headRefOid,merged:true}
+    elif .commits then del(.state) | .commits |= map({oid})
+    else {url,baseRefName,headRefOid} end | tojson)' 2>"$_e") || { cat "$_e"; exit 1; }
+  v=$(printf '%s\\n' "$v" | grep -E '^(OPEN|MERGED|CLOSED) [0-9a-f]{40} \\{.+\\}$' | tail -1)
+  read -r s p pj <<EOF
 $v
 EOF
-    if [ "$s" = MERGED ]; then ${HOLDS} || pj=$(printf '%s\\n' "$pj" | sed 's/}$/,"stray":true}/'); j="[$pj]"
-    else case "$j" in *"\\"url\\":\\"$u\\""*) ;; *)
-      [ "$s" = OPEN ] && [ "$j" != "[]" ] || { printf '%s\\n' "$h" "[]"; exit 0; }
-      o=$(gh pr view "$2" --json ${PR_FIELDS} -q '[.] | map(.commits |= map({oid}))' 2>"$_e") || { cat "$_e"; exit 1; }
-      j=$(printf '%s\\n' "$o" | grep '^\\[' | tail -1)
-      [ -n "$j" ] || { printf '%s\\n' "$h" "$o"; exit 0; };; esac; fi;;
+  case "$s" in
+    MERGED) ${HOLDS} || pj=$(printf '%s\\n' "$pj" | sed 's/}$/,"stray":true}/'); j="[$pj]";;
+    OPEN) [ "$j" = "[]" ] || j="[$pj]";;
+    CLOSED) j="[]";;
+    *) printf '%s\\n' "$h" "unreadable linked PR"; exit 0;;
   esac
 elif [ "$j" = "[]" ]; then
   m=$(gh pr list --head "$1" --state merged --json url,baseRefName,headRefOid -q '.[] | .headRefOid+" "+(. + {merged: true} | tojson)' 2>"$_e") || { cat "$_e"; exit 1; }

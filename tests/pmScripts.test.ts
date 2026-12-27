@@ -21,7 +21,25 @@ fs.mkdirSync(bin, { recursive: true })
 const exe = (f: string, body: string) => fs.writeFileSync(f, `#!/bin/sh\n${body}\n`, { mode: 0o755 })
 exe(path.join(bin, 'gh'), `echo 'warning: x' >&2; h=$(git rev-parse HEAD)
 case "$*" in
-  *mergeStateStatus*) cat "${tmp}/prs.json";;
+  "pr list --head task/x --state open -L 30 --json url") printf '%s\\n' "$OPEN";;
+  "pr list --head task/x --state open -L 1 --json "*)
+    [ "$FAIL" != list ] || exit 1
+    case "$*" in
+      *mergeStateStatus*)
+        # The first PR targets dev. Never spend its checks/files/commits on a different link.
+        [ -z "$LINK" ] || { echo 'unrelated rich lookup' >&2; exit 1; }
+        if [ "$OPEN" = '[]' ]; then echo '[]'; else cat "${tmp}/prs.json"; fi;;
+      *"--json url") printf '%s\\n' "$OPEN";;
+      *) exit 1;;
+    esac;;
+  "pr view $LINK "*" -q "*)
+    case "$*" in
+      *mergeStateStatus*) [ "$OPEN" != '[]' ] || exit 1;;
+      *) [ "$OPEN" = '[]' ] || exit 1;;
+    esac
+    [ "$FAIL" != view ] || exit 1
+    printf '%s\\n' "$DETAIL";;
+  "pr list --head task/x --state merged --json url,baseRefName,headRefOid "*) printf '%s\\n' "$MERGED";;
   "pr create"*) echo https://github.com/o/r/pull/1;;
   *"--state merged --json headRefOid -q"*) echo "$h";;
   "run list"*) printf '[{"databaseId":1,"status":"completed","conclusion":"success","headSha":"%s","url":"https://run/1"}]\\n' "$h";;
@@ -45,11 +63,83 @@ fs.writeFileSync(path.join(tmp, 'prs.json'), `${JSON.stringify(PRS)}\n`)
 
 describe.each(SHELLS)('the engine scripts under %s', (...shell) => {
   // herdr-core's machine.exec, run here with this shell in place of sh.
-  const sh = actionShell({ call: (async (_m: string, p: { argv: string[], input?: string }) => {
-    const r = spawnSync(shell[0]!, [...shell.slice(1), ...p.argv.slice(1)], { env, encoding: 'utf8', input: p.input && Buffer.from(p.input, 'base64').toString() })
+  const runner = (fixture: Record<string, string> = {}) => actionShell({ call: (async (_m: string, p: { argv: string[], input?: string }) => {
+    const r = spawnSync(shell[0]!, [...shell.slice(1), ...p.argv.slice(1)], { env: { ...env, ...fixture }, encoding: 'utf8', input: p.input && Buffer.from(p.input, 'base64').toString() })
     const b64 = (s: string) => Buffer.from(s).toString('base64')
     return { code: r.status, stdout: b64(r.stdout), stderr: b64(r.stderr) }
   }) as never }, undefined)
+  const sh = runner()
+  const link = 'https://github.com/fork/r/pull/12'
+  const linked = { url: link, baseRefName: 'main', headRefOid: head }
+  const open = { ...linked, mergeStateStatus: 'BLOCKED', statusCheckRollup: [{ name: 'CI', status: 'IN_PROGRESS' }], files: [{ path: 'a\\b' }], additions: 4, deletions: 2, commits: [{ oid: head }] }
+  const query = (fixture: Record<string, string> = {}) => runner({
+    LINK: link, OPEN: JSON.stringify([{ url: PRS[0]!.url }]), DETAIL: `OPEN ${head} ${JSON.stringify(open)}`, ...fixture,
+  })(SCRIPT.prInfo, [wt, 'task/x', link])
+
+  it('reads only the linked PR’s metadata when the first open PR targets another base', async () => {
+    expect(readPrInfo((await query()).out)).toEqual({ head, prs: [open] })
+    const moved = git(wt, 'rev-parse', 'HEAD^')
+    const updated = { ...open, headRefOid: moved, commits: [{ oid: moved }] }
+    expect(readPrInfo((await query({ DETAIL: `OPEN ${moved} ${JSON.stringify(updated)}` })).out)).toEqual({ head, prs: [updated] })
+  })
+
+  it('never substitutes a branch PR for a closed link or an open link with no open branch PR', async () => {
+    expect(readPrInfo((await query({ DETAIL: `CLOSED ${head} ${JSON.stringify(linked)}` })).out)).toEqual({ head, prs: [] })
+    expect(readPrInfo((await query({ OPEN: '[]' })).out)).toEqual({ head, prs: [] })
+  })
+
+  it('recognizes a linked merge even on another branch, marking a missing commit stray', async () => {
+    for (const oid of [head, git(wt, 'rev-parse', 'HEAD^')]) {
+      const merged = { ...linked, headRefOid: oid, merged: true }
+      const result = await query({ OPEN: '[]', DETAIL: `MERGED ${oid} ${JSON.stringify(merged)}` })
+      expect(readPrInfo(result.out)).toEqual({ head, prs: [oid === head ? merged : { ...merged, stray: true }] })
+    }
+  })
+
+  it('reads an older linked base only when its full URL is among the branch’s open PRs', async () => {
+    const other = { url: 'https://github.com/o/r/pull/12' }
+    const base = async (urls: { url: string }[], DETAIL: string) => readPrInfo((await runner({
+      LINK: link, OPEN: JSON.stringify(urls), DETAIL,
+    })(SCRIPT.prInfo, [wt, 'task/x', link, 'base'])).out)
+    const detail = `OPEN ${head} ${JSON.stringify(open)}`
+    expect(await base([other, { url: link }], detail)).toEqual({ head, prs: [open] })
+    expect(await base([other], detail)).toEqual({ head, prs: [] })
+    const merged = `MERGED ${head} ${JSON.stringify({ ...linked, merged: true })}`
+    expect(await base([other], merged)).toEqual({ head, prs: [] })
+    expect(await base([], merged)).toEqual({ head, prs: [] })
+  })
+
+  it('with no open PR, base lookup returns the first branch merge holding HEAD even ahead of the link', async () => {
+    const merged = { ...linked, merged: true }
+    const first = { ...merged, url: PRS[0]!.url }
+    const stray = { ...first, headRefOid: git(wt, 'rev-parse', 'HEAD^') }
+    const base = async (...prs: typeof merged[]) => readPrInfo((await runner({
+      LINK: link, OPEN: '[]', DETAIL: `MERGED ${head} ${JSON.stringify(merged)}`,
+      MERGED: prs.map(pr => `${pr.headRefOid} ${JSON.stringify(pr)}`).join('\n'),
+    })(SCRIPT.prInfo, [wt, 'task/x', link, 'base'])).out)
+    expect(await base(first, merged)).toEqual({ head, prs: [first] })
+    expect(await base(stray, merged)).toEqual({ head, prs: [merged] })
+  })
+
+  it('without a link, prefers a merge holding HEAD over a newer stray, otherwise reports the stray', async () => {
+    const merged = { ...linked, merged: true }
+    const stray = { ...merged, url: PRS[0]!.url, headRefOid: git(wt, 'rev-parse', 'HEAD^') }
+    const branch = async (...prs: typeof merged[]) => {
+      const MERGED = prs.map(pr => `${pr.headRefOid} ${JSON.stringify(pr)}`).join('\n')
+      return readPrInfo((await runner({ OPEN: '[]', MERGED })(SCRIPT.prInfo, [wt, 'task/x'])).out)
+    }
+    expect(await branch(stray, merged)).toEqual({ head, prs: [merged] })
+    expect(await branch(stray)).toEqual({ head, prs: [{ ...stray, stray: true }] })
+    expect(await branch()).toEqual({ head, prs: [] })
+  })
+
+  it('does not report a missing PR on a failed or unreadable lookup', async () => {
+    for (const FAIL of ['list', 'view']) expect((await query({ FAIL })).code).not.toBe(0)
+    const invalid: Record<string, string>[] = [{ OPEN: 'bad response' }, { DETAIL: 'bad response' }, { DETAIL: `OPEN ${head} {` }]
+    for (const fixture of invalid) {
+      expect(readPrInfo((await query(fixture)).out)).toBeUndefined()
+    }
+  })
 
   it('reads stdout only, with gh\'s JSON as it was', async () => {
     const info = readPrInfo((await sh(SCRIPT.prInfo, [wt, 'task/x'])).out)

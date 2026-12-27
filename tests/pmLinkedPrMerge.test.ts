@@ -38,14 +38,13 @@ describe('a PR its worker linked as proof, at a github.merge step', () => {
     git('init', '-q', '-b', 'task/WH-1')
     git('-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-q', '--allow-empty', '-m', 'work')
     head = git('rev-parse', 'HEAD')
-    // open.json, merged.txt: the branch's PRs; view.txt: the linked PR, wherever its branch is.
+    // open.json, merged.txt: the branch's PRs; full.txt and view.json: the linked PR, wherever its branch is.
     fs.writeFileSync(file('home/.local/bin/gh'), `#!/bin/sh
 printf '%s\\n' "$*" >> "${dir}/calls"
 case "$*" in
   "pr list"*"--state open"*) cat "${dir}/open.json" 2>/dev/null || echo '[]';;
   "pr list"*"--state merged"*) cat "${dir}/merged.txt" 2>/dev/null;;
-  "pr view ${URL} "*"statusCheckRollup,files"*) cat "${dir}/full.json";;
-  "pr view ${URL} "*" -q "*) cat "${dir}/view.txt";;
+  "pr view ${URL} "*" -q "*) cat "${dir}/full.txt";;
   "pr view ${URL} "*) cat "${dir}/view.json";;
   "pr merge ${URL} "*) [ -f "${dir}/merges" ] && echo ${URL} || exit 1;;
   "pr merge"*) exit 1;;
@@ -57,10 +56,10 @@ exit 0
   afterEach(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }))
 
   const pr = (more: object = {}) => ({ url: URL, baseRefName: 'staging', headRefOid: head, ...more })
-  function linked(state: 'OPEN' | 'MERGED', oid = head) {
-    fs.writeFileSync(file('view.txt'), `${state} ${oid} ${URL} ${JSON.stringify(pr({ headRefOid: oid, merged: true }))}\n`)
+  function linked(state: 'OPEN' | 'MERGED', oid = head, mergeStateStatus = 'CLEAN') {
     fs.writeFileSync(file('view.json'), `${JSON.stringify(pr({ state, headRefOid: oid }))}\n`)
-    fs.writeFileSync(file('full.json'), `${JSON.stringify([pr({ headRefOid: oid, mergeStateStatus: 'CLEAN', statusCheckRollup: [], commits: [] })])}\n`)
+    const fields = state === 'MERGED' ? { merged: true } : { mergeStateStatus, statusCheckRollup: [], commits: [] }
+    fs.writeFileSync(file('full.txt'), `${state} ${oid} ${JSON.stringify(pr({ headRefOid: oid, ...fields }))}\n`)
   }
 
   // WH-1 at its merge step, as the engine left it once the user pressed the button (approved), or before.
@@ -117,7 +116,7 @@ exit 0
     fs.writeFileSync(file('merged.txt'), `${head} ${JSON.stringify({ ...other, merged: true })}\n`)
     const { tick } = await setup()
     expect((await tick()).step).toMatchObject({ at: 3 })
-    fs.writeFileSync(file('open.json'), `${JSON.stringify([{ ...other, mergeStateStatus: 'CLEAN', statusCheckRollup: [], commits: [] }])}\n`)
+    fs.writeFileSync(file('open.json'), `${JSON.stringify([{ url: other.url }])}\n`)
     fs.writeFileSync(file('merges'), '')
     await tick(Date.now() + 3_600_000)
     expect(calls()).toContain(`pr merge ${URL} `)
@@ -125,8 +124,8 @@ exit 0
   })
 
   it('open and blocked by the branch rules: its card says so, and the sentinel wakes nobody', async () => {
-    linked('OPEN')
-    fs.writeFileSync(file('open.json'), `${JSON.stringify([pr({ mergeStateStatus: 'BLOCKED', statusCheckRollup: [], commits: [] })])}\n`)
+    linked('OPEN', head, 'BLOCKED')
+    fs.writeFileSync(file('open.json'), `${JSON.stringify([{ url: URL }])}\n`)
     const { tick } = await setup()
     await tick()
     const t = await tick(Date.now() + 3_600_000)

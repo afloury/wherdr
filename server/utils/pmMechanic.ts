@@ -573,7 +573,7 @@ async function followTask(deps: PmLaunchDeps, task: Task, projects: Project[], r
   } else if (prLink(task)) {
     // A PR its worker opened, before its merge step (or with none): read for its base only,
     // the branch line's; the one linked, not another PR of the branch. Not found: left as it was.
-    const link = prLink(task), r = await readPr(task, run, sh, now).catch(() => null)
+    const link = prLink(task), r = await readPr(task, run, sh, now, link, 'base').catch(() => null)
     // Unreadable: read again next tick.
     const pr = linkedPr(r?.code === 0 ? readPrInfo(r.out)?.prs ?? [] : [], link)
     if (pr) facts.task = task = await keepPrBase(store, task, pr)
@@ -617,11 +617,14 @@ function keepRead(task: Task, run: Run, r: ShellResult, now: number, group?: str
   const pace = prPace(pr, info.head, Math.random(), { queue: task.queue, queueOut: task.queueOut, same })
   prReads.set(task.id, { at: now, until: now + pace, mark: markOf(task, run), r, print, same, group: group ?? last?.group, base: pr?.baseRefName })
 }
-// link: the PR its worker linked, which its merge step merges (linkedMerge).
-async function readPr(task: Task, run: Run, sh: Seen['sh'], now: number, link?: string) {
+// link: the PR its worker linked, for the branch line or its merge step.
+async function readPr(task: Task, run: Run, sh: Seen['sh'], now: number, link?: string, mode?: 'base') {
   const last = prReads.get(task.id)
   if (fresh(last, task, run, now)) return last!.r
-  const r = await sh(SCRIPT.prInfo, [run.worktree, run.branch, ...(link ? [link] : [])])
+  const args = [run.worktree, run.branch]
+  if (link) args.push(link)
+  if (mode) args.push(mode)
+  const r = await sh(SCRIPT.prInfo, args)
   keepRead(task, run, r, now)
   return r
 }
