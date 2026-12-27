@@ -67,6 +67,7 @@ export interface StepState {
   noChange?: NoChange // its worker found nothing to change: its branch steps are skipped, the others run, then it is done (noChange.ts)
   markedDone?: true // done where it stood (Mark done): closed, not merged; what waits on it starts, nothing counts it as merged
   approved?: Approval // the user accepted: it stays, the merge queue merges it once the PR is clean
+  approvalRound?: number // moves on with each new screenshot and each dropped approval: a press from before is stale (stepSeen)
   catchUp?: CatchUp // the PR conflicts with or is behind its base: being updated, one at a time
   caughtUp?: CaughtUp // updated with its base: not the user's turn until GitHub reads the PR clean (caughtUpSettled)
   lookAgain?: LookAgain // why an approval was dropped: shown until the user approves again
@@ -100,10 +101,14 @@ export const caughtUpSettled = (c: CaughtUp, pr: { headRefOid: string, mergeStat
 // A merge step that waits for the user's click (a visual merge).
 export const waitsToMerge = (step: Pick<Step, 'ends' | 'action'> | undefined) => step?.ends === 'user' && step.action?.kind === 'github.merge'
 
-// What a user's button was pressed on (useTaskActions): the step, when it began, approved or done.
-// A press that saw another is stale (staleStep): the step moved on, or was approved, since.
+// What a user's button was pressed on (useTaskActions): the step, when it began, its approval round, approved or done.
+// A press that saw another is stale (staleStep): the step moved on, was approved, or new screenshots
+// came or the approval was dropped since (approvalRound: clearing approved never brings an older press back).
 export const stepSeen = (plan: Pick<PlannedStep, 'id'>[], s: StepState | undefined) =>
-  s ? `${plan[s.at]?.id ?? ''}@${s.since ?? 0}${s.approved ? ':approved' : ''}${s.done ? ':done' : ''}` : ''
+  s ? `${plan[s.at]?.id ?? ''}@${s.since ?? 0}${s.approvalRound ? `#${s.approvalRound}` : ''}${s.approved ? ':approved' : ''}${s.done ? ':done' : ''}` : ''
+// The user's approval dropped (the interface changed, a send-back): its round moves on.
+export const unapprove = (s: StepState): Pick<StepState, 'approved' | 'approvalRound'> =>
+  ({ approved: undefined, ...(s.approved ? { approvalRound: (s.approvalRound ?? 0) + 1 } : {}) })
 // Why a press sent with `seen` (none: a caller that saw nothing, as the CLI) no longer applies, or undefined.
 export function staleStep(plan: Pick<PlannedStep, 'id'>[], s: StepState | undefined, seen: unknown): string | undefined {
   if (typeof seen !== 'string' || seen === stepSeen(plan, s)) return
@@ -515,7 +520,7 @@ export function onEvent(plan: PlannedStep[], state: StepState, ev: StepEvent, no
         const why = lookAgainWhy(ev.unapproved)
         effects.push({ kind: 'log', text: `${step.id}: approval dropped, ${why}: the user looks again` })
         const lookAgain = { why, at: now, since: ev.unapproved.since, head: ev.unapproved.head, files: ev.unapproved.files }
-        return { state: { ...state, proofs, acting: undefined, approved: undefined, lookAgain, yourTurn: { reason: 'user', badge: 'Look again, then merge: the interface changed' } }, effects }
+        return { state: { ...state, proofs, acting: undefined, ...unapprove(state), lookAgain, yourTurn: { reason: 'user', badge: 'Look again, then merge: the interface changed' } }, effects }
       }
       if (ev.catchUp && waitsToMerge(step)) {
         effects.push({ kind: 'log', text: `${step.id}: ${ev.error ?? 'refused'}: updating it with ${ev.catchUp.base}${state.approved ? ', then it merges by itself' : ''}` })
@@ -562,7 +567,7 @@ export function onEvent(plan: PlannedStep[], state: StepState, ev: StepEvent, no
       // The screenshots stay: the worker redoes those pointed at (and those its new commits change)
       // in place (addShot's replaces). The reworked task waits for the user's look again: an earlier Merge click no longer counts.
       const lastBack = { note: ev.note.split(`\n\n${POINTED_SHOTS}`)[0]!.trim(), at: now }
-      return { state: { ...enter(plan, { ...state, approved: undefined, lastBack, noChange: undefined }, back, now, []), fix }, effects }
+      return { state: { ...enter(plan, { ...state, ...unapprove(state), lastBack, noChange: undefined }, back, now, []), fix }, effects }
     }
     case 'catch-up': {
       if (!waitsToMerge(step) || state.acting || state.catchUp) return refuse('No merge waits to be updated')
