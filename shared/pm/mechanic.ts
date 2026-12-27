@@ -127,7 +127,8 @@ export function nextMove(f: MechFacts): { move: Move, key: string } | undefined 
   const held = (f.queue ?? 1) > 1 || !!f.queueOut
   const engineMerges = mergeGoesOn(step, s, guards, pr.baseRefName) && !(waits && s.catchUp) && !held
   // One per commit and merge attempt: a head reviewed again is merged on the step's next attempt.
-  const mergeKey = `merge:${head}${n > 1 ? `:${n}` : ''}`
+  // An approved merge refused for a mechanical reason (StepState.goesOn) tries again once the PR is ready, no new click.
+  const mergeKey = `merge:${head}${n > 1 ? `:${n}` : ''}${s.goesOn ? `:on${s.goesOn.n}` : ''}`
   const mergeMove = () => (engineMerges && (pr.merged || prReady(pr, head, step.action!.checks).ok)
     ? pick(mergeKey, { kind: 'merge', url: pr.url, base: pr.baseRefName })
     : undefined)

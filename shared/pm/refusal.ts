@@ -17,6 +17,12 @@ export function agentCatchingUp(c: ToldOf): Told | undefined {
   if (sent) return /^(conflict|behind)/.test(c.prNow ?? '') ? 'updating' : 'updated'
 }
 
+// An approved merge's refusal that a mechanical update ends, with nothing new for
+// the user to see: an update with its base (a conflict, behind), checks running or
+// red (the engine sends red ones to the agent), GitHub not showing a push yet, the
+// PR not at the task's latest commit. The approval holds: no Try again (steps.ts).
+export const HOLDS_APPROVAL = /the PR (?:conflicts with|is behind) |not mergeable|merge conflict|cannot be cleanly created|checks still running|waiting for check|check\(s\) failed|GitHub still shows the PR head|still waiting|the PR head is not the task's commit/i
+
 // short: the card's status line. long: the sheet, with what to do next.
 // told: where the agent's catch-up stands; waits: nothing for the user to do yet.
 export interface Said { short: string, long: string, waits?: true }

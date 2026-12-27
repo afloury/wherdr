@@ -2151,7 +2151,10 @@ once the PR is clean, or when the update needs you (its worker waits, the
 conflict is not solved in time). An agent's conflict resolution gets a short
 re-review first. One update runs at a time per task. The update never takes
 **Accept** away: the task sheet's To do tab keeps it, with the neutral line
-under it, so you can accept the work while the update runs.
+under it, so you can accept the work while the update runs. Once you accepted,
+the card says *bringing the PR up to date, then merging: no need to press
+again*, and wherdr merges by itself when the PR carries the update and its
+checks are green.
 
 When an approved merge waits on something wherdr cannot do by itself (a
 conflict or red checks no agent is on, its worker ended, its machine offline or
@@ -2223,7 +2226,15 @@ by itself*: *Checks failed (smoke): fixing: the worker is on it*, or what the
 fix waits for, such as *Checks failed (smoke): waits for its worker, no room on
 machine-a (needs ≈3.4 GB: …)* or *…, its machine is offline*. If the
 merge is refused, *Try again* comes back in *Your turn* with the reason in plain
-words.
+words. A refusal that only a mechanical update ends keeps your approval
+instead: checks still running or red, GitHub not showing the latest push yet,
+the PR not at the task's latest commit, a conflict or an update with its base.
+The log says *no need to press again, it merges by itself on the user's
+approval once the PR is ready*, the task stays in the merge queue, and wherdr
+merges once the PR is ready, logging *merged by itself, as the user approved*.
+After three such refusals in a row it is yours again (*Try again*). A refusal
+by the branch rules, a failed update with the base, a guard, or a change to
+the interface you approved (*Look again, then merge*) still needs you.
 
 #### The merge queue
 
