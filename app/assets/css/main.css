@@ -1494,6 +1494,8 @@ button.omp-tool-head:hover .omp-tool-chev { color: var(--text-strong); }
 /* An agent message: its sender as written, its time at the end, its photos under the text. */
 .msg-notice-from { flex: none; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 13px/1.4 var(--sans, inherit); letter-spacing: normal; text-transform: none; color: var(--text); }
 .open > .msg-notice-line > .msg-notice-from, .msg-notice-head > .msg-notice-from { flex-shrink: 1; min-width: 0; }
+/* Open, a long sender wraps: when it has no name, its address and name are all that say who wrote. */
+.open > .msg-notice-line > .msg-notice-from, .msg-notice-head > .msg-notice-from { white-space: normal; overflow-wrap: anywhere; }
 .msg-notice .msg-stamp { flex: 0 1 auto; margin-left: auto; padding-left: 8px; white-space: normal; line-height: 1.3; }
 @media (pointer: coarse) {
   .msg-notice .msg-stamp { flex-shrink: 0; min-width: 44px; max-width: 45%; min-height: 44px; }

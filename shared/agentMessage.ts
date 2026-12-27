@@ -66,6 +66,12 @@ export function agentMessage(raw: string): { from: string, text: string } | null
   return first ? { from: first.from, text: text.slice(first.start, last).trim() } : null
 }
 
+// Markdown drops HTML it does not know: an `<hc …>` or `</hc>` left in an agent message's
+// body (several wrappers in one text, or one written as an example) goes in inline code,
+// so the open notice reads as its folded line does. Those already in code stay as they are.
+export const showWrappers = (text: string) =>
+  text.replace(/(`+)[\s\S]*?\1|<\/?hc\b[^>\n]*>/g, m => (m.startsWith('`') ? m : `\`${m}\``))
+
 // The address in `from`, without the terminal's name.
 export const senderAddress = (from: string) => from.split(' ')[0]!
 // Who sent it, before the server names it (server/utils/agentSenders.ts).
