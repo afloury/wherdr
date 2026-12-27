@@ -322,7 +322,12 @@ its message under the field and keeps what you typed.
     content: the lockfile's hash recorded in the folder when wherdr's setup
     command installed it, else npm's `node_modules/.package-lock.json` against
     the lockfile, else by date). Empty:
-    `node_modules`. *Share no folder* shares none (`"share": []`): the setup
+    `node_modules`. Before the clone, wherdr looks in its own *install cache*
+    on that machine (`~/.wherdr/pm/deps/<project>/<lockfile hash>/`): when it
+    holds an install for the worktree's very lockfile, the folders are copied
+    from there (the log says *shared node_modules from the install cache*),
+    whatever branch the clone is on; the clone is never touched. The last 3
+    entries used are kept, older ones removed. *Share no folder* shares none (`"share": []`): the setup
     command then runs for every new task.
   - *Setup command*: run in the worktree, such as `npm ci --prefer-offline`,
     when a folder could not be shared (the task's branch changed the lockfile,

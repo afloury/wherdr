@@ -4,7 +4,7 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { LOCK_MARK, prepareWorktree } from '../server/utils/pmDeps'
+import { CACHE_READY, LOCK_MARK, prepareWorktree } from '../server/utils/pmDeps'
 import { installLine, nextInstall } from '../shared/pm/sharedInstall'
 import { validateTemplate, type Template, type WorktreeSetup } from '../shared/pm/workflow'
 
@@ -34,7 +34,7 @@ const deps = {
   },
 } as never
 const t = (worktree?: WorktreeSetup): Template => ({ id: 'x', taskTypes: { a: { steps: [{ id: 'w' }] } }, ...(worktree ? { worktree } : {}) })
-const prepare = (w?: WorktreeSetup) => prepareWorktree(deps, undefined, repo, wt, t(w))
+const prepare = (w?: WorktreeSetup, cache?: string) => prepareWorktree(deps, undefined, repo, wt, t(w), cache)
 
 describe('worktree setup', () => {
   it('copies ignored files from the clone, skips tracked and missing ones, and logs it', async () => {
@@ -98,6 +98,39 @@ describe('worktree setup', () => {
     expect(installLine(nextInstall(s, ok.install!, 'main', 3), 'mac')).toBeUndefined()
     // No folder to share: nothing said of the install.
     expect((await prepare({ share: [] })).install).toBeUndefined()
+  })
+
+  it('shares from the install cache for the worktree\'s lockfile before the clone, leaving the clone alone, and keeps the last 3 entries', async () => {
+    git(repo, 'checkout', '-qb', 'preview')
+    await fs.writeFile(path.join(wt, 'package-lock.json'), '{"v":2}') // the base moved on
+    const cache = path.join(dir, 'deps', 'P')
+    const entry = async (lock: string, at: number) => {
+      const e = path.join(cache, createHash('sha256').update(lock).digest('hex'))
+      await fs.mkdir(path.join(e, 'node_modules', 'left-pad'), { recursive: true })
+      await fs.writeFile(path.join(e, 'package-lock.json'), lock)
+      await fs.writeFile(path.join(e, 'node_modules', 'left-pad', 'index.js'), `cache ${lock}`)
+      await fs.writeFile(path.join(e, CACHE_READY), '')
+      await fs.utimes(path.join(e, CACHE_READY), at, at)
+      return e
+    }
+    const used = await entry('{"v":2}', 1000)
+    const old = await Promise.all([2000, 3000, 4000].map((at, i) => entry(`{"old":${i}}`, at)))
+    const before = { status: git(repo, 'status', '--porcelain').toString(), head: git(repo, 'rev-parse', 'HEAD').toString(), at: (await fs.stat(path.join(repo, 'node_modules', 'left-pad', 'index.js'))).mtimeMs }
+
+    const r = await prepare(undefined, cache)
+    expect(r.log).toBe('worktree setup: shared node_modules from the install cache')
+    expect(r.note).toMatch(/^Worktree setup done by wherdr: node_modules shared from the install cache\./)
+    expect(r.install).toEqual({})
+    expect(await fs.readFile(path.join(wt, 'node_modules', 'left-pad', 'index.js'), 'utf8')).toBe('cache {"v":2}')
+    // The clone untouched: same branch, status and files.
+    expect({ status: git(repo, 'status', '--porcelain').toString(), head: git(repo, 'rev-parse', 'HEAD').toString(), at: (await fs.stat(path.join(repo, 'node_modules', 'left-pad', 'index.js'))).mtimeMs }).toEqual(before)
+    // The entry just used counts as the newest: the oldest other one goes.
+    expect((await fs.readdir(cache)).sort()).toEqual([used, ...old.slice(1)].map(e => path.basename(e)).sort())
+    // A cache copy that fails falls back to a matching clone.
+    await fs.rm(path.join(wt, 'node_modules'), { recursive: true })
+    await fs.writeFile(path.join(repo, 'package-lock.json'), '{"v":2}')
+    await fs.chmod(path.join(used, 'node_modules', 'left-pad', 'index.js'), 0)
+    expect((await prepare(undefined, cache)).log).toBe('worktree setup: shared node_modules from the clone')
   })
 
   it('a clone pulled but not reinstalled is stale even in the same second; a recorded hash of its lockfile shares it', async () => {

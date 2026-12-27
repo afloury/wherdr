@@ -1,7 +1,8 @@
 // A new task worktree's setup (the workflow's `worktree` block), before its
 // worker's first start: ignored files copied from the project's clone, big
-// rebuildable folders (node_modules) taken from the clone while the lockfile
-// is the same in both, else the project's setup command. Its result goes to
+// rebuildable folders (node_modules) taken from the project's install cache
+// for the worktree's lockfile, else from the clone while the lockfile is the
+// same in both, else the project's setup command. Its result goes to
 // the task's log and to the worker's instructions, so it does not reinstall.
 //
 // A shared folder is a copy, never a link or hard links: a task that writes
@@ -14,10 +15,12 @@ import type { InstallOutcome } from '../../shared/pm/sharedInstall'
 import { PATH_SETUP, type CoreAdminDeps } from './coreCreate'
 import { exec } from './pmLaunch'
 
-// Arguments: clone, worktree, lockfile, then the files to copy and the
-// folders to share, each list one path per line. Prints one line per path,
+// Arguments: clone, worktree, lockfile, the files to copy and the folders to
+// share (each list one path per line), then the install cache (INSTALL_CACHE).
+// Prints one line per path,
 // `copy ok|kept|tracked|missing|nested|failed <path>` (nested: in or holding
 // another git repository, such as a workspace member under its root's own) and `share ok|kept <path>` or
+// (`cached <path>` first when taken from the install cache), or
 // `share no <path> nolock|differs|absent|nested|stale|failed` (differs: first a
 // `clone <behind> <branch>` line, the clone's branch and its commits behind the
 // worktree's start, - unknown; stale: the clone's folder was not installed for
@@ -26,6 +29,13 @@ import { exec } from './pmLaunch'
 // command has not succeeded in this worktree yet (a marker in its git folder).
 // A hash of the lockfile a folder was installed for, written in it by wherdr's own installs.
 export const LOCK_MARK = '.wherdr-lock-sha256'
+// The project's install cache on a machine: <home>/<pm>/deps/<project>/<sha256 of
+// a lockfile>/, holding that lockfile, its manifests and the shared folders
+// installed for it, ready once CACHE_READY is there. Tried before the clone, it
+// never depends on the clone's branch or install; the last CACHE_KEEP used stay.
+export const installCache = (home: string, pm: string, project: string) => `${home}/${pm}/deps/${project}`
+export const CACHE_READY = '.wherdr-ready'
+export const CACHE_KEEP = 3
 // npm's hidden lockfile (node_modules/.package-lock.json) against the lockfile,
 // by content: every installed package as locked, and every locked one installed
 // (optional ones may be left out, such as another platform's). Exit 0 when so.
@@ -36,7 +46,7 @@ const LOCK_CMP = 'const f=require("fs"),[a,b]=process.argv.slice(1).map(p=>JSON.
 const SHA = 'sha() { { sha256sum "$1" || shasum -a 256 "$1"; } 2>/dev/null | cut -c1-64; }'
 
 export const SETUP_SCRIPT = `${PATH_SETUP}
-repo=$1 dir=$2 lock=$3 copy=$4 share=$5
+repo=$1 dir=$2 lock=$3 copy=$4 share=$5 cache=$6
 g=$(git -C "$dir" rev-parse --absolute-git-dir) || exit 1
 top=$(git -C "$repo" rev-parse --show-toplevel 2>/dev/null)
 need= said=; [ -n "$share" ] || need=1
@@ -49,6 +59,16 @@ ${SHA}
 installed() { if [ -f "$1/${LOCK_MARK}" ]; then [ "$(cat "$1/${LOCK_MARK}")" = "$(sha "$repo/$lock")" ]
   elif [ -f "$1/.package-lock.json" ] && type node >/dev/null 2>&1; then node -e '${LOCK_CMP}' "$repo/$lock" "$1/.package-lock.json" 2>/dev/null
   else m=$1; [ -f "$1/.package-lock.json" ] && m=$1/.package-lock.json; [ ! "$repo/$lock" -nt "$m" ]; fi; }
+# The cache entry for the worktree's lockfile, when ready (the same lockfile, by content); marked used.
+hit=; if [ -n "$cache" ] && [ -f "$dir/$lock" ]; then e=$cache/$(sha "$dir/$lock")
+  [ -f "$e/${CACHE_READY}" ] && cmp -s "$e/$lock" "$dir/$lock" && touch "$e/${CACHE_READY}" && hit=$e; fi
+# A copy of $1 to the worktree's $f, copy-on-write where the disk allows it; fails (why set) when no copy worked.
+share() { why=failed tmp=$dir/$f.wherdr-partial
+  for how in "-a --reflink=auto" "-cRp" "-Rp"; do
+    rm -rf "$tmp"; unset IFS; cp $how "$1" "$tmp" 2>/dev/null && mv "$tmp" "$dir/$f" && { why=; break; }
+  done
+  IFS='
+'; rm -rf "$tmp"; [ -z "$why" ]; }
 IFS='
 '
 for f in $copy; do
@@ -64,22 +84,19 @@ for f in $share; do
   src=$repo/$f
   if [ -e "$dir/$f" ]; then echo "share kept $f"; continue; fi
   if [ ! -f "$dir/$lock" ]; then why=nolock
+  elif [ -n "$hit" ] && [ -e "$hit/$f" ] && share "$hit/$f"; then echo "cached $f"
   elif ! cmp -s "$repo/$lock" "$dir/$lock"; then why=differs
     # Once: the clone's branch and its commits behind the worktree's start (read only).
     [ -n "$said" ] || { said=1; echo "clone $(git -C "$repo" rev-list --count "HEAD..$(git -C "$dir" rev-parse HEAD)" 2>/dev/null || echo -) $(git -C "$repo" rev-parse --abbrev-ref HEAD 2>/dev/null)"; }
   elif [ ! -e "$src" ]; then why=absent
   elif nested "$src"; then why=nested
   elif ! installed "$src"; then why=stale
-  else
-    why=failed tmp=$dir/$f.wherdr-partial
-    for how in "-a --reflink=auto" "-cRp" "-Rp"; do
-      rm -rf "$tmp"; unset IFS; cp $how "$src" "$tmp" 2>/dev/null && mv "$tmp" "$dir/$f" && { why=; break; }
-    done
-    IFS='
-'; rm -rf "$tmp"
+  else share "$src"
   fi
   if [ -z "$why" ]; then echo "share ok $f"; else echo "share no $f $why"; need=1; fi
 done
+# Only the last ${CACHE_KEEP} cache entries used stay (one being built has no mark yet).
+[ -n "$cache" ] && for m in $(ls -t "$cache"/*/${CACHE_READY} 2>/dev/null | tail -n +${CACHE_KEEP + 1}); do rm -rf "\${m%/${CACHE_READY}}"; done
 [ -f "$g/wherdr-setup.failed" ] && need=1
 [ -f "$g/wherdr-setup" ] && [ ! -f "$g/wherdr-setup.failed" ] && need=
 [ -n "$need" ] && echo need
@@ -109,18 +126,19 @@ const lockOf = (w: WorktreeSetup) => w.lockfile || 'package-lock.json'
 const toSay = (r: SetupResult, w: WorktreeSetup) => (w.share ? r.notShared : r.notShared.filter(x => !x.why.startsWith('no ')))
 
 export interface SetupResult {
-  copied: string[], skipped: { path: string, why: string }[], shared: { path: string, kept: boolean }[]
+  copied: string[], skipped: { path: string, why: string }[], shared: { path: string, kept: boolean, cached?: boolean }[]
   notShared: { path: string, why: string, code: string }[], need: boolean, ran?: { code: number | null, secs: number, tail: string }
   clone?: { branch: string, behind?: number } // the clone's branch when a lockfile differs
 }
 
 export function setupOf(out: string, w: WorktreeSetup): SetupResult {
   const r: SetupResult = { copied: [], skipped: [], shared: [], notShared: [], need: false }
-  const lock = lockOf(w)
+  const lock = lockOf(w), cached = new Set<string>()
   const WHY: Record<string, string> = { nolock: `no ${lock}`, differs: `${lock} differs from the clone's`, absent: 'not in the clone', stale: `not installed for its ${lock} in the clone`, failed: 'the copy failed', tracked: 'tracked by git', missing: 'not in the clone', nested: 'another git repository' }
   for (const line of out.split('\n')) {
     const [kind, how, ...rest] = line.trim().split(' ')
     if (kind === 'need') r.need = true
+    if (kind === 'cached' && how) cached.add([how, ...rest].join(' '))
     if (kind === 'clone' && how && rest.length) r.clone = { branch: rest.join(' '), ...(/^\d+$/.test(how) ? { behind: Number(how) } : {}) }
     if (kind === 'copy' && how && rest.length) {
       const path = rest.join(' ')
@@ -129,7 +147,7 @@ export function setupOf(out: string, w: WorktreeSetup): SetupResult {
     }
     if (kind === 'share' && how && rest.length) {
       if (how === 'no') r.notShared.push({ path: rest.slice(0, -1).join(' '), why: WHY[rest.at(-1)!] ?? rest.at(-1)!, code: rest.at(-1)! })
-      else r.shared.push({ path: rest.join(' '), kept: how === 'kept' })
+      else r.shared.push({ path: rest.join(' '), kept: how === 'kept', ...(cached.has(rest.join(' ')) ? { cached: true } : {}) })
     }
   }
   return r
@@ -148,7 +166,10 @@ export function setupLog(r: SetupResult, w: WorktreeSetup): string {
   const parts = [
     ...(r.copied.length ? [`copied ${r.copied.join(', ')}`] : []),
     ...(r.skipped.length ? [`not copied ${r.skipped.map(x => `${x.path} (${x.why})`).join(', ')}`] : []),
-    ...(r.shared.some(x => !x.kept) ? [`shared ${r.shared.filter(x => !x.kept).map(x => x.path).join(', ')} from the clone`] : []),
+    ...[false, true].flatMap((c) => {
+      const s = r.shared.filter(x => !x.kept && !!x.cached === c).map(x => x.path)
+      return s.length ? [`shared ${s.join(', ')} from ${c ? 'the install cache' : 'the clone'}`] : []
+    }),
     ...(quiet.length ? [`not shared ${quiet.map(x => `${x.path} (${x.why})`).join(', ')}`] : []),
     ...(r.ran ? [`ran ${w.command} (${r.ran.code === 0 ? `${r.ran.secs} s` : r.ran.code === null ? 'past its time limit' : `exit code ${r.ran.code}`})`] : []),
   ]
@@ -159,7 +180,7 @@ export function setupLog(r: SetupResult, w: WorktreeSetup): string {
 // nothing when there was nothing to say.
 export function setupNote(r: SetupResult, w: WorktreeSetup): string | undefined {
   const lock = lockOf(w)
-  const ready = [...r.copied.map(p => `${p} copied from the clone`), ...r.shared.map(x => `${x.path} ${x.kept ? 'kept from an earlier attempt' : 'shared from the clone'}`), ...(r.ran?.code === 0 ? [`\`${w.command}\` ran`] : [])]
+  const ready = [...r.copied.map(p => `${p} copied from the clone`), ...r.shared.map(x => `${x.path} ${x.kept ? 'kept from an earlier attempt' : x.cached ? 'shared from the install cache' : 'shared from the clone'}`), ...(r.ran?.code === 0 ? [`\`${w.command}\` ran`] : [])]
   const todo = toSay(r, w)
   const clone = r.clone && todo.some(x => x.code === 'differs') ? ` The project's clone is on \`${r.clone.branch}\`${r.clone.behind ? `, ${r.clone.behind} commits behind this worktree's start` : ''}.` : ''
   const drift = todo.some(x => x.code === 'differs' || x.code === 'stale') ? `${clone} This comes from the clone's install being out of date, not from your work: leave the clone alone.` : ''
@@ -183,10 +204,11 @@ export function installOutcome(r: SetupResult, w: WorktreeSetup): InstallOutcome
 
 // Runs the setup in a task's worktree. failed: why the worker may not start,
 // with the command's last output (the task then waits for the user).
-export async function prepareWorktree(deps: Pick<CoreAdminDeps, 'call'>, on: string | undefined, repo: string, worktree: string, t: Template): Promise<{ log: string, note?: string, failed?: string, install?: InstallOutcome }> {
+// cache: the project's install cache on that machine (installCache), tried first.
+export async function prepareWorktree(deps: Pick<CoreAdminDeps, 'call'>, on: string | undefined, repo: string, worktree: string, t: Template, cache = ''): Promise<{ log: string, note?: string, failed?: string, install?: InstallOutcome }> {
   const w = t.worktree ?? {}
   // A copy of a large node_modules on a cold disk can take minutes.
-  const out = await exec(deps, on, SETUP_SCRIPT, [repo, worktree, lockOf(w), (w.copy ?? []).join('\n'), shareOf(w).join('\n')], undefined, 300).catch(() => ({ code: null, out: '' }))
+  const out = await exec(deps, on, SETUP_SCRIPT, [repo, worktree, lockOf(w), (w.copy ?? []).join('\n'), shareOf(w).join('\n'), cache], undefined, 300).catch(() => ({ code: null, out: '' }))
   const r = setupOf(out.out, w)
   if (w.command?.trim() && r.need) {
     const secs = durationSecs(w.timeout ?? SETUP_TIMEOUT)
