@@ -1077,7 +1077,10 @@ export async function startCoordinatorHeld(deps: Deps, key: string, agent: Start
   // Alfred's start prompt is made anew at each start: an old one is not given again.
   const pending = c.prompt.length ? [] : (before?.undelivered?.texts ?? []).filter(x => !c.prompt.includes(x) && !first.includes(x) && !proposes.includes(x))
   const prompt = [...c.prompt, ...first, ...proposes, ...pending, ...notes]
-  const fromUser = user || firstTurnKind([...proposes, ...pending]) === 'user' || (pending.length > 0 && !!before?.undelivered?.user)
+  // The user's own among them: their message, their start's proposal, their clicks on its cards
+  // (notes, or card notes still pending): its answer is told as one to them (pmFinish.ts).
+  const replayed = [...proposes, ...pending]
+  const fromUser = user || notes.length > 0 || (replayed.length > 0 && firstTurnKind(replayed) !== 'relay') || (pending.length > 0 && !!before?.undelivered?.user)
   // A resumed Codex reads a word after `resume --last` as a session: its messages are typed.
   const asArg = promptAsArg(program, key) && !resume
   // Codex takes one [PROMPT] argument: its messages go as one.

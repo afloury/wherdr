@@ -84,6 +84,17 @@ it('a new conversation starts with nothing told; a Make Home undo keeps what was
   expect(await finishOf(store, 't2', undefined, async () => `Merge PR #1 now?\n\n\`\`\`wherdr\n${YES_NO}\n\`\`\``)).toMatchObject({ event: 'ask', or: 'scheduled' })
 })
 
+it('a finish read while its conversation was replaced leaves the new one\'s record alone', async () => {
+  let said = (_: string) => {}
+  const old = finishOf(store, 't1', undefined, () => new Promise<string>((r) => { said = r }))
+  await new Promise(r => setTimeout(r, 0))
+  await store.saveCoordinator({ ...(await store.coordinator('GH'))!, terminal: 't2' })
+  await userWroteTo(store, 't2')
+  said(`Merge PR #1 now?\n\n\`\`\`wherdr\n${YES_NO}\n\`\`\``)
+  expect(await old).toMatchObject({ event: 'ask', or: 'scheduled' })
+  expect(await finishOf(store, 't2', undefined, async () => `Merge PR #1 now?\n\n\`\`\`wherdr\n${YES_NO}\n\`\`\``)).toMatchObject({ event: 'ask', or: 'finished' })
+})
+
 it('a click on its card is answered like a message; with projects switched off, a finish answers nobody', async () => {
   await tellCardOutcome({ call: (async () => ({ state: 'idle' })) as never, store }, 'GH', 'Applied')
   expect(await ends()).toEqual({ event: 'finished' })

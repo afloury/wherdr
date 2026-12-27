@@ -38,11 +38,14 @@ export async function finishOf(store: Store, address: string, labels: Record<str
   }
   let finish: Finish | null | undefined
   await store.updateCoordinator(c.project, (f) => {
+    // Its conversation replaced while its last message was read: the new one's record is left alone.
+    if (f.terminal !== address) return null
     const t = tell(f)
     finish = t.finish
     return { ...f, pushed: t.pushed }
   }).catch(() => {})
-  // Not saved (projects switched off): what the record read says; nothing is noted, so no answer either.
+  // Not saved (projects switched off, or a conversation since replaced): what the record read says;
+  // nothing is noted, so no answer either.
   if (finish === undefined) {
     const t = tell(c).finish
     finish = t && (t.event === 'ask' ? { ...t, or: 'scheduled' } : { event: 'scheduled' })

@@ -386,6 +386,8 @@ describe('the main coordinator (WHR-398)', () => {
     await startCoordinator(d, MAIN, {}, { local: 'http://127.0.0.1:7690' })
     expect(runs[3]!.line).toMatch(/as Jeeves\.\n\nFrom the card: since your last conversation, on your cards: Applied: New project WEB'$/)
     expect(await store.coordinator(MAIN)).toMatchObject({ turn: { kind: 'card' } })
+    // Those clicks are the user's: its reply is told as an answer to them once its session is up (pmFinish.ts).
+    await vi.waitFor(async () => expect((await store.coordinator(MAIN))!.wroteAt).toBeTypeOf('number'))
     expect((await store.coordinator(MAIN))!.cardNotes).toBeUndefined()
     await expect(startCoordinator(d, MAIN, { program: 'cline' }, { local: 'http://127.0.0.1:7690' })).rejects.toThrow('program')
     const view = await coordinatorsView(store)
