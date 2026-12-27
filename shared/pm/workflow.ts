@@ -124,7 +124,8 @@ export const validModel = (program: string | undefined, model: string) => MODEL_
 export function modelProgram(model: string): 'claude' | 'codex' | 'gemini' | undefined {
   if (/^(claude-|sonnet|opus|haiku)/i.test(model)) return 'claude'
   if (/^(gpt-|o\d|codex-)/i.test(model)) return 'codex'
-  if (/^gemini-/i.test(model)) return 'gemini'
+  // Gemini's own names too (0.74.1): its aliases and auto-gemini-3 / auto-gemini-2.5 routers.
+  if (/^gemini-/i.test(model) || /^(pro|flash|flash-lite|auto-gemini-[\w.]+)$/.test(model)) return 'gemini'
 }
 // Why `program` cannot run `model` (another program's family), or undefined.
 // fix: where to set another one, for the reason.
@@ -132,7 +133,7 @@ export function modelMisfit(program: string, model: string, fix: string): string
   const of = modelProgram(model)
   // OpenCode takes any provider's model, always named provider/model (anthropic/claude-sonnet-4-5).
   if (program === 'opencode') return OPENCODE_MODEL_RE.test(model) ? undefined : `model ${model} is ${of ? `a ${programName(of)} model` : 'not a provider/model id'}; opencode needs a provider/model id such as anthropic/claude-sonnet-4-5: set ${fix}`
-  // Gemini: a gemini-* model or its own router, auto.
+  // Gemini: a gemini-* model, an alias (pro, flash) or a router (auto, auto-gemini-3).
   if (program === 'gemini') return of === 'gemini' || model === 'auto' ? undefined : `model ${model} is ${of ? `a ${programName(of)} model` : 'not a Gemini model'}; gemini needs a Gemini model such as gemini-2.5-pro (or auto): set ${fix}`
   if (!of || of === program || (program !== 'claude' && program !== 'codex')) return
   return `model ${model} is a ${programName(of)} model; ${program} needs a ${programName(program)} model: set ${fix}`

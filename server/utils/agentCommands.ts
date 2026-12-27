@@ -244,12 +244,14 @@ export function parseOpencodeCommands(stdout: string): SlashCommand[] | null {
 }
 
 // Gemini CLI 0.74.1's top-level built-ins (BuiltinCommandLoader), less those of a nightly or
-// development build and of a setting off by default (voice, upgrade): a command file of one of
-// these names does not take it (see parseGeminiCommands).
+// development build, of a setting off by default (voice) and of an IDE (ide: none outside one):
+// a command file of one of these names does not take it (see parseGeminiCommands). upgrade is
+// built in for a Google sign-in, the most common. A guess: agents, hooks, permissions and plan
+// are built in only when their setting is on, and counted as built in.
 const GEMINI_BUILTIN_NAMES = ['about', 'agents', 'auth', 'bug', 'bug-memory', 'chat', 'clear', 'commands', 'compress', 'copy', 'corgi',
-  'docs', 'export-session', 'directory', 'editor', 'extensions', 'help', 'footer', 'shortcuts', 'hooks', 'rewind', 'ide', 'init', 'mcp',
+  'docs', 'export-session', 'directory', 'editor', 'extensions', 'help', 'footer', 'shortcuts', 'hooks', 'rewind', 'init', 'mcp',
   'memory', 'model', 'permissions', 'plan', 'policies', 'privacy', 'quit', 'restore', 'resume', 'stats', 'theme', 'tools', 'skills',
-  'settings', 'gemma', 'tasks', 'vim', 'setup-github', 'terminal-setup']
+  'settings', 'gemma', 'tasks', 'vim', 'setup-github', 'terminal-setup', 'upgrade']
 
 // A command file as Gemini 0.74.1 accepts it (a TOML document with a string `prompt` and, if any,
 // a string `description`), or null.

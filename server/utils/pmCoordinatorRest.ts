@@ -118,7 +118,8 @@ async function shownAgent(deps: Deps, own: CoordinatorAgent | undefined): Promis
 
 // Its coordinator is stopped and a wake that came since waits: started with its last
 // conversation, once per wake (the user's Stop meanwhile is kept), WAKE.STARTS_PER_DAY times a day at most:
-// past them the wake waits, as with the setting off, and the log says so once. The wake
+// past them the wake waits, as with the setting off (dropped after an hour), and the log says so once.
+// The user's Wake now skips that cap and does not count toward it. The wake
 // itself goes at a later tick, once it is idle. True: started.
 export async function startForWake(deps: Deps, c: Coord, now: number): Promise<boolean> {
   const { store } = deps
@@ -133,10 +134,11 @@ export async function startForWake(deps: Deps, c: Coord, now: number): Promise<b
     if (!cur || cur.terminal !== c.terminal) return false
     const s = await waiting(cur)
     if (!s) return false
-    if (today(cur.wakeStarts, now) >= WAKE.STARTS_PER_DAY) {
+    const asked = !!s.wake.now
+    if (!asked && today(cur.wakeStarts, now) >= WAKE.STARTS_PER_DAY) {
       if (cur.wakeStarts?.full) return false
       await store.updateCoordinator(c.project, f => (f ? { ...f, wakeStarts: { ...cur.wakeStarts!, full: true } } : null))
-      await store.logProject(c.project, { by: BY, text: `wakes started the stopped coordinator ${WAKE.STARTS_PER_DAY} times today: its wakes now wait for it until tomorrow` }).catch(() => {})
+      await store.logProject(c.project, { by: BY, text: `wakes started the stopped coordinator ${WAKE.STARTS_PER_DAY} times today: until tomorrow its wakes no longer start it and are dropped after an hour, unless you start it or press Wake now` }).catch(() => {})
       return false
     }
     if (!(await store.updateWake(s.wake.id, x => (x.started || x.endedAt !== undefined ? null : { ...x, started: true })))) return false
@@ -144,7 +146,7 @@ export async function startForWake(deps: Deps, c: Coord, now: number): Promise<b
     try {
       const agent = cur.ran ? { resume: true } : await shownAgent(deps, cur.agent)
       await startCoordinatorHeld(deps, c.project, agent, coordinatorUrls(new URL(`http://127.0.0.1:${serverPort()}`)), [], { what: `wake ${w.id}`, at: now, projects: s.projects })
-      await store.updateCoordinator(c.project, f => (f ? { ...f, wakeStarts: bump(f.wakeStarts, now) } : null))
+      if (!asked) await store.updateCoordinator(c.project, f => (f ? { ...f, wakeStarts: bump(f.wakeStarts, now) } : null))
       await store.logProject(c.project, { by: BY, text: `started the ${cur.terminal ? 'stopped ' : ''}coordinator for wake ${w.id}` }).catch(() => {})
       return true
     } catch (e) {
