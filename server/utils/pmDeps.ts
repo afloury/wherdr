@@ -10,6 +10,7 @@
 // elsewhere it is a plain copy, still much lighter than npm ci (no network, no
 // resolver, a few MB of memory instead of about 1 GB).
 import { SETUP_TIMEOUT, durationSecs, type Template, type WorktreeSetup } from '../../shared/pm/workflow'
+import type { InstallOutcome } from '../../shared/pm/sharedInstall'
 import { PATH_SETUP, type CoreAdminDeps } from './coreCreate'
 import { exec } from './pmLaunch'
 
@@ -17,13 +18,15 @@ import { exec } from './pmLaunch'
 // folders to share, each list one path per line. Prints one line per path,
 // `copy ok|kept|tracked|missing|nested|failed <path>` (nested: in or holding
 // another git repository, such as a workspace member under its root's own) and `share ok|kept <path>` or
-// `share no <path> nolock|differs|absent|nested|stale|failed`, then `need` when the
+// `share no <path> nolock|differs|absent|nested|stale|failed` (differs: first a
+// `clone <behind> <branch>` line, the clone's branch and its commits behind the
+// worktree's start, - unknown), then `need` when the
 // setup command is due: a folder was not shared, or none is listed, and the
 // command has not succeeded in this worktree yet (a marker in its git folder).
 export const SETUP_SCRIPT = `repo=$1 dir=$2 lock=$3 copy=$4 share=$5
 g=$(git -C "$dir" rev-parse --absolute-git-dir) || exit 1
 top=$(git -C "$repo" rev-parse --show-toplevel 2>/dev/null)
-need=; [ -n "$share" ] || need=1
+need= said=; [ -n "$share" ] || need=1
 # In or holding another git repository than the clone's (a workspace member under its root's own).
 nested() { [ -d "$1" ] && in=$1 || in=$(dirname "$1")
   [ "$(git -C "$in" rev-parse --show-toplevel 2>/dev/null)" != "$top" ] || { [ -d "$1" ] && [ -n "$(find "$1" -mindepth 1 -name .git -print -quit 2>/dev/null)" ]; }; }
@@ -43,6 +46,8 @@ for f in $share; do
   if [ -e "$dir/$f" ]; then echo "share kept $f"; continue; fi
   if [ ! -f "$dir/$lock" ]; then why=nolock
   elif ! cmp -s "$repo/$lock" "$dir/$lock"; then why=differs
+    # Once: the clone's branch and its commits behind the worktree's start (read only).
+    [ -n "$said" ] || { said=1; echo "clone $(git -C "$repo" rev-list --count "HEAD..$(git -C "$dir" rev-parse HEAD)" 2>/dev/null || echo -) $(git -C "$repo" rev-parse --abbrev-ref HEAD 2>/dev/null)"; }
   elif [ ! -e "$src" ]; then why=absent
   elif nested "$src"; then why=nested
   elif [ "$repo/$lock" -nt "$mark" ]; then why=stale
@@ -81,7 +86,8 @@ const toSay = (r: SetupResult, w: WorktreeSetup) => (w.share ? r.notShared : r.n
 
 export interface SetupResult {
   copied: string[], skipped: { path: string, why: string }[], shared: { path: string, kept: boolean }[]
-  notShared: { path: string, why: string }[], need: boolean, ran?: { code: number | null, secs: number, tail: string }
+  notShared: { path: string, why: string, code: string }[], need: boolean, ran?: { code: number | null, secs: number, tail: string }
+  clone?: { branch: string, behind?: number } // the clone's branch when a lockfile differs
 }
 
 export function setupOf(out: string, w: WorktreeSetup): SetupResult {
@@ -91,13 +97,14 @@ export function setupOf(out: string, w: WorktreeSetup): SetupResult {
   for (const line of out.split('\n')) {
     const [kind, how, ...rest] = line.trim().split(' ')
     if (kind === 'need') r.need = true
+    if (kind === 'clone' && how && rest.length) r.clone = { branch: rest.join(' '), ...(/^\d+$/.test(how) ? { behind: Number(how) } : {}) }
     if (kind === 'copy' && how && rest.length) {
       const path = rest.join(' ')
       if (how === 'ok') r.copied.push(path)
       else if (how !== 'kept') r.skipped.push({ path, why: WHY[how] ?? how })
     }
     if (kind === 'share' && how && rest.length) {
-      if (how === 'no') r.notShared.push({ path: rest.slice(0, -1).join(' '), why: WHY[rest.at(-1)!] ?? rest.at(-1)! })
+      if (how === 'no') r.notShared.push({ path: rest.slice(0, -1).join(' '), why: WHY[rest.at(-1)!] ?? rest.at(-1)!, code: rest.at(-1)! })
       else r.shared.push({ path: rest.join(' '), kept: how === 'kept' })
     }
   }
@@ -130,16 +137,29 @@ export function setupNote(r: SetupResult, w: WorktreeSetup): string | undefined 
   const lock = lockOf(w)
   const ready = [...r.copied.map(p => `${p} copied from the clone`), ...r.shared.map(x => `${x.path} ${x.kept ? 'kept from an earlier attempt' : 'shared from the clone'}`), ...(r.ran?.code === 0 ? [`\`${w.command}\` ran`] : [])]
   const todo = toSay(r, w)
+  const clone = r.clone && todo.some(x => x.code === 'differs') ? ` The project's clone is on \`${r.clone.branch}\`${r.clone.behind ? `, ${r.clone.behind} commits behind this worktree's start` : ''}.` : ''
+  const drift = todo.some(x => x.code === 'differs' || x.code === 'stale') ? `${clone} This comes from the clone's install being out of date, not from your work: leave the clone alone.` : ''
   const lines = [
     ...(ready.length ? [`Worktree setup done by wherdr: ${ready.join('; ')}. Do not reinstall: run the install again only if ${lock} changes.`] : []),
-    ...(todo.length && !r.ran ? [`Not prepared: ${todo.map(x => `${x.path} (${x.why})`).join(', ')}: ${lock === 'package-lock.json' ? 'run npm ci first' : 'set it up first'}.`] : []),
+    ...(todo.length && !r.ran ? [`Not prepared: ${todo.map(x => `${x.path} (${x.why})`).join(', ')}: ${lock === 'package-lock.json' ? 'run npm ci first' : 'set it up first'}.${drift}`] : []),
+    // The command ran instead: still why the clone's could not be shared.
+    ...(drift && r.ran ? [`Not shared from the clone: ${todo.map(x => `${x.path} (${x.why})`).join(', ')}.${drift}`] : []),
   ]
   return lines.length ? lines.join('\n') : undefined
 }
 
+// What this setup says of the project's shared install on its machine: the
+// first folder it could not share (a missing lockfile is the project's set-up,
+// not the clone's), ok when it shared one, nothing when it shared none afresh.
+export function installOutcome(r: SetupResult, w: WorktreeSetup): InstallOutcome | undefined {
+  const off = toSay(r, w).find(x => x.code !== 'nolock')
+  if (off) return { why: off.code, ...(off.code === 'differs' && r.clone ? { branch: r.clone.branch, ...(r.clone.behind !== undefined ? { behind: r.clone.behind } : {}) } : {}) }
+  return r.shared.some(x => !x.kept) ? {} : undefined
+}
+
 // Runs the setup in a task's worktree. failed: why the worker may not start,
 // with the command's last output (the task then waits for the user).
-export async function prepareWorktree(deps: Pick<CoreAdminDeps, 'call'>, on: string | undefined, repo: string, worktree: string, t: Template): Promise<{ log: string, note?: string, failed?: string }> {
+export async function prepareWorktree(deps: Pick<CoreAdminDeps, 'call'>, on: string | undefined, repo: string, worktree: string, t: Template): Promise<{ log: string, note?: string, failed?: string, install?: InstallOutcome }> {
   const w = t.worktree ?? {}
   // A copy of a large node_modules on a cold disk can take minutes.
   const out = await exec(deps, on, SETUP_SCRIPT, [repo, worktree, lockOf(w), (w.copy ?? []).join('\n'), shareOf(w).join('\n')], undefined, 300).catch(() => ({ code: null, out: '' }))
@@ -153,5 +173,6 @@ export async function prepareWorktree(deps: Pick<CoreAdminDeps, 'call'>, on: str
   const failed = r.ran && r.ran.code !== 0
     ? `The worktree setup command failed: \`${w.command}\` ${r.ran.code === null ? `ran past its ${w.timeout ?? SETUP_TIMEOUT} limit` : `exited with code ${r.ran.code}`}. Last output:\n${r.ran.tail || '(none)'}`
     : undefined
-  return { log: setupLog(r, w), note: setupNote(r, w), ...(failed ? { failed } : {}) }
+  const install = installOutcome(r, w)
+  return { log: setupLog(r, w), note: setupNote(r, w), ...(failed ? { failed } : {}), ...(install ? { install } : {}) }
 }

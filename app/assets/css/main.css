@@ -3832,6 +3832,7 @@ button.msg-ref:is(:hover, :focus-visible) { border-color: color-mix(in srgb, var
 .board-tags { display: flex; flex-wrap: wrap; gap: 4px; }
 .board-chip { font: 500 12px var(--font-mono); padding: 2px 6px; border: 1px solid var(--line); color: var(--text-2); }
 a.board-chip { color: var(--accent); text-decoration: none; }
+.board-chip-warn { display: inline-flex; align-items: center; gap: 4px; color: var(--ochre); border-color: currentColor; }
 
 /* Background jobs sheet (BackgroundJobsSheet.vue, WHR-625). */
 .bg-jobs { display: flex; flex-direction: column; min-width: 0; }

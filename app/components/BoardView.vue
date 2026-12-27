@@ -336,7 +336,8 @@ onBeforeUnmount(() => { headerSize?.disconnect(); headerKids?.disconnect() })
           <small v-else-if="waiting(c).length" class="muted" data-testid="board-waits">{{ tl('Waits for', 'Attend') }} <TaskIds :ids="waiting(c)" :project="c.project" /></small>
           <!-- Stalled, the machine may still fix it: a warning only; after 30 min it is Your turn. -->
           <small v-if="c.stall && !c.yourTurn" class="board-stall" :title="c.stall.reason" data-testid="board-stall"><UIcon name="i-lucide-triangle-alert" aria-hidden="true" />{{ t(c.stall.reason) }}</small>
-          <span v-if="c.tags.length || c.links.length" class="board-tags">
+          <span v-if="c.tags.length || c.links.length || c.ownInstall" class="board-tags">
+            <span v-if="c.ownInstall" class="board-chip board-chip-warn" :title="tl(`Own install: ${c.ownInstall}`)" data-testid="board-own-install"><UIcon name="i-lucide-package" aria-hidden="true" />{{ tl('Own install') }}</span>
             <span v-for="tag in c.tags.slice(0, 2)" :key="tag" class="board-chip">{{ tag }}</span>
             <span v-if="c.tags.length > 2" class="board-chip">+{{ c.tags.length - 2 }}</span>
             <a v-if="mainLink(c)" :href="mainLink(c)!.url" target="_blank" rel="noopener" class="board-chip" data-testid="board-link" @click.stop>{{ linkLabel(mainLink(c)!) }}</a>

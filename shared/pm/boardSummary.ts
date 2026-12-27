@@ -42,6 +42,7 @@ export interface SummaryCard {
   stopped?: Card['stopped']
   stall?: Card['stall']
   held?: string
+  ownInstall?: string
   parked?: Card['parked']
   after?: string[]
   mergeAfter?: string[]
@@ -95,7 +96,7 @@ export function summaryCard(c: Card, enabled = true): SummaryCard {
     ...(c.needsHuman ? { needsHuman: c.needsHuman } : {}), ...(needsPerson(c) ? { needsPerson: true as const } : {}),
     ...(c.userLabel ? { userLabel: c.userLabel } : {}),
     ...(c.asks ? { asks: { kind: c.asks.kind, text: c.asks.text } } : {}),
-    ...(c.stopped ? { stopped: c.stopped } : {}), ...(c.stall ? { stall: c.stall } : {}), ...(c.held ? { held: c.held } : {}),
+    ...(c.stopped ? { stopped: c.stopped } : {}), ...(c.stall ? { stall: c.stall } : {}), ...(c.held ? { held: c.held } : {}), ...(c.ownInstall ? { ownInstall: c.ownInstall } : {}),
     ...(c.parked ? { parked: c.parked } : {}), ...(c.after ? { after: c.after } : {}), ...(c.mergeAfter ? { mergeAfter: c.mergeAfter } : {}),
     ...(c.sameFiles ? { sameFiles: c.sameFiles } : {}), ...(c.queue ? { queue: c.queue } : {}), ...(c.queueOut ? { queueOut: c.queueOut } : {}),
     ...(status ? { status } : {}), ...(c.prNow ? { prNow: c.prNow } : {}), ...(c.pr ? { pr: c.pr } : {}), ...(c.branch ? { branch: c.branch } : {}),

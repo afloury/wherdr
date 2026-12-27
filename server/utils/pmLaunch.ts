@@ -23,6 +23,7 @@ import { isPublic } from '../../shared/pm/visibility'
 import { cloneOn, taskMachine } from '../../shared/pm/project'
 import { ensureVisibility, readLeakCheck } from './pmVisibility'
 import { prepareWorktree } from './pmDeps'
+import { installReason, nextInstall, type SharedInstall } from '../../shared/pm/sharedInstall'
 import { ensureReady } from './pmReady'
 import { refreshGit } from './pmFolder'
 import { fileConflict, filesSection, pastAgents } from '../../shared/pm/files'
@@ -610,6 +611,12 @@ async function startOnce(deps: PmLaunchDeps, id: unknown, { handover, revive, mo
   // The project's worktree setup (files copied, folders shared, its command); a failed command: the user's turn.
   const setup = await prepareWorktree(deps, on, repo, paths.worktree, t)
   if (setup.log) task = await store.logTask(task, 'engine', setup.log)
+  // The project's shared install on this machine, and the card's badge when this task installs its own.
+  if (setup.install) {
+    const at = Date.now(), change = (prev?: SharedInstall) => nextInstall(prev, setup.install!, base, at)
+    const s = (await store.setInstall(p.key, machine, change).catch(() => undefined))?.installs?.[machine] ?? change()
+    task = { ...task, ownInstall: s.ok ? undefined : installReason(s, t.worktree?.lockfile || undefined) }
+  }
   if (setup.failed) return wait(store, task, setup.failed)
   const depsLine = setup.note
   // A visual task: the worker's key to upload its screenshots, kept with the task.
