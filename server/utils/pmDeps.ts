@@ -20,16 +20,33 @@ import { exec } from './pmLaunch'
 // another git repository, such as a workspace member under its root's own) and `share ok|kept <path>` or
 // `share no <path> nolock|differs|absent|nested|stale|failed` (differs: first a
 // `clone <behind> <branch>` line, the clone's branch and its commits behind the
-// worktree's start, - unknown), then `need` when the
+// worktree's start, - unknown; stale: the clone's folder was not installed for
+// its lockfile, see installed below), then `need` when the
 // setup command is due: a folder was not shared, or none is listed, and the
 // command has not succeeded in this worktree yet (a marker in its git folder).
-export const SETUP_SCRIPT = `repo=$1 dir=$2 lock=$3 copy=$4 share=$5
+// A hash of the lockfile a folder was installed for, written in it by wherdr's own installs.
+export const LOCK_MARK = '.wherdr-lock-sha256'
+// npm's hidden lockfile (node_modules/.package-lock.json) against the lockfile,
+// by content: every installed package as locked, and every locked one installed
+// (optional ones may be left out, such as another platform's). Exit 0 when so.
+const LOCK_CMP = 'const f=require("fs"),[a,b]=process.argv.slice(1).map(p=>JSON.parse(f.readFileSync(p,"utf8")).packages||{}),'
+  + 's=(x,y)=>["version","resolved","integrity","link"].every(k=>x[k]===y[k]);'
+  + 'process.exit(Object.keys(b).every(k=>a[k]&&s(a[k],b[k]))&&Object.keys(a).every(k=>!k.includes("node_modules/")||b[k]||a[k].optional||a[k].devOptional)?0:1)'
+
+export const SETUP_SCRIPT = `${PATH_SETUP}
+repo=$1 dir=$2 lock=$3 copy=$4 share=$5
 g=$(git -C "$dir" rev-parse --absolute-git-dir) || exit 1
 top=$(git -C "$repo" rev-parse --show-toplevel 2>/dev/null)
 need= said=; [ -n "$share" ] || need=1
 # In or holding another git repository than the clone's (a workspace member under its root's own).
 nested() { [ -d "$1" ] && in=$1 || in=$(dirname "$1")
   [ "$(git -C "$in" rev-parse --show-toplevel 2>/dev/null)" != "$top" ] || { [ -d "$1" ] && [ -n "$(find "$1" -mindepth 1 -name .git -print -quit 2>/dev/null)" ]; }; }
+sha() { { sha256sum "$1" || shasum -a 256 "$1"; } 2>/dev/null | cut -c1-64; }
+# The clone's folder installed for the clone's lockfile, by content: the hash wherdr
+# recorded, else npm's hidden lockfile; by date only when neither is there (pnpm, yarn).
+installed() { if [ -f "$1/${LOCK_MARK}" ]; then [ "$(cat "$1/${LOCK_MARK}")" = "$(sha "$repo/$lock")" ]
+  elif [ -f "$1/.package-lock.json" ] && type node >/dev/null 2>&1; then node -e '${LOCK_CMP}' "$repo/$lock" "$1/.package-lock.json" 2>/dev/null
+  else m=$1; [ -f "$1/.package-lock.json" ] && m=$1/.package-lock.json; [ ! "$repo/$lock" -nt "$m" ]; fi; }
 IFS='
 '
 for f in $copy; do
@@ -42,7 +59,7 @@ for f in $copy; do
   else echo "copy failed $f"; fi
 done
 for f in $share; do
-  src=$repo/$f mark=$repo/$f; [ -f "$src/.package-lock.json" ] && mark=$src/.package-lock.json
+  src=$repo/$f
   if [ -e "$dir/$f" ]; then echo "share kept $f"; continue; fi
   if [ ! -f "$dir/$lock" ]; then why=nolock
   elif ! cmp -s "$repo/$lock" "$dir/$lock"; then why=differs
@@ -50,7 +67,7 @@ for f in $share; do
     [ -n "$said" ] || { said=1; echo "clone $(git -C "$repo" rev-list --count "HEAD..$(git -C "$dir" rev-parse HEAD)" 2>/dev/null || echo -) $(git -C "$repo" rev-parse --abbrev-ref HEAD 2>/dev/null)"; }
   elif [ ! -e "$src" ]; then why=absent
   elif nested "$src"; then why=nested
-  elif [ "$repo/$lock" -nt "$mark" ]; then why=stale
+  elif ! installed "$src"; then why=stale
   else
     why=failed tmp=$dir/$f.wherdr-partial
     for how in "-a --reflink=auto" "-cRp" "-Rp"; do

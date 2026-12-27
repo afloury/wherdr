@@ -318,7 +318,9 @@ its message under the field and keeps what you typed.
     `node_modules` or a cache, copied from the clone (copy-on-write where the
     disk allows it, so the task's own changes never reach the clone) only when
     the *Lockfile* (default `package-lock.json`) is the same in the worktree
-    and the clone, and the clone's install is up to date with it. Empty:
+    and the clone, and the clone's install is up to date with it (checked by
+    content: npm's `node_modules/.package-lock.json` against the lockfile, or
+    by date for other package managers). Empty:
     `node_modules`. *Share no folder* shares none (`"share": []`): the setup
     command then runs for every new task.
   - *Setup command*: run in the worktree, such as `npm ci --prefer-offline`,
@@ -333,8 +335,8 @@ its message under the field and keeps what you typed.
 
   wherdr keeps each machine's *shared install* state from the last task set up
   there. When the clone's folders could not be shared (the clone is on another
-  branch or behind the base and its lockfile differs, or its install is older
-  than its lockfile), Worktree setup and that machine's row under Machines say
+  branch or behind the base and its lockfile differs, or its install is not
+  the one of its lockfile), Worktree setup and that machine's row under Machines say
   so: *Shared install out of date on Laptop: clone on preview, 12 behind main,
   its package-lock.json differs from the base's (last 3 setups). New tasks
   install their own.* The next task that shares the folders again clears it,
