@@ -14,6 +14,9 @@ export const SHOT_TYPES: Record<string, string> = { 'image/png': 'png', 'image/j
 export const SHOT_FILE_RE = /^[a-f0-9]{12}\.(png|jpg|webp)$/
 export const MAX_SHOTS = 24 // per step
 export const SHOT_MAX_BYTES = 10 * 1024 * 1024
+// A send-back names at most this many screenshots: more is refused, never cut (userSendBack, ReviewReject).
+export const SEND_BACK_SHOTS = 10
+export const SEND_BACK_SHOTS_TEXT = `${SEND_BACK_SHOTS} screenshots at most: unpick some`
 export const SHOT_TOKEN_HEADER = 'x-wherdr-shot-token'
 // Heads the list of screenshots a send-back points at, after the user's own note.
 export const POINTED_SHOTS = 'Screenshots the user points at:'

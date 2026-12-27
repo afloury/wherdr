@@ -4,7 +4,7 @@
 // puts it in Your turn, whatever its step, with a badge saying what to do.
 import { actionField, type Holder } from './workflow'
 import { caughtUpSettled, stepLabels, waitsToMerge, type PlannedStep, type StepState } from './steps'
-import { followsPr, type Run, type SpecNote, type Task, type WaitKind } from './run'
+import { askText, followsPr, type Run, type SpecNote, type Task, type WaitKind } from './run'
 import { taskRun, taskWorker } from './attempts'
 import { notStarted, type Stopped } from './stop'
 import { movingNow, movingText, type CardMove } from './move'
@@ -187,7 +187,7 @@ export function cardOf(task: Task, plan: PlannedStep[], runs: Run[], now = Date.
     ...(replied ? { replied } : {}),
     ...(task.stopped && !move ? { stopped: task.stopped } : {}),
     ...(!task.stopped && loginStopped(task) ? { loginStop: task.recovery!.label } : {}),
-    ...(task.state === 'waiting' && task.waitKind ? { asks: { kind: task.waitKind, text: task.waiting?.split('\n')[0] ?? '', ...askedOf(task) } } : {}),
+    ...(task.state === 'waiting' && task.waitKind ? { asks: { kind: task.waitKind, text: askText(task), ...askedOf(task) } } : {}),
     // Waiting for the engine to resume it after an incident, or for its agent to start again (watchdog.ts): shown as a wait, not the user's turn.
     ...(move ? { held: movingText(move) } : task.held && (task.state === 'todo' || task.state === 'working') ? { held: task.held } : recovering(task) ? { held: task.held || task.waiting || 'Waiting' } : s?.mergeWait && s.acting && !s.done ? { held: s.mergeWait } : {}),
     ...(task.sameFiles && task.state === 'todo' ? { sameFiles: task.sameFiles } : {}),

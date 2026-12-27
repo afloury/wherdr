@@ -100,6 +100,17 @@ export const caughtUpSettled = (c: CaughtUp, pr: { headRefOid: string, mergeStat
 // A merge step that waits for the user's click (a visual merge).
 export const waitsToMerge = (step: Pick<Step, 'ends' | 'action'> | undefined) => step?.ends === 'user' && step.action?.kind === 'github.merge'
 
+// What a user's button was pressed on (useTaskActions): the step, when it began, approved or done.
+// A press that saw another is stale (staleStep): the step moved on, or was approved, since.
+export const stepSeen = (plan: Pick<PlannedStep, 'id'>[], s: StepState | undefined) =>
+  s ? `${plan[s.at]?.id ?? ''}@${s.since ?? 0}${s.approved ? ':approved' : ''}${s.done ? ':done' : ''}` : ''
+// Why a press sent with `seen` (none: a caller that saw nothing, as the CLI) no longer applies, or undefined.
+export function staleStep(plan: Pick<PlannedStep, 'id'>[], s: StepState | undefined, seen: unknown): string | undefined {
+  if (typeof seen !== 'string' || seen === stepSeen(plan, s)) return
+  return s?.approved && seen === stepSeen(plan, { ...s, approved: undefined }) ? ALREADY_APPROVED : 'The task moved on since you looked: check it again'
+}
+const ALREADY_APPROVED = 'Already approved: it merges in its turn'
+
 // Mark done while the task's PR is open: refused, the PR closed or merged first.
 export const CLOSE_PR_OPEN = 'Its PR is open: close or merge it on GitHub first, then mark the task done'
 // Done with what it was for landed: neither abandoned, marked done where it stood nor ended with nothing to change
@@ -450,6 +461,8 @@ export function onEvent(plan: PlannedStep[], state: StepState, ev: StepEvent, no
       const retry = step.ends === 'action' && !state.acting && state.yourTurn?.reason === 'action'
       if (step.ends !== 'user' && !retry) return refuse(`Step "${step.id}" does not wait for you`)
       if (state.acting) return refuse('Already checking')
+      // A second Accept (another device, a stale sheet) goes through the merge queue like the first; a failed merge's retry still runs.
+      if (waitsToMerge(step) && state.approved && !ev.engine && !state.yourTurn) return refuse(ALREADY_APPROVED)
       // The user's press counts the mechanical refusals afresh; the engine running it again does not.
       state = { ...state, caughtUp: undefined, ...(ev.engine ? {} : { goesOn: undefined }) }
       // Accept is an approval that stays, at the reviewed commit, whatever the PR's state

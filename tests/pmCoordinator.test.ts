@@ -1579,8 +1579,12 @@ describe('commands of lot 10', () => {
     await store.saveRun({ id: 'r1', task: task.id, role: 'worker', program: 'claude', model: 'opus', machine: '', worktree: '/w', branch: 'b', instructions: '', terminal: 'host/t3', attempt: 1, state: 'running', startedAt: 1 })
     const asking = { ...task, run: 'r1', state: 'waiting' as const, waiting: 'The agent asks a question: Docker?', waitKind: 'question' as const, question: 'Docker?' }
     await store.saveTask(asking)
-    expect(cardOf(asking, [], await store.runs()).asks).toMatchObject({ kind: 'question', full: 'Docker?' })
-    const answered = await answerQuestion({ store, call } as unknown as Parameters<typeof answerQuestion>[0], task.id, 'Stop here')
+    const shown = cardOf(asking, [], await store.runs()).asks
+    expect(shown).toMatchObject({ kind: 'question', full: 'Docker?' })
+    // A stale answer, to the question shown before this one: refused, nothing typed.
+    await expect(answerQuestion({ store, call } as never, task.id, 'Two months free', undefined, 'The agent asks a question: Pricing?')).rejects.toMatchObject({ code: 'stale' })
+    expect(calls).toEqual([])
+    const answered = await answerQuestion({ store, call } as unknown as Parameters<typeof answerQuestion>[0], task.id, 'Stop here', undefined, shown!.text)
     expect(calls).toEqual([['terminal.send', { terminal: 'host/t3', text: 'Stop here' }], ['terminal.label', { terminal: 'host/t3', labels: { 'wherdr.report': '' } }]])
     expect([answered.state, answered.question, toHandle([cardOf(answered, [], await store.runs())])]).toEqual(['working', undefined, []])
     await expect(answerQuestion({ store, call } as never, task.id, 'Again')).rejects.toThrow('no longer waits')

@@ -1902,7 +1902,7 @@ side by side), its PR and the review's verdict in one line, then:
 - **Approve**: the *Accept* of To do; it leaves the list, the next one shows,
   and the engine merges it in its own order.
 - **Reject**: say what to change, tap the screenshots that are wrong, and add
-  your own (pick a file, or paste one); *Send back* returns it to its worker
+  your own (pick a file, or paste one), 10 at most (more says so before sending); *Send back* returns it to its worker
   with your note, and each picked screenshot as a download with the task's key.
   It leaves the list too. The screenshots stay: the worker redoes the ones you
   picked (and any screen its new commits change) in place, so the next look
@@ -1939,7 +1939,8 @@ Every other card is solved in place too:
 - **A permission request** (and a folder trust prompt) has **Allow** and
   **Deny**: the agent's own Yes or No is picked for you, and the task leaves the
   list. A request that changed or went in the meantime says so (*open the agent*)
-  and stays.
+  and stays, and so does an Allow whose agent's screen asks for another command
+  than the card names.
 - **Work handed to a worker that ended** (*Waits for its agent: it ended*), at
   any step, has **Start the worker**: started again in its worktree with that
   work. A wait for its machine (offline, paused) or for room shows without a
@@ -2012,7 +2013,13 @@ something (Approve, Send back, an answer's choice or *Send*, *Ask the
 coordinator*, *Try again*…) shows a loader from the tap until the server
 answered, on that button and that task only, the others disabled meanwhile, so
 a second tap sends nothing; the task sheet's To do tab does the same, a check on
-the button once it went through. A step's action that runs long (*Try again* on a
+the button once it went through. Every press also carries what it was made on: the
+step (and when it began), the permission request, the question. Once something else
+waits (answered on another device, or the next step already there), the press is
+refused with why (*The task moved on since you looked: check it again*), the card is
+read again, and nothing runs on what you did not see. A second Approve of a merge
+already approved says *Already approved: it merges in its turn*: it never skips the
+merge queue. A step's action that runs long (*Try again* on a
 merge, which waits for the PR's checks) went through as soon as the task leaves that
 wait: *Started* on the button, then the next task; the merge goes on as the task's
 step (*Merging*), and a later failure brings it back to the list. Approve and Send back

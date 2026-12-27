@@ -186,6 +186,10 @@ export const LABEL = { install: 'wherdr.install', task: 'wherdr.task', run: 'whe
 export type WaitKind = NonNullable<Task['waitKind']>
 // What a running agent waits for: its wherdr.report label (blocked:<kind>),
 // else herdr-core's 'blocked' status, a tool's permission prompt.
+// What its card shows of what its agent asks (Card.asks.text): a press sent with another is stale.
+// A permission request whole (its command may span lines), a question's first line.
+export const askText = (t: Pick<Task, 'waiting' | 'waitKind'>) => (t.waitKind === 'permission' ? t.waiting ?? '' : t.waiting?.split('\n')[0] ?? '')
+
 export function waitOf(t: { labels?: Record<string, string>, status?: string | { state?: string } | null } | null | undefined): WaitKind | undefined {
   const m = /^blocked:(question|permission|auth)$/.exec(t?.labels?.[LABEL.report] ?? '')
   if (m) return m[1] as WaitKind

@@ -66,19 +66,20 @@ export async function checkOnGithub(deps: CoreAdminDeps & { store: PmStore }, id
 // now first. Open: refused (close or merge it first); merged: done as merged; closed
 // or none: done where it stands, not merged (steps.ts close). A PR that cannot be
 // read refuses: nothing is marked done on a guess.
-export async function markDone(deps: CoreAdminDeps & { store: PmStore }, id: unknown): Promise<Task> {
+// seen: the step the press was made on (stepSeen): refused as stale once another waits.
+export async function markDone(deps: CoreAdminDeps & { store: PmStore }, id: unknown, seen?: unknown): Promise<Task> {
   const { store } = deps
   const task = await store.task(id)
   if (!task) throw new HerdrError('not_found', 'Unknown task')
   const moving = movingRefusal(task)
   if (moving) throw new HerdrError('refused', moving)
   const url = prLink(task)
-  if (!url) return userClose(store, task.id)
+  if (!url) return userClose(store, task.id, undefined, seen)
   const run = taskWorker(await store.runs(), task)
   if (!run) throw new HerdrError('refused', `Could not read its PR ${url}: the task never started here`)
   const r = await actionShell(deps, runOn(deps, run), 'user')('gh pr view "$1" --json state', [url])
   let state: PrView['state'] | undefined
   try { state = (JSON.parse(r.out.split('\n').find(l => l.startsWith('{')) ?? '') as Pick<PrView, 'state'>).state } catch {}
   if (r.code !== 0 || !state) throw new HerdrError('failed', `Could not read its PR: ${errorText(r).trim().split('\n').pop()?.slice(0, 300) || 'no answer'}`)
-  return userClose(store, task.id, state === 'OPEN' ? 'open' : state === 'MERGED' ? 'merged' : 'closed')
+  return userClose(store, task.id, state === 'OPEN' ? 'open' : state === 'MERGED' ? 'merged' : 'closed', seen)
 }

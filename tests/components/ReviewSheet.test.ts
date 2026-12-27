@@ -120,7 +120,7 @@ it('counts what waits on Home and reviews it one by one: Approve, Reject, the ot
   await expect.poll(() => q('review-reject-send')?.hasAttribute('disabled')).toBe(false)
   q('review-reject-send')!.click()
   await expect.poll(shown).toBe('done')
-  expect(sentBack).toEqual({ id: 'HO-1', note: 'The toggle is cut off', shots: ['aaaaaaaaaaaa.png'] })
+  expect(sentBack).toEqual({ id: 'HO-1', note: 'The toggle is cut off', seen: expect.any(String), shots: ['aaaaaaaaaaaa.png'] })
   expect(q('review-done')!.textContent).toContain('The engine takes over')
   w.unmount()
 })
@@ -514,7 +514,7 @@ it('has the task\'s other actions in a ⋯ menu, under the conditions of its she
   await expect.poll(() => !!q('task-done-yes')).toBe(true)
   q('task-done-yes')!.click()
   await expect.poll(shown).toBe('done') // off the list, with no Handled elsewhere line
-  expect(ended).toEqual([['done', { id: 'HO-P' }], ['stop', { id: 'HO-1', why: '' }], ['done', { id: 'HO-2' }]])
+  expect(ended).toEqual([['done', { id: 'HO-P', seen: expect.any(String) }], ['stop', { id: 'HO-1', why: '' }], ['done', { id: 'HO-2', seen: expect.any(String) }]])
   w.unmount()
 })
 
@@ -560,7 +560,7 @@ it('Mark done on a pipeline watch past its limit asks first, then ends the task 
   expect(ended).toEqual([])
   q('task-done-yes')!.click()
   await expect.poll(shown).toBe('done')
-  expect(ended).toEqual([['done', { id: 'HO-W' }]])
+  expect(ended).toEqual([['done', { id: 'HO-W', seen: 'merge@0' }]])
   w.unmount()
 })
 

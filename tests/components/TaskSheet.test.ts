@@ -109,7 +109,7 @@ it('a step the user ends is sent back with a note too', async () => {
   const w = await mountSuspended(TaskSheet, { props: { card: cases.find(c => c[2] === 'step')![1] }, global: { stubs } })
   await w.get('textarea[data-testid="todo-back-note"]').setValue('Deploy to staging first')
   await w.get('[data-testid="todo-back"]').trigger('submit')
-  await vi.waitFor(() => expect(sentBack).toEqual({ id: 'WHR-1', note: 'Deploy to staging first' }))
+  await vi.waitFor(() => expect(sentBack).toEqual({ id: 'WHR-1', note: 'Deploy to staging first', seen: expect.any(String) }))
   backGo()
   await vi.waitFor(() => expect(w.get('[data-testid="todo-back-send"]').text()).toBe('Sent back'))
   w.unmount()
@@ -138,7 +138,7 @@ it('a visual merge is sent back with a note: Send back alone loads until the ser
   // At once, before the server answered: loading and disabled; the step's button disabled, not loading.
   expect([send().html().includes('animate-spin'), send().attributes('disabled')]).toEqual([true, ''])
   expect([w.get('[data-testid="step-user"]').html().includes('animate-spin'), w.get('[data-testid="step-user"]').attributes('disabled')]).toEqual([false, ''])
-  await vi.waitFor(() => expect(sentBack).toEqual({ id: 'WHR-1', note: 'The button is cut on the phone' }))
+  await vi.waitFor(() => expect(sentBack).toEqual({ id: 'WHR-1', note: 'The button is cut on the phone', seen: expect.any(String) }))
   backGo()
   await vi.waitFor(() => expect(send().text()).toBe('Sent back'))
   expect([send().classes().includes('confirmed'), send().html().includes('animate-spin')]).toEqual([true, false])
