@@ -91,7 +91,7 @@ export const PREF_KEYS = ['agent', 'model', 'reviewAgent', 'reviewModel', 'fallb
 export type TextPref = typeof PREF_KEYS[number]
 
 // Agents the engine knows how to start with a pinned model and a first message.
-export const PROGRAMS = ['claude', 'codex', 'omp', 'opencode', 'kilo', 'gemini'] as const
+export const PROGRAMS = ['claude', 'codex', 'omp', 'opencode', 'kilo', 'gemini', 'qwen'] as const
 export type Program = typeof PROGRAMS[number]
 // Reasoning effort levels, and how each program takes one (checked against each
 // one's own help: claude --help `--effort low|medium|high|xhigh|max`; omp --help

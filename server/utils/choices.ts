@@ -1112,6 +1112,65 @@ function readGeminiBox(rows: string[], full: boolean): Choices | null {
   }
 }
 
+// Qwen Code 0.32 (WHR-1004): not Gemini's boxes but Claude's numbered list (› or ❯
+// cursor), so parseChoices reads it, with a few differences of its own:
+//
+//   ? Shell rm -rf build && ls (Clean the build folder) ←     ? AskUserQuestion Ask user 2 questions ←
+//                                                              ▸ Database   Features  Submit     (tabs)
+//     rm -rf build && ls                                       Which features do you want?
+//   Allow execution of: 'rm'?                                  ❯ [ ] 1. Auth                     (box first)
+//   › 1. Yes, allow once                                            Sign in
+//     2. Always allow run 'rm *' commands in this project        [ ] 3. Type something...
+//     4. No, suggest changes (esc)                             ↑/↓: Navigate | … | Space: Toggle | Enter: Confirm
+//
+// The free answer is the last option, typed where the cursor stands ("❯ 3. > Maria");
+// checkboxes toggle with Space and Enter confirms the question from any row (no
+// Submit row: one is added). Its last step lists "Database: SQLite" above
+// "1. Submit answers". A permission's tool and command are the lines under its "? " title.
+const QW_TITLE = /^\s*\? (\S+) (.*?)\s*←?\s*$/
+const QW_FOOT = /^\s*↑\/↓: Navigate \|/
+const QW_FREE = 'Type something...'
+export function parseQwenPrompt(text: string | null | undefined, full = false, strict = false): Choices | null {
+  if (!text) return null
+  // Its checkbox goes before the number: "[ ] 1. Auth" read as Claude's "1. [ ] Auth"; the
+  // free answer's field marker ("3. > Maria") dropped.
+  const lines = text.replace(/\s+$/, '').split('\n').slice(-60)
+    .map(l => l.replace(/^(\s*(?:❯\s+)?)\[([ ✓])\] (\d{1,2}\.\s+)/, '$1$3[$2] ').replace(/^(\s*(?:[❯›]\s+)?\d{1,2}\.\s+(?:\[[ ✓]\] )?)> /, '$1'))
+  const c = parseChoices(lines.join('\n'), { full, strict, agent: 'qwen' })
+  if (!c) return null
+  const cut = (s: string) => s.slice(0, full ? undefined : 300)
+  const title = lines.findLastIndex(l => QW_TITLE.test(l))
+  const t = title >= 0 ? QW_TITLE.exec(lines[title]!)! : null
+  if (!lines.slice(title + 1).some(l => QW_FOOT.test(l))) {
+    // A permission: the tool, its description and what the box shows under them.
+    const q = lines.findLastIndex(l => l.trim() === c.question)
+    if (t && q > title) {
+      const shown = lines.slice(title + 1, q).map(l => l.trimEnd()).join('\n').replace(/^\n+|\n+$/g, '')
+      const box = shown.split('\n').map(l => l.replace(/^ {1,5}/, '')).join('\n')
+      c.detail = { tool: t[1]!, ...(t[2] ? { description: t[2] } : {}), ...(box ? { command: cut(box) } : {}) }
+    }
+    return c
+  }
+  // A question: its tabs (several questions), the one shown marked ▸.
+  const bar = lines.slice(title + 1).find(l => /(?:\S {2,}|▸ )Submit$/.test(l))?.trim()
+  if (bar) {
+    const parts = bar.replace(/▸ /, '\u0000').split(/ {2,}|(?=\u0000)/).map(p => p.trim()).filter(Boolean)
+    c.tabs = parts.map(p => p.replace('\u0000', '').replace(/ ✓$/, ''))
+    const at = parts.findIndex(p => p.startsWith('\u0000'))
+    if (at >= 0) c.tab = at
+  }
+  const answers = lines.slice(title + 1).filter(l => !QW_FOOT.test(l)).map(l => /^\s{3,}([^\s:][^:]*):\s+(\S.*?)\s*$/.exec(l)).filter(Boolean).map(m => `${m![1]}: ${m![2]}`)
+  if (c.options[0]?.label === 'Submit answers' && answers.length) c.options[0] = { ...c.options[0], hint: cut(answers.join(' · ')) }
+  // The free answer: the last option, its placeholder or the text typed there.
+  const free = c.options[c.options.length - 1]!
+  if (c.options[0]?.label !== 'Submit answers' && free.n) {
+    Object.assign(free, { label: QW_FREE, hint: free.label === QW_FREE ? null : [free.label, free.hint].filter(Boolean).join(' '), free: true })
+    c.form = true
+  }
+  if (c.multi) c.options.push({ label: 'Confirm', hint: null, keys: ['enter'] })
+  return c
+}
+
 // omp's "ask" call still unanswered (JSON lines of its transcript):
 // its full questions and descriptions. The box folds a long question
 // ("…", ^O to unfold) and only the 1st line of a description can be read there.
@@ -1328,7 +1387,7 @@ const VOLATILE = /will automatically block this request in|^\s*[↑↓]\s*\d+\s+
 const identity = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
 export function promptIdentity(screen: string | null | undefined, agent?: string | null): string {
   const text = screen?.split('\n').filter(l => !VOLATILE.test(l)).join('\n')
-  const c = agent === 'omp' ? parseOmpPrompt(text, true) : opencodeLike(agent) ? parseOpencodePrompt(text, true) : agent === 'gemini' ? parseGeminiPrompt(text, true) : agent ? parseChoices(text, { full: true, agent }) : parseChoices(text, { full: true }) || parseOmpPrompt(text, true)
+  const c = agent === 'omp' ? parseOmpPrompt(text, true) : opencodeLike(agent) ? parseOpencodePrompt(text, true) : agent === 'gemini' ? parseGeminiPrompt(text, true) : agent === 'qwen' ? parseQwenPrompt(text, true) : agent ? parseChoices(text, { full: true, agent }) : parseChoices(text, { full: true }) || parseOmpPrompt(text, true)
   return identity(c ? { question: c.question, options: c.options.map(({ label, hint, n, free }) => ({ label, hint, n, free })), detail: c.detail, multi: c.multi, tabs: c.tabs } : null)
 }
 
@@ -1382,7 +1441,7 @@ export function pickCall(calls: PendingCall[], text: string, c: Choices): Pendin
 // On-screen prompt re-read before choose/nav; Claude questions can be
 // completed by the pending transcript call after their screen identity is set.
 export function screenChoices(text: string | null | undefined, agent: string | null | undefined, asked: ClaudeAsked[] = []): Choices | null {
-  const c = agent === 'omp' ? parseOmpPrompt(text) : opencodeLike(agent) ? parseOpencodePrompt(text) : agent === 'gemini' ? parseGeminiPrompt(text) : parseChoices(text, { agent }) || parseChoices(text, { strict: true, agent })
+  const c = agent === 'omp' ? parseOmpPrompt(text) : opencodeLike(agent) ? parseOpencodePrompt(text) : agent === 'gemini' ? parseGeminiPrompt(text) : agent === 'qwen' ? parseQwenPrompt(text) : parseChoices(text, { agent }) || parseChoices(text, { strict: true, agent })
   if (c) c.identity = looseIdentity(c)
   return c && agent === 'claude' ? completeClaudeAsk(c, asked) : c
 }

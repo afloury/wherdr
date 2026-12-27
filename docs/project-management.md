@@ -693,7 +693,7 @@ answered says *Replaced*.
 #### Worker and reviewer agents
 
 `agent` and `reviewAgent` (and `fallbackAgent`, `reviewFallbackAgent`) are `claude`, `codex`,
-`omp`, `opencode`, `kilo` or `gemini` (not Qwen Code yet, though its panes open in Conversation view): the programs the engine starts with a pinned model and a first message
+`omp`, `opencode`, `kilo`, `gemini` or `qwen`: the programs the engine starts with a pinned model and a first message
 (`exec omp --model <model> '<message>'`; an omp model may be a fuzzy name or
 `provider/model`). wherdr records an omp worker's session file once omp has
 written it (with its first reply), and takes the same conversation up again
@@ -765,6 +765,18 @@ key, its sign-in file or macOS keychain item: only their presence is checked),
 and warns while Gemini updates itself, with the setting to change (`"general": {
 "enableAutoUpdate": false }` in `~/.gemini/settings.json`): wherdr never changes
 your Gemini settings.
+
+`qwen` (Qwen Code) starts as Gemini does, on any model its provider knows (no
+family is refused): `exec qwen --approval-mode yolo --include-directories <task
+folder> --model <model> --session-id <id> --prompt-interactive '<message>'`, taken up
+again with `--resume <id>` wherever a Claude worker's is. Qwen reads `AGENTS.md` itself.
+Its startup update check, the only way it updates itself in a terminal, is skipped for
+that process (`QWEN_CODE_SKIP_UPDATE_CHECK_ONCE=true`): your settings are never changed.
+No effort option, no quota reading, no login incident; the ready check says when no Qwen
+sign-in is found (an auth type chosen in `~/.qwen/settings.json`, its sign-in file, or an
+API key in the environment or `~/.qwen/.env`: only their presence is checked). Checked on
+Qwen 0.32.0 against a local test model. Its folder trust is off unless you turned it on;
+then its first start in a worktree asks in the terminal.
 
 They may also name a [named agent](home.md#named-agents) of Settings › Agents
 (`"agent": "omp-sub"`): the engine starts its command and options, then the

@@ -47,9 +47,16 @@ gemini_auth() {
   grep -qsE '"enableAutoUpdate"[[:space:]]*:[[:space:]]*false|"disableAutoUpdate"[[:space:]]*:[[:space:]]*true' "$g/settings.json" \\
     || say gemini-update warn 'Gemini updates itself: set "general": { "enableAutoUpdate": false } in ~/.gemini/settings.json'
 }
+# Qwen neither: an auth type chosen in its settings, its sign-in file or a key in the
+# environment or its .env (only their presence is checked).
+qwen_auth() {
+  q=\${QWEN_HOME:-$HOME/.qwen}
+  if [ -n "$OPENAI_API_KEY$DASHSCOPE_API_KEY" ] || grep -qs '"selectedType"' "$q/settings.json" || [ -s "$q/oauth_creds.json" ] || grep -qsE '^(export )?[A-Z_]*API_KEY=.' "$q/.env"; then say agent:qwen ok ""
+  else say agent:qwen warn "no Qwen sign-in found: run qwen once and choose how to sign in, or set OPENAI_API_KEY"; fi
+}
 for p in "$@"; do
   if ! command -v "$p" >/dev/null 2>&1; then say "agent:$p" fail "$p is not installed"
-  else case $p in claude) check "agent:$p" claude auth status;; codex) check "agent:$p" codex login status;; gemini) gemini_auth;; *) say "agent:$p" ok "";; esac; fi
+  else case $p in claude) check "agent:$p" claude auth status;; codex) check "agent:$p" codex login status;; gemini) gemini_auth;; qwen) qwen_auth;; *) say "agent:$p" ok "";; esac; fi
 done
 pm=$HOME/\${WHERDR_PM_DIR:-.wherdr/pm}
 check pm sh -c 'mkdir -p "$1/worktrees" "$1/tasks" && : > "$1/tasks/.ready-check" && rm -f "$1/tasks/.ready-check"' sh "$pm"

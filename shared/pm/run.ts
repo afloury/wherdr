@@ -160,7 +160,7 @@ export interface Run {
   id: string
   task: string
   role: 'worker' | 'reviewer'
-  program: string // claude, codex, omp, opencode or gemini
+  program: string // claude, codex, omp, opencode, kilo, gemini or qwen
   agent?: string // the named agent (Settings › Agents) that started it
   model: string // pinned at launch
   machine: string // herdr-core machine key, '' = the wherdr host
@@ -177,7 +177,7 @@ export interface Run {
   stalled?: true // ended by the stall restart (pmStall.ts): its conversation is never taken up again
   idleLimit?: ReleaseIdle // the limit it was released at (release.ts); absent: the default 10 minutes
   peakMb?: number // the most its worktree's processes took, sampled each tick (peaks.ts)
-  session?: string // its conversation, which a resume takes up again: Claude's and Gemini's id, pinned at launch; omp's session file on its machine, once known (pmSession.ts); Codex's and OpenCode's id, once found
+  session?: string // its conversation, which a resume takes up again: Claude's, Gemini's and Qwen's id, pinned at launch; omp's session file on its machine, once known (pmSession.ts); Codex's and OpenCode's id, once found
   gone?: true // it never started, or was seen ended: no terminal of it is looked for any more
   context?: ContextFolder[] // the read-only context folders it was given (context.ts): cleanup keeps them while its task is not done
 }
@@ -265,11 +265,15 @@ export const TMP_DIR = '.wherdr-tmp'
 // write without a permission prompt (outsideDirs).
 // gemini: a Gemini run, which reads its trusted folders (geminiTrust) and
 // wherdr's settings (geminiSettingsFile) from wherdr's files.
-export const agentEnv = (worktree: string, tmpdir: string, opencode?: { password: string, allow: string[], kilo?: boolean }, gemini = false) => {
+// qwen: a Qwen run, its startup update check skipped (0.32: the variable its own
+// relaunch sets; its auto-update runs only after that check).
+export const agentEnv = (worktree: string, tmpdir: string, opencode?: { password: string, allow: string[], kilo?: boolean }, program?: string) => {
+  const gemini = program === 'gemini'
   const tmp = `${worktree}/${TMP_DIR}`
   return { DISABLE_AUTOUPDATER: '1', TMPDIR: tmpdir, CLAUDE_CODE_TMPDIR: tmp, NODE_COMPILE_CACHE: tmp, ...(opencode ? opencodeEnv(opencode.password, opencode.allow, opencode.kilo) : {}),
-    ...(gemini ? { GEMINI_CLI_TRUSTED_FOLDERS_PATH: geminiTrustFile(worktree), GEMINI_CLI_SYSTEM_SETTINGS_PATH: geminiSettingsFile(worktree) } : {}) }
+    ...(gemini ? { GEMINI_CLI_TRUSTED_FOLDERS_PATH: geminiTrustFile(worktree), GEMINI_CLI_SYSTEM_SETTINGS_PATH: geminiSettingsFile(worktree) } : {}), ...(program === 'qwen' ? QWEN_ENV : {}) }
 }
+export const QWEN_ENV = { QWEN_CODE_SKIP_UPDATE_CHECK_ONCE: 'true' }
 // Gemini CLI asks whether to trust its folder, and each --include-directories
 // one, even in yolo mode; this file (GEMINI_CLI_TRUSTED_FOLDERS_PATH, for that
 // process only: the user's own list stays as it is) trusts the worktree and the
@@ -289,13 +293,13 @@ const opencodeEnv = (password: string, allow: string[], kilo = false) => {
   return { [`${p}_DISABLE_AUTOUPDATE`]: '1', ...(kilo ? { KILO_NO_DAEMON: '1' } : {}), [`${p}_SERVER_USERNAME`]: 'opencode', [`${p}_SERVER_PASSWORD`]: password,
     [`${p}_PERMISSION`]: JSON.stringify({ external_directory: Object.fromEntries(allow.flatMap(d => [[d, 'allow'], [`${d}/*`, 'allow']])) }) }
 }
-// The folders an OpenCode or Gemini run works in beside its worktree: its task's
+// The folders an OpenCode, Gemini or Qwen run works in beside its worktree: its task's
 // folder (instructions, files.txt, report.md, the review files) and its context folders.
 export const outsideDirs = (instructions: string, dirs: string[] = []) =>
   [instructions.slice(0, instructions.lastIndexOf('/')), ...dirs].filter(Boolean)
 // The programs that ask before writing outside their worktree judge the link by
 // its own path: it is one more folder they may use (dirArgs, outsideDirs).
-export const tmpDirs = (program: string, link: string | undefined) => (link && (program === 'claude' || opencodeLike(program) || program === 'gemini') ? [link] : [])
+export const tmpDirs = (program: string, link: string | undefined) => (link && (program === 'claude' || opencodeLike(program) || geminiLike(program)) ? [link] : [])
 // Below this, the machine's /tmp would make the agent's shell commands fail.
 export const MIN_TMP_FREE_KB = 500 * 1024
 // The temp folder script's output: the KB free in /tmp. Unknown: no refusal.
@@ -326,21 +330,24 @@ const quote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`
 // Kilo the same, with --auto: its shell asks for any command off its allowlist.
 // Gemini: its id pinned as Claude's (--session-id, then --resume), its first
 // message with --prompt-interactive, yolo as Codex and omp (GEMINI_OPTS), and
-// its task's folder with the others in its workspace (dirArgs).
+// its task's folder with the others in its workspace (dirArgs). Qwen the same
+// flags (0.32: --session-id does create the session; -i stays interactive).
 export function agentLine(agent: string | AgentRef & { effort?: string }, model: string, instructions: string, session?: { id: string, resume?: string | true }, then?: string, dirs: string[] = [], extra: string[] = []) {
   const { program, command, effort } = typeof agent === 'string' ? { program: agent, command: undefined, effort: undefined } : agent
-  const own = (program === 'claude' || program === 'gemini') && session ? (session.resume ? ['--resume', session.id] : ['--session-id', session.id])
+  const own = (program === 'claude' || geminiLike(program)) && session ? (session.resume ? ['--resume', session.id] : ['--session-id', session.id])
     : program === 'codex' && session?.resume ? ['resume', session.id]
       : opencodeLike(program) && session?.resume ? ['--session', session.id]
         : program === 'omp' && session?.resume ? [`--resume=${session.id}`] : []
   const said = !session?.resume || !own.length ? [`Read ${instructions} and follow it.${then ? ` ${then}` : ''}`] : session.resume === true ? [] : [session.resume]
   const first = said.length && FIRST_FLAG[program] ? [FIRST_FLAG[program], ...said] : said
   const [exe, ...options] = command ? commandWords(command) : [program]
-  return ['exec', exe!, ...options, ...(program === 'codex' ? CODEX_NO_UPDATE : program === 'gemini' ? GEMINI_OPTS : program === 'kilo' ? ['--auto'] : []), ...dirArgs(program, program === 'gemini' ? outsideDirs(instructions, dirs) : dirs), ...extra, '--model', model, ...effortArgs(program, effort), ...own, ...first].map((s, i) => (i < 2 ? s : quote(s))).join(' ')
+  return ['exec', exe!, ...options, ...(program === 'codex' ? CODEX_NO_UPDATE : geminiLike(program) ? GEMINI_OPTS : program === 'kilo' ? ['--auto'] : []), ...dirArgs(program, geminiLike(program) ? outsideDirs(instructions, dirs) : dirs), ...extra, '--model', model, ...effortArgs(program, effort), ...own, ...first].map((s, i) => (i < 2 ? s : quote(s))).join(' ')
 }
 
-const FIRST_FLAG: Record<string, string> = { opencode: '--prompt', kilo: '--prompt', gemini: '--prompt-interactive' }
+const FIRST_FLAG: Record<string, string> = { opencode: '--prompt', kilo: '--prompt', gemini: '--prompt-interactive', qwen: '--prompt-interactive' }
 const GEMINI_OPTS = ['--approval-mode', 'yolo']
+// Gemini and Qwen, its fork: the same launch flags.
+const geminiLike = (program: string) => program === 'gemini' || program === 'qwen'
 
 // How a program gets access to folders beside its worktree: the one place that
 // knows each program. Claude: one --add-dir per folder, each followed by an
@@ -348,9 +355,9 @@ const GEMINI_OPTS = ['--approval-mode', 'yolo']
 // first message included); omp the same (--add-dir, repeatable). Codex: its sandbox
 // already reads everywhere, and --add-dir would make the folder writable.
 // Gemini: one --include-directories per folder (its file tools refuse any path
-// outside its workspace; each folder is trusted too, geminiTrust).
+// outside its workspace; each folder is trusted too, geminiTrust). Qwen the same.
 export function dirArgs(program: string, dirs: string[]): string[] {
-  if (program === 'gemini') return dirs.flatMap(d => ['--include-directories', d])
+  if (geminiLike(program)) return dirs.flatMap(d => ['--include-directories', d])
   return program === 'claude' || program === 'omp' ? dirs.flatMap(d => ['--add-dir', d]) : []
 }
 
