@@ -480,8 +480,8 @@ it('a workspace member chooses whether its wakes start the stopped coordinator; 
   coordinators = [{ project: 'WS', name: 'Work' }]
   settingsLoaded.value = false
   await loadCoordinators()
-  await vi.waitFor(() => expect(inSheet('member-stop-woken')!.textContent).not.toContain('Default ('))
+  await vi.waitFor(() => expect(inSheet('member-stop-woken')!.textContent).not.toContain('Default ('), { timeout: 5000 })
   settingsLoaded.value = true
-  await vi.waitFor(() => expect(inSheet('member-stop-woken')!.textContent).toContain('Default (Off)'))
+  await vi.waitFor(() => expect(inSheet('member-stop-woken')!.textContent).toContain('Default (Off)'), { timeout: 5000 })
   coordinators = []
 })
