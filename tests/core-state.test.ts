@@ -69,6 +69,13 @@ it('recognizes a Devin command when core supplies no agent field', () => {
   expect(coreState([terminal('t1', { argv: ['/opt/bin/devin', '-r', 'session-a'] })], []).panes[0]?.agent).toBe('devin')
 })
 
+it('recognizes Copilot CLI as its program only, never `gh copilot`', () => {
+  const agent = (t: Parameters<typeof terminal>[1]) => coreState([terminal('t1', t)], []).panes[0]?.agent
+  expect(agent({ argv: ['copilot', '--continue'] })).toBe('copilot')
+  expect(agent({ foreground: { argv: ['node', '/usr/local/bin/copilot'] } })).toBe('copilot')
+  expect(agent({ argv: ['gh', 'copilot'] })).toBeNull()
+})
+
 describe('Command Code in core terminals', () => {
   const agentOf = (extra: object) => coreState([terminal('t1', extra)], []).panes[0]?.agent
 
