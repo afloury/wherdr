@@ -374,20 +374,22 @@ async function fallBack(deps: PmLaunchDeps, { task, plan }: Ctx, wk: Run, live: 
     if (!now || now.step?.since !== s.since || now.fellBack === s.since || userPicked(now) || now.stopped || (await deps.store.runs()).find(r => r.id === wk.id)?.state === 'ended') return
     // The limited worker keeps the step until its terminal is confirmed ended: on a failed kill the fallback waits (tried again next tick).
     const err = live ? await killTerminal(deps, wk.terminal!).then(() => '', (e: Error) => e.message || 'no answer') : ''
+    // The kill can take a while: a stop, the user's pick or another step saved meanwhile wins (written on the task as it is now).
+    const still = (x: Task) => !x.stopped && !userPicked(x) && x.step?.since === s.since && x.fellBack !== s.since
     if (err) {
       const text = `${step}: ${why}: the fallback worker waits, the limited worker's terminal could not be ended (${err})`
-      if (now.log?.at(-1)?.text !== text) await deps.store.logTask(now, 'engine', text)
+      await deps.store.updateTask(task.id, x => (still(x) && x.log?.at(-1)?.text !== text ? x : null), { by: 'engine', text })
       return
     }
     await deps.store.saveRun({ ...wk, state: 'ended', endedBy: 'stopped' })
-    const noted = await deps.store.logTask({ ...now, fellBack: s.since }, 'engine', `${step}: ${why} (${wk.program} ${wk.model}): the fallback worker takes the step over in the same worktree`)
+    const noted = await deps.store.updateTask(task.id, x => (still(x) ? { ...x, fellBack: s.since } : null), { by: 'engine', text: `${step}: ${why} (${wk.program} ${wk.model}): the fallback worker takes the step over in the same worktree` })
+    if (!noted) return
     const handover = handoverText({ ...noted, stopped: { by: 'the engine', why, at: Date.now() } }, plan, wk.branch, wk)
     const started = await startTask(deps, task.id, { handover, revive: true }).catch((e: Error) => e)
     // The handover gives the step's text: not sent again.
     if (!(started instanceof Error) && started.state === 'working' && started.step) return void await deps.store.saveTask({ ...started, step: { ...started.step, told: started.step.since } })
     // Not started (its machine out of reach…): it waits like any failed start, and its next start picks its agent again.
-    const x = await deps.store.task(task.id)
-    if (x) await deps.store.saveTask({ ...x, fellBack: undefined, ...(started instanceof Error ? { state: 'waiting' as const, waitKind: undefined, waiting: `could not start the fallback worker: ${started.message}` } : {}) })
+    await deps.store.updateTask(task.id, x => ({ ...x, fellBack: undefined, ...(started instanceof Error && !x.stopped ? { state: 'waiting' as const, waitKind: undefined, waiting: `could not start the fallback worker: ${started.message}` } : {}) }))
   } finally { release() }
 }
 

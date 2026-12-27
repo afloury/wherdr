@@ -37,6 +37,11 @@ describe('blockCommand', () => {
     // Output words with an apostrophe open nothing.
     expect(blockCommand('$ git status\nIt\'s clean\n$ make', 'console')).toBe('git status\nmake')
     expect(inlineCommand('% make build')).toBe('make build')
+    // Next to a "$" prompt, "# " is a comment or output; "% " outside a shell block is a LaTeX or MATLAB comment.
+    expect(blockCommand('# install deps\n$ npm install', 'console')).toBe('npm install')
+    expect(blockCommand('$ cat README.md\n# Title\ntext', 'console')).toBe('cat README.md')
+    expect(blockCommand('% preamble\n\\documentclass{article}', null)).toBeNull()
+    expect(inlineCommand('% used')).toBeNull()
   })
 
   it('no language: only when every line reads as a command', () => {

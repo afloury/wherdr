@@ -173,6 +173,18 @@ describe('the worker fallback on the server', () => {
     expect((await log()).filter(l => l.includes('waits'))).toEqual(['work: Claude hit its usage limit: the fallback worker waits, the limited worker\'s terminal could not be ended (no answer from m1)'])
   })
 
+  it('a stop saved while the limited worker\'s terminal is being ended wins: the fallback does not start', async () => {
+    let stop = async () => {}
+    const { store, deps, limited, started } = await setup(FALLBACK, false, { kill: () => stop() })
+    stop = async () => { await store.updateTask('WH-1', x => ({ ...x, stopped: { by: 'user', why: 'stop', at: Date.now() } })) }
+    await startTask(deps, 'WH-1')
+    limited.add('m1/t1')
+    await advanceTick(deps)
+    expect(started()).toEqual(['claude'])
+    expect(await store.task('WH-1')).toMatchObject({ stopped: { by: 'user' } })
+    expect((await store.task('WH-1'))!.fellBack).toBeUndefined()
+  })
+
   it('a failed fallback start waits like any failed start, not held on the fallback', async () => {
     const run = (n: number) => { if (n > 1) throw new Error('m1 is offline') }
     const { store, deps, limited } = await setup(FALLBACK, false, { run })

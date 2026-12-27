@@ -177,10 +177,12 @@ export function nextMove(f: MechFacts): { move: Move, key: string } | undefined 
   if (red.length && (red.every(c => INFRA.includes(c.conclusion || '')) || f.infra) && !done(`rerun:${head}`)) return pick(`rerun:${head}`, { kind: 'rerun-ci', checks: red.map(checkName) })
   if (red.length) {
     // One send per commit, within the send-back rounds of this step (since it began);
-    // past them, the user's (Tasks to review), and the coordinator's (selfFix.ts).
+    // past them, the user's at the merge step (Tasks to review, where Try again is theirs), and the coordinator's (selfFix.ts).
+    // Their Try again refused on the same red checks keeps the approval (StepState.goesOn): handed to them again, never silent.
     const sent = Object.entries(task.mech ?? {}).filter(([k, at]) => k.startsWith('red:') && at >= (s.since ?? 0)).length
     const checks = red.map(checkName)
-    return sent < DEFAULT_ROUNDS ? pick(`red:${head}`, { kind: 'ci-to-agent', checks }) : pick(`red-out:${head}`, { kind: 'ci-to-user', checks })
+    if (sent < DEFAULT_ROUNDS) return pick(`red:${head}`, { kind: 'ci-to-agent', checks })
+    return mergeStep ? pick(`red-out:${head}${s.goesOn ? `:${s.goesOn.at}` : ''}`, { kind: 'ci-to-user', checks }) : undefined
   }
   // A merge step the guards give the engine; any other waits for the user's gesture.
   return mergeMove()
