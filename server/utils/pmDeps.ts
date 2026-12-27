@@ -118,6 +118,45 @@ if [ "$code" = 0 ]; then rm -f "$g/wherdr-setup.failed"; : > "$g/wherdr-setup"
   h=$(sha "$dir/$lock"); IFS='
 '; for f in $share; do [ -n "$h" ] && [ -d "$dir/$f" ] && echo "$h" > "$dir/$f/${LOCK_MARK}"; done
 else tail -n 20 "$g/wherdr-setup.log" | sed 's/^/out /'; fi`
+// The install cache's entry for the worktree's lockfile, built once: only for
+// the base's own lockfile (the task has not changed it), from the base's
+// manifests and lockfile alone (every package.json, for workspaces; never its
+// sources, never the clone's checkout), with the project's setup command, under
+// a lock so tasks started together wait for one install (up to the time limit,
+// after which a lock is a dead one's). Ready only once complete (renamed into
+// place); a failure leaves no entry, and a mark that skips that lockfile for a day.
+// Prints `build ok <secs>`, `build ready` (built by another), `build skip`,
+// `build busy` (waited past the time limit) or `build failed <code|-> <secs>`
+// with the command's last output lines (`out <line>`).
+export const BUILD_SCRIPT = `${PATH_SETUP}
+dir=$1 cmd=$2 lock=$3 share=$4 cache=$5 base=$6 secs=$7
+${SHA}
+ref=origin/$base; git -C "$dir" rev-parse -q --verify "$ref^{commit}" >/dev/null || ref=$base
+h=$(sha "$dir/$lock"); e=$cache/$h lk=$cache/$h.lock tmp=$cache/$h.wherdr-partial
+git -C "$dir" show "$ref:$lock" 2>/dev/null | cmp -s - "$dir/$lock" && [ -n "$h" ] && mkdir -p "$cache" || { echo "build skip"; exit 0; }
+failed() { [ -n "$(find "$e.failed" -mmin -1440 2>/dev/null)" ]; }
+failed && { echo "build failed - 0"; exit 0; }
+start=$(date +%s)
+until mkdir "$lk" 2>/dev/null; do
+  [ -n "$(find "$lk" -maxdepth 0 -mmin +$(( secs / 60 + 2 )) 2>/dev/null)" ] && { rm -rf "$lk"; continue; }
+  [ $(( $(date +%s) - start )) -lt "$secs" ] || { echo "build busy"; exit 0; }
+  sleep 2
+done
+trap 'rm -rf "$tmp" "$lk"' EXIT; trap 'exit 1' INT TERM HUP
+[ -f "$e/${CACHE_READY}" ] && { echo "build ready"; exit 0; }
+failed && { echo "build failed - 0"; exit 0; }
+# Partial builds a dead build left (no lock of theirs any more).
+for p in "$cache"/*.wherdr-partial; do [ -d "\${p%.wherdr-partial}.lock" ] || rm -rf "$p"; done
+rm -rf "$tmp" "$e"; mkdir -p "$tmp" || exit 1
+IFS='
+'; set -f
+files=$(git -c core.quotePath=false -C "$dir" ls-tree -r --name-only "$ref" | grep -E '(^|/)(package\\.json|\\.npmrc|\\.yarnrc|\\.yarnrc\\.yml|pnpm-workspace\\.yaml)$' | grep -v 'node_modules/')
+start=$(date +%s) code=-
+GIT_LITERAL_PATHSPECS=1 git -C "$dir" archive --format=tar "$ref" -- "$lock" $files | tar -xf - -C "$tmp" \\
+  && { (cd "$tmp" && sh -c "$cmd") > "$lk/log" 2>&1 </dev/null; code=$?; }
+ok=; [ "$code" = 0 ] && ok=1; for f in $share; do [ -e "$tmp/$f" ] || ok=; done
+[ -n "$ok" ] && : > "$tmp/${CACHE_READY}" && mv "$tmp" "$e" && { echo "build ok $(( $(date +%s) - start ))"; exit 0; }
+: > "$e.failed"; echo "build failed $code $(( $(date +%s) - start ))"; tail -n 20 "$lk/log" 2>/dev/null | sed 's/^/out /'`
 const TAIL_SCRIPT = 'tail -n 20 "$(git -C "$1" rev-parse --absolute-git-dir)/wherdr-setup.log"'
 
 // No share list: node_modules, said nothing of in a project without the lockfile.
@@ -129,6 +168,7 @@ export interface SetupResult {
   copied: string[], skipped: { path: string, why: string }[], shared: { path: string, kept: boolean, cached?: boolean }[]
   notShared: { path: string, why: string, code: string }[], need: boolean, ran?: { code: number | null, secs: number, tail: string }
   clone?: { branch: string, behind?: number } // the clone's branch when a lockfile differs
+  built?: { how: string, code: number | null, secs: number } // the install cache's build (BUILD_SCRIPT), when tried
 }
 
 export function setupOf(out: string, w: WorktreeSetup): SetupResult {
@@ -153,6 +193,12 @@ export function setupOf(out: string, w: WorktreeSetup): SetupResult {
   return r
 }
 
+// BUILD_SCRIPT's result; a timed-out run (code null) is past its time limit.
+export function builtOf(out: string, code: number | null): SetupResult['built'] {
+  const [, how = 'failed', c, secs] = /^build (\w+)(?: (\S+))?(?: (\d+))?$/m.exec(out) ?? []
+  return { how: code === null ? 'failed' : how, code: code === null || !c || c === '-' ? null : Number(c), secs: Number(secs ?? 0) }
+}
+
 export function ranOf(out: string): { code: number | null, secs: number, tail: string } {
   const m = /^run (\d+) (\d+)$/m.exec(out)
   const tail = out.split('\n').filter(l => l.startsWith('out ')).map(l => l.slice(4)).join('\n')
@@ -170,6 +216,9 @@ export function setupLog(r: SetupResult, w: WorktreeSetup): string {
       const s = r.shared.filter(x => !x.kept && !!x.cached === c).map(x => x.path)
       return s.length ? [`shared ${s.join(', ')} from ${c ? 'the install cache' : 'the clone'}`] : []
     }),
+    ...(r.built?.how === 'ok' ? [`built the install cache with ${w.command} (${r.built.secs} s)`] : []),
+    ...(r.built?.how === 'busy' ? ['the install cache was still being built by another task'] : []),
+    ...(r.built?.how === 'failed' ? [`install cache not built${r.built.code ? ` (exit code ${r.built.code})` : ''}`] : []),
     ...(quiet.length ? [`not shared ${quiet.map(x => `${x.path} (${x.why})`).join(', ')}`] : []),
     ...(r.ran ? [`ran ${w.command} (${r.ran.code === 0 ? `${r.ran.secs} s` : r.ran.code === null ? 'past its time limit' : `exit code ${r.ran.code}`})`] : []),
   ]
@@ -204,12 +253,24 @@ export function installOutcome(r: SetupResult, w: WorktreeSetup): InstallOutcome
 
 // Runs the setup in a task's worktree. failed: why the worker may not start,
 // with the command's last output (the task then waits for the user).
-// cache: the project's install cache on that machine (installCache), tried first.
-export async function prepareWorktree(deps: Pick<CoreAdminDeps, 'call'>, on: string | undefined, repo: string, worktree: string, t: Template, cache = ''): Promise<{ log: string, note?: string, failed?: string, install?: InstallOutcome }> {
+// cache: the project's install cache on that machine (installCache), tried first;
+// base: the branch the worktree started from, whose lockfile an entry is built for.
+export async function prepareWorktree(deps: Pick<CoreAdminDeps, 'call'>, on: string | undefined, repo: string, worktree: string, t: Template, cache = '', base = ''): Promise<{ log: string, note?: string, failed?: string, install?: InstallOutcome }> {
   const w = t.worktree ?? {}
   // A copy of a large node_modules on a cold disk can take minutes.
   const out = await exec(deps, on, SETUP_SCRIPT, [repo, worktree, lockOf(w), (w.copy ?? []).join('\n'), shareOf(w).join('\n'), cache], undefined, 300).catch(() => ({ code: null, out: '' }))
-  const r = setupOf(out.out, w)
+  let r = setupOf(out.out, w)
+  // Not shared from the clone: the install cache's entry for this lockfile, built once, then shared from it.
+  if (cache && base && w.command?.trim() && r.need && r.notShared.some(x => ['differs', 'stale', 'absent'].includes(x.code))) {
+    const secs = durationSecs(w.timeout ?? SETUP_TIMEOUT)
+    const b = await exec(deps, on, BUILD_SCRIPT, [worktree, w.command, lockOf(w), shareOf(w).join('\n'), cache, base, String(secs)], undefined, 2 * secs + 60).catch(() => ({ code: null, out: '' }))
+    const built = builtOf(b.out, b.code)
+    if (built?.how === 'ok' || built?.how === 'ready') {
+      const again = await exec(deps, on, SETUP_SCRIPT, [repo, worktree, lockOf(w), '', shareOf(w).join('\n'), cache], undefined, 300).catch(() => ({ code: null, out: '' }))
+      r = { ...setupOf(again.out, w), copied: r.copied, skipped: r.skipped }
+    }
+    if (built?.how !== 'skip' && built?.how !== 'ready') r.built = built
+  }
   if (w.command?.trim() && r.need) {
     const secs = durationSecs(w.timeout ?? SETUP_TIMEOUT)
     const ran = await exec(deps, on, RUN_SCRIPT, [worktree, w.command, lockOf(w), shareOf(w).join('\n')], undefined, secs).catch(() => ({ code: null, out: '' }))

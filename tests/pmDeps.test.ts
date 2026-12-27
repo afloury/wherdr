@@ -1,4 +1,4 @@
-import { execFileSync, spawnSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import fs from 'node:fs/promises'
 import os from 'node:os'
@@ -26,12 +26,14 @@ beforeEach(async () => {
 })
 afterEach(() => fs.rm(dir, { recursive: true, force: true }))
 
+// Asynchronous, so that two setups can run at the same time.
 const deps = {
-  call: async (_m: string, p: Record<string, unknown>) => {
+  call: (_m: string, p: Record<string, unknown>) => new Promise((resolve) => {
     const [cmd, ...args] = p.argv as string[]
-    const r = spawnSync(cmd!, args, { timeout: (p.timeout as number) * 1000 })
-    return { code: r.status, stdout: r.stdout.toString('base64'), timed_out: r.signal !== null }
-  },
+    const c = spawn(cmd!, args, { timeout: (p.timeout as number) * 1000 }), out: Buffer[] = []
+    c.stdout.on('data', (d: Buffer) => out.push(d))
+    c.on('close', (code, signal) => resolve({ code, stdout: Buffer.concat(out).toString('base64'), timed_out: signal !== null }))
+  }),
 } as never
 const t = (worktree?: WorktreeSetup): Template => ({ id: 'x', taskTypes: { a: { steps: [{ id: 'w' }] } }, ...(worktree ? { worktree } : {}) })
 const prepare = (w?: WorktreeSetup, cache?: string) => prepareWorktree(deps, undefined, repo, wt, t(w), cache)
@@ -131,6 +133,37 @@ describe('worktree setup', () => {
     await fs.writeFile(path.join(repo, 'package-lock.json'), '{"v":2}')
     await fs.chmod(path.join(used, 'node_modules', 'left-pad', 'index.js'), 0)
     expect((await prepare(undefined, cache)).log).toBe('worktree setup: shared node_modules from the clone')
+  })
+
+  it('builds the cache entry for the base\'s lockfile once for tasks started together, from its manifests alone; a failing build leaves none', async () => {
+    const base = git(repo, 'rev-parse', '--abbrev-ref', 'HEAD').toString().trim()
+    git(repo, 'checkout', '-qb', 'preview')
+    await fs.writeFile(path.join(repo, 'package-lock.json'), '{"v":0}') // the clone's own, never touched
+    const wt2 = path.join(dir, 'wt2')
+    git(repo, 'worktree', 'add', '-q', wt2)
+    const cache = path.join(dir, 'deps', 'P'), runs = path.join(dir, 'runs')
+    // Fails without the sources (tracked.json is not a manifest): only in the cache.
+    const w = (cmd: string) => ({ command: `echo "$PWD" >> ${runs}; ${cmd}` })
+    const ok = w('[ -f tracked.json ] && exit 5; sleep 1; mkdir -p node_modules/left-pad && echo built > node_modules/left-pad/index.js')
+    const both = await Promise.all([wt, wt2].map(d => prepareWorktree(deps, undefined, repo, d, t(ok), cache, base)))
+    expect((await fs.readFile(runs, 'utf8')).trim().split('\n')).toHaveLength(1) // one install, in the cache
+    expect(both.map(r => r.install)).toEqual([{}, {}])
+    const built = / ?; built the install cache with .* \(\d+ s\)$/
+    expect(both.filter(r => built.test(r.log))).toHaveLength(1)
+    expect(both.map(r => r.log.replace(built, ''))).toEqual(Array(2).fill('worktree setup: shared node_modules from the install cache'))
+    for (const d of [wt, wt2]) expect(await fs.readFile(path.join(d, 'node_modules', 'left-pad', 'index.js'), 'utf8')).toBe('built\n')
+    expect(await fs.readFile(path.join(repo, 'package-lock.json'), 'utf8')).toBe('{"v":0}')
+
+    // A new lockfile on the base whose install fails there: no entry, the worktree's own command instead.
+    for (const d of [wt, wt2]) await fs.rm(path.join(d, 'node_modules'), { recursive: true })
+    await fs.rm(runs)
+    await fs.writeFile(path.join(wt, 'package-lock.json'), '{"v":3}')
+    git(wt, '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qam', 'deps')
+    const r = await prepareWorktree(deps, undefined, repo, wt, t(w('[ -f tracked.json ] || exit 4; mkdir node_modules')), cache, 'wt')
+    expect(r.log).toMatch(/^worktree setup: install cache not built \(exit code 4\); not shared node_modules \(package-lock\.json differs from the clone's\); ran .* \(\d+ s\)$/)
+    expect(r.failed).toBeUndefined()
+    const h = createHash('sha256').update('{"v":3}').digest('hex')
+    expect((await fs.readdir(cache)).filter(f => f.startsWith(h))).toEqual([`${h}.failed`])
   })
 
   it('a clone pulled but not reinstalled is stale even in the same second; a recorded hash of its lockfile shares it', async () => {
