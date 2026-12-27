@@ -91,7 +91,7 @@ export const PREF_KEYS = ['agent', 'model', 'reviewAgent', 'reviewModel', 'fallb
 export type TextPref = typeof PREF_KEYS[number]
 
 // Agents the engine knows how to start with a pinned model and a first message.
-export const PROGRAMS = ['claude', 'codex', 'omp', 'opencode', 'gemini'] as const
+export const PROGRAMS = ['claude', 'codex', 'omp', 'opencode', 'kilo', 'gemini'] as const
 export type Program = typeof PROGRAMS[number]
 // Reasoning effort levels, and how each program takes one (checked against each
 // one's own help: claude --help `--effort low|medium|high|xhigh|max`; omp --help
@@ -131,8 +131,8 @@ export function modelProgram(model: string): 'claude' | 'codex' | 'gemini' | und
 // fix: where to set another one, for the reason.
 export function modelMisfit(program: string, model: string, fix: string): string | undefined {
   const of = modelProgram(model)
-  // OpenCode takes any provider's model, always named provider/model (anthropic/claude-sonnet-4-5).
-  if (program === 'opencode') return OPENCODE_MODEL_RE.test(model) ? undefined : `model ${model} is ${of ? `a ${programName(of)} model` : 'not a provider/model id'}; opencode needs a provider/model id such as anthropic/claude-sonnet-4-5: set ${fix}`
+  // OpenCode (and Kilo) take any provider's model, always named provider/model (anthropic/claude-sonnet-4-5).
+  if (program === 'opencode' || program === 'kilo') return OPENCODE_MODEL_RE.test(model) ? undefined : `model ${model} is ${of ? `a ${programName(of)} model` : 'not a provider/model id'}; ${program} needs a provider/model id such as anthropic/claude-sonnet-4-5: set ${fix}`
   // Gemini: a gemini-* model, an alias (pro, flash) or a router (auto, auto-gemini-3).
   if (program === 'gemini') return of === 'gemini' || model === 'auto' ? undefined : `model ${model} is ${of ? `a ${programName(of)} model` : 'not a Gemini model'}; gemini needs a Gemini model such as gemini-2.5-pro (or auto): set ${fix}`
   if (!of || of === program || (program !== 'claude' && program !== 'codex')) return

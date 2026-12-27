@@ -1,5 +1,6 @@
 // Tasks and the agent runs that work on them. A run's terminal carries
 // wherdr.* labels on herdr-core, so the engine finds it again after a restart.
+import { opencodeLike } from '../agentKind'
 import type { NeedsHuman } from './needsHuman'
 import type { Project } from './project'
 import { SAME_MODEL, checkPrefs, effortArgs, modelMisfit, modelProgram, programName, reviewerCheck, validModel, type ContextSpec, type Program, type TextPref, type WorkflowError, type Prefs, type Step, type Template, type Weight, type Guards } from './workflow'
@@ -259,14 +260,14 @@ export const taskPaths = (home: string, id: string, branch = `task/${id}`, pm = 
 export const TMP_DIR = '.wherdr-tmp'
 // tmp: TMPDIR, the folder's short link (prepareTmp), for sockets made under it.
 // CLAUDE_CODE_TMPDIR keeps the real one: it marks the task's processes (procs.ts).
-// opencode: an OpenCode run's local API password (server-side only, never in
+// opencode: an OpenCode (or Kilo) run's local API password (server-side only, never in
 // the line, a log or the board) and the folders outside its worktree it may
 // write without a permission prompt (outsideDirs).
 // gemini: a Gemini run, which reads its trusted folders (geminiTrust) and
 // wherdr's settings (geminiSettingsFile) from wherdr's files.
-export const agentEnv = (worktree: string, tmpdir: string, opencode?: { password: string, allow: string[] }, gemini = false) => {
+export const agentEnv = (worktree: string, tmpdir: string, opencode?: { password: string, allow: string[], kilo?: boolean }, gemini = false) => {
   const tmp = `${worktree}/${TMP_DIR}`
-  return { DISABLE_AUTOUPDATER: '1', TMPDIR: tmpdir, CLAUDE_CODE_TMPDIR: tmp, NODE_COMPILE_CACHE: tmp, ...(opencode ? opencodeEnv(opencode.password, opencode.allow) : {}),
+  return { DISABLE_AUTOUPDATER: '1', TMPDIR: tmpdir, CLAUDE_CODE_TMPDIR: tmp, NODE_COMPILE_CACHE: tmp, ...(opencode ? opencodeEnv(opencode.password, opencode.allow, opencode.kilo) : {}),
     ...(gemini ? { GEMINI_CLI_TRUSTED_FOLDERS_PATH: geminiTrustFile(worktree), GEMINI_CLI_SYSTEM_SETTINGS_PATH: geminiSettingsFile(worktree) } : {}) }
 }
 // Gemini CLI asks whether to trust its folder, and each --include-directories
@@ -279,20 +280,22 @@ export const geminiSettingsFile = (worktree: string) => `${worktree}/${TMP_DIR}/
 export const geminiTrust = (worktree: string, outside: string[]) =>
   `${JSON.stringify(Object.fromEntries([worktree, ...outside].map(d => [d, 'TRUST_FOLDER'])), null, 2)}\n`
 // OpenCode asks before it touches a folder outside its project (external_directory):
-// these are allowed up front, each with what is in it.
-const opencodeEnv = (password: string, allow: string[]) => ({
-  OPENCODE_DISABLE_AUTOUPDATE: '1',
-  OPENCODE_SERVER_USERNAME: 'opencode',
-  OPENCODE_SERVER_PASSWORD: password,
-  OPENCODE_PERMISSION: JSON.stringify({ external_directory: Object.fromEntries(allow.flatMap(d => [[d, 'allow'], [`${d}/*`, 'allow']])) }),
-})
+// these are allowed up front, each with what is in it. Kilo reads the same
+// variables named KILO_ (its API user set to OpenCode's, so opencodeApi.ts
+// answers both), and KILO_NO_DAEMON keeps it off a running `kilo daemon`, which
+// would serve it instead of its own --port API, without this environment.
+const opencodeEnv = (password: string, allow: string[], kilo = false) => {
+  const p = kilo ? 'KILO' : 'OPENCODE'
+  return { [`${p}_DISABLE_AUTOUPDATE`]: '1', ...(kilo ? { KILO_NO_DAEMON: '1' } : {}), [`${p}_SERVER_USERNAME`]: 'opencode', [`${p}_SERVER_PASSWORD`]: password,
+    [`${p}_PERMISSION`]: JSON.stringify({ external_directory: Object.fromEntries(allow.flatMap(d => [[d, 'allow'], [`${d}/*`, 'allow']])) }) }
+}
 // The folders an OpenCode or Gemini run works in beside its worktree: its task's
 // folder (instructions, files.txt, report.md, the review files) and its context folders.
 export const outsideDirs = (instructions: string, dirs: string[] = []) =>
   [instructions.slice(0, instructions.lastIndexOf('/')), ...dirs].filter(Boolean)
 // The programs that ask before writing outside their worktree judge the link by
 // its own path: it is one more folder they may use (dirArgs, outsideDirs).
-export const tmpDirs = (program: string, link: string | undefined) => (link && (program === 'claude' || program === 'opencode' || program === 'gemini') ? [link] : [])
+export const tmpDirs = (program: string, link: string | undefined) => (link && (program === 'claude' || opencodeLike(program) || program === 'gemini') ? [link] : [])
 // Below this, the machine's /tmp would make the agent's shell commands fail.
 export const MIN_TMP_FREE_KB = 500 * 1024
 // The temp folder script's output: the KB free in /tmp. Unknown: no refusal.
@@ -320,6 +323,7 @@ const quote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`
 // agent.effort: its reasoning effort, passed the way its program takes it (effortArgs).
 // OpenCode: its first message goes with --prompt, its conversation is taken up
 // again with --session (its id is never pinned at launch: opencodeApi.ts finds it).
+// Kilo the same, with --auto: its shell asks for any command off its allowlist.
 // Gemini: its id pinned as Claude's (--session-id, then --resume), its first
 // message with --prompt-interactive, yolo as Codex and omp (GEMINI_OPTS), and
 // its task's folder with the others in its workspace (dirArgs).
@@ -327,15 +331,15 @@ export function agentLine(agent: string | AgentRef & { effort?: string }, model:
   const { program, command, effort } = typeof agent === 'string' ? { program: agent, command: undefined, effort: undefined } : agent
   const own = (program === 'claude' || program === 'gemini') && session ? (session.resume ? ['--resume', session.id] : ['--session-id', session.id])
     : program === 'codex' && session?.resume ? ['resume', session.id]
-      : program === 'opencode' && session?.resume ? ['--session', session.id]
+      : opencodeLike(program) && session?.resume ? ['--session', session.id]
         : program === 'omp' && session?.resume ? [`--resume=${session.id}`] : []
   const said = !session?.resume || !own.length ? [`Read ${instructions} and follow it.${then ? ` ${then}` : ''}`] : session.resume === true ? [] : [session.resume]
   const first = said.length && FIRST_FLAG[program] ? [FIRST_FLAG[program], ...said] : said
   const [exe, ...options] = command ? commandWords(command) : [program]
-  return ['exec', exe!, ...options, ...(program === 'codex' ? CODEX_NO_UPDATE : program === 'gemini' ? GEMINI_OPTS : []), ...dirArgs(program, program === 'gemini' ? outsideDirs(instructions, dirs) : dirs), ...extra, '--model', model, ...effortArgs(program, effort), ...own, ...first].map((s, i) => (i < 2 ? s : quote(s))).join(' ')
+  return ['exec', exe!, ...options, ...(program === 'codex' ? CODEX_NO_UPDATE : program === 'gemini' ? GEMINI_OPTS : program === 'kilo' ? ['--auto'] : []), ...dirArgs(program, program === 'gemini' ? outsideDirs(instructions, dirs) : dirs), ...extra, '--model', model, ...effortArgs(program, effort), ...own, ...first].map((s, i) => (i < 2 ? s : quote(s))).join(' ')
 }
 
-const FIRST_FLAG: Record<string, string> = { opencode: '--prompt', gemini: '--prompt-interactive' }
+const FIRST_FLAG: Record<string, string> = { opencode: '--prompt', kilo: '--prompt', gemini: '--prompt-interactive' }
 const GEMINI_OPTS = ['--approval-mode', 'yolo']
 
 // How a program gets access to folders beside its worktree: the one place that
