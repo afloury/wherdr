@@ -47,12 +47,20 @@ let shownState = { ...herdrState.value, splits: tabSplits.value }
 const st = computed(() => (homeShown.value ? (shownState = { ...herdrState.value, splits: tabSplits.value }) : shownState))
 const coreHint = computed(() => coreNoticeHint(st.value.errorKind))
 const agents = computed(() => st.value.panes)
-// Mounted only while the list is shown: mounting again reads at once.
+// Home's first reads, sent as soon as the list shows, not once herdr-core's state
+// is in: the sections, which render only then, use them (homeReadFresh).
+const HOME_READS = { quotas: reloadQuotas, alfred: loadAlfred, coordinators: () => loadCoordinators(), handle: readHandle, agents: loadTaskAgents }
+function readHomeSections(sections: (keyof typeof HOME_READS)[]) {
+  for (const k of sections) { noteHomeRead(k); void HOME_READS[k]() }
+}
+// Mounted only while the list is shown: mounting again reads at once (Alfred, the
+// coordinators and the tasks to review only until in: their sections then poll).
 const HomePollers = defineComponent({
   name: 'HomePollers',
   setup() {
     useQuotaLoader()
     useTaskAgentsLoader()
+    onMounted(() => { if (!locked.value) readHomeSections((['alfred', 'coordinators', 'handle'] as const).filter(k => homeFirstLoad[k] !== 'ok')) })
     return () => null
   },
 })
@@ -72,7 +80,7 @@ watch(savedHome, v => (v ? showSavedSections(v.sections, v.quotas) : forgetSaved
 const homeLate = ref(false)
 let homeDeadline: ReturnType<typeof setTimeout> | undefined
 const armHomeDeadline = () => { clearTimeout(homeDeadline); homeLate.value = false; homeDeadline = setTimeout(() => { homeLate.value = true }, HOME_LOAD_DEADLINE) }
-// Counted from when the sections can read: herdr-core in, the list shown (its pollers mounted).
+// Counted from when the sections can show: herdr-core in, the list shown (its pollers mounted).
 watch([() => st.value.ok, homeShown], ([ok, shown]) => { if (ok && shown && !homeListReady.value) armHomeDeadline() }, { immediate: true })
 onBeforeUnmount(() => clearTimeout(homeDeadline))
 const listShown = computed(() => homeListReady.value || (offlineView.value && netDown.value))
@@ -82,23 +90,19 @@ const listShown = computed(() => homeListReady.value || (offlineView.value && ne
 // Nor while the last known list shows under "Connecting…".
 const homeLoadError = computed(() => linkShown.value && st.value.ok && !(homeFromDevice.value && connecting.value) && !homeSectionsLoaded() && (homeLoadEnded() || homeLate.value))
 watchEffect(() => { if (!homeListReady.value && st.value.ok && (homeFromDevice.value || (!offlineView.value && (homeSectionsLoaded() || homeLoadError.value)))) homeListReady.value = true })
-function retryHomeLoad() {
-  resetHomeLoad()
+function retryHomeLoad(failedOnly = false) {
+  const again = resetHomeLoad(failedOnly)
   armHomeDeadline()
-  const p = homeFirstLoad
-  if (p.alfred !== 'ok') loadAlfred()
-  if (p.coordinators !== 'ok') loadCoordinators()
-  if (p.agents !== 'ok') loadTaskAgents()
-  if (p.quotas !== 'ok') reloadQuotas()
-  homeRetryTick.value++
+  readHomeSections(again)
 }
 // Every section not in yet (failed, or still pending: a read sent offline may
 // fail only later) reads again when the live link comes up and on every wake
 // (visible, pageshow, online, focus): no Try again and no wait for the next
 // poll once the network is back.
+// A link up at its first try proves the network was there: reads still on their way are left to end.
 // Over the list kept on this device linkShown is already up: the socket itself counts.
-watch([linkShown, socketWake, () => homeFromDevice.value && eventsOpen.value], ([up]) => {
-  if (up && homeShown.value && !homeSectionsLoaded()) retryHomeLoad()
+watch([linkShown, socketWake, () => homeFromDevice.value && eventsOpen.value], ([up, wake], [, lastWake]) => {
+  if (up && homeShown.value && !homeSectionsLoaded()) retryHomeLoad(wake === lastWake && linkFirstTry())
 })
 const homeSkeleton = useDelayedFlag(computed(() => !listShown.value && !homeLoadError.value && !(linkShown.value && !st.value.ok && !!st.value.error)))
 const counts = computed(() => tabCounts(...counted(projectFocus.value), machineBarSelection.value))
@@ -597,7 +601,7 @@ function resetListWidth() {
       <MachineQuotaBlocks v-if="!oneMachine" :blocks="machineQuotaBlocks" />
       </template>
 
-      <SettingsSkeleton v-if="homeLoadError" :error="homeLoadErrorText()" @retry="retryHomeLoad" />
+      <SettingsSkeleton v-if="homeLoadError" :error="homeLoadErrorText()" @retry="retryHomeLoad()" />
       <HomeSkeleton v-else-if="homeSkeleton" />
       <!-- Mounted while hidden: each section reads its data, shown once all have. -->
       <div v-show="listShown && !homeSkeleton" data-testid="home-sections">

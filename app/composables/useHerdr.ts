@@ -665,6 +665,9 @@ export function reconnectEvents() {
   connectEvents()
 }
 
+// Sockets tried since the app opened or locked.
+let evTries = 0
+export const linkFirstTry = () => evTries === 1
 export function connectEvents() {
   clearTimeout(evTimer)
   if (locked.value) return
@@ -672,6 +675,7 @@ export function connectEvents() {
   clearTimeout(evHandshake)
   clearTimeout(evFirst)
   eventProbe.cancel()
+  evTries++
   const ws = new WebSocket(`${wsBase()}/ws/events`)
   evWs = ws
   evFed = evOld = false
@@ -860,6 +864,7 @@ export function showLock() {
   clearTimeout(evTimer)
   setNetDown(false)
   booted = false
+  evTries = 0
 }
 
 // App opening or back in the foreground: a server that accepts the connection
