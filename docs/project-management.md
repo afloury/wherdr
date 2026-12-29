@@ -2786,10 +2786,13 @@ worktree first, so no `git worktree prune` forgets it: one a removal left
 halfway, its tracked files only deleted, is finished by the next sweep; one
 with a file changed or added stays, as one locked by you does.
 
-A worktree you removed yourself is done too: with commits left on its branch,
-the log says *its worktree was already gone; its branch task/WHR-9 stays*. A
-branch another worktree uses stays as well (*removed its worktree (612 MB
-freed); its branch task/WHR-9 stays, in use in* that folder).
+A worktree you removed yourself is done too: what still works in it is killed
+and git forgets it, so its branch can be checked out again. A branch with
+commits neither pushed nor merged is never deleted, and the log counts them:
+*its worktree was already gone; its branch task/WHR-9 stays, with 3 commits
+neither pushed nor merged*. A branch another worktree uses stays as well
+(*removed its worktree (612 MB freed); its branch task/WHR-9 stays, in use in*
+that folder).
 
 ### Processes an agent leaves behind
 
