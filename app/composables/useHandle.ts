@@ -4,6 +4,7 @@
 // the same tick is on its way shares it; a later response never replaces a
 // newer one's.
 import type { ToHandle } from '#shared/pm/board'
+import { saveHomeSection } from '~/utils/offlineCache'
 
 export const handleTasks = ref<ToHandle[]>([])
 // Read once at least: until then the coordinators' rows keep the server's own counts.
@@ -17,7 +18,15 @@ export function readHandle(): Promise<boolean> {
   if (reading?.tick === tick) return reading.done
   const n = ++sent
   const done = api<ToHandle[]>('/api/pm/handle', undefined, homeReadSignal())
-    .then((v) => { if (n === sent) { handleTasks.value = Array.isArray(v) ? v : []; handleLoaded.value = true } return true }, () => false)
+    .then((v) => {
+      if (n === sent) {
+        const next = Array.isArray(v) ? v : []
+        handleTasks.value = next
+        handleLoaded.value = true
+        saveHomeSection('handle', next)
+      }
+      return true
+    }, () => false)
     .finally(() => { if (reading?.done === done) reading = undefined })
   reading = { tick, done }
   return done
