@@ -293,6 +293,7 @@ const ASK_LABEL: Record<WaitKind, [string, string]> = { question: ['Its agent as
    (order), under the step's status and Send back, and at the bottom of a short tab.
    While a field of the sheet is typed in, it hides (below). */
 @media (max-width: 699px) {
+  .todo :deep(.prompt-detail-code.collapsed) { max-height: calc(3 * 1.5em + 16px); }
   .todo-shot img { max-height: 26vh; }
   .todo-actions .task-sheet-actions > * { flex: 1 1 auto; justify-content: center; }
   :global(.hw-sheet > [data-slot="body"]:not(.typing):has(.todo-actions > .todo-buttons:not(:empty))) { padding-bottom: 0; }

@@ -327,7 +327,7 @@ onBeforeUnmount(() => { headerSize?.disconnect(); headerKids?.disconnect() })
           <BranchLine v-if="branchOf(c)" :line="branchOf(c)!" compact />
           <!-- A merge stuck on its worker (even in Your turn): no spinner, the sheet's Start the worker. -->
           <span v-if="c.mergeStuck" class="board-badge" :title="tl(c.mergeStuck)" data-testid="board-merge-stuck"><UIcon name="i-lucide-triangle-alert" aria-hidden="true" />{{ tl('Merge waits for its worker') }}</span>
-          <span v-else-if="turnOf(c)" class="board-badge" data-testid="board-badge">{{ turnOf(c) }}</span>
+          <span v-else-if="turnOf(c)" class="board-badge board-turn" data-testid="board-badge">{{ turnOf(c) }}</span>
           <EndsItself v-if="c.asks?.until !== undefined" :until="c.asks.until" class="board-status wait" />
           <!-- An accepted merge on its way: Merging until it ends, what it waits for on the status line above (none while its checks are red). -->
           <span v-else-if="c.merging" class="board-badge board-merging" role="status" :aria-label="`${tl('Merging')}: ${c.merging}`" data-testid="board-merging"><UIcon name="i-lucide-loader-circle" class="spin" aria-hidden="true" />{{ tl('Merging') }}</span>
@@ -423,6 +423,8 @@ onBeforeUnmount(() => { headerSize?.disconnect(); headerKids?.disconnect() })
 .board-skel-line.small { height: 11px; margin: 4px 0 2px; }
 .board-card-head { display: flex; align-items: center; gap: 8px; }
 .board-status { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--muted); }
+/* A long command asked for: its start, the whole on the sheet. */
+.board-turn { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; }
 .board-status.wait { color: var(--working); }
 .board-merging { display: inline-flex; align-items: center; gap: 4px; border-color: var(--working); color: var(--working); }
 .board-merging .spin { animation: spin .8s linear infinite; }
