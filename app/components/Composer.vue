@@ -965,7 +965,7 @@ defineExpose({
         <UChatPromptSubmit
           :status="stopMode ? 'streaming' : 'ready'" :disabled="sendDisabled"
           color="primary" variant="solid" streaming-color="neutral" streaming-variant="solid" streaming-icon="i-herdr-stop" size="sm"
-          class="prompt-send" :class="{ stop: stopMode, pressed: sendPressed }" :aria-label="stopMode && shellRun ? tl('Cancel the command', 'Annuler la commande') : waitingFor ? t('Do not send') : t(stopMode ? 'Stop the agent' : 'Send')"
+          class="prompt-send" :class="{ stop: stopMode, pressed: sendPressed || (stopMode && interrupting === 'running') }" :aria-label="stopMode && shellRun ? tl('Cancel the command', 'Annuler la commande') : waitingFor ? t('Do not send') : t(stopMode ? 'Stop the agent' : 'Send')"
           @mousedown.prevent @click="onSubmitClick" @stop="interrupt"
           @touchstart="sendTap.start" @touchend="sendTap.end" @touchcancel="sendTap.cancel"
         />

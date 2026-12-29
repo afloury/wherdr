@@ -32,7 +32,7 @@ import type { AutomationProposal } from '#shared/pm/automations'
 import { proposalSpot, type PlacedBlock } from '~/utils/proposalPlace'
 import { liveRunSpot } from '~/utils/liveRunPlace'
 import { OMP_CONSOLE_SHOWN, isOmpGroup, ompConsoleRows, ompTotalMs, ompWall, shellView } from '~/utils/ompTool'
-import { keepIfSame, keyedMemo, weakMemo } from '~/utils/keepIfSame'
+import { keepEach, keepIfSame, keyedMemo, sameData, weakMemo } from '~/utils/keepIfSame'
 import { duplicateImages } from '#shared/imageDupes'
 import { PLACE_LABELS, stripPosition, type PathFound } from '#shared/filePaths'
 import { pathDisplayName } from '#shared/attachments'
@@ -387,8 +387,9 @@ const msOf = (it: { ts?: string | null }) => (it.ts ? { ms: new Date(it.ts).getT
 const turnOpens = (b: PlacedBlock) => fromUser(b as Block) || b.k === 'wake'
 // When a block was written (a thought's or a job's ms is its duration).
 const blockTime = (b: PlacedBlock) => (b.k === 'thinking' || b.k === 'job' ? undefined : b.ms)
-const proposalCards = computed(() => {
-  const c = coord.value, cards = new Map<string, { key: string, answer?: ProposalAnswer, auto?: AutomationProposal }[]>()
+type PlacedCards = Map<string, { key: string, answer?: ProposalAnswer, auto?: AutomationProposal }[]>
+const proposalCards = computed<PlacedCards>((old) => {
+  const c = coord.value, cards: PlacedCards = new Map()
   const place = (at: number | undefined, key: string, more: { answer?: ProposalAnswer, auto?: AutomationProposal } = {}) => {
     const spot = at === undefined ? null : proposalSpot(blocks.value, at, turnOpens, blockTime)
     if (spot !== null) cards.set(spot, [...cards.get(spot) ?? [], { key, ...more }])
@@ -397,7 +398,8 @@ const proposalCards = computed(() => {
   if (c?.proposal) place(c.proposal.at, 'pending')
   // Its automation proposals (AutomationProposalCard), the same way.
   c?.automationProposals?.forEach(p => place(p.at, `auto:${p.id}`, { auto: p }))
-  return cards
+  // Read by every reply's row: a new Map only when a card changed.
+  return old && sameData([...old], [...cards]) ? old : cards
 })
 const proposalKey = computed(() => [...proposalCards.value].find(([, l]) => l.some(x => !x.answer && !x.auto))?.[0] ?? null)
 // The user's request it follows: the last message they sent before the card.
@@ -939,7 +941,7 @@ const steadyList = computed(() => steadyItems(chatItems.value))
 // The guard keeps a list the reads just emptied: no empty state over it either.
 const holding = computed(() => steadyList.value !== chatItems.value)
 const shownUnavailable = computed(() => (holding.value ? null : unavailable.value))
-const blocks = computed<Block[]>(() => {
+const blocks = computed<Block[]>((old) => {
   const out: Block[] = []
   const list = steadyList.value
   let tools: ChatItem[] = []
@@ -1100,15 +1102,17 @@ const blocks = computed<Block[]>(() => {
   }
   const recap = out.findLast(b => b.k === 'recap')
   if (recap?.k === 'recap') recap.latest = true
-  return foldWakes(out)
+  // `html` comes from the text: comparing it would render every reply.
+  return keepEach(old, foldWakes(out), 'html')
 })
+const blockByKey = computed(() => new Map(blocks.value.map(b => [b.key, b])))
 // Blocks inside a closed fold (a wake's turn, a run of routine wakes) stay
 // hidden, except while searching: search reads the text on screen.
 const searching = computed(() => searchOpen.value && search.q.trim().length >= 2)
 const shownBlocks = computed(() => (searching.value ? visibleBlocks.value : visibleBlocks.value.filter(b => !b.in || b.in.every(isOpen))))
 // Opens the folds around a block (a reply to show, a search result).
 async function openFolds(key: string) {
-  const b = blocks.value.find(x => x.key === key)
+  const b = blockByKey.value.get(key!)
   if (!b?.in?.length) return
   b.in.forEach(k => setOpen(k, true))
   await nextTick()
@@ -1227,7 +1231,7 @@ const quotable = (b: Block | null | undefined) => (b && (b.k === 'assistant' || 
 // shown on it, and its code.
 const sourceAt = (el: Element | null) => {
   const key = el?.closest<HTMLElement>('[data-hit-key]')?.dataset.hitKey
-  const b = key ? quotable(blocks.value.find(x => x.key === key)) : null
+  const b = key ? quotable(blockByKey.value.get(key!)) : null
   return { time: b?.time ?? null, id: b?.rid ?? null }
 }
 // What a button of a reply refers to: a row of a decision table, the whole
@@ -1240,7 +1244,7 @@ function refOf(el: HTMLElement): Reference | null {
   return el.dataset.q ? pointRef(el.dataset.q, time, id) : null
 }
 function replyTo(key: string) {
-  const b = quotable(blocks.value.find(x => x.key === key))
+  const b = quotable(blockByKey.value.get(key!))
   if (!b) return
   quote(messageRef(b.text, b.time, b.rid))
 }
@@ -1318,7 +1322,7 @@ function syncQuoted() {
 // way counts (no second answer); cancelled, the card is live again.
 function choiceRef(btn: HTMLElement): Reference | null {
   const key = btn.closest<HTMLElement>('[data-hit-key]')?.dataset.hitKey
-  const b = key ? blocks.value.find(x => x.key === key) : null
+  const b = key ? blockByKey.value.get(key!) : null
   if (!b || b.k !== 'assistant') return null
   if (btn.dataset.q) return pointRef(btn.dataset.q, b.time, b.rid)
   // Quoted to the message: a card after the first adds its rank (utils/questionReply.ts markChoices).
@@ -1537,7 +1541,8 @@ watch([runsHere, items, claudeQueued], ([runs, list, queued]) => {
   const next = settleRuns(holdRuns(runs, queued ? queued.split('\0') : [], now), list, now)
   if (next.some((r, i) => r !== runs[i])) codeRuns.value = { ...codeRuns.value, [props.pane.id]: next }
 }, { immediate: true })
-const runButtons = computed(() => runMarks(runsHere.value))
+// The same object while no mark changed: a new one rewrites every Run button of the conversation.
+const runButtons = computed<Record<string, RunMark>>(old => keepIfSame(old, runMarks(runsHere.value)))
 // The "!" command running now, as the card the transcript will show: what the
 // screen reads (Claude: its output so far), or else the command just sent
 // with Run, timed from the click.
@@ -1784,7 +1789,7 @@ const carried = new Map<string, CarriedBubble>()
 let lastBubbles: Bubble[] = []
 let lastUsers = new Set<string>()
 watch(paneId, () => { carried.clear(); lastBubbles = []; lastUsers = new Set() })
-const listBlocks = computed<Block[]>(() => {
+const listBlocks = computed<Block[]>((old) => {
   const shown = skeleton.value || shownUnavailable.value ? [] : shownBlocks.value
   const users = shown.filter(b => b.k === 'user')
   const now = queuedBubbles.value
@@ -1796,7 +1801,7 @@ const listBlocks = computed<Block[]>(() => {
     const c = b.k === 'user' ? carried.get(b.key) : undefined
     return c && b.k === 'user' ? { ...b, vkey: `q:${c.id}`, srcs: c.srcs.length === b.srcs.length ? c.srcs : b.srcs } : b
   })
-  return out.concat(now.map(q => ({ k: 'user' as const, key: `q:${q.id}`, vkey: `q:${q.id}`, text: q.body, pasted: q.pasted, srcs: q.srcs, files: q.files, time: null, at: null, ts: null, reply: q.reply, origin: q.origin, wake: null, pending: q })))
+  return keepEach(old, out.concat(now.map(q => ({ k: 'user' as const, key: `q:${q.id}`, vkey: `q:${q.id}`, text: q.body, pasted: q.pasted, srcs: q.srcs, files: q.files, time: null, at: null, ts: null, reply: q.reply, origin: q.origin, wake: null, pending: q }))), 'html')
 })
 // A "!" command still running sits above the messages sent while it runs.
 const firstBubble = computed(() => (queuedBubbles.value[0] ? `q:${queuedBubbles.value[0].id}` : null))
@@ -2231,7 +2236,7 @@ defineExpose({ scrollToEnd, reload: () => setTimeout(loadChat, 400), focusSearch
             </div>
           </template>
           <!-- The conversation, then the messages still on their way: one keyed list, so a bubble keeps its element until the transcript has it. -->
-          <template v-for="b in listBlocks" :key="(b.k === 'user' && b.vkey) || b.key">
+          <ChatRow v-for="row in listBlocks" :key="(row.k === 'user' && row.vkey) || row.key" v-slot="{ b }" :b="row">
               <!-- "!" command running, with messages written after it started: above them. -->
               <ChatShellRun v-if="runAt(b.key)" :tool="liveRun!" :agent="agent" live />
               <Transition name="new-sep"><div v-if="b.key === freshKey" class="day-sep new-sep" data-testid="new-sep"><span>{{ t('New') }}</span></div></Transition>
@@ -2337,7 +2342,7 @@ defineExpose({ scrollToEnd, reload: () => setTimeout(loadChat, 400), focusSearch
                   <ReadAloudButton :id="`${paneId}:${b.key}`" :text="b.text" />
                   <MsgStamp v-if="b.ts" :ts="b.ts" />
                 </div>
-                <template v-if="coord"><template v-for="p in proposalCards.get(b.key)" :key="p.key"><AutomationProposalCard v-if="p.auto" :p="p.auto" /><ProposalCard v-else :c="coord" :answer="p.answer" :can-goto="!p.answer && !!proposalSaidKey" @goto="gotoOrigin(proposalSaidKey)" /></template></template>
+                <template v-for="p in proposalCards.get(b.key)" :key="p.key"><AutomationProposalCard v-if="p.auto" :p="p.auto" /><ProposalCard v-else-if="coord" :c="coord" :answer="p.answer" :can-goto="!p.answer && !!proposalSaidKey" @goto="gotoOrigin(proposalSaidKey)" /></template>
               </template>
 
               <UChatReasoning v-else-if="b.k === 'thinking'" class="omp-thinking" :text="b.text"
@@ -2419,10 +2424,10 @@ defineExpose({ scrollToEnd, reload: () => setTimeout(loadChat, 400), focusSearch
               </div>
 
               <!-- omp / pi: a console, "OMP · N ACTIONS · Σ time" (or "PI" for pi), one line per call. -->
-              <div v-else-if="b.k === 'tools' && isOmpGroup(b.list)" class="tools omp-console" :class="{ live: b.live }" :data-agent="pane.agent || undefined">
+              <div v-else-if="b.k === 'tools' && isOmpGroup(b.list)" class="tools omp-console" :class="{ live: b.live }" :data-agent="agent || undefined">
                 <span class="fx-ring omp-ring" aria-hidden="true"><span class="fx-spin" /></span>
                 <div class="omp-console-head">
-                  <span class="omp-console-title">{{ pane.agent === 'pi' ? 'pi' : 'omp' }}</span>
+                  <span class="omp-console-title">{{ agent === 'pi' ? 'pi' : 'omp' }}</span>
                   <span>{{ b.list.length }} {{ t('actions') }}</span>
                   <span v-if="ompTotalMs(b.list)" class="omp-console-total">Σ {{ ompWall(ompTotalMs(b.list)) }}</span>
                 </div>
@@ -2467,7 +2472,7 @@ defineExpose({ scrollToEnd, reload: () => setTimeout(loadChat, 400), focusSearch
                 </UChatTool>
                 <MsgThumbs v-for="(srcs, j) in hiddenToolImages(b)" :key="`h${j}`" class="tool-thumbs" :srcs="srcs" :max="TOOL_THUMB_MAX" :offline="readOnly" :dupes="dupeSrcs" />
               </div>
-          </template>
+          </ChatRow>
           <template v-if="!shownUnavailable">
             <template v-if="coord"><template v-for="p in proposalCards.get('')" :key="p.key"><AutomationProposalCard v-if="p.auto" :p="p.auto" /><ProposalCard v-else :c="coord" :answer="p.answer" :can-goto="!p.answer && !!proposalSaidKey" @goto="gotoOrigin(proposalSaidKey)" /></template></template>
             <div v-if="loadError" class="chat-empty"><p>{{ loadError }}</p></div>
