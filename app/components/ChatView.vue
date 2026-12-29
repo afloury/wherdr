@@ -210,7 +210,7 @@ async function apply(update: () => void, keepScroll = false) {
   // A reset crossed the tick: the new conversation owns the bookkeeping.
   if (staleGen(gen)) return
   rendered.value = true
-  if (hiddenBlocks.value) revealLater()
+  if (blocksToSettle()) revealLater()
   // Back to a conversation already read: same position (see readingPosition.ts),
   // once its session is known; further up than what is shown: everything first.
   let restoreTop: number | null = null
@@ -336,7 +336,7 @@ function onScroll() {
   lastTop = b.scrollTop
   if (!stick) findAnchor()
   // Infinite scrolling upwards: the blocks not shown yet, then the older pages.
-  if (hiddenBlocks.value) { if (b.scrollTop < 1500) revealMore(MORE_BLOCKS * 2) }
+  if (hiddenBlocks.value) { if (b.scrollTop < 1500) revealMore(MORE_BLOCKS * 2); if (!stick) revealLater() }
   else if (b.scrollTop < 400 && rendered.value) loadOlder()
 }
 // The jump button (UChatMessages) follows the end again at once, even while it grows.
@@ -376,8 +376,22 @@ function keepAnchor() {
 // show them all first. `shown` counts the blocks rendered from the bottom.
 const FIRST_BLOCKS = 30
 const MORE_BLOCKS = 10
+// While following the end, only the last KEEP_BLOCKS stay rendered (some 25 phone screens): past
+// KEEP_MAX the ones above go, LET_GO at a time. Each update costs by what is on the page, and a
+// long conversation held back the taps on Stop (WHR-1022). Scrolling up brings them back.
+const KEEP_BLOCKS = 80
+const KEEP_MAX = 110
+const LET_GO = 100
 const shown = ref(Infinity)
 const hiddenBlocks = computed(() => Math.max(0, blocks.value.length - shown.value))
+// What the page still has to do about it: blocks to render (+) or to let go (-).
+function blocksToSettle() {
+  const drawn = blocks.value.length - hiddenBlocks.value
+  if (!stick || held || jumping || searchOpen.value) return hiddenBlocks.value ? MORE_BLOCKS : 0
+  if (drawn > KEEP_MAX || (letting && drawn > KEEP_BLOCKS)) return -Math.min(LET_GO, drawn - KEEP_BLOCKS)
+  return hiddenBlocks.value ? Math.max(0, Math.min(MORE_BLOCKS, KEEP_BLOCKS - drawn)) : 0
+}
+let letting = false
 const visibleBlocks = computed(() => (hiddenBlocks.value ? blocks.value.slice(hiddenBlocks.value) : blocks.value))
 // A coordinator's workflow changes: each card (ProposalCard) under the last
 // reply of the turn that proposed it (utils/proposalPlace.ts), the one waiting
@@ -426,21 +440,28 @@ async function revealMore(n: number) {
   if (b) b.scrollTop = b.scrollHeight - fromBottom
 }
 const revealAll = () => revealMore(Infinity)
-// The next few, once the page is idle (not while scrolling: a block added above
-// would stop an iPhone's momentum).
+// The next few to render or let go, once the page is idle (not while scrolling: a block
+// added above would stop an iPhone's momentum).
 function revealLater() {
   if (revealTimer || unmounted) return
   revealTimer = true
   const run = () => {
     revealTimer = false
-    if (unmounted || !hiddenBlocks.value) return
+    if (unmounted) return
+    const n = blocksToSettle()
+    letting = n < 0
+    if (!n) return
     // Keep the first visible commit small even when the skeleton's minimum
     // duration outlasts the network response.
-    if (skeleton.value || Date.now() - lastScroll < 400 || document.hidden) return revealLater()
-    revealMore(MORE_BLOCKS).then(() => { if (hiddenBlocks.value) revealLater() })
+    // (Following the end scrolls all the time: only the reader's own gesture holds back letting go.)
+    if (skeleton.value || (n < 0 ? hasGesture() : Date.now() - lastScroll < 400) || document.hidden) return revealLater()
+    if (n < 0) shown.value = blocks.value.length - hiddenBlocks.value + n
+    ;(n < 0 ? nextTick() : revealMore(n)).then(() => { if (blocksToSettle()) revealLater(); else letting = false })
   }
   const idle = (globalThis as { requestIdleCallback?: (f: () => void, o?: { timeout: number }) => number }).requestIdleCallback
-  if (idle) idle(run, { timeout: 3000 })
+  // Letting go does not wait for an idle moment: a page this full has none.
+  if (blocksToSettle() < 0) setTimeout(run, 100)
+  else if (idle) idle(run, { timeout: 3000 })
   else setTimeout(run, 250)
 }
 function interruptThought() { activeThought.value = null }

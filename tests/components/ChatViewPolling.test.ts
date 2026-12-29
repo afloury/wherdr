@@ -200,6 +200,43 @@ describe('conversation blocks', () => {
   })
 })
 
+// WHR-1022: with 1,400 blocks drawn, each update held a tap on Stop for up to 3 s on a phone.
+describe('a long conversation', () => {
+  afterEach(() => { vi.useRealTimers(); reply = polling; herdrState.value = { ok: false, workspaces: [], panes: [] } })
+
+  it('draws its last 80 blocks while following the end, all of them once scrolled up, and lets go again', async () => {
+    const many = (n: number): ChatItem[] => Array.from({ length: n }, (_, i) => ({ role: 'user', text: `Note ${i}`, ts: new Date(Date.UTC(2026, 0, 1, 0, i)).toISOString() }))
+    let n = 150
+    reply = () => ({ ...polling(), token: `long-${n}`, items: many(n) })
+    current.value = idle
+    herdrState.value = { ok: true, workspaces: [], panes: [idle] }
+    vi.useFakeTimers()
+    const w = await mountSuspended(defineComponent({ render: () => h(UApp, null, () => h(ChatView, { pane: current.value, localQueued: [] })) }))
+    try {
+      const drawn = () => w.findAll('.msg-user').length
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(w.find('.chat').text()).toContain('Note 149')
+      expect(drawn()).toBe(80)
+
+      const box = w.find('.chat')
+      Object.defineProperties(box.element, { scrollHeight: { value: 9000 }, clientHeight: { value: 500 } })
+      await box.trigger('wheel', { deltaY: -50 })
+      box.element.scrollTop = 4000
+      await box.trigger('scroll')
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(drawn()).toBe(150)
+
+      box.element.scrollTop = 8500
+      await box.trigger('scroll')
+      n = 151
+      await vi.advanceTimersByTimeAsync(8000)
+      expect(w.find('.chat').text()).toContain('Note 150')
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(drawn()).toBe(80)
+    } finally { w.unmount() }
+  })
+})
+
 describe('sent message typed into the agent', () => {
   afterEach(() => { reply = polling; herdrState.value = { ok: false, workspaces: [], panes: [] } })
 
