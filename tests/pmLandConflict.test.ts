@@ -13,6 +13,7 @@ import { mechanicTick } from '../server/utils/pmMechanic'
 import type { PmLaunchDeps } from '../server/utils/pmLaunch'
 import { dueText, runsNow } from '../shared/pm/advance'
 import { cardOf, cardStatus } from '../shared/pm/board'
+import { agentBack, handFix } from '../shared/pm/release'
 import { taskPlan, type Task } from '../shared/pm/run'
 import { nextMove } from '../shared/pm/mechanic'
 import { taskGuards } from '../shared/pm/actions'
@@ -170,6 +171,43 @@ it('a conflict still there after two tries goes to the coordinator and the user,
   expect(await step()).toBe('land') // never sent a third time by the engine
   await userStep(deps, ID)
   expect(await step()).toBe('work')
+})
+
+// The failed landing handed to the worker (tell --fix, Ask the agent to fix it), which merges dev and adds a commit; then the engine's retry.
+const fixedByHand = async () => {
+  const t = await task()
+  await store.saveTask({ ...t, step: agentBack(handFix(await planNow(), t.step, 'base', 1)!) })
+  resolve('a.txt', 'both\n')
+  const head = commit(wt, 'server.ts', 'new\n')
+  await stepAction(deps, ID, 'engine')
+  return head
+}
+
+it('once the tries are spent the user\'s press ends: a later fix never lands on their branch without a new one', async () => {
+  await atLanding('guarded')
+  theirs('a.txt', 'theirs\n')
+  await userStep(deps, ID)
+  for (const text of ['a\n', 'b\n']) {
+    const head = commit(wt, 'a.txt', text)
+    await report(head); await pass(head)
+    await engineLands()
+  }
+  expect((await task()).step!.landYes).toBeUndefined()
+  await fixedByHand()
+  const s = (await task()).step!
+  expect([await step(), s.done, s.yourTurn!.error]).toEqual(['land', undefined, 'dev is protected: only you may merge into it'])
+})
+
+it('a landing on a kept press sends commits newer than the review to it first', async () => {
+  const reviewed = await atLanding('guarded')
+  theirs('a.txt', 'theirs\n')
+  const t = await task(), error = 'land: conflict in a.txt' // blocked before the update, fixed by its worker since
+  await store.saveTask({ ...t, step: { ...t.step!, acting: undefined, yourTurn: { reason: 'action', badge: error, error } } })
+  const head = await fixedByHand()
+  expect([await step(), (await task()).step!.rereview]).toEqual(['review', { since: reviewed, head }])
+  await pass(head)
+  await engineLands()
+  expect((await task()).step).toMatchObject({ done: true })
 })
 
 it.each(['engine', 'user', 'guarded'] as const)('a task blocked before the update (%s) is picked up by the engine\'s pass', async (who) => {

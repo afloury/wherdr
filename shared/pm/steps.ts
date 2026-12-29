@@ -500,7 +500,7 @@ export function onEvent(plan: PlannedStep[], state: StepState, ev: StepEvent, no
       // The user's press counts the mechanical refusals afresh; the engine running it again does not.
       // So does it count the send-backs. A landing blocked on a conflict before wherdr sent those
       // to the worker, run again by the engine: its user had pressed it, and that press is kept.
-      const pressed = ev.engine && usersLanding(step) && !state.landYes && WORKERS_ERROR.test(state.yourTurn?.error ?? '')
+      const pressed = ev.engine && usersLanding(step) && !state.landYes && !state.backs?.[step.id] && WORKERS_ERROR.test(state.yourTurn?.error ?? '')
       state = { ...state, caughtUp: undefined, ...(ev.engine ? {} : { goesOn: undefined, ...noBacks(state, step), ...(step.action?.kind === 'git.land' ? { landYes: undefined, lookAgain: undefined } : {}) }), ...(pressed ? { landYes: landYes(plan, state) } : {}) }
       // Accept is an approval that stays, at the reviewed commit, whatever the PR's state
       // (a conflict, behind, checks running or red, its worker ended): the task leaves
@@ -594,9 +594,10 @@ export function onEvent(plan: PlannedStep[], state: StepState, ev: StepEvent, no
         effects.push({ kind: 'log', text: `${step.id}: ${error}: no need to press again, it merges by itself on the user's approval once the PR is ready` })
         return { state: { ...state, proofs, acting: undefined, watch: undefined, goesOn: { why: error, at: now, n: held + 1 } }, effects }
       }
-      // The step stays open; the badge says what went wrong.
+      // The step stays open; the badge says what went wrong. Its tries spent, a landing's kept press ends:
+      // whatever fixes it later, a branch only the user may land on waits for a new one.
       const badge = failureText(step, error, proofLink(plan, state))
-      return { state: { ...state, acting: undefined, watch: undefined, yourTurn: { reason: 'action', badge, ...(error ? { error } : {}) } }, effects }
+      return { state: { ...state, ...(landed ? { landYes: undefined } : {}), acting: undefined, watch: undefined, yourTurn: { reason: 'action', badge, ...(error ? { error } : {}) } }, effects }
     }
     case 'back': {
       const back = sendBackTo(plan, state.at)

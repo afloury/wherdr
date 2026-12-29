@@ -2405,7 +2405,8 @@ the mechanical blocks itself and wakes it only when that fails:
   kept, on a protected branch too: it lands by itself, and you look again only
   if the task's own interface files changed since, or on new screenshots. The
   same conflict a third time in a row wakes the coordinator and comes to Tasks
-  to review (*The branch conflicts with dev*). A task blocked this way by an
+  to review (*The branch conflicts with dev*); your earlier press ends there, so
+  a landing only you may do waits for a new one. A task blocked this way by an
   older version is picked up too;
 - **a push, a PR or a merge that needs its worker** (uncommitted changes, a
   conflict with the branch's own remote): sent back to it the same way, twice in
