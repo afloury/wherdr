@@ -343,7 +343,11 @@ nothing can be changed (a blank form saved would wipe every field).
     or runs past the *Time limit* (then ended with all it started)
     leaves no entry, is not tried again for that lockfile for a day, and the
     task runs the command in its own worktree instead (*install cache not
-    built*); so does a task whose branch changed the lockfile. *Share no folder* shares none (`"share": []`): the setup
+    built*, with the reason: its exit code, its time limit, or what refused the
+    call); so does a task whose branch changed the lockfile. As the build has
+    no sources, a project whose `prepare` or `postinstall` script needs them
+    fails there: add `--ignore-scripts` to the setup command (such as
+    `npm ci --ignore-scripts`), and have the worker run the scripts it needs. *Share no folder* shares none (`"share": []`): the setup
     command then runs for every new task.
   - *Setup command*: run in the worktree, such as `npm ci --prefer-offline`,
     when a folder could not be shared (the task's branch changed the lockfile,

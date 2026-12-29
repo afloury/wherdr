@@ -305,7 +305,10 @@ export async function prepareGemini(deps: Pick<CoreAdminDeps, 'call'>, on: strin
 const NOT_FOUND = '127' // the shell found no such program: starting again cannot help
 
 export const EXEC_TIMEOUT_SECS = 60
+export const EXEC_MAX_SECS = 600 // herdr-core refuses a machine.exec above it
 export async function exec(deps: Pick<CoreAdminDeps, 'call'>, on: string | undefined, script: string, args: string[], input?: string, timeout = EXEC_TIMEOUT_SECS) {
+  // Refused here too, so that a test with a fake core fails on it.
+  if (!(timeout > 0 && timeout <= EXEC_MAX_SECS)) throw new Error(`timeout must be more than 0 and at most ${EXEC_MAX_SECS} s, not ${timeout}`)
   const r = await deps.call<{ code: number | null, stdout: string, stderr?: string, timed_out?: boolean }>('machine.exec', {
     argv: ['sh', '-c', script, 'sh', ...args], ...(on ? { on } : {}), timeout,
     ...(input !== undefined ? { input: Buffer.from(input).toString('base64') } : {}),
