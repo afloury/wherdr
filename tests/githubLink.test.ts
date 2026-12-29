@@ -96,6 +96,14 @@ it('says why GitHub could not be read', async () => {
     await expect(readGithubLink(core({ '/src/WEB': 'git@github.com:acme/shop.git' }, gh).deps, [project('WEB')], url)).rejects.toMatchObject({ code })
 })
 
+it('refuses a link whose kind is not the item\'s: the issues API answers for both', async () => {
+  const pull = 'https://github.com/acme/shop/pull/12', remotes = { '/src/WEB': 'git@github.com:acme/shop.git' }
+  const read = (link: string, real: string) => readGithubLink(core(remotes, item(real)).deps, [project('WEB')], link)
+  await expect(read(pull, url)).rejects.toMatchObject({ code: 'not_found', message: expect.stringContaining('is an issue, not a pull request') })
+  await expect(read(url, pull)).rejects.toMatchObject({ code: 'not_found', message: expect.stringContaining('is a pull request, not an issue') })
+  expect((await read(pull, pull)).description).toContain(`From GitHub: ${pull}`)
+})
+
 it('the remotes script gives one line per folder, a folder without a remote included', () => {
   const root = mkdtempSync(join(tmpdir(), 'ghlink-')), git = (...a: string[]) => execFileSync('git', a, { cwd: root })
   for (const d of ['a', 'b', 'c']) git('init', '-q', d)

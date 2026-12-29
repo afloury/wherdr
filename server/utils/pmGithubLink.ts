@@ -61,7 +61,10 @@ export async function readGithubLink(deps: Deps, projects: Project[], link: unkn
       try { item = JSON.parse(r.out.split('\n').find(l => l.startsWith('{')) ?? '') as GithubItem } catch {}
       if (!item?.title) throw refusal(r)
       // GitHub follows a transferred issue to its new repository, which may be no project's.
-      if (!sameRepo(parseGithubLink(item.url)?.repo ?? '', ref.repo)) throw new HerdrError('not_found', 'This issue moved to another repository')
+      const real = parseGithubLink(item.url)
+      if (!real || !sameRepo(real.repo, ref.repo)) throw new HerdrError('not_found', 'This issue moved to another repository')
+      // The issues API answers for both kinds: the link must name the one it is.
+      if (real.kind !== ref.kind || real.number !== ref.number) throw new HerdrError('not_found', real.kind === 'pull' ? 'Not found on GitHub: this number is a pull request, not an issue' : 'Not found on GitHub: this number is an issue, not a pull request')
       return { projects: matches.map(p => p.key), ...fillFrom(ref, item) }
     }
     catch (e) { error ??= e }
