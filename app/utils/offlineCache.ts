@@ -135,11 +135,9 @@ let pending = none()
 let timer: ReturnType<typeof setTimeout> | null = null
 let writing: Promise<void> = Promise.resolve()
 const sectionKey = (name: keyof HomeSections) => `section:${name}`
-// The records besides the conversations that count toward MAX_BYTES, and their
-// sizes as last written by this tab (or, before that, as another tab stored
-// them: read in the write's transaction).
-const SIZED = ['home', ...(['alfred', 'coordinators', 'agents', 'handle'] as const).map(sectionKey)]
-const sizes = new Map<string, number>()
+const SECTION_KEYS = (['alfred', 'coordinators', 'agents', 'handle'] as const).map(sectionKey)
+// The size of a stored record (a section is stored as its JSON), 0 when there is none.
+const recordBytes = (v: unknown) => (typeof v === 'string' ? v.length * 2 : v ? bytesOf(v) : 0)
 // The sections' JSON as last saved by this tab: an unchanged one is not written again.
 const lastSections = new Map<string, string>()
 
@@ -159,8 +157,11 @@ export function flushOffline(): Promise<void> {
 async function write(p: Pending) {
   try {
     const d = await db()
-    if (p.home) sizes.set('home', bytesOf(p.home))
-    for (const [key, json] of p.sections) sizes.set(key, json.length * 2)
+    const records = new Map<string, unknown>(p.sections)
+    if (p.home) records.set('home', p.home)
+    if (p.quotas) records.set('quotas', p.quotas)
+    if (p.board) records.set('boardSummary', p.board)
+    const written = new Map([...records].map(([key, v]) => [key, recordBytes(v)]))
     const chatsIn = new Map([...p.chats].map(([id, c]) => {
       const t = trimChat(c.items)
       // Bounded with the items: a queue that does not fit is left to the next read.
@@ -172,26 +173,30 @@ async function write(p: Pending) {
       const tx = d.transaction(['kv', 'chats'], 'readwrite')
       const kv = tx.objectStore('kv')
       const chats = tx.objectStore('chats')
-      if (p.home) kv.put(p.home, 'home')
-      if (p.quotas) kv.put(p.quotas, 'quotas')
-      if (p.board) kv.put(p.board, 'boardSummary')
-      for (const [key, json] of p.sections) kv.put(json, key)
+      for (const [key, v] of records) kv.put(v, key)
       // The removed Board's record, left by an older version.
       kv.delete('board')
       // The index and the kept conversations read in this transaction, not
       // remembered: another tab (the installed app and a browser tab) writes
       // them too, and a record left out of the index would never be removed.
       const storedIndex = kv.get('index')
-      // Not written by this tab yet: their stored size counts toward MAX_BYTES too.
-      const unsized = SIZED.filter(key => !sizes.get(key)).map(key => ({ key, stored: kv.get(key) }))
+      // The records not written now count toward MAX_BYTES too, at the size any tab left them.
+      const stored = new Map(['home', 'quotas', 'boardSummary', ...SECTION_KEYS].filter(key => !written.has(key)).map(key => [key, kv.get(key)]))
       const storedKeys = chats.getAllKeys()
       storedKeys.onsuccess = () => {
         const keys = new Set(storedKeys.result.map(String))
         // Entries whose record is gone (cleared elsewhere) leave the index too.
-        const stored = (Array.isArray(storedIndex.result) ? storedIndex.result as ChatEntry[] : []).filter(e => keys.has(e?.id))
-        const next = mergeIndex(stored, new Map([...chatsIn].map(([id, c]) => [id, c.bytes])), p.used)
-        for (const { key, stored: { result } } of unsized) if (result) sizes.set(key, typeof result === 'string' ? result.length * 2 : bytesOf(result))
-        const { keep } = pruneIndex(next, p.prune, [...sizes.values()].reduce((a, b) => a + b, 0))
+        const entries = (Array.isArray(storedIndex.result) ? storedIndex.result as ChatEntry[] : []).filter(e => keys.has(e?.id))
+        const next = mergeIndex(entries, new Map([...chatsIn].map(([id, c]) => [id, c.bytes])), p.used)
+        const sizeOf = (key: string) => written.get(key) ?? recordBytes(stored.get(key)?.result)
+        let others = sizeOf('home') + sizeOf('quotas') + sizeOf('boardSummary')
+        // A section that does not fit is not kept: Home reads it again.
+        for (const key of SECTION_KEYS) {
+          const bytes = sizeOf(key)
+          if (others + bytes > MAX_BYTES) kv.delete(key)
+          else others += bytes
+        }
+        const { keep } = pruneIndex(next, p.prune, others)
         const kept = new Set(keep.map(c => c.id))
         for (const [id, c] of chatsIn) if (kept.has(id)) chats.put(c.chat, id)
         for (const k of storedKeys.result) if (!kept.has(String(k))) chats.delete(k)
@@ -283,8 +288,6 @@ export async function clearOffline() {
   pending = none()
   lastSections.clear()
   writing = writing.then(async () => {
-    // Here, not before: a write already on its way sets them.
-    sizes.clear()
     try {
       const d = await db()
       await new Promise<void>((resolve, reject) => {

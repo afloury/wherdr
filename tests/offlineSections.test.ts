@@ -80,22 +80,30 @@ it('erases the sections on lock, with the writes waiting or on their way', async
   expect(await readHomeSections()).toEqual(sections)
 })
 
-it('counts the sections in the size bound, those another tab stored included', async () => {
-  const items: ChatItem[] = [{ role: 'assistant', text: 'hello', ts: null }]
-  const big = JSON.stringify([{ title: 'x'.repeat(MAX_BYTES / 2) }])
-  saveChat('w1:p1', items)
-  await flushOffline()
-  expect(await readChat('w1:p1')).not.toBeNull()
-  await kv(s => s.put(big, 'section:handle'))
-  saveChat('w1:p1', items)
-  await flushOffline()
-  expect(await readChat('w1:p1')).toBeNull()
+it('keeps the whole store within the size bound', async () => {
+  const chatIds = Array.from({ length: 12 }, (_, i) => `w1:p${i}`)
+  const items: ChatItem[] = [{ role: 'assistant', text: 'x'.repeat(100_000), ts: null }]
+  const saveChats = async () => { for (const id of chatIds) saveChat(id, items); await flushOffline() }
+  const chatsKept = async () => (await Promise.all(chatIds.map(readChat))).filter(c => c !== null).length
+  const sectionBytes = async () => (await Promise.all((await storedKeys()).map(k => kv<string>(s => s.get(k)))))
+    .reduce((a, json) => a + json.length * 2, 0)
+  const bounded = async () => expect(await sectionBytes() + await chatsKept() * JSON.stringify(items[0]).length * 2).toBeLessThanOrEqual(MAX_BYTES)
 
+  // Another tab grows a section this one already wrote: conversations make room.
+  saveHomeSection('handle', [])
+  await saveChats()
+  expect(await chatsKept()).toBe(12)
+  await kv(s => s.put(JSON.stringify(['x'.repeat(1_000_000)]), 'section:handle'))
+  await saveChats()
+  expect(await chatsKept()).toBeLessThan(12)
+  await bounded()
+
+  // A section too big for the store is not kept, the others and the conversations are.
   await clearOffline()
-  saveChat('w1:p1', items)
-  await flushOffline()
-  expect(await readChat('w1:p1')).not.toBeNull()
-  saveHomeSection('handle', JSON.parse(big))
-  await flushOffline()
-  expect(await readChat('w1:p1')).toBeNull()
+  saveAll()
+  saveHomeSection('handle', [{ title: 'x'.repeat(MAX_BYTES / 2) }] as unknown as HomeSections['handle'])
+  await saveChats()
+  expect(await readHomeSections()).toEqual({ ...sections, handle: null })
+  expect(await chatsKept()).toBe(12)
+  await bounded()
 })
