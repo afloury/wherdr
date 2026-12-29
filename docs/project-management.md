@@ -2645,8 +2645,14 @@ engine decides the cause from facts it reads, never a guess:
 - **unknown**, said as such, when the facts do not decide (an agent that
   exited with 0, a terminal missing on a core older than it).
 
-No incident for an agent that is still there. A terminal herdr-core does not
-list is read again twice, a few seconds apart; an agent in its first 30
+No incident for an agent that is still there, or not known to be gone. A
+machine that does not answer herdr-core in time shows as connected with no
+terminal at all, so a list never proves an agent is gone: a terminal it does
+not show is read again twice, a few seconds apart, then asked for by its
+address, and only its machine's own answer counts (it has no such terminal, or
+it finished); a start that never gave its address is looked up in the list of
+that machine's own herdr-core. Without that answer nothing is recorded, killed or started: the
+next minute asks again. An agent in its first 30
 seconds, one whose conversation was written in the last minute, and one whose
 machine is out of reach (for up to 30 minutes) keep their run with no incident
 and no wake. A machine out of reach counts as back only after it answered a
@@ -2661,7 +2667,9 @@ facts used, the tasks and agents hit. The task waits with the cause (*The
 agent's terminal is gone: …*), after a restart as while wherdr runs, and its
 Log names the incident; wherdr then resumes it by itself
 ([The engine resumes the work](#the-engine-resumes-the-work)). An incident is open until its tasks run again (started
-again, a new agent): what they wait for later is not this incident.
+again, a new agent): what they wait for later is not this incident. It closes by itself for an
+agent found live after all: its evidence and the task's Log say it was there all along, and
+the task goes on with that same agent.
 
 The coordinator lists them with `wherdr pm incidents [--since 2h|3d|<date>]`
 (the last 7 days by default), and `wherdr pm autopilot show` gives the last
@@ -2812,7 +2820,8 @@ that from its own programs (`sh`, `zsh`, `sleep`): those go with the marked
 process they run under or share a process group with, or, once re-parented to
 `launchd` with their folder in that task's worktree (or in a worktree removed
 since), on their own. It kills them and says so in the task's log (*killed 2
-leftover processes, 4 h old, 90 % CPU*). Your own shell, editor, apps and
+leftover processes, 4 h old, 90 % CPU*). An agent taken for lost is asked for once more first: still
+there, or its machine not answering for it, nothing of its task is killed. Your own shell, editor, apps and
 daemons are left alone by this sweep, even when they run in a worktree, and so
 are the processes of a task whose agent runs.
 
