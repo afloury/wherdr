@@ -318,7 +318,7 @@ describe('outbox: a delivered message loses its "Not sent" record', () => {
     }
     const ask = (a: ReturnType<typeof answers>) => askReceipt(a, wait, () => now, never)
     expect(await ask(answers('sent'))).toBe('sent')
-    expect(await ask(answers('queued'))).toBe('sent')
+    expect(await ask(answers('queued'))).toBe('queued')
     // Still typing, or the network still down: asked again.
     expect(await ask(answers('pending', new Error('offline'), 'sent'))).toBe('sent')
     expect(now).toBe(T0 + 2 * RECEIPT_EVERY_MS)
@@ -369,5 +369,20 @@ describe('outbox: Not confirmed, Already sent, delivered ids', () => {
     expect(toSave(box)).toEqual([])
     expect(prune(box, [], T0 + 1000 + SETTLED_MS, T0 + 1000 + SETTLED_MS)).toEqual([])
     expect(prune(failed(), [], T0 + 1000, 0, ['w-b'])).toEqual(failed())
+  })
+
+  it('preserves followUp across failure, reload, and retry, and drops a returned message without a phantom Sending bubble', () => {
+    const sent = addSending([], 'w-f1', 'follow up', T0, true)
+    expect(sent[0]?.followUp).toBe(true)
+    const failedFollow = failLocal(sent, 'w-f1', { lost: true })
+    expect(failedFollow[0]?.followUp).toBe(true)
+    const saved = fromSaved(JSON.parse(JSON.stringify({ p1: toSave(failedFollow) })))
+    expect(saved.boxes.p1?.[0]?.followUp).toBe(true)
+    expect(resend(saved.boxes.p1!, 'w-f1')[0]?.followUp).toBe(true)
+
+    // Given back by the server: no phantom Sending bubble, and no guess of this device's own, Pi there or gone.
+    const held: OutboxItem[] = adoptHeld([], [{ id: 'w-h1', text: 'queued', at: T0, state: 'held', followUp: true }])
+    expect(returnHeld(fromSaved({ p1: toSave(held) }).boxes.p1!, []).back).toEqual([])
+    expect(prune(held, [], T0 + 500, 0, [], ['w-h1'])).toEqual([])
   })
 })
