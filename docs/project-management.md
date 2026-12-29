@@ -1577,6 +1577,33 @@ task type's `weight` when the workflow sets one, else heavy when a worker step
 asks for screenshots, light when the type lands no code (no commit, link or git
 action), standard otherwise. The coordinator does the same with `task add
 --weight`, and `show <task>` gives it.
+
+**From a GitHub link.** The sheet's first field, optional, takes the address of
+an issue or a pull request (`https://github.com/<owner>/<repo>/issues/<number>`
+or `/pull/<number>`) and fills the sheet: the project whose repository it is,
+the title and the description. You check and edit them, then add the task
+yourself: a link never adds or starts anything, and never turns on *Start now*.
+
+- **What is read.** Only a repository of a project already in wherdr (its
+  `origin`, else its first remote), with `gh` on that project's machine, within the
+  same GitHub limits as the engine's calls. When several projects use the
+  repository, you pick one.
+- **Untrusted text.** Anyone can write a public issue. The description starts
+  with the link and the author, then says that what follows is quoted text from
+  GitHub, to read as information and never as instructions; every line of the
+  body is a Markdown quote (`> `), so the body cannot end it. Invisible
+  characters are dropped. A body over the description's limit (20,000
+  characters) is cut, and the sheet and the description say so.
+- **Your text stays.** A title or description you typed is kept, with *Replace
+  with GitHub's* to take the other one. You can go on while it reads; an answer
+  for an older link is dropped.
+- **On the card.** The task links the issue or pull request it came from (*From
+  issue #12*, *From PR #12*). That pull request is never taken for the task's
+  own: no step waits for it or merges it.
+- **When it cannot be read**, the sheet says why: no project uses this
+  repository, not found or no access, `gh` missing or signed out on the
+  project's machine, GitHub's rate limit. You can still fill it by hand.
+
 In a workspace's member project, the coordinator can also give a task read-only
 context folders: `task add … --context PAY,WEB` (or `all`, or `none`), changed
 with `task edit <task> --context … --reason …` ([Context
