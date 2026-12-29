@@ -62,7 +62,7 @@ export async function sweepOrphans(deps: PmLaunchDeps, now = Date.now()) {
     const procs = parseProcs(ps.out), keep = machine ? [] : [process.pid]
     const gone = new Set<number>()
     const kill = async (id: string, pids: number[], what: string) => {
-      const lost = (await store.runs()).filter(r => r.task === id && r.machine === machine && r.endedBy === 'lost' && r.terminal && !r.gone)
+      const lost = (await store.runs()).filter(r => r.task === id && r.machine === machine && r.endedBy === 'lost' && !r.gone)
       if ((await Promise.all(lost.map(r => askRun(deps, r)))).some(a => a.is !== 'gone')) return
       if ((await exec(deps, on, KILL_SCRIPT, pids.map(String), undefined, 15).catch(() => null))?.code !== 0) return
       pids.forEach(p => gone.add(p))

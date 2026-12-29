@@ -2649,7 +2649,8 @@ machine that does not answer herdr-core in time shows as connected with no
 terminal at all, so a list never proves an agent is gone: a terminal it does
 not show is read again twice, a few seconds apart, then asked for by its
 address, and only its machine's own answer counts (it has no such terminal, or
-it finished). Without that answer nothing is recorded, killed or started: the
+it finished); a start that never gave its address is looked up in the list of
+that machine's own herdr-core. Without that answer nothing is recorded, killed or started: the
 next minute asks again. An agent in its first 30
 seconds, one whose conversation was written in the last minute, and one whose
 machine is out of reach (for up to 30 minutes) keep their run with no incident

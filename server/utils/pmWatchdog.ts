@@ -55,8 +55,10 @@ export async function watchAgents(deps: PmLaunchDeps, wake: (task: Task, why: st
   const stale = staleStarts(await store.runs(), terminals, await store.install(), now)
   for (const f of ownLast(stale.map(x => x.run), await store.tasks()).map(r => stale.find(x => x.run === r)!)) {
     // Not listed is not lost: its machine may not have answered (askRun).
-    if (f.state === 'lost' && (await askRun(deps, f.run)).is !== 'gone') continue
-    await store.saveRun(f.state === 'running' ? { ...f.run, terminal: f.terminal, state: 'running' } : { ...f.run, state: 'ended', endedBy: f.state })
+    const asked = f.state === 'lost' ? await askRun(deps, f.run) : undefined
+    if (asked?.is === 'unread') continue
+    const terminal = f.state === 'running' ? f.terminal : asked?.is === 'there' ? asked.terminal!.address : undefined
+    await store.saveRun(terminal || f.state === 'running' ? { ...f.run, terminal, state: 'running' } : { ...f.run, state: 'ended', endedBy: f.state })
   }
   const runs = await store.runs(), projects = await store.projects(), restarted: string[] = []
   for (const task of await store.tasks()) {
@@ -88,7 +90,7 @@ export async function watchAgents(deps: PmLaunchDeps, wake: (task: Task, why: st
     const machineWhy = machineWait(deps, p!, (run || worker)!.machine)
     if (machineWhy) { await fail(machineWhy); continue }
     // Never a second agent beside one that is there, or not known to be gone.
-    if (run?.terminal && (run.state !== 'ended' || run.endedBy === 'lost') && (await askRun(deps, run)).is !== 'gone') continue
+    if (run && (run.state !== 'ended' || run.endedBy === 'lost') && (await askRun(deps, run)).is !== 'gone') continue
     if (role === 'reviewer') {
       await restartReview(deps, task.id, 'engine', 'its reviewer was not running: started again')
       watches.set(task.id, { ...watch, since: now })

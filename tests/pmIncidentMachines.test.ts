@@ -56,7 +56,7 @@ describe('a machine whose agents are not listed', () => {
     await store.saveTemplate(flow)
     await store.addProject({ key: 'WEB', machine: 'b', path: '/home/user/web', template: 'flow' }, async (_m, p) => p)
     const terms = new Map<string, Record<string, unknown>>()
-    const env = { unlisted: [] as string[], stalled: false, starts: 0, killed: [] as string[] }
+    const env = { unlisted: [] as string[], stalled: false, core: 'core-b', starts: 0, killed: [] as string[] }
     const out = (text: string) => ({ code: 0, stdout: Buffer.from(text).toString('base64') })
     const call = async (method: string, p: Record<string, unknown>) => {
       const t = terms.get(String(p.terminal))
@@ -65,10 +65,13 @@ describe('a machine whose agents are not listed', () => {
         if (script === KILL_SCRIPT) { env.killed.push(...args); return out('') }
         if (script === PROCS_SCRIPT) return out(['WEB-1', 'WEB-2'].map((id, i) => `p${100 + i}\nP1\ng${100 + i}\nt01:00\nx0\ncnode\ne/home/user/.wherdr/pm/worktrees/${id}/.wherdr-tmp`).join('\n'))
         if (script!.includes('hc server status')) return out(JSON.stringify({ uptime_ms: 6 * 86_400_000 })) // up since before the agents
+        // host-b's own herdr-core, asked there.
+        if (script!.includes('" connect "')) return out(env.stalled ? '' : [{ core: { id: env.core } }, { terminals: env.core === 'core-b' ? [...terms.values()].map(x => ({ ...x, address: String(x.address).split('/')[1] })) : [] }].map(result => JSON.stringify({ result })).join('\n'))
         return out(script!.includes('command -v') ? 'claude' : script!.includes('$HOME') ? '/home/user' : '')
       }
       if (method === 'terminal.run') { const address = `host-b/t${++env.starts}`; terms.set(address, { address, state: 'live', labels: p.labels, foreground: { argv: ['claude'] } }); return { address } }
       if (method === 'terminal.kill') { env.killed.push(String(p.terminal)); terms.delete(String(p.terminal)) }
+      if (method === 'machine.list') return { machines: [{ name: 'host-b', id: 'core-b', state: 'connected' }] }
       if (method === 'terminal.list') return { terminals: [...terms.values()].filter(x => !env.unlisted.includes(String(x.address))), machines: [{ name: 'host-b', state: 'connected' }] }
       if (method === 'terminal.get') {
         if (env.stalled) throw new CoreError('timeout', 'herdr-core did not respond in time')
@@ -105,13 +108,20 @@ describe('a machine whose agents are not listed', () => {
     expect((await store.runs()).map(r => r.state)).toEqual(['running', 'running'])
   })
 
-  it('a start never confirmed is not lost while its machine lists nothing', async () => {
+  it.each([
+    ['none listed, no answer', ['host-b/t1', 'host-b/t2'], { stalled: true }],
+    ['a partial list, no answer', ['host-b/t1'], { stalled: true }],
+    ['a partial list, another herdr-core answering there', ['host-b/t1'], { core: 'other' }],
+  ])('a start never confirmed, %s: not lost, nothing killed; adopted once its machine answers', async (_what, unlisted, down) => {
     const { store, env, engine } = await setup()
-    env.unlisted = ['host-b/t1', 'host-b/t2']
-    const [one] = await store.runs()
-    await store.saveRun({ ...one!, terminal: undefined, state: 'starting' })
+    const task = (await store.task('WEB-1'))!, one = async () => (await store.runs()).find(r => r.id === task.run)!
+    await store.saveRun({ ...await one(), terminal: undefined, state: 'starting' })
+    Object.assign(env, { unlisted }, down)
     await engine()
-    expect((await store.runs()).find(r => r.id === one!.id)!.state).toBe('starting')
+    expect((await one()).state).toBe('starting')
+    Object.assign(env, { stalled: false, core: 'core-b' })
+    await engine()
+    expect(await one()).toMatchObject({ state: 'running', terminal: 'host-b/t1' })
     expect([env.killed, env.starts]).toEqual([[], 2])
   })
 
@@ -124,7 +134,7 @@ describe('a machine whose agents are not listed', () => {
     expect((await store.task('WEB-1'))!.log!.map(l => l.text).join('\n')).toContain('resumed after incident')
   })
 
-  it('taken for lost by mistake: nothing killed or started while its machine does not answer, then taken back and the incident closed', async () => {
+  it.each([['listed again', []], ['still not listed, live when asked for', ['host-b/t1']]])('taken for lost by mistake: nothing killed or started while its machine does not answer, then (%s) taken back and the incident closed', async (_what, unlisted) => {
     const { store, env, d } = await setup()
     const task = (await store.task('WEB-1'))!, one = (await store.runs()).find(r => r.id === task.run)
     const [i] = await store.addIncidents([{ at: Date.now(), machine: 'b', label: 'host-b', cause: 'unknown', evidence: [], tasks: ['WEB-1'], runs: [one!.id] }])
@@ -135,7 +145,7 @@ describe('a machine whose agents are not listed', () => {
     await sweepOrphans(d)
     expect([env.killed, env.starts]).toEqual([[], 2])
 
-    Object.assign(env, { unlisted: [], stalled: false })
+    Object.assign(env, { unlisted, stalled: false })
     await advanceTick(d)
     expect(await store.task('WEB-1')).toMatchObject({ state: 'working', run: one!.id })
     expect((await store.runs()).find(r => r.id === one!.id)).toMatchObject({ state: 'running', terminal: 'host-b/t1' })

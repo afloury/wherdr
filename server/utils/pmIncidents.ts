@@ -34,7 +34,7 @@ export const sleptRecently = (name: string, now = Date.now()) => {
   return at && now - at < SLEPT_KEEP_MS ? at : undefined
 }
 
-const sh = (deps: IncidentDeps, on: string | undefined, script: string, args: string[], timeout: number) =>
+const sh = (deps: Pick<IncidentDeps, 'call'>, on: string | undefined, script: string, args: string[], timeout: number) =>
   deps.call<{ code: number | null, stdout?: string }>('machine.exec', { argv: ['sh', '-c', script, 'sh', ...args], ...(on ? { on } : {}), timeout }, (timeout + 5) * 1000)
     .then(r => (r.code === 0 ? Buffer.from(r.stdout || '', 'base64').toString('utf8') : ''), () => '')
 // The newest file of a conversation (Claude's or Codex's), its last write in seconds.
@@ -56,19 +56,35 @@ export async function readPower(deps: IncidentDeps, now = Date.now()) {
   }))
 }
 
+// The terminals of a run as its machine's own herdr-core lists them, asked there
+// (`connect`, as the link does); undefined: no answer. The core that answers must
+// be the machine's (its permanent id): `connect` starts an empty one when none runs.
+const OWN_LIST_SCRIPT = 'p=$(command -v herdr-core) || p=$HOME/.local/bin/herdr-core; q=$1; shift; printf "%s\\n" "$q" | "$p" connect "$@"'
+async function ownList(deps: Pick<PmLaunchDeps, 'call'>, on: string | undefined, run: string): Promise<CoreTerminal[] | undefined> {
+  const params = { all: true, labels: { [LABEL.run]: run } }
+  if (!on) return deps.call<CoreList>('terminal.list', params, 8000).then(l => l.terminals, () => undefined)
+  const m = (await deps.call<{ machines?: { name: string, id?: string, session?: string | null }[] }>('machine.list', {}, 8000).catch(() => null))?.machines?.find(x => x.name === on)
+  if (!m?.id) return
+  const ask = [{ method: 'hello', params: { generation: 1, framed: false } }, { method: 'terminal.list', params }].map((x, i) => JSON.stringify({ jsonrpc: '2.0', id: i + 1, ...x })).join('\n')
+  try {
+    const [hello, list] = (await sh(deps, on, OWN_LIST_SCRIPT, [ask, ...(m.session ? ['--session', m.session] : [])], 10)).trim().split('\n').map(l => JSON.parse(l).result)
+    if (hello?.core?.id === m.id && Array.isArray(list?.terminals)) return list.terminals.map((t: CoreTerminal) => ({ ...t, address: `${on}/${t.address}` }))
+  } catch {}
+}
+
 // Whether a run's agent is there. herdr-core gives a machine that does not
 // answer its list within 3 s as `connected` with no terminal and no error
 // (measured on 0.1.19), so a list proves an agent is there, never that it is
 // gone. That takes its machine's own answer for this very terminal: finished,
 // or `not_found`; a timeout or `unavailable` is 'unread'. No address yet (an
-// unconfirmed start): a list its machine shows any terminal in.
+// unconfirmed start): its machine's own list, whatever else is listed here.
 export async function askRun(deps: Pick<PmLaunchDeps, 'call' | 'machines'>, r: Pick<Run, 'id' | 'terminal' | 'machine'>): Promise<{ is: 'there' | 'gone' | 'unread', terminal?: CoreTerminal }> {
   if (!r.terminal) {
     const m = deps.machines().find(x => x.key === r.machine)
-    const all = await deps.call<CoreList>('terminal.list', { all: true }, 8000).catch(() => null)
-    const t = all?.terminals?.find(x => x.labels?.[LABEL.run] === r.id)
-    if (t) return { is: t.state === 'finished' ? 'gone' : 'there', terminal: t }
-    return { is: all?.terminals && (!m || m.local || all.terminals.some(x => x.address.startsWith(`${m.label}/`))) ? 'gone' : 'unread' }
+    if (!m) return { is: 'gone' } // a machine wherdr no longer has: nothing is killed or started there
+    const own = await ownList(deps, m.local ? undefined : m.label, r.id)
+    const t = own?.find(x => x.labels?.[LABEL.run] === r.id)
+    return { is: !own ? 'unread' : t && t.state !== 'finished' ? 'there' : 'gone', ...(t ? { terminal: t } : {}) }
   }
   try {
     const t = await deps.call<CoreTerminal>('terminal.get', { terminal: r.terminal }, 8000)
