@@ -8,7 +8,7 @@ import { LOCAL, splitId } from '#shared/ids'
 import { isAppLink } from '#shared/appLinks'
 import type { UiOpenEvent } from '#shared/uiOpen'
 import { parseShowLine, type UiShowEvent } from '#shared/uiShow'
-import { clearOffline, readHome, saveHome, type SavedHome } from '~/utils/offlineCache'
+import { clearOffline, readHome, readHomeSections, saveHome, type SavedHome, type SavedSections } from '~/utils/offlineCache'
 import { coreRouteAllowed } from '#shared/coreRoutes'
 import { leaseFromStatus, mayReadOffline, readOfflineAccess, setOfflineAccess, type OfflineAccess } from '~/utils/offlineAccess'
 import { activeTerminalRenderer, parseTerminalRenderer } from '~/utils/terminalRenderer'
@@ -45,6 +45,9 @@ let fullState: HerdrState = herdrState.value
 export const allSessionsState = shallowRef<HerdrState>(fullState)
 export const eventsOpen = ref(false)
 export const netDown = ref(false)
+// Home's sections as this device kept them, null until read and once locked. HomeView
+// shows them (useHomeSaved); set before the home state, so both land in one paint.
+export const savedHome = shallowRef<{ sections: SavedSections | null, quotas: Quotas | null } | null>(null)
 export const cachedAt = ref<number | null>(null)
 // Just opened, or back in the foreground, and no live state yet: the last known
 // state shows with a quiet "Connecting…" (ConnectingTag). It ends with the live
@@ -840,6 +843,7 @@ export function showLock() {
   setOfflineAccess(null)
   clearOffline()
   forgetBoard()
+  savedHome.value = null
   paneReuse.clear()
   // Nothing must talk to the server any more until it is unlocked.
   eventProbe.cancel()
@@ -875,9 +879,12 @@ export async function start({ resume = false } = {}) {
   // as it is read when this device's lease allows it (the rule of offline
   // reading): no empty frame on reload while the answer comes. A server that
   // says the session is locked hides it again (showLock).
-  const early = mayReadOffline(access) ? readHome() : null
-  early?.then((saved) => {
-    if (saved && !locked.value && !eventsOpen.value && !herdrState.value.ok) showSaved(saved)
+  const early = mayReadOffline(access) ? readSaved() : null
+  early?.then(([saved, sections]) => {
+    if (locked.value) return
+    // Also when the live state came first: it needs no skeletons either.
+    savedHome.value = { sections, quotas: saved?.quotas ?? null }
+    if (saved && !eventsOpen.value && !herdrState.value.ok) showSaved(saved)
   })
   try {
     const st = await api<AuthStatus>(resume ? '/api/auth/status?resume=1' : '/api/auth/status', undefined,
@@ -893,11 +900,14 @@ export async function start({ resume = false } = {}) {
     if (access?.enabled && !mayReadOffline(access) && !eventsOpen.value) return showLock()
   }
   if (mayReadOffline(access)) {
-    const saved = await (early || readHome())
+    const [saved, sections] = await (early || readSaved())
+    if (!early) savedHome.value = { sections, quotas: saved?.quotas ?? null }
     if (saved && !eventsOpen.value) showSaved(saved)
   }
   boot()
 }
+// The home state and Home's sections, read together: Home paints both at once.
+const readSaved = () => Promise.all([readHome(), readHomeSections()])
 function showSaved(saved: SavedHome) {
   fullState = saved.state
   allSessionsState.value = fullState

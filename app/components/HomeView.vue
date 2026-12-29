@@ -65,8 +65,10 @@ const baseOfPane = (p: Pane) => { const m = machineInfo(p.machine); return m ? m
 // short load shows none (useDelayedFlag); herdr-core down shows its notice. A
 // failed read, or one pending past the deadline, opens the list too, with an
 // error naming that section and Try again above it (WHR-783).
-// The state kept on this device lacks those sections: shown alone only while
-// the network is down, without opening the gate.
+// The state and sections kept on this device open the gate too, when no section
+// is missing (WHR-1013); without them, that state shows alone only while the
+// network is down, without opening the gate.
+watch(savedHome, v => (v ? showSavedSections(v.sections, v.quotas) : forgetSavedSections()), { immediate: true, flush: 'sync' })
 const homeLate = ref(false)
 let homeDeadline: ReturnType<typeof setTimeout> | undefined
 const armHomeDeadline = () => { clearTimeout(homeDeadline); homeLate.value = false; homeDeadline = setTimeout(() => { homeLate.value = true }, HOME_LOAD_DEADLINE) }
@@ -77,8 +79,9 @@ const listShown = computed(() => homeListReady.value || (offlineView.value && ne
 // Only with the live link up: a read failed while the network was still down
 // (a reloaded page, the state kept offline) keeps the skeletons, not the error.
 // Shown while a section never loaded; its next successful read (a poll, a wake) clears it.
-const homeLoadError = computed(() => linkShown.value && st.value.ok && !homeSectionsLoaded() && (homeLoadEnded() || homeLate.value))
-watchEffect(() => { if (!homeListReady.value && st.value.ok && !offlineView.value && (homeSectionsLoaded() || homeLoadError.value)) homeListReady.value = true })
+// Nor while the last known list shows under "Connecting…".
+const homeLoadError = computed(() => linkShown.value && st.value.ok && !(homeFromDevice.value && connecting.value) && !homeSectionsLoaded() && (homeLoadEnded() || homeLate.value))
+watchEffect(() => { if (!homeListReady.value && st.value.ok && (homeFromDevice.value || (!offlineView.value && (homeSectionsLoaded() || homeLoadError.value)))) homeListReady.value = true })
 function retryHomeLoad() {
   resetHomeLoad()
   armHomeDeadline()
@@ -93,7 +96,8 @@ function retryHomeLoad() {
 // fail only later) reads again when the live link comes up and on every wake
 // (visible, pageshow, online, focus): no Try again and no wait for the next
 // poll once the network is back.
-watch([linkShown, socketWake], ([up]) => {
+// Over the list kept on this device linkShown is already up: the socket itself counts.
+watch([linkShown, socketWake, () => homeFromDevice.value && eventsOpen.value], ([up]) => {
   if (up && homeShown.value && !homeSectionsLoaded()) retryHomeLoad()
 })
 const homeSkeleton = useDelayedFlag(computed(() => !listShown.value && !homeLoadError.value && !(linkShown.value && !st.value.ok && !!st.value.error)))
