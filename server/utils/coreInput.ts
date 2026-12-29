@@ -36,7 +36,7 @@ export interface CoreInputDeps {
   startByMs?: number
   /** What was typed, by the app's message id (delivered.ts). */
   delivered?: DeliveredMemory
-  held?: Pick<ReturnType<typeof createHeld>, 'find' | 'hold'> & Partial<Pick<ReturnType<typeof createHeld>, 'list' | 'stop' | 'wasReturned'>>
+  held?: Pick<ReturnType<typeof createHeld>, 'find' | 'hold'> & Partial<Pick<ReturnType<typeof createHeld>, 'list' | 'stop' | 'stopping' | 'wasReturned'>>
   /** Quiet time after a send before the next writer of the terminal (see terminalTurns.ts). */
   turnSettleMs?: number
 }
@@ -211,7 +211,7 @@ export async function coreSend(deps: CoreInputDeps, b: { pane_id?: unknown, text
   const holdPi = Boolean(
     options.holdWhileWorking &&
     p.agent === 'pi' &&
-    (p.status === 'working' || p.status === 'blocked' || liveHeld?.some(q => q.state === 'held')),
+    (p.status === 'working' || p.status === 'blocked' || deps.held?.stopping?.(terminal) || liveHeld?.some(q => q.state === 'held')),
   )
   if (!options.held && deps.held && ((options.holdWhileInstalling && p.installing) || holdPi)) {
     if (mem) checkRepeat(mem, terminal, text, b.force, liveHeld)

@@ -69,8 +69,8 @@ export interface InteractiveMenu {
 export interface QueuedMessage { inputText?: string, id: string, text: string, at?: number, state?: 'held' | 'failed', reason?: 'busy' | 'no_input' | 'turn' | 'lost' | 'unseen', pasted?: string[], back?: boolean, followUp?: boolean }
 // `followUp` above: waits for the end of Pi's turn (server/utils/coreHeld.ts).
 // One the server gave back instead of typing it (Stop, Pi gone, or a send that may have reached it):
-// one device takes its text into `pane`'s field; then only the id is listed, for the others to drop its bubble.
-export interface ReturnedMessage { id: string, pane: string, why: 'stop' | 'gone' | 'unsure', text?: string, pasted?: string[] }
+// one device (`by`, once it did) takes its text into `pane`'s field; then only the id is listed, for the others to drop its bubble.
+export interface ReturnedMessage { id: string, pane: string, why: 'stop' | 'gone' | 'unsure', text?: string, pasted?: string[], by?: string }
 
 // Claude Code's screen while working (see server/utils/claudeScreen.ts): the
 // "!" command running, the last message sent, the messages

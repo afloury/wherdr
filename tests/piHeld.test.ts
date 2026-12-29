@@ -331,12 +331,14 @@ describe('a pi follow-up that will not be typed goes back to one device', () => 
     await idle(env)
     expect(env.sent).toEqual([])
     expect(env.held.returned([])).toEqual([{ id: 'w-stop1', pane: 'host-a:pi-1', why: 'stop', text: `See:\n${paste}`, pasted: [paste] }])
-    // The device that pressed Stop first; asked again after a lost answer, still its own.
+    // Kept a moment for the device that pressed Stop; it went away, so another may take it.
     expect(env.held.take('w-stop1', 'laptop')).toBe(false)
-    expect(env.held.take('w-stop1', 'phone')).toBe(true)
-    expect(env.held.take('w-stop1', 'phone')).toBe(true)
-    // It went away without the text: another one may have it, once.
     clock += RETURNED_LEASE_MS
+    expect(env.held.take('w-stop1', 'laptop')).toBe(true)
+    // It may be in its field: with its answer or its "done" lost, however long, no other device gets it.
+    clock += RETURNED_LEASE_MS + 1
+    expect(env.held.take('w-stop1', 'phone')).toBe(false)
+    expect(env.held.returned([])).toMatchObject([{ by: 'laptop' }])
     expect(env.held.take('w-stop1', 'laptop')).toBe(true)
     expect(env.held.take('w-stop1', 'laptop', true)).toBe(true)
     expect(env.held.take('w-stop1', 'phone')).toBe(false)
@@ -424,12 +426,16 @@ describe('a pi follow-up that will not be typed goes back to one device', () => 
     const stop = coreInterrupt(env.deps, { pane_id: 'host-a:pi-1' })
     const late = follow(env, 'too late', 'w-late1').catch(e => e.code)
     await new Promise(r => setTimeout(r, 0))
+    // Pi goes idle before the Stop answers; a device that still shows it busy sends one more.
+    await idle(env)
+    const later = follow(env, 'later still', 'w-late3').catch(e => e.code)
+    await new Promise(r => setTimeout(r, 20))
     stopped()
     await stop
     await idle(env)
     expect(sent).toEqual([])
-    expect(await late).toBe('cancelled')
-    expect(env.held.returned([])).toMatchObject([{ id: 'w-late1', text: 'too late' }])
+    expect([await late, await later]).toEqual(['cancelled', 'cancelled'])
+    expect(env.held.returned([])).toMatchObject([{ id: 'w-late1', text: 'too late' }, { id: 'w-late3', text: 'later still' }])
     // After it, a follow-up waits again.
     env.setPane(piPane())
     expect(await follow(env, 'next', 'w-late2')).toMatchObject({ queued: { state: 'held' } })

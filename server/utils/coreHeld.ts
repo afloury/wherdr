@@ -33,7 +33,7 @@ export const PI_TURN_GRACE_MS = 5_000
 export const RETURNED_TTL_MS = 3 * 24 * 3600_000
 // Ids kept once their text was taken (a text nobody took yet is never cut).
 export const RETURNED_MAX = 100
-// How long a returned text is one device's: the one that pressed Stop, or that takes it.
+// How long a returned text waits for the device that pressed Stop, before any may take it.
 export const RETURNED_LEASE_MS = 30_000
 
 export const readyForHeld = (p: Pane) => {
@@ -260,14 +260,16 @@ export function createHeld(send: (p: Pane, q: QueuedMessage, hooks?: HeldSendHoo
     // For the state: `text` until a device has it. A live terminal's conversation goes by its current id.
     returned(panes: Pane[]): ReturnedMessage[] {
       pruneReturned()
-      return returned.map(({ id, pane, terminal, why, text, pasted }) => ({ id, pane: panes.find(p => p.coreAddress === terminal)?.id ?? pane, why, ...(text === undefined ? {} : { text }), ...(pasted ? { pasted } : {}) }))
+      return returned.map(({ id, pane, terminal, why, text, pasted, by, until }) => ({ id, pane: panes.find(p => p.coreAddress === terminal)?.id ?? pane, why, ...(text === undefined ? {} : { text }), ...(pasted ? { pasted } : {}), ...(by && until === undefined ? { by } : {}) }))
     },
-    // A device takes a returned text (true: it is its own for RETURNED_LEASE_MS, asked again
-    // if this answer is lost), then says it has it (`done`): only the id stays.
+    // A Stop is running there: a follow-up goes back, even if Pi is idle already.
+    stopping: (address: string) => stopping.has(address),
+    // A device takes a returned text: its own for good, as it may be in its field from then on
+    // (asked again if this answer is lost). It then says it has it (`done`): only the id stays.
     take(id: string, by: string, done = false): boolean {
       const r = returned.find(x => x.id === id)
-      if (!r || r.text === undefined || (r.by && r.by !== by && now() < (r.until ?? 0))) return false
-      if (done) { delete r.text; delete r.pasted; delete r.by; delete r.until } else { r.by = by; r.until = now() + RETURNED_LEASE_MS }
+      if (!r || r.text === undefined || (r.by && r.by !== by && now() < (r.until ?? Infinity))) return false
+      if (done) { delete r.text; delete r.pasted; delete r.by; delete r.until } else { r.by = by; delete r.until }
       save()
       return true
     },

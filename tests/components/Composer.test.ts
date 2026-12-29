@@ -640,7 +640,8 @@ describe('Composer pi busy turn & follow-up UX', () => {
     const taken = { id: 'w-back1', pane: p.id, why: 'gone' as const, text: followUp.text, pasted: [paste] }
     takeAnswers.push(null, false, true, true)
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-    state({ returned: [taken] })
+    // One that another device took already is not even asked for.
+    state({ returned: [{ ...taken, id: 'w-other', by: 'another-device' }, taken] })
     for (const asked of [1, 2]) {
       await vi.waitFor(() => expect(takes).toHaveLength(asked))
       expect(useDraft(p.id)).toMatchObject({ text: '', atts: [] })
@@ -648,6 +649,7 @@ describe('Composer pi busy turn & follow-up UX', () => {
     }
     vi.useRealTimers()
     await vi.waitFor(() => expect(takes.at(-1)).toMatchObject({ id: 'w-back1', done: true }))
+    expect(takes.every(t => t.id === 'w-back1')).toBe(true)
     expect(outboxFor(p.id)).toEqual([])
     expect(useDraft(p.id)).toMatchObject({ text: 'See:', atts: [{ paste }] })
     expect(toasts.at(-1)?.title).toBe('Pi stopped before your message reached it: it is back in the field')

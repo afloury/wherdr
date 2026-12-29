@@ -3,6 +3,6 @@
 export default defineApi(async (_event, b) => {
   if (typeof b.id !== 'string' || typeof b.by !== 'string' || !b.by) throw new HerdrError('bad_request', 'Invalid value')
   const yours = heldMessages.take(b.id, b.by, b.done === true)
-  if (b.done === true) wakeCorePoll()
+  if (yours) wakeCorePoll()
   return { yours }
 })

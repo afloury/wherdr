@@ -283,7 +283,18 @@ export function outboxSync(paneId: string, p: Pane | undefined, stateOk: boolean
 const TAKEN = 'outbox-returned'
 const RETURNED_RETRY_MS = 5000
 const settledBack = new Set<string>()
-export const outboxDevice = () => tab
+// This browser's id, kept across its tabs and reloads: a text it took is no other's to take,
+// so a lost answer or a closed tab leaves it to be found here again.
+const DEVICE = 'outbox-device'
+let device = ''
+export function outboxDevice(): string {
+  if (device) return device
+  try {
+    device = localStorage.getItem(DEVICE) || newOutboxId()
+    localStorage.setItem(DEVICE, device)
+  } catch { device ||= tab }
+  return device
+}
 let taking = false
 let takeAgain: ReturnType<typeof setTimeout> | undefined
 const takenBefore = (): string[] => {
@@ -291,15 +302,16 @@ const takenBefore = (): string[] => {
 }
 export async function outboxReturned() {
   if (taking || document.hidden) return
-  const next = () => herdrState.value.returned?.find(r => r.text !== undefined && !settledBack.has(r.id) && !skipped.has(r.id))
+  const next = () => herdrState.value.returned?.find(r => r.text !== undefined && (!r.by || r.by === outboxDevice()) && !settledBack.has(r.id) && !skipped.has(r.id))
   const skipped = new Set<string>() // another device's for now, or no answer
   const back: ReturnedMessage[] = []
   taking = true
   for (let r = next(); r; r = next()) {
-    const say = (done: boolean) => api<{ yours: boolean }>('/api/returned', { id: r!.id, by: tab, done }, AbortSignal.timeout(10_000))
+    const say = (done: boolean) => api<{ yours: boolean }>('/api/returned', { id: r!.id, by: outboxDevice(), done }, AbortSignal.timeout(10_000))
     try {
       if (!takenBefore().includes(r.id)) {
         if (!(await say(false)).yours) { skipped.add(r.id); continue }
+        if (takenBefore().includes(r.id)) { settledBack.add(r.id); continue } // another tab was first
         releaseSend(r.pane, r.text!)
         restoreDraft(useDraft(r.pane), r.text!, r.pasted ?? [], true)
         back.push(r)

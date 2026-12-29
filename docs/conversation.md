@@ -275,7 +275,8 @@ Claude Code, Codex, omp, Devin, Command Code, Antigravity, Hermes Agent, OpenCod
   never typed by itself after a **Stop** or an Escape pressed in wherdr's terminal, once Pi exited or
   another Pi runs there, or after a send that may have reached it: it comes back into the field,
   pasted text included, on one device (the one that pressed Stop, else the first with wherdr on
-  screen). The server keeps it until a device has it, up to three days, also across its restarts.
+  screen; once a device took it, no other gets it). The server keeps it until a device has it, up to
+  three days, also across its restarts.
   An Escape pressed in a terminal outside wherdr is not seen: the follow-up then goes once Pi is
   idle), attach or paste
   photos and the files the agent can read (Claude Code: PDFs, notebooks, text and code of any
