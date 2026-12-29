@@ -27,6 +27,7 @@ const stats = computed(() => detailStats(props.detail))
     <pre v-if="detail.command" class="prompt-detail-code" :class="{ collapsed: long && !open }"><code><span
       v-for="(l, i) in lines" :key="i" :class="diffKind(l, Boolean(detail.file))"
     >{{ l }}</span></code></pre>
+    <p v-if="detail.reason" class="prompt-detail-note" data-testid="prompt-reason">{{ detail.reason }}</p>
     <p v-if="detail.truncated" class="prompt-detail-note">
       {{ t('Too long: only the beginning is shown. The terminal shows the rest.') }}
     </p>

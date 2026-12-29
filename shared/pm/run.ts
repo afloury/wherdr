@@ -23,6 +23,7 @@ import { uiGuide } from './uiGuide'
 import type { StateEvent } from './onState'
 import type { RepliedMark } from './elsewhere'
 import type { ReleaseIdle } from './releaseIdle'
+import type { PromptDetail } from '../types'
 
 // Who made a task: the user (the board, their turn), the coordinator in a
 // wake, an automation, a mission, a project's webhook.
@@ -42,6 +43,7 @@ export interface Task {
   needsHuman?: NeedsHuman // its worker cannot go on without a person (needsHuman.ts): a push now and again, its own list
   waitKind?: 'question' | 'permission' | 'auth' // what it waits for
   waitAsk?: string // the OpenCode permission request its wait shows (its id): the one-tap Allow or Deny answers that one only
+  perm?: PermissionAsk // the permission request as read on its agent's screen (pmPermission.ts readAsk)
   waitAt?: number // when the engine saw that wait: Tasks to review holds a young one back (decisions.ts)
   answered?: number // when a coordinator's tell answered its question; cleared once the agent's question is gone (no second wake: autopilot.ts)
   mech?: Record<string, number> // the engine's mechanical moves made (key → when): never twice
@@ -188,6 +190,14 @@ export interface Run {
 export const LABEL = { install: 'wherdr.install', task: 'wherdr.task', run: 'wherdr.run', role: 'wherdr.role', report: 'wherdr.report' } as const
 
 export type WaitKind = NonNullable<Task['waitKind']>
+// prompt: what is asked, whole. unread: the screen does not say it: no Allow, the user answers in the agent.
+// until: when the agent refuses it by itself (Claude's countdown).
+export interface PermissionAsk { prompt?: PromptDetail, unread?: true, until?: number }
+// A request that ends by itself calls nobody: no push, no count, no wake. LAPSE_MS after its end, still
+// there, it calls as any other: the time the engine takes to see it gone, or followed by another one.
+export const LAPSE_MS = 45_000
+export const endsItself = (p: Pick<PermissionAsk, 'until'> | undefined, now = Date.now()) => p?.until !== undefined && now < p.until + LAPSE_MS
+export const waitEndsItself = (t: Pick<Task, 'state' | 'waitKind' | 'perm'>, now?: number) => t.state === 'waiting' && t.waitKind === 'permission' && endsItself(t.perm, now)
 // What a running agent waits for: its wherdr.report label (blocked:<kind>),
 // else herdr-core's 'blocked' status, a tool's permission prompt.
 // What its card shows of what its agent asks (Card.asks.text): a press sent with another is stale.

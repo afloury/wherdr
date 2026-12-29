@@ -14,7 +14,7 @@ import { inMergeQueue, mergeAfterWake, mergeOrder, ordinal, queueOut } from '../
 import { awaitsHolder } from '../../shared/pm/blocked'
 import { MODEL_REFUSED, modelRefusal } from '../../shared/pm/refusal'
 import { caughtUpSettled, onEvent, reviewedCommit, waitsToMerge, type PlannedStep, type StepEvent } from '../../shared/pm/steps'
-import { LABEL, followsPr, hookGuards, isLoginPrompt, refusedModelOf, linkedMerge, linkedPr, prLink, taskPlan, trustKeys, waitOf, type LabelledTerminal, type Run, type Task } from '../../shared/pm/run'
+import { LABEL, followsPr, hookGuards, isLoginPrompt, refusedModelOf, linkedMerge, linkedPr, prLink, taskPlan, trustKeys, waitOf, type LabelledTerminal, type PermissionAsk, type Run, type Task } from '../../shared/pm/run'
 import { taskRun, taskWorker } from '../../shared/pm/attempts'
 import { PATH_SETUP } from './coreCreate'
 import { HerdrError } from './herdr'
@@ -22,7 +22,7 @@ import { CoreError } from './core'
 import { actionShell, takeUpdate } from './pmActions'
 import { actionRunning, prSeen, startAction } from './pmBoard'
 import type { PmStore } from './pmStore'
-import type { Pane } from '../../shared/types'
+import type { Choices, Pane } from '../../shared/types'
 import { prNow, requiredChecks } from '../../shared/pm/board'
 import { exec, runOn, startTask, type PmLaunchDeps, launched } from './pmLaunch'
 import { busyNext, busyQueue, coordinatorStartRefusal, AUTOPILOT_STARTED, UNCONFIRMED } from '../../shared/pm/autopilot'
@@ -46,6 +46,7 @@ import { isPaused, type Project } from '../../shared/pm/project'
 import { noteBack, noteStall } from './pmStall'
 import { asksTrust } from './coreScreen'
 import { askedQuestion } from './pmRead'
+import { promptText, readAsk, samePrompt } from './pmPermission'
 import { OPENCODE_ASK, opencodeAt, opencodePending } from './opencodeApi'
 import { showIds, shownTaskId } from '../../shared/pm/projectKey'
 import { killTerminal } from './pmProcs'
@@ -91,9 +92,10 @@ export async function syncWaits(deps: PmLaunchDeps) {
     if (task.state === 'working' && await refusedModel(deps, task, run!, term)) continue
     const kind = waitOf(term) ?? (trustAsked.has(run!.id) ? 'permission' : undefined)
     // A login prompt, not a permission: one login incident for the machine's account, the task waits for the engine.
+    let screen = ''
     if (kind === 'permission' && (task.state === 'working' || task.waitKind === 'permission')) {
-      const screen = String((await deps.call<{ text?: string }>('terminal.read', { terminal: run!.terminal, lines: 10 }, 3000).catch(() => null))?.text || '')
-      if (isLoginPrompt(`${term.status && typeof term.status === 'object' ? term.status.msg ?? '' : ''}\n${screen}`) && await loginExpired(deps, task, run!)) continue
+      screen = await screenOf(deps, run!)
+      if (isLoginPrompt(`${term.status && typeof term.status === 'object' ? term.status.msg ?? '' : ''}\n${screen.trimEnd().split('\n').slice(-10).join('\n')}`) && await loginExpired(deps, task, run!)) continue
     }
     // What herdr-core says is asked ("approve Bash: npm test"), else the kind.
     const msg = trustAsked.has(run!.id) ? TRUST_WAIT : typeof term.status === 'object' ? term.status?.msg?.trim().slice(0, 300) : undefined
@@ -107,17 +109,50 @@ export async function syncWaits(deps: PmLaunchDeps) {
     // An OpenCode wherdr started: the id of the permission request shown, for the one-tap answer
     // (pmPermission); another one asked since then, the wait shows that one.
     const api = kind === 'permission' && opencodeLike(run!.program) ? opencodeAt(run!.terminal) : undefined
-    const shown = api ? (await opencodePending(api))?.identity?.slice(OPENCODE_ASK.length) : undefined
-    if (task.state === 'working' && kind) await set({ state: 'waiting', waiting: (kind === 'permission' && msg) || (asked ? `${WAITS.question}: ${asked.line}` : WAITS[kind]), waitKind: kind, waitAsk: shown, question: asked?.full, waitAt: Date.now(), ...(asked ? { replied: undefined } : {}) })
-    else if (task.state === 'waiting' && task.waitKind === 'permission' && shown && shown !== task.waitAsk) await set({ waiting: msg || WAITS.permission, waitAsk: shown })
+    const pending = api ? await opencodePending(api) : undefined, shown = pending?.identity?.slice(OPENCODE_ASK.length)
+    // What the screen asks, whole; else what herdr-core says, unless it only says that something is asked.
+    const ask = kind === 'permission' ? askOf(task, screen, run!.program, pending) : undefined
+    const says = trustAsked.has(run!.id) ? TRUST_WAIT : ask?.prompt ? promptText(ask.prompt) : msg && !/^permission prompt$/i.test(msg) ? msg : WAITS.permission
+    if (task.state === 'working' && kind) await set({ state: 'waiting', waiting: kind === 'permission' ? says : (asked ? `${WAITS.question}: ${asked.line}` : WAITS[kind]), waitKind: kind, waitAsk: shown, perm: ask, question: asked?.full, waitAt: Date.now(), ...(asked ? { replied: undefined } : {}) })
+    else if (task.state === 'waiting' && task.waitKind === 'permission' && kind === 'permission' && (screen || shown)) await follow(store, task, { waiting: says, waitAsk: shown ?? task.waitAsk, perm: ask })
     else if (!kind) await clearWait(store, task)
+  }
+}
+
+const screenOf = async (deps: PmLaunchDeps, run: Run) => String((await deps.call<{ text?: string }>('terminal.read', { terminal: run.terminal, lines: 0 }, 3000).catch(() => null))?.text || '')
+// The request on the agent's screen (`pending`: from OpenCode's own API, which answers it by its id). until: when it ends by itself; under
+// 5 s left, the end already known stays, so that a countdown stuck at 0:00 ends too.
+function askOf(task: Task, screen: string, program: string, pending?: Choices | null): PermissionAsk {
+  const r = readAsk(screen, program), detail = pending?.detail, prompt = detail?.command || detail?.file ? detail : r.prompt
+  const until = r.left === undefined ? undefined : r.left < 5000 && task.perm?.until ? task.perm.until : Date.now() + r.left
+  return { ...(prompt ? { prompt } : screen && !pending && !asksTrust(screen) ? { unread: true as const } : {}), ...(until ? { until } : {}) }
+}
+// The wait follows what the screen asks now: another request begins a new wait (HOLD.permission counts again).
+async function follow(store: PmStore, task: Task, next: Pick<Task, 'waiting' | 'waitAsk' | 'perm'>) {
+  const was = task.perm, now = next.perm
+  const same = next.waitAsk === task.waitAsk && (now?.prompt || was?.prompt ? samePrompt(now?.prompt, was?.prompt) : next.waiting === task.waiting)
+  const moved = Math.abs((now?.until ?? 0) - (was?.until ?? 0)) > 3000
+  if (same && !moved && was?.unread === now?.unread && was?.prompt?.reason === now?.prompt?.reason) return
+  await store.updateTask(task.id, x => (sameWait(x, task) ? { ...x, ...next, ...(was && !same ? { waitAt: Date.now() } : {}) } : null))
+}
+// Before the push of what waits: each permission request read again, so that one that took the place of
+// another, or whose countdown began or ended since the engine's pass, counts as it is now.
+export async function followAsks(deps: PmLaunchDeps) {
+  const waits = (await deps.store.tasks()).filter(t => t.state === 'waiting' && t.waitKind === 'permission' && !t.waitAsk && t.waiting !== TRUST_WAIT)
+  if (!waits.length) return
+  const runs = await deps.store.runs()
+  for (const task of waits) {
+    const run = runs.find(r => r.id === task.run)
+    if (!run?.terminal || run.state === 'ended') continue
+    const ask = askOf(task, await screenOf(deps, run), run.program)
+    if (ask.prompt) await follow(deps.store, task, { waiting: promptText(ask.prompt), waitAsk: undefined, perm: ask })
   }
 }
 
 // The agent's question or permission gone from its terminal: its task works
 // again; the answered question gone, the next one wakes the coordinator again.
 const goneWait = (task: Task): Partial<Task> | undefined =>
-  task.state === 'waiting' && (task.waitKind === 'question' || task.waitKind === 'permission') ? { state: 'working', waiting: undefined, waitKind: undefined, waitAsk: undefined, waitAt: undefined, answered: undefined, question: undefined }
+  task.state === 'waiting' && (task.waitKind === 'question' || task.waitKind === 'permission') ? { state: 'working', waiting: undefined, waitKind: undefined, waitAsk: undefined, perm: undefined, waitAt: undefined, answered: undefined, question: undefined }
     : task.answered && task.state === 'working' ? { answered: undefined } : undefined
 const clearWait = async (store: PmStore, task: Task) => {
   const change = goneWait(task)

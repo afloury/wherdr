@@ -23,6 +23,8 @@ export interface PromptDetail {
   file?: string
   added?: number
   removed?: number
+  // Why the agent says it asks (Claude's line under the command).
+  reason?: string
   // Command cut on the server side (very long): the app says so.
   truncated?: boolean
 }

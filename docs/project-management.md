@@ -2026,7 +2026,11 @@ Every other card is solved in place too:
 
 - **A permission request** (and a folder trust prompt) has **Allow** and
   **Deny**: the agent's own Yes or No is picked for you, and the task leaves the
-  list. A request that changed or went in the meantime says so (*open the agent*)
+  list. It says what is asked, as read on the agent's screen: the tool, the whole
+  command (a long one folded, *Show all* opens it in place) or the file, and the
+  reason the agent gives. When the screen does not show it whole, the card says it
+  cannot be read, **Open the agent** is the main button and there is no *Allow*.
+  *Allow* answers only the request the card shows. A request that changed or went in the meantime says so (*open the agent*)
   and stays, and so does an Allow whose agent's screen asks for another command
   or another file than the card names. A file prompt (an edit, a new file) is
   allowed when it names the card's file, or any file when the card names none.
@@ -2042,7 +2046,13 @@ Every other card is solved in place too:
 
 An agent's wait shows here (and in its notification) only once it needs you. A
 permission prompt shows after about 20 seconds, so one that goes by itself never
-alerts. A question its coordinator is woken for (its autopilot on) shows only if
+alerts. One that Claude Code refuses by itself (*will automatically block this
+request in 0:56*, in an unattended session) calls nobody while its countdown runs:
+no notification, no count, no place here, no coordinator wake. The board's card and
+the task's sheet still show it, with *refused by itself in 0:39* and, on the sheet,
+both buttons. Still there after the countdown (within about 45 seconds, the time to
+read the agent's screen again), it shows as any other. wherdr itself never allows or
+denies anything. A question its coordinator is woken for (its autopilot on) shows only if
 the coordinator has not answered it after about 3 minutes; with no coordinator,
 or its autopilot off, it shows at once. The coordinator sees every wait at once.
 
