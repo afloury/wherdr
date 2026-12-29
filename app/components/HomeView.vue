@@ -60,7 +60,11 @@ const HomePollers = defineComponent({
   setup() {
     useQuotaLoader()
     useTaskAgentsLoader()
-    onMounted(() => { if (!locked.value) readHomeSections((['alfred', 'coordinators', 'handle'] as const).filter(k => homeFirstLoad[k] !== 'ok')) })
+    const early = ['alfred', 'coordinators', 'handle'] as const
+    onMounted(() => { if (!locked.value) readHomeSections(early.filter(k => homeFirstLoad[k] !== 'ok')) })
+    // Unlocked: the sections mount again with the next state, so their reads start now,
+    // those in before the lock included, with whatever else never loaded.
+    watch(locked, (on) => { if (!on) readHomeSections([...new Set([...early, ...resetHomeLoad()])]) })
     return () => null
   },
 })

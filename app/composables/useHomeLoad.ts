@@ -22,6 +22,7 @@ export function homeLoadErrorText() {
 }
 // A section's read ended; a failure after a success changes nothing.
 export function markHomeLoad(section: HomeSection, ok: boolean) {
+  if (!ok) homeSentAt[section] = undefined // no section relies on it, even one loaded before
   if (ok) homeFirstLoad[section] = 'ok'
   else if (homeFirstLoad[section] !== 'ok') homeFirstLoad[section] = 'failed'
 }
@@ -46,7 +47,7 @@ export function resetHomeLoad(failedOnly = false) {
 const HOME_READ_FRESH = 15_000
 const homeSentAt: Partial<Record<HomeSection, number>> = {}
 export const noteHomeRead = (section: HomeSection) => { homeSentAt[section] = Date.now() }
-export const homeReadFresh = (section: HomeSection) => homeFirstLoad[section] !== 'failed' && Date.now() - (homeSentAt[section] ?? -Infinity) < HOME_READ_FRESH
+export const homeReadFresh = (section: HomeSection) => Date.now() - (homeSentAt[section] ?? -Infinity) < HOME_READ_FRESH
 // A read still pending then counts as failed (a lost request).
 export const HOME_LOAD_DEADLINE = 10_000
 // Each first read gives up after this: a read lost while the phone slept fails

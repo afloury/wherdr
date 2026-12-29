@@ -110,7 +110,7 @@ it('paints the whole last-known Home at once, and the same fresh data moves noth
   w.unmount()
 })
 
-it('a cold start with nothing kept sends each read once, before the first state frame', async () => {
+it('a cold start with nothing kept, then an unlock, send each read once, before the first state frame', async () => {
   await clearOffline()
   const w = await mount()
   const started = start({ resume: true })
@@ -129,6 +129,26 @@ it('a cold start with nothing kept sends each read once, before the first state 
   await vi.waitFor(() => expect(w.findAll('[data-testid="coordinator-name"]')).toHaveLength(2))
   await new Promise(r => setTimeout(r, 50))
   expect(sent).toEqual(eachOnce)
+
+  // Locked, nothing is read; unlocked, the sections' reads do not wait for the state.
+  showLock()
+  sent = {}
+  ws = undefined
+  await new Promise(r => setTimeout(r, 50))
+  expect(sent).toEqual({})
+  const unlocked = start()
+  await vi.waitFor(() => { answerStatus(); expect(ws).toBeDefined() })
+  await unlocked
+  const sections3 = { '/api/alfred': 1, '/api/pm/coordinators': 1, '/api/pm/handle': 1 }
+  await vi.waitFor(() => expect(sent).toEqual(sections3))
+  expect(herdrState.value.ok).toBe(false)
+  ws!.readyState = 1
+  ws!.onopen!()
+  ws!.onmessage!({ data: JSON.stringify(state) })
+  await vi.waitFor(() => expect(w.findAll('[data-testid="coordinator-name"]')).toHaveLength(2))
+  answerAll()
+  await new Promise(r => setTimeout(r, 50))
+  expect(sent).toEqual(sections3)
   w.unmount()
 })
 
