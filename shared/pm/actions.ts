@@ -186,10 +186,20 @@ printf '%s\\n' "\${cur#* }"`,
   // $2: the PR its worker linked, when no step of the engine opened it: that one
   // only, never another PR of the branch; merged, it is found from any branch;
   // open while the branch lists another open PR, it is read by itself (same fields).
+  // $3 = base: read for the branch line only, as without a link; when another PR of its
+  // repository is the newest open one, the linked one is added after it if open on this
+  // branch. A failed lookup adds nothing: asked again at a quiet pace.
   prInfo: `${IN} h=$(git rev-parse HEAD) || exit 1
 o=$(gh pr list --head "$1" --state open -L 1 --json ${PR_FIELDS} -q 'map(.commits |= map({oid}))' 2>"$_e") || { cat "$_e"; exit 1; }
 j=$(printf '%s\\n' "$o" | grep '^\\[' | tail -1)
 [ -n "$j" ] || { printf '%s\\n' "$h" "$o"; exit 0; }
+if [ "$3" = base ]; then
+  case "$j" in '[]'|*"\\"url\\":\\"$2\\""*) ;; *"\\"url\\":\\"\${2%/pull/*}/pull/"*)
+    v=$(gh pr view "$2" --json state,headRefName,url,baseRefName,headRefOid,commits -q '.state+" "+.headRefName+" "+({url,baseRefName,headRefOid,commits:(.commits | map({oid}))} | tojson)' 2>/dev/null)
+    case "$v" in "OPEN $1 {"*"}") j="\${j%]},\${v#"OPEN $1 "}]";; esac;;
+  esac
+  set -- "$1"
+fi
 if [ -n "$2" ]; then
   case "$j" in *"\\"url\\":\\"$2\\""*) ;; *)
     v=$(gh pr view "$2" --json state,url,baseRefName,headRefOid -q '.state+" "+.headRefOid+" "+.url+" "+({url,baseRefName,headRefOid,merged:true} | tojson)' 2>"$_e") || { cat "$_e"; exit 1; }
