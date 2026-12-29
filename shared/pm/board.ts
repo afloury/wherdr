@@ -424,6 +424,8 @@ export function cardStatus(c: Pick<Card, 'plan' | 'state' | 'stopped' | 'prNow' 
   const red = redAtMerge(c)
   if (red) return !s.agent ? bad(red) : s.agent.waits ? bad(`${red}: waits for its worker, ${waitsShort(s.agent.waits)}`) : { text: `${red}: fixing: the worker is on it`, tone: 'wait' }
   if (s.agent?.waits) return { text: s.agent.waits, tone: 'bad' }
+  // A conflict an engine action met, sent to its worker: at the worker's step until it is solved.
+  if (s.fix && s.handedBack?.base) return { text: `the agent is solving a conflict with ${s.handedBack.base}`, tone: 'wait' }
   // Approved, its PR brought up to date with its base (by the engine, or its worker on a conflict): it merges after, no new click.
   if (s.approved && !s.acting && waitsToMerge(c.plan[s.at]) && (s.catchUp || s.agent?.kind === 'catch-up')) return { text: CATCHING_UP, tone: 'wait', approved: s.approved.at }
   // In the merge queue: its place in line, or why it stepped out.

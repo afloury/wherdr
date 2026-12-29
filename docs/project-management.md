@@ -484,8 +484,8 @@ or none), how it ends (a report, a verdict, you, or an action) and, for an
 action, what it does: land on a branch, push, open a PR, merge a GitHub or
 Bitbucket PR, check that a branch was merged, or watch a pipeline, with its
 branch, merge method and required checks.
-Landing merges the target into the task first (a conflict goes back to the
-agent), then pushes it to the target on `origin`. In a repository without
+Landing merges the target into the task first (a conflict [goes back to the
+agent](#what-wherdr-fixes-on-its-own)), then pushes it to the target on `origin`. In a repository without
 `origin` it moves the local target branch instead (made when missing), unless
 that branch is checked out in a folder: switch that folder to another branch.
 
@@ -2397,6 +2397,20 @@ the mechanical blocks itself and wakes it only when that fails:
 
 - **a PR in conflict with or behind its base**: wherdr merges the base into the
   branch; a conflict goes to the worker (started again if it was let go);
+- **a landing in conflict** (a branch landed without a PR): the task goes back
+  to its worker, started again if it had ended, with the files in conflict and
+  the branch to merge. It is not in Tasks to review meanwhile, and its card says
+  *the agent is solving a conflict with dev*. The resolution gets a short
+  review, then the branch lands. When you had pressed the landing, your press is
+  kept, on a protected branch too: it lands by itself, and you look again only
+  if the task's own interface files changed since, or on new screenshots. The
+  same conflict a third time in a row wakes the coordinator and comes to Tasks
+  to review (*The branch conflicts with dev*); your earlier press ends there, so
+  a landing only you may do waits for a new one. A task blocked this way by an
+  older version is picked up too;
+- **a push, a PR or a merge that needs its worker** (uncommitted changes, a
+  conflict with the branch's own remote): sent back to it the same way, twice in
+  a row at most;
 - **red CI**: when the failed job's log shows an infrastructure error (an HTTP
   5xx, a download that timed out, a lost runner), wherdr runs the failed jobs
   again, once; otherwise, or red again after that, the failure goes to the

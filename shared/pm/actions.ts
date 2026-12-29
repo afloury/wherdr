@@ -81,7 +81,7 @@ strip() { case "$1" in *.css) k=css ;; *.scss|*.less|*.js|*.mjs|*.cjs|*.ts|*.mts
 // A script: is the task's own change (in `files`) the same at commits $2 and
 // $3, base $1? "same"; "comments" when only comments moved (STRIP);
 // else the files whose change moved, then "changed".
-const ownChange = (files: string) => `${IN} git fetch -q origin "$1" 2>/dev/null; b="origin/$1"; _b=$(mktemp) && _c=$(mktemp) || exit 1; trap 'rm -f "$_e" "$_b" "$_c"' EXIT
+const ownChange = (files: string) => `${IN} git fetch -q origin "$1" 2>/dev/null; b="origin/$1"; git rev-parse -q --verify "$b" >/dev/null || b="refs/heads/$1"; _b=$(mktemp) && _c=$(mktemp) || exit 1; trap 'rm -f "$_e" "$_b" "$_c"' EXIT
 for c in "$2" "$3"; do git cat-file -e "$c^{commit}" 2>/dev/null || git fetch -q origin "$c" 2>/dev/null; done
 m2=$(git merge-base "$b" "$2") && m3=$(git merge-base "$b" "$3") || exit 1
 own() { git diff -U0 --no-color --no-ext-diff "$1" "$2" -- ${files} | sed '/^index /d; /^@@/d'; }
@@ -108,7 +108,7 @@ for c in main master; do [ -n "$b" ] || ! git show-ref -q --verify "refs/heads/$
 if ! git remote get-url origin >/dev/null 2>&1; then
   old=$(git rev-parse -q --verify "refs/heads/$t")
   if [ -n "$old" ] && ! git merge -q --no-edit \${2:+-m "$2"} "$old" >/dev/null 2>&1; then
-    f=$(git diff --name-only --diff-filter=U | head -3 | paste -sd ' ' -); git merge --abort; printf 'conflict in %s\\n' "$f"; exit ${CODE.SEND_BACK}; fi
+    f=$(git diff --name-only --diff-filter=U | head -3 | paste -sd ' ' -); git merge --abort; printf '%s\\n' "conflict with $t in $f"; exit ${CODE.SEND_BACK}; fi
   w=$(git worktree list --porcelain | awk -v b="branch refs/heads/$t" '/^worktree /{ p=substr($0, 10) } $0 == b { print p }')
   [ -z "$w" ] || { printf '%s\\n' "$t is checked out in $w: switch that folder to another branch, then try again"; exit 1; }
   git update-ref "refs/heads/$t" HEAD "$old" || exit 1
@@ -117,7 +117,7 @@ fi
 if git ls-remote -q --exit-code --heads origin "$t" >/dev/null; then
   git fetch -q origin "$t" 2>"$_e" || { cat "$_e"; exit 1; }
   if ! git merge -q --no-edit \${2:+-m "$2"} "origin/$t" >/dev/null 2>&1; then
-    f=$(git diff --name-only --diff-filter=U | head -3 | paste -sd ' ' -); git merge --abort; printf 'conflict in %s\\n' "$f"; exit ${CODE.SEND_BACK}; fi
+    f=$(git diff --name-only --diff-filter=U | head -3 | paste -sd ' ' -); git merge --abort; printf '%s\\n' "conflict with origin/$t in $f"; exit ${CODE.SEND_BACK}; fi
   ${AFTER_MERGE}
 fi
 git push -q origin "HEAD:refs/heads/$t" 2>"$_e" || { cat "$_e"; exit 1; }
