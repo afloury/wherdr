@@ -1,8 +1,8 @@
 // Messages of each conversation shown before the server confirms them (see
 // utils/outbox.ts). Sends of a conversation go out one after the other, in
 // the order they were typed, whatever each one takes on the server.
-import { reactive, watch } from 'vue'
-import type { ChatItem, Pane, QueuedMessage } from '#shared/types'
+import { nextTick, reactive, watch } from 'vue'
+import type { ChatItem, Pane, QueuedMessage, ReturnedMessage } from '#shared/types'
 import { type OutboxItem, type RecentSend, SendTimeout, TAB_BEAT_MS, addSending, adoptHeld, askReceipt, beat, chainSend, dropLanded, failLocal, fromSaved, isRepeat, mergeSaved, newOutboxId, prune, recentSends, removedElsewhere, resend, returnHeld, settle, tabOwns, toSave } from '~/utils/outbox'
 import { tl } from '~/utils/i18n'
 import { sendMessage } from './useActions'
@@ -164,24 +164,34 @@ export function outboxLanded(paneId: string, items: ChatItem[]) {
 // request fails, "Not confirmed" if its answer was lost (the network, no
 // answer in time), "Already sent at HH:MM" if the server refused it as a
 // repeat (error rethrown).
-function deliver(p: Pane | undefined, paneId: string, id: string, text: string, force = false): Promise<QueuedMessage | null> {
-  const run = chainSend(chains.get(paneId), signal => sendMessage(p, paneId, text, id, signal, force))
+function deliver(p: Pane | undefined, paneId: string, id: string, text: string, force = false, followUp = false): Promise<QueuedMessage | null> {
+  const run = chainSend(chains.get(paneId), signal => sendMessage(p, paneId, text, id, signal, force, followUp))
   chains.set(paneId, run)
   return run.then(
     (q) => { update(paneId, l => settle(l, id, q, Date.now())); return q },
     (err) => {
+      // Given back by the server (a Stop): its text comes by outboxReturned, never "Not sent".
+      if (err instanceof ApiError && err.code === 'cancelled') {
+        update(paneId, l => l.filter(x => x.id !== id))
+        return null
+      }
       // Typed, its Enter lost (or no answer from core): never "Not sent" with a
       // Retry that would type it again; it stays as sent, the toast says to check.
       if (err instanceof ApiError && (err.unconfirmed || err.code === 'timeout')) update(paneId, l => settle(l, id, null, Date.now()))
       else if (err instanceof ApiError && err.code === 'already_sent' && err.at) update(paneId, l => failLocal(l, id, { repeatAt: err.at }))
       // No answer from wherdr itself (network, deadline, a proxy's 502, a body
       // that is not JSON): maybe sent. The server's record of the id first
-      // (askReceipt): typed, it is a sent message; otherwise "Not confirmed",
-      // its Retry never types it twice.
+      // (askReceipt): typed, it is a sent message; held, it stays held;
+      // otherwise "Not confirmed", its Retry never types it twice.
       else if (!(err instanceof ApiError) || err.unanswered) {
         const ask = (signal: AbortSignal) => api<{ delivery?: string }>(`/api/delivery?pane_id=${encodeURIComponent(paneId)}&client_id=${encodeURIComponent(id)}`, undefined, signal)
         return askReceipt(ask, ms => new Promise(res => setTimeout(res, ms))).then((seen) => {
           if (seen === 'sent') { update(paneId, l => settle(l, id, null, Date.now())); return null }
+          if (seen === 'queued') {
+            const held: QueuedMessage = { id, text, at: Date.now(), state: 'held', ...(followUp ? { followUp: true } : {}) }
+            update(paneId, l => settle(l, id, held, Date.now()))
+            return held
+          }
           update(paneId, l => failLocal(l, id, { lost: true }))
           throw shown(err)
         })
@@ -197,10 +207,10 @@ const shown = (err: unknown) => err instanceof SendTimeout
   : err
 
 // A message: its bubble at once ("Sending…"), then the send.
-export function outboxSend(p: Pane | undefined, paneId: string, text: string): Promise<QueuedMessage | null> {
+export function outboxSend(p: Pane | undefined, paneId: string, text: string, followUp = false): Promise<QueuedMessage | null> {
   const id = newOutboxId()
-  update(paneId, l => addSending(l, id, text, Date.now()))
-  return deliver(p, paneId, id, text)
+  update(paneId, l => addSending(l, id, text, Date.now(), followUp))
+  return deliver(p, paneId, id, text, false, followUp)
 }
 
 // Retry of a message the server never got (or may have: the server never
@@ -209,7 +219,7 @@ export function outboxRetry(p: Pane | undefined, paneId: string, id: string, for
   const q = outboxFor(paneId).find(x => x.id === id)
   if (!q) return Promise.resolve(null)
   update(paneId, l => resend(l, id))
-  return deliver(p, paneId, id, q.text, force)
+  return deliver(p, paneId, id, q.text, force, Boolean(q.followUp))
 }
 
 // Cancel of a message the server never got: its text (photo paths included).
@@ -232,8 +242,8 @@ export function outboxTakenBack(paneId: string, text: string) {
   if (outboxFor(paneId).some(gone)) update(paneId, l => l.filter(q => !gone(q)))
 }
 
-export function outboxPrune(paneId: string, server: QueuedMessage[], delivered?: string[]) {
-  if (boxes.has(paneId)) update(paneId, l => prune(l, server, Date.now(), reads.get(paneId) ?? 0, delivered))
+export function outboxPrune(paneId: string, server: QueuedMessage[], delivered?: string[], returned?: string[]) {
+  if (boxes.has(paneId)) update(paneId, l => prune(l, server, Date.now(), reads.get(paneId) ?? 0, delivered, returned))
 }
 
 // With each state, for every conversation with messages here or held for it on
@@ -263,9 +273,68 @@ export function outboxSync(paneId: string, p: Pane | undefined, stateOk: boolean
       ? tl('Codex stopped before your message reached it: it is back in the field')
       : tl('Codex may not have received your message: it is back in the field, check before sending it again'))
   }
-  outboxPrune(paneId, server, p?.delivered)
+  outboxPrune(paneId, server, p?.delivered, herdrState.value.returned?.map(r => r.id))
 }
+
+// Pi's follow-ups the server gave back (HerdrState.returned): the first device in use to
+// take one gets its text into that conversation's field, then says so. An answer lost on
+// the way is asked again: the server keeps the text until then, and the ids this browser
+// put in a field are remembered, so none comes twice.
+const TAKEN = 'outbox-returned'
+const RETURNED_RETRY_MS = 5000
+const settledBack = new Set<string>()
+// This browser's id, kept across its tabs and reloads: a text it took is no other's to take,
+// so a lost answer or a closed tab leaves it to be found here again.
+const DEVICE = 'outbox-device'
+let device = ''
+export function outboxDevice(): string {
+  if (device) return device
+  try {
+    device = localStorage.getItem(DEVICE) || newOutboxId()
+    localStorage.setItem(DEVICE, device)
+  } catch { device ||= tab }
+  return device
+}
+let taking = false
+let takeAgain: ReturnType<typeof setTimeout> | undefined
+const takenBefore = (): string[] => {
+  try { const l = JSON.parse(localStorage.getItem(TAKEN) || '[]'); return Array.isArray(l) ? l : [] } catch { return [] }
+}
+export async function outboxReturned() {
+  if (taking || document.hidden) return
+  const next = () => herdrState.value.returned?.find(r => r.text !== undefined && (!r.by || r.by === outboxDevice()) && !settledBack.has(r.id) && !skipped.has(r.id))
+  const skipped = new Set<string>() // another device's for now, or no answer
+  const back: ReturnedMessage[] = []
+  taking = true
+  for (let r = next(); r; r = next()) {
+    const say = (done: boolean) => api<{ yours: boolean }>('/api/returned', { id: r!.id, by: outboxDevice(), done }, AbortSignal.timeout(10_000))
+    try {
+      if (!takenBefore().includes(r.id)) {
+        if (!(await say(false)).yours) { skipped.add(r.id); continue }
+        if (takenBefore().includes(r.id)) { settledBack.add(r.id); continue } // another tab was first
+        releaseSend(r.pane, r.text!)
+        restoreDraft(useDraft(r.pane), r.text!, r.pasted ?? [], true)
+        back.push(r)
+        try { localStorage.setItem(TAKEN, JSON.stringify([...takenBefore(), r.id].slice(-100))) } catch { /* this page only */ }
+        await nextTick() // the draft is stored
+      }
+      await say(true)
+      settledBack.add(r.id)
+    } catch { skipped.add(r.id) }
+  }
+  taking = false
+  clearTimeout(takeAgain)
+  if (skipped.size) takeAgain = setTimeout(outboxReturned, RETURNED_RETRY_MS)
+  if (!back.length) return
+  const n = back.length, why = back[0]!.why
+  toast(why === 'unsure' ? tl('Pi may not have received your message: it is back in the field, check before sending it again')
+    : why === 'gone' ? tl('Pi stopped before your message reached it: it is back in the field')
+      : n === 1 ? tl('Your queued follow-up is back in the field') : tl(`${n} queued follow-ups are back in the field`))
+}
+if (import.meta.client) document.addEventListener('visibilitychange', () => void outboxReturned())
+
 watch(herdrState, (s) => {
+  if (s.ok) void outboxReturned()
   const held = s.ok ? s.panes.filter(p => p.queued?.some(q => q.state === 'held')).map(p => p.id) : []
   for (const id of new Set([...boxes.keys(), ...unsure.keys(), ...held])) outboxSync(id, s.panes.find(x => x.id === id), s.ok)
 })
