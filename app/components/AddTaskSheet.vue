@@ -140,14 +140,14 @@ async function add() {
     <form id="add-task" class="sheet-form" data-testid="add-task" novalidate @submit.prevent="add">
       <KeyWord word="task" class="add-task-word" />
       <label class="field-label" for="add-task-link">{{ tl('GitHub link') }} <span class="muted">{{ tl('(optional)', '(facultatif)') }}</span></label>
-      <UInput id="add-task-link" v-model="link" size="xl" class="w-full" icon="i-lucide-link" :loading="reading" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" :placeholder="tl('Issue or pull request URL')" data-testid="add-task-link" />
+      <UInput id="add-task-link" v-model="link" size="xl" class="w-full" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" :placeholder="tl('Issue or pull request URL')" data-testid="add-task-link" />
       <div role="status">
         <p v-if="reading" class="muted add-task-note" data-testid="add-task-reading">{{ tl('Reading it from GitHub…') }}</p>
         <p v-else-if="linkError" class="form-error" data-testid="add-task-link-error">{{ linkError }}</p>
         <p v-if="heldText" class="muted add-task-note" data-testid="add-task-kept">{{ heldText }}</p>
       </div>
-      <UButton v-if="canRetry" color="neutral" variant="outline" size="xl" class="mono-btn add-task-link-btn" icon="i-lucide-refresh-cw" data-testid="add-task-retry" @click="readLink">{{ tl('Try again') }}</UButton>
-      <UButton v-if="heldText" color="neutral" variant="outline" size="xl" class="mono-btn add-task-link-btn" icon="i-lucide-replace" data-testid="add-task-replace" @click="useHeld">{{ tl('Replace with GitHub’s') }}</UButton>
+      <UButton v-if="canRetry" color="neutral" variant="outline" size="xl" class="mono-btn hit-44 add-task-link-btn" icon="i-lucide-refresh-cw" data-testid="add-task-retry" @click="readLink">{{ tl('Try again') }}</UButton>
+      <UButton v-if="heldText" color="neutral" variant="outline" size="xl" class="mono-btn hit-44 add-task-link-btn" icon="i-lucide-replace" data-testid="add-task-replace" @click="useHeld">{{ tl('Replace with GitHub’s') }}</UButton>
 
       <label class="field-label">{{ tl('Project', 'Projet') }}</label>
       <ProjectSelect v-model="projectPick" :items="projectItems" size="xl" class="w-full" :aria-label="tl('Project', 'Projet')" data-testid="add-task-project" />
