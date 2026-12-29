@@ -182,6 +182,22 @@ describe('conversation blocks', () => {
       expect(w.find('.claude-verb').text()).toContain('Step 9')
     } finally { w.unmount() }
   })
+
+  // WHR-1022: each action of the agent rendered the whole conversation again, over a
+  // second on a phone in a long one: Stop and the field did not answer.
+  it('are not re-rendered by a new action of the agent', async () => {
+    const working: Pane = { ...idle, status: 'working' }
+    const { w, push } = await mountIdle()
+    try {
+      await push(working)
+      await expect.poll(() => w.findAll('.turn-end').length).toBe(0)
+      updates.clear()
+      counting = true
+      reply = () => ({ ...polling(), token: 'grown', items: structuredClone([...items, { role: 'tool' as const, text: 'npm test', name: 'Bash', ts: '2026-01-01T00:00:09Z' }]) })
+      await expect.poll(() => w.find('.chat').text(), { timeout: 4000 }).toContain('npm test')
+      expect(updates.get('UChatMessage') ?? 0).toBe(0)
+    } finally { counting = false; reply = polling; w.unmount() }
+  })
 })
 
 describe('sent message typed into the agent', () => {

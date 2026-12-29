@@ -33,6 +33,7 @@ import { proposalSpot, type PlacedBlock } from '~/utils/proposalPlace'
 import { liveRunSpot } from '~/utils/liveRunPlace'
 import { OMP_CONSOLE_SHOWN, isOmpGroup, ompConsoleRows, ompTotalMs, ompWall, shellView } from '~/utils/ompTool'
 import { keepEach, keepIfSame, keyedMemo, sameData, weakMemo } from '~/utils/keepIfSame'
+import type { RunMark } from '~/composables/useCodeRun'
 import { duplicateImages } from '#shared/imageDupes'
 import { PLACE_LABELS, stripPosition, type PathFound } from '#shared/filePaths'
 import { pathDisplayName } from '#shared/attachments'
@@ -1112,7 +1113,7 @@ const searching = computed(() => searchOpen.value && search.q.trim().length >= 2
 const shownBlocks = computed(() => (searching.value ? visibleBlocks.value : visibleBlocks.value.filter(b => !b.in || b.in.every(isOpen))))
 // Opens the folds around a block (a reply to show, a search result).
 async function openFolds(key: string) {
-  const b = blockByKey.value.get(key!)
+  const b = blockByKey.value.get(key)
   if (!b?.in?.length) return
   b.in.forEach(k => setOpen(k, true))
   await nextTick()
@@ -1231,7 +1232,7 @@ const quotable = (b: Block | null | undefined) => (b && (b.k === 'assistant' || 
 // shown on it, and its code.
 const sourceAt = (el: Element | null) => {
   const key = el?.closest<HTMLElement>('[data-hit-key]')?.dataset.hitKey
-  const b = key ? quotable(blockByKey.value.get(key!)) : null
+  const b = key ? quotable(blockByKey.value.get(key)) : null
   return { time: b?.time ?? null, id: b?.rid ?? null }
 }
 // What a button of a reply refers to: a row of a decision table, the whole
@@ -1244,7 +1245,7 @@ function refOf(el: HTMLElement): Reference | null {
   return el.dataset.q ? pointRef(el.dataset.q, time, id) : null
 }
 function replyTo(key: string) {
-  const b = quotable(blockByKey.value.get(key!))
+  const b = quotable(blockByKey.value.get(key))
   if (!b) return
   quote(messageRef(b.text, b.time, b.rid))
 }
@@ -1322,7 +1323,7 @@ function syncQuoted() {
 // way counts (no second answer); cancelled, the card is live again.
 function choiceRef(btn: HTMLElement): Reference | null {
   const key = btn.closest<HTMLElement>('[data-hit-key]')?.dataset.hitKey
-  const b = key ? blockByKey.value.get(key!) : null
+  const b = key ? blockByKey.value.get(key) : null
   if (!b || b.k !== 'assistant') return null
   if (btn.dataset.q) return pointRef(btn.dataset.q, b.time, b.rid)
   // Quoted to the message: a card after the first adds its rank (utils/questionReply.ts markChoices).
