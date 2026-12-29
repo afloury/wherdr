@@ -731,7 +731,7 @@ export async function reconcileRuns(deps: PmLaunchDeps) {
   const found = reconcile(ownLast(live, await store.tasks()), list.terminals, install)
   noteReach(list, Date.now())
   // Not listed but still there (WHR-863): left as it is, the next ticks read it again.
-  const held = await heldRuns(deps, found.filter(f => f.state === 'lost').map(f => f.run), list).catch(() => new Set<string>())
+  const held = await heldRuns(deps, found.filter(f => f.state === 'lost').map(f => f.run), list).catch(() => new Set(found.filter(f => f.state === 'lost').map(f => f.run.id)))
   // Why each agent is gone, from facts: recorded as incidents, the task waits with it.
   const why = await recordGone(deps, found.filter(f => f.state !== 'running' && !held.has(f.run.id)).map(f => f.run), list).catch(() => new Map<string, Incident>())
   for (const f of found) {
