@@ -30,16 +30,18 @@ const state = { ok: true, ready: true, panes: [0, 1, 2, 3].map(pane), workspaces
 // Every read, the lock's status included, waits until the test answers it.
 let answers: (() => void)[] = []
 let statusAnswers: (() => void)[] = []
-const gated = (value: () => unknown) => () => new Promise((done) => { answers.push(() => done(value())) })
+let sent: Record<string, number> = {}
+const gated = (name: string, value: () => unknown) => registerEndpoint(name, () => new Promise((done) => { sent[name] = (sent[name] ?? 0) + 1; answers.push(() => done(value())) }))
+const eachOnce = { '/api/alfred': 1, '/api/pm/coordinators': 1, '/api/pm/handle': 1, '/api/pm/agents': 1, '/api/quotas': 1 }
 const answerStatus = () => { statusAnswers.splice(0).forEach(f => f()) }
 const answerAll = () => { answerStatus(); answers.splice(0).forEach(f => f()) }
 let status: object
 registerEndpoint('/api/auth/status', () => new Promise((done) => { statusAnswers.push(() => done(status)) }))
-registerEndpoint('/api/alfred', gated(() => sections.alfred))
-registerEndpoint('/api/pm/coordinators', gated(() => sections.coordinators))
-registerEndpoint('/api/pm/handle', gated(() => sections.handle))
-registerEndpoint('/api/pm/agents', gated(() => sections.agents))
-registerEndpoint('/api/quotas', gated(() => ({})))
+gated('/api/alfred', () => sections.alfred)
+gated('/api/pm/coordinators', () => sections.coordinators)
+gated('/api/pm/handle', () => sections.handle)
+gated('/api/pm/agents', () => sections.agents)
+gated('/api/quotas', () => ({}))
 
 let ws: { readyState: number, onopen?: () => void, onmessage?: (e: { data: string }) => void } | undefined
 const pass = { template: '<div><slot /></div>' }
@@ -60,12 +62,14 @@ beforeEach(async () => {
   forget()
   answers = []
   statusAnswers = []
+  sent = {}
   await clearOffline()
   status = { enabled: true, unlocked: true, now: Date.now(), expiresAt: Date.now() + 3600_000 }
   setOfflineAccess({ enabled: true, expiresAt: Date.now() + 3600_000 })
   saveHome(state, {} as Quotas)
   for (const k of Object.keys(sections) as (keyof HomeSections)[]) saveHomeSection(k, sections[k])
   await flushOffline()
+  ws = undefined
 })
 afterEach(() => { answerAll(); showLock(); locked.value = false; vi.unstubAllGlobals() })
 
@@ -103,6 +107,48 @@ it('paints the whole last-known Home at once, and the same fresh data moves noth
   expect(skeletons).toBe(0)
   expect(paints.length).toBeGreaterThan(0)
   for (const p of paints) expect(p).toEqual(first)
+  w.unmount()
+})
+
+it('a cold start with nothing kept, then an unlock, send each read once, before the first state frame', async () => {
+  await clearOffline()
+  const w = await mount()
+  const started = start({ resume: true })
+  await vi.waitFor(() => expect(sent).toEqual(eachOnce))
+  await vi.waitFor(() => { answerStatus(); expect(ws).toBeDefined() })
+  await started
+  // The socket opens, then the first frame mounts the sections, the reads still on their way.
+  ws!.readyState = 1
+  ws!.onopen!()
+  await new Promise(r => setTimeout(r, 50))
+  expect(herdrState.value.ok).toBe(false)
+  ws!.onmessage!({ data: JSON.stringify(state) })
+  await new Promise(r => setTimeout(r, 50))
+  expect(homeListReady.value).toBe(false)
+  answerAll()
+  await vi.waitFor(() => expect(w.findAll('[data-testid="coordinator-name"]')).toHaveLength(2))
+  await new Promise(r => setTimeout(r, 50))
+  expect(sent).toEqual(eachOnce)
+
+  // Locked, nothing is read; unlocked, the sections' reads do not wait for the state.
+  showLock()
+  sent = {}
+  ws = undefined
+  await new Promise(r => setTimeout(r, 50))
+  expect(sent).toEqual({})
+  const unlocked = start()
+  await vi.waitFor(() => { answerStatus(); expect(ws).toBeDefined() })
+  await unlocked
+  const sections3 = { '/api/alfred': 1, '/api/pm/coordinators': 1, '/api/pm/handle': 1 }
+  await vi.waitFor(() => expect(sent).toEqual(sections3))
+  expect(herdrState.value.ok).toBe(false)
+  ws!.readyState = 1
+  ws!.onopen!()
+  ws!.onmessage!({ data: JSON.stringify(state) })
+  await vi.waitFor(() => expect(w.findAll('[data-testid="coordinator-name"]')).toHaveLength(2))
+  answerAll()
+  await new Promise(r => setTimeout(r, 50))
+  expect(sent).toEqual(sections3)
   w.unmount()
 })
 

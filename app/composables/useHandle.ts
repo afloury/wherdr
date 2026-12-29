@@ -12,8 +12,13 @@ export const handleLoaded = ref(false)
 let reading: { tick: number, done: Promise<boolean> } | undefined
 let sent = 0
 
-// true when it read; a failed read keeps the last list.
-export function readHandle(): Promise<boolean> {
+// A failed read keeps the last list. Each caller marks the home load with its
+// own epoch (a retry joining a read in flight).
+export function readHandle(): Promise<void> {
+  return sendHandle().then(homeLoadMark('handle'))
+}
+// true when it read.
+function sendHandle(): Promise<boolean> {
   const tick = taskSheetTick.value
   if (reading?.tick === tick) return reading.done
   const n = ++sent
@@ -35,12 +40,12 @@ export function readHandle(): Promise<boolean> {
 let users = 0
 let timer: ReturnType<typeof setInterval> | undefined
 let scope: ReturnType<typeof effectScope> | undefined
-// A card that lists them: reads when it mounts; the first one mounted starts the
+// A card that lists them: reads when it mounts, unless Home just did; the first one mounted starts the
 // poll (a hidden page waits for the next tick it is shown) and the read on each
 // action in a task's sheet or the review sheet, the last one unmounted stops them.
 export function useHandle() {
   onMounted(() => {
-    readHandle()
+    if (!homeReadFresh('handle')) readHandle()
     if (users++) return
     timer = setInterval(() => { if (!document.hidden) readHandle() }, 15_000)
     // Detached: owned by no card, so it outlives the one that started it.
