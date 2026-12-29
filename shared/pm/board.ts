@@ -4,7 +4,7 @@
 // puts it in Your turn, whatever its step, with a badge saying what to do.
 import { actionField, type Holder } from './workflow'
 import { caughtUpSettled, stepLabels, waitsToMerge, type PlannedStep, type StepState } from './steps'
-import { askText, followsPr, type Run, type SpecNote, type Task, type TaskLink, type WaitKind } from './run'
+import { askText, endsItself, followsPr, type PermissionAsk, type Run, type SpecNote, type Task, type TaskLink, type WaitKind } from './run'
 import { taskRun, taskWorker } from './attempts'
 import { notStarted, type Stopped } from './stop'
 import { movingNow, movingText, type CardMove } from './move'
@@ -75,7 +75,8 @@ export interface Card {
   queue?: number // its place in its project's merge queue (mergeQueue.ts)
   queueOut?: string // why it stepped out of the queue's line
   // its agent waits on a question, a permission or a login; a question's whole message and its summary (summary.ts)
-  asks?: { kind: WaitKind, text: string, full?: string, tldr?: string }
+  // a permission's request as read on its screen (PermissionAsk)
+  asks?: { kind: WaitKind, text: string, full?: string, tldr?: string } & PermissionAsk
   report?: Report // a problem the user reported, open (report.ts)
   workReports?: WorkReport[] // the worker's reports as they arrived (Comments, history.ts)
   tldr?: string // what the user needs to decide, in a few lines (summary.ts)
@@ -189,7 +190,7 @@ export function cardOf(task: Task, plan: PlannedStep[], runs: Run[], now = Date.
     ...(replied ? { replied } : {}),
     ...(task.stopped && !move ? { stopped: task.stopped } : {}),
     ...(!task.stopped && loginStopped(task) ? { loginStop: task.recovery!.label } : {}),
-    ...(task.state === 'waiting' && task.waitKind ? { asks: { kind: task.waitKind, text: askText(task), ...askedOf(task) } } : {}),
+    ...(task.state === 'waiting' && task.waitKind ? { asks: { kind: task.waitKind, text: askText(task), ...askedOf(task), ...(task.waitKind === 'permission' ? task.perm : {}) } } : {}),
     // Waiting for the engine to resume it after an incident, or for its agent to start again (watchdog.ts): shown as a wait, not the user's turn.
     ...(move ? { held: movingText(move) } : task.held && (task.state === 'todo' || task.state === 'working') ? { held: task.held } : recovering(task) ? { held: task.held || task.waiting || 'Waiting' } : s?.mergeWait && s.acting && !s.done ? { held: s.mergeWait } : {}),
     ...(task.sameFiles && task.state === 'todo' ? { sameFiles: task.sameFiles } : {}),
@@ -246,10 +247,10 @@ export interface ToHandle { id: string, shown: string, project: string, color?: 
 // to them, it is not done, they did not snooze or dismiss it (Card.hidden), and none of its agents is
 // working (`working`: the client's live read of the panes; the server cannot see them and passes none),
 // unless it needs a person (needsPerson). A task whose agent works again keeps its step and guards: it
-// only leaves the counts until the agent is idle.
+// only leaves the counts until the agent is idle. A permission request that ends by itself waits for nobody (endsItself).
 // A done task merged on GitHub before the user looked (StepState.unseen) waits for their Approve too.
 export const waitsOnYou = (c: Pick<Card, 'id' | 'yourTurn' | 'state' | 'hidden' | 'needsHuman' | 'asks' | 'plan' | 'prNow' | 'queueOut'>, working: (id: string) => boolean = () => false) =>
-  ((!!c.yourTurn && !c.state?.done) || unseenMerge(c)) && !c.hidden && (!working(c.id) || needsPerson(c))
+  ((!!c.yourTurn && !c.state?.done) || unseenMerge(c)) && !c.hidden && !endsItself(c.asks) && (!working(c.id) || needsPerson(c))
 // Its merge step, waiting for the user's look, ended merged on GitHub without it: done, shown with
 // UNSEEN and only a Seen button until they saw it.
 export const UNSEEN = 'Merged on GitHub before you looked'
@@ -331,7 +332,7 @@ export const boardTags = (cards: Pick<Card, 'tags'>[]) => [...new Set(cards.flat
 // An accepted merge is the engine's (its column: Merging), back in Your turn
 // only when the engine cannot go on alone (mergeStuck).
 // mine: a card of Your turn (by default yourTurnLane, for whole cards; the board's summary cards say it from their fields).
-export const yourTurnLane = (c: Card) => (!!turnText(c) || mergeStuck(c) !== undefined) && !prUpdating(c)
+export const yourTurnLane = (c: Card) => (!!turnText(c) || mergeStuck(c) !== undefined) && !prUpdating(c) && !endsItself(c.asks)
 export function boardLanes<C extends Pick<Card, 'column' | 'phase'>>(cards: C[], columns: string[] | null, mine = yourTurnLane as unknown as (c: C) => boolean): { id: string, cards: C[] }[] {
   const lane = (c: C) => (columns ? c.column : c.phase)
   return [

@@ -3,7 +3,7 @@
 // (server/utils/pmDecisions.ts) gathers the cards, tasks, coordinators and wakes.
 import type { NotificationEvent } from '../notificationRules'
 import type { Card } from './board'
-import type { Task, WaitKind } from './run'
+import { waitEndsItself, type Task, type WaitKind } from './run'
 import type { Wake } from './wakes'
 import { CHOICES, type Advice, type Choice } from './verdict'
 import { stoppedText } from './stop'
@@ -39,7 +39,7 @@ export const decisionEvent = (d: Pick<Decision, 'group' | 'failed'>): Notificati
 
 export interface DecisionsInput {
   cards: Card[]
-  tasks: Pick<Task, 'id' | 'state' | 'waiting' | 'waitKind' | 'waitAt' | 'stopped'>[]
+  tasks: Pick<Task, 'id' | 'state' | 'waiting' | 'waitKind' | 'waitAt' | 'perm' | 'stopped'>[]
   coordinators: { project: string, name: string, coordinatorName?: string, proposal?: { at: number, said?: string } }[]
   wakes: Wake[]
   asks?: string[] // the projects whose coordinator is woken for an agent's question (its autopilot on, running, in its hours)
@@ -48,12 +48,13 @@ export interface DecisionsInput {
 
 // An agent's wait shows only once it needs the user: a permission (always
 // theirs) once it has lasted HOLD.permission, so one that goes by itself never
-// alerts; a question its coordinator is woken for once that coordinator has
+// alerts (nor one its agent refuses by itself while its countdown runs: endsItself);
+// a question its coordinator is woken for once that coordinator has
 // not answered it in HOLD.question (an answer clears the wait). The coordinator's
 // own view (pm list, its wake) shows every wait at once.
 export const HOLD = { permission: 20_000, question: 3 * 60_000 } as const
-const heldBack = (t: Pick<Task, 'waitKind' | 'waitAt'>, woken: boolean, now: number) =>
-  t.waitKind === 'permission' || (t.waitKind === 'question' && woken) ? now - (t.waitAt ?? 0) < HOLD[t.waitKind] : false
+const heldBack = (t: Pick<Task, 'state' | 'waitKind' | 'waitAt' | 'perm'>, woken: boolean, now: number) =>
+  waitEndsItself(t, now) || (t.waitKind === 'permission' || (t.waitKind === 'question' && woken) ? now - (t.waitAt ?? 0) < HOLD[t.waitKind] : false)
 
 // The tasks whose agent's wait is held back now: it is told later, or goes by itself.
 export const heldWaits = ({ cards, tasks, asks = [], now = Date.now() }: DecisionsInput): Card[] => cards.filter((c) => {
