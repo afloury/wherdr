@@ -95,6 +95,7 @@ function stop() {
   plan = null
   mountTaskIds()
 }
+const SLOW_FRAME_MS = 34
 function start(at: number) {
   stop()
   if (!el.value) return
@@ -103,8 +104,16 @@ function start(at: number) {
   const speed = props.speed ?? typingSpeed.value
   const duration = typeDuration(p.total, speed)
   const encrypted = props.cipher ?? encryptedActive.value
+  // Each step lays out the whole conversation: where that outlasts a frame (a long one on a
+  // phone), as much time is left free before the next, for the user's taps (WHR-1022).
+  let drawn = 0, cost = 0
   const step = () => {
     if (plan !== p) return
+    const now = performance.now()
+    if (!cost && drawn) cost = now - drawn
+    if (cost > SLOW_FRAME_MS && now - drawn < 2 * cost) { raf = requestAnimationFrame(step); return }
+    drawn = now
+    cost = 0
     // Fixed start time: a recreated component (slice loaded above)
     // resumes where it was.
     const elapsed = Date.now() - at
