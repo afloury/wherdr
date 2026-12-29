@@ -3,7 +3,7 @@
 import { opencodeLike } from '../agentKind'
 import type { NeedsHuman } from './needsHuman'
 import type { Project } from './project'
-import { SAME_MODEL, checkPrefs, effortArgs, modelMisfit, modelProgram, programName, reviewerCheck, validModel, type ContextSpec, type Program, type TextPref, type WorkflowError, type Prefs, type Step, type Template, type Weight, type Guards } from './workflow'
+import { SAME_MODEL, checkPrefs, effortArgs, modelMisfit, modelProgram, programName, isPrMerge, reviewerCheck, validModel, type ContextSpec, type Program, type TextPref, type WorkflowError, type Prefs, type Step, type Template, type Weight, type Guards } from './workflow'
 import { commandWords, resolveAgent, type AgentRef, type NamedAgent } from './namedAgents'
 import type { ContextFolder } from './context'
 import { fillBase, planSteps, type PlannedStep, type StepState } from './steps'
@@ -599,16 +599,40 @@ export const wsFilesSection = (files: WsFiles['files']) => files.flatMap(f => [`
 // A merge step the user ends (Accept, or a merge on their Git host): never the agent's.
 const usersMerge = (s: Pick<Step, 'ends' | 'action'>) => s.ends === 'user' && ['github.merge', 'git.verify-merged'].includes(s.action?.kind ?? '')
 export const USERS_MERGE = 'The merge is the user\'s: never run `gh pr merge`, nor merge on the Git host, yourself.'
+// Who follows the CI of the worker's branch or PR, by the engine's own rule (followsPr) at each later step;
+// nothing when the task has no PR, push or watch of its work.
+const landsWork = (s: PlannedStep) => isPrMerge(s.action?.kind) || ['git.land', 'git.verify-merged'].includes(s.action?.kind ?? '')
+export function checksSection(plan: PlannedStep[]): string[] {
+  const work = plan.findIndex(s => s.holder === 'worker')
+  if (work < 0) return []
+  const later = plan.slice(work + 1)
+  // As if each step asked for a link had given its PR's.
+  const linking = plan.filter(s => s.evidence?.includes('link'))
+  const proofs = Object.fromEntries(linking.map(s => [s.id, { link: 'https://github.com/o/r/pull/1' }]))
+  const followed = plan.find((s, at) => at > work && !!s.ends && followsPr(plan, { at, proofs }))
+  // A watch of a named branch, or a command after the merge, is a deploy's: not this task's own work.
+  const watches = later.filter((s, i) => s.action?.kind === 'pipeline.watch' && !s.action.branch && !(s.action.source === 'command' && later.slice(0, i).some(landsWork)))
+  const opens = later.some(opensPr), merge = later.find(s => isPrMerge(s.action?.kind))
+  const pushes = linking.some(s => s.holder === 'worker') || later.some(s => ['git.push', 'git.verify-merged'].includes(s.action?.kind ?? ''))
+  if (!opens && !merge && !pushes && !watches.length) return []
+  const lines = watches.map(s => `At step "${s.id}", wherdr watches the CI of your work: do not wait for it or watch it yourself. A failure there ${s.action!.onFail === 'worker' ? 'comes back to you' : 'goes to the user'}.`)
+  if (followed) lines.push(`${opens ? 'wherdr opens the PR after your report, then follows its checks' : `From step "${followed.id}" on, wherdr follows the checks of the linked PR`} and sends failures back to you: do not wait for them or watch them.${opens ? '' : ' Open a PR only when a step asks for it.'}`)
+  else if (opens) lines.push('wherdr opens the PR after your report, then stops: it does not follow the checks, and no failure comes back to you. Do not wait for them.')
+  else {
+    if (merge) lines.push(`wherdr looks at the PR's checks only at step "${merge.id}": it waits for them there, and a failure goes to the user.`)
+    else if (!watches.length) lines.push('wherdr does not follow the checks in this workflow.')
+    if (!watches.length) lines.push('If you push or open a PR, follow its checks once before you report, with one watch that has a time limit, and fix what fails. If a monitor already runs, use it instead of a second one.')
+  }
+  return ['## CI checks', '', ...lines, 'The instructions above win over this section. Reading a result or a failed run\'s log once is always fine.', '']
+}
+
 // The instructions file: the task, then every level's instructions, broadest
-// first, then the workspace's instructions files and the context folders (ws), then how to upload screenshots when a worker step asks for them, then
+// first, then the workspace's instructions files and the context folders (ws), then who follows the CI (checksSection), then how to upload screenshots when a worker step asks for them, then
 // a public repository's rule (leakCheck: its own check, see ownLeakCheck). plan: the path of its
 // feature's plan file, when the task names lines of it (refs).
 export function instructionsText(p: Project, t: Template, task: Task, run: Pick<Run, 'worktree' | 'branch'>, shots?: { base: string, token: string }, leakCheck?: string, ws: string[] = [], plan?: string) {
   const steps = typeSteps(t, task.type)
   const step = steps.find(s => s.holder === 'worker')
-  const engineOpensPr = steps.some(s => s.action?.kind === 'github.pr')
-  const workerLink = steps.findIndex(s => s.holder === 'worker' && s.evidence?.includes('link'))
-  const mergesLinkedPr = workerLink >= 0 && steps.some((s, i) => i > workerLink && s.action?.kind === 'github.merge')
   const parts = [t.instructions, t.taskTypes[task.type]?.instructions, step?.instructions].map(s => s?.trim()).filter(Boolean).map(s => fillBase(s!, taskBase(task, p)))
   const visual = shotStep(t, task.type)
   return [
@@ -616,14 +640,7 @@ export function instructionsText(p: Project, t: Template, task: Task, run: Pick<
     ...(plan && task.refs?.length ? [`Plan lines: ${task.refs.join(', ')} in ${plan}`, `These lines of the workspace's plan file are the part of the plan this task covers. wherdr ticks them itself once the task is done: never edit that file.`, ''] : []),
     '## Instructions', '', ...(parts.length ? parts : ['(none)']), '',
     ...ws,
-    '## GitHub PR monitoring', '',
-    engineOpensPr
-      ? 'In this workflow, wherdr opens the PR and tracks its checks. Report your work when done so Open PR can proceed; do not wait for CI at that step.'
-      : mergesLinkedPr
-        ? 'Open the PR, give its link as proof and report. wherdr follows the linked PR at the merge step, waits for its checks and sends CI failures back to you.'
-        : 'wherdr does not monitor PR checks in this workflow. If you open a GitHub PR and no monitor is available, hand off to the workflow or the user for updates. If there is no PR, start no monitor.',
-    'For any worker-side monitoring, reuse an existing PR monitor and act on its reports. Follow OMP PR Monitor rules when they apply; do not add a second watcher. Never use `gh pr checks --watch`, sleep loops or scheduled polling. One-off diagnostics such as `gh pr checks` and `gh run view --log-failed` are fine.',
-    'Address CI failures and review feedback when reported. This does not replace required checks, review or merge guards.', '',
+    ...checksSection(taskPlan(t, task, p)),
     ...(visual && shots ? shotsSection(visual, task, shots) : []),
     ...uiGuide('task', { key: p.key }),
     ...(isPublic(p) ? publicWorkerSection(leakCheck) : []),

@@ -1,80 +1,56 @@
 import { expect, it } from 'vitest'
-import { company, github, wherdr } from '../shared/pm/examples'
+import { common, company, github, vibe, wherdr } from '../shared/pm/examples'
 import { instructionsText } from '../shared/pm/run'
-import type { Template } from '../shared/pm/workflow'
+import type { Step, StepAction, Template } from '../shared/pm/workflow'
 
-function monitoring(template: Template, type: string) {
+const work: Step = { id: 'work', holder: 'worker', ends: 'report' }
+const open: Step = { id: 'open', holder: 'worker', ends: 'report', evidence: ['link'] }
+const act = (kind: StepAction['kind'], more: Partial<StepAction> = {}): Step => ({ id: kind, ends: 'action', action: { kind, ...more } })
+const flow = (...steps: Step[]): Template => ({ id: 'flow', taskTypes: { simple: { steps: [{ id: 'todo' }, ...steps, { id: 'done' }] } } })
+const command = { source: 'command', command: './ci-status.sh' } as const
+
+function checks(t: Template, type = 'simple') {
   const text = instructionsText(
-    { key: 'EX', name: 'Example', machine: '', path: '/repo', addedAt: 1 }, template,
+    { key: 'EX', name: 'Example', machine: '', path: '/repo', addedAt: 1 }, t,
     { id: 'EX-1', project: 'EX', title: 'Example task', description: '', type, state: 'working', createdAt: 1 },
     { worktree: '/work', branch: 'task/EX-1' },
   )
-  expect(text).toContain('## GitHub PR monitoring')
-  return text.split('## GitHub PR monitoring')[1]!.split('\n## ')[0]!
+  return text.split('## CI checks\n')[1]?.split('\n## ')[0]
 }
 
-const tracked = 'wherdr opens the PR and tracks its checks'
+// What the section means: who gets a failure, whether waiting is ruled out, whether the worker follows the CI itself.
+const meaning = (s: string) => ({
+  toWorker: /(?<!no )failures? (?:there )?(?:comes )?back to you/.test(s),
+  toUser: /failure (?:there )?goes to the user/.test(s),
+  noWait: /do not wait/i.test(s),
+  itself: /follow its checks once.*time limit.*fix what fails/.test(s),
+})
+const no = { toWorker: false, toUser: false, noWait: false, itself: false }
+const followed = { ...no, toWorker: true, noWait: true }
 
-function expectSingleWatch(policy: string) {
-  expect(policy).toMatch(/existing PR monitor/i)
-  expect(policy).toMatch(/(?:never|do not|don't|no )[^.]*gh pr checks --watch/i)
-  expect(policy).toMatch(/sleep loops/i)
-  expect(policy).toMatch(/scheduled polling/i)
-  expect(policy).toMatch(/one-off/i)
-  expect(policy).toContain('`gh pr checks`')
-  expect(policy).toContain('gh run view --log-failed')
-}
-
-it.each([github, wherdr])('$id: report work so Open PR can proceed without a second watch', template => {
-  const policy = monitoring(template, 'simple')
-  expect(policy).toContain(tracked)
-  expect(policy).toMatch(/report[^.]*Open PR/i)
-  expect(policy).toMatch(/CI failures/i)
-  expect(policy).toMatch(/review feedback/i)
-  expect(policy).toMatch(/required checks[^.]*review[^.]*merge guards/i)
-  expectSingleWatch(policy)
+it.each<[string, Template, string, ReturnType<typeof meaning> | undefined]>([
+  ['wherdr opens the PR, then a review and a merge', github, 'simple', followed],
+  ['wherdr opens the PR, the user merges', wherdr, 'visual', followed],
+  ['the worker links the PR, then github.merge', flow(open, act('github.merge')), 'simple', followed],
+  ['wherdr opens the PR, then done', flow(work, act('github.pr')), 'simple', { ...no, noWait: true }],
+  ['a watch of the work, failures to the worker', flow(work, act('git.push'), act('pipeline.watch', { onFail: 'worker' })), 'simple', followed],
+  ['a watch of the work, failures to the user', flow(work, act('git.push'), act('pipeline.watch', command)), 'simple', { ...no, toUser: true, noWait: true }],
+  ['bitbucket.merge', flow(open, act('bitbucket.merge')), 'simple', { ...no, toUser: true, itself: true }],
+  ['a merge by the user elsewhere, a watch of the deploy', company, 'feature', { ...no, itself: true }],
+  ['the same, the deploy watched by a command', flow(open, act('git.verify-merged'), act('pipeline.watch', command)), 'simple', { ...no, itself: true }],
+  ['a merge before the PR is linked', flow(act('github.merge'), open), 'simple', { ...no, itself: true }],
+  ['a landing without CI', vibe, 'simple', undefined],
+  ['a study', common, 'study', undefined],
+  ['a study beside types that open PRs', wherdr, 'study', undefined],
+])('the worker is told who follows its CI: %s', (_, t, type, want) => {
+  const s = checks(t, type)
+  expect(s && meaning(s)).toEqual(want)
+  // A step that says "follow the CI" is never overruled.
+  if (s) expect(s).toMatch(/instructions above win/)
 })
 
-const linked: Template = {
-  id: 'linked',
-  steps: {
-    open: { id: 'open', holder: 'worker', ends: 'report', evidence: ['link'] },
-    merge: { id: 'merge', ends: 'user', userLabel: 'Merge', action: { kind: 'github.merge', checks: ['smoke'] } },
-  },
-  taskTypes: {
-    before: { steps: ['open', 'merge'] },
-    after: { steps: ['merge', 'open'] },
-  },
-}
-
-it('wherdr follows a worker-linked PR at the later merge step', () => {
-  const policy = monitoring(linked, 'before')
-  expect(policy).toMatch(/open the PR[^.]*link as proof[^.]*report/i)
-  expect(policy).toMatch(/wherdr follows the linked PR at the merge step[^.]*checks[^.]*CI failures/i)
-  expect(policy).not.toContain(tracked)
-  expect(policy).not.toMatch(/wherdr does not (?:handle|monitor|track)|hand off/i)
-  expect(policy).toContain('OMP PR Monitor')
-  expect(policy).toMatch(/review feedback/i)
-  expect(policy).toMatch(/required checks[^.]*review[^.]*merge guards/i)
-  expectSingleWatch(policy)
-})
-
-it.each([
-  ['a deployment pipeline watch', company, 'feature'],
-  ['a merge before the worker links the PR', linked, 'after'],
-] as const)('%s does not cover a worker-opened PR', (_, template, type) => {
-  const policy = monitoring(template, type)
-  expect(policy).not.toMatch(/follows the linked PR/i)
-  expect(policy).not.toContain(tracked)
-  expect(policy).toMatch(/wherdr does not (?:handle|monitor|track)/i)
-  expect(policy).toMatch(/if you open a GitHub PR/i)
-  expect(policy).toContain('OMP PR Monitor')
-  expect(policy).toMatch(/workflow or (?:the )?user/i)
-  expectSingleWatch(policy)
-})
-
-it('a study starts no monitor even when other task types open PRs', () => {
-  const policy = monitoring(wherdr, 'study')
-  expect(policy).not.toContain(tracked)
-  expect(policy).toMatch(/(?:no PR|without a PR|non-PR)[^.]*monitor/i)
+it('a linked PR is followed from the merge step on, and opened only when a step asks', () => {
+  const s = checks(flow(open, act('github.merge')))
+  expect(s).toMatch(/From step "github\.merge" on/)
+  expect(s).toMatch(/Open a PR only when a step asks/)
 })

@@ -489,17 +489,27 @@ agent](#what-wherdr-fixes-on-its-own)), then pushes it to the target on `origin`
 `origin` it moves the local target branch instead (made when missing), unless
 that branch is checked out in a folder: switch that folder to another branch.
 
-**GitHub PR checks.** If the task type has an *Open a GitHub PR* step
-(`github.pr`), the worker reports its work so wherdr can open the PR and
-track its checks. If the worker opens the PR and gives its link as proof
-before a `github.merge` step, wherdr starts following the PR at that merge
-step, waits for its checks and sends CI failures back to the worker.
-Outside those two cases, wherdr does not monitor PR checks.
-If the worker opens a PR itself, it uses an existing monitor, starts OMP PR
-Monitor only when OMP requires it, or leaves updates to the workflow or you.
-Workers act on CI failures and review feedback and can check a result or read
-a failed run’s log once, without starting a second watcher or polling.
-Required checks, reviews and merge guards still apply.
+**Who follows the checks.** Each worker's instructions say who follows the CI
+of its work, as its workflow's steps make it:
+
+- wherdr opens the PR (`github.pr`) and a later step keeps the task open (a
+  review, a merge): wherdr follows the checks and sends failures back to the
+  worker, which does not wait or watch.
+- The worker opens the PR and gives its link as proof before a `github.merge`
+  step: the same, from that merge step on.
+- `github.pr` is the last step before done: wherdr stops following once the PR
+  is open.
+- A `pipeline.watch` of the task's own work (no `branch`): wherdr watches it, and
+  a failure goes to you, or to the worker with `"onFail": "worker"`.
+- `bitbucket.merge`, or a `github.merge` with no linked PR: wherdr waits for the
+  checks at the merge only, and a failure there goes to you. Before it, the
+  worker follows them once, as below.
+- Nothing follows them (you merge on your Git host, for example): the worker
+  follows them once, with one watch that has a time limit, and fixes what fails.
+
+With no PR, push or watch of the task's own work, the instructions say nothing
+about it. Your workflow's own instructions always win: a step that says *follow
+the CI and fix what fails* is obeyed.
 
 A **pipeline watch** (`pipeline.watch`) has the engine follow CI or a deploy
 by itself, so no agent is woken only to read *still running*. It checks every
