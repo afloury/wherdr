@@ -127,6 +127,9 @@ git rev-parse HEAD`,
   // its GraphQL bucket far from the truth (WHR-854: 2982 left there, 0 here).
   rateReset: `{ gh api rate_limit --jq '.resources.core | select(.remaining == 0) | .reset'; ${RATE_PROBE} --jq '.data.rateLimit | select(.remaining == 0) | .resetAt | fromdate'; } 2>/dev/null | sort -n | tail -1`,
   // The account's GraphQL points used in this hour's window, then the window's reset (epoch seconds).
+  // An issue or a pull request ($1 its number, $2 owner/repo) of a pasted link (pmGithubLink.ts): GitHub's issues hold both.
+  githubItem: `command -v gh >/dev/null 2>&1 || exit 127
+GH_PROMPT_DISABLED=1 gh api "repos/$2/issues/$1" --hostname github.com --jq '{title, body, author: .user.login, url: .html_url}'`,
   rateUsed: `${RATE_PROBE} --jq '.data.rateLimit | "\\(.used) \\(.resetAt | fromdate)"' 2>/dev/null`,
   push: `${IN} ${CLEAN} git push -q origin "HEAD:refs/heads/$1" 2>"$_e" || { cat "$_e"; exit 1; }; git rev-parse HEAD`,
   // Opens the PR, or puts an open one back on the right base. Body on stdin.
@@ -345,7 +348,7 @@ ${DELETE_REF}`,
 export const SLOW_SECS = 300
 export const SLOW = new Set<string>([SCRIPT.land, SCRIPT.push, SCRIPT.pr, SCRIPT.catchUp, SCRIPT.merge])
 // Scripts that only read GitHub: one already running with the same arguments is joined (ghBudget.ts).
-export const GH_READS = new Set<string>([SCRIPT.prInfo, SCRIPT.prBatch, SCRIPT.prClosed, SCRIPT.ghRuns, SCRIPT.ghFailed, SCRIPT.failedLog])
+export const GH_READS = new Set<string>([SCRIPT.prInfo, SCRIPT.prBatch, SCRIPT.prClosed, SCRIPT.ghRuns, SCRIPT.ghFailed, SCRIPT.failedLog, SCRIPT.githubItem])
 
 export interface Check { name?: string, context?: string, status?: string, conclusion?: string, state?: string }
 // merged: no PR open, this one of the branch is merged already and holds the

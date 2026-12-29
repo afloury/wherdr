@@ -3,6 +3,7 @@
 // reports, times), what its card on the board shows worked out from them instead, each with the one native answer to "does this wait for the user" (`waitsOnYou`,
 // the rule of Tasks to handle) and the user's snooze or dismissal (`hidden`). A pure projection of
 // the cards the board already builds: the server (pmBoard.ts) picks the tasks, this keeps the shape.
+import type { TaskLink } from './run'
 import { branchLine, cardStatus, mergeGoesNow, mergeStuck, mergeWaits, needsPerson, prUpdating, waitsOnYou, type BranchLine, type Board, type Card, type CardStatus, type BoardProject } from './board'
 import { canCheckGithub } from './ghCheck'
 import { turnText } from './refusal'
@@ -25,7 +26,7 @@ export interface SummaryCard {
   color?: string
   title: string
   tags: string[]
-  links: { label: string, url: string }[]
+  links: TaskLink[]
   kind?: 'feature'
   feature?: string
   column: string
