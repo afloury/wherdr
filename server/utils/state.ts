@@ -189,8 +189,8 @@ export const heldMessages: ReturnType<typeof createHeld> = createHeld((p, q, hoo
   {
     held: q,
     typed: () => userWroteTo(pmStore(), p.coreAddress),
-    beforeType: () => {
-      hooks?.beforeType()
+    beforeType: async () => {
+      await hooks?.beforeType()
       const latest = findPane(p.id)
       if (!latest || latest.coreAddress !== p.coreAddress || latest.agent !== p.agent || !readyForHeld(latest)) {
         throw new HeldCancelledError()
@@ -198,7 +198,7 @@ export const heldMessages: ReturnType<typeof createHeld> = createHeld((p, q, hoo
     },
     onPaste: hooks?.onPaste,
   },
-), Date.now, heldFile(path.join(DATA_DIR, 'held.json')))
+), Date.now, heldFile(path.join(DATA_DIR, 'held.json')), async p => (await hcCall<{ foreground?: { pid?: number } | null }>('terminal.get', { terminal: p.coreAddress }, 3000))?.foreground?.pid)
 
 // OpenCode panes' model (paneModels.ts); modelctl imports this file, so it is loaded on use.
 const paneModels = createPaneModels({ read: p => import('./modelctl').then(m => m.currentModel(p)), changed: () => wakeCorePoll() })
@@ -219,7 +219,11 @@ export async function poll() {
   const coreStatus = new Map(state.panes.map(p => [p.id, p.status]))
   await coreScreens().enrich(state.panes).catch(() => {})
   // Drain held messages after screen enrichment so prompt/menu blockers are visible.
-  if (state.ok !== false) heldMessages.drain(state.panes)
+  if (state.ok !== false) {
+    heldMessages.drain(state.panes)
+    const returned = heldMessages.returned(state.panes)
+    if (returned.length) state.returned = returned
+  }
   resumeAtReset().apply(state.panes)
   notifyScreenQuestions(coreStatus)
   void coreTranscriptsOf().observe(state.panes)

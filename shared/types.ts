@@ -66,7 +66,11 @@ export interface InteractiveMenu {
 // `pasted`: the long pasted texts its text holds (see server/utils/pastes.ts).
 // `back`: no agent will take it: the
 // app puts its text back into the message field.
-export interface QueuedMessage { inputText?: string, id: string, text: string, at?: number, state?: 'held' | 'failed', reason?: 'busy' | 'no_input' | 'turn' | 'lost' | 'unseen', pasted?: string[], back?: boolean }
+export interface QueuedMessage { inputText?: string, id: string, text: string, at?: number, state?: 'held' | 'failed', reason?: 'busy' | 'no_input' | 'turn' | 'lost' | 'unseen', pasted?: string[], back?: boolean, followUp?: boolean }
+// `followUp` above: waits for the end of Pi's turn (server/utils/coreHeld.ts).
+// One the server gave back instead of typing it (Stop, Pi gone, or a send that may have reached it):
+// one device takes its text into `pane`'s field; then only the id is listed, for the others to drop its bubble.
+export interface ReturnedMessage { id: string, pane: string, why: 'stop' | 'gone' | 'unsure', text?: string, pasted?: string[] }
 
 // Claude Code's screen while working (see server/utils/claudeScreen.ts): the
 // "!" command running, the last message sent, the messages
@@ -165,6 +169,8 @@ export interface Pane {
   // herdr-core: a project coordinator's terminal (its wherdr.coordinator label).
   coordinator?: true
   bornAt?: number
+  // Pi: the process running there (its terminal's foreground), to tell it from another Pi started after it.
+  agentPid?: number
   // Number of the agent's last state change (Herdr's `state_change_seq`,
   // increasing on a machine): "recent" sort of Ready.
   stateSeq?: number
@@ -174,8 +180,6 @@ export interface Pane {
   queued?: QueuedMessage[]
   // Ids of the app's messages the server typed there lately (server/utils/delivered.ts).
   delivered?: string[]
-  // Ids of server-held messages explicitly cleared (e.g. Pi Stop), so other devices drop them without phantom "Sending…".
-  cancelledHeld?: string[]
   // The app's messages it pasted there whose send ended unconfirmed (an error
   // after the paste, a restart mid-send): maybe typed, never retyped, with
   // when that paste started and its send ended (delivered.ts `pasted`).
@@ -295,6 +299,8 @@ export interface HerdrState {
   tabs?: Tab[]
   // Only present when there are remote machines.
   machines?: MachineInfo[]
+  // Pi's follow-ups given back (here, not on a pane: theirs may be gone).
+  returned?: ReturnedMessage[]
 }
 
 // 'bash': Claude Code "!" command (bash mode), 'cmd': local "/" command.
