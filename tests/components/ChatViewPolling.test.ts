@@ -233,6 +233,13 @@ describe('a long conversation', () => {
       expect(w.find('.chat').text()).toContain('Note 150')
       await vi.advanceTimersByTimeAsync(1000)
       expect(drawn()).toBe(80)
+      expect(w.findAll('[data-tucked]')).toHaveLength(0)
+      // Dropped at once, they made the browser's memory cleaning one pause of 200 to 300 ms.
+      const vm = w.findComponent(ChatView).vm as unknown as { droppedRows: unknown[] }
+      const kept = vm.droppedRows.length
+      expect(kept).toBeGreaterThan(50)
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(vm.droppedRows).toHaveLength(kept - 20)
     } finally { w.unmount() }
   })
 })

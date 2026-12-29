@@ -1147,6 +1147,7 @@ body.kb #termWrap { overflow: hidden; }
 .chat-list { padding: 18px 16px 8px; display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 /* Never wider than its column: a row that cannot shrink must not make the whole conversation scroll sideways (code blocks and tables keep their own scroll). */
 .chat-msgs, .chat-list > * { min-width: 0; max-width: 100%; }
+.chat-list > [data-tucked] { display: none !important; } /* ChatView tuckRows */
 .chat-note {
   align-self: center; font: 500 10.5px/1 var(--mono); letter-spacing: .16em; text-transform: uppercase; color: var(--dim);
   padding: 6px 0;

@@ -33,6 +33,7 @@ import { proposalSpot, type PlacedBlock } from '~/utils/proposalPlace'
 import { liveRunSpot } from '~/utils/liveRunPlace'
 import { OMP_CONSOLE_SHOWN, isOmpGroup, ompConsoleRows, ompTotalMs, ompWall, shellView } from '~/utils/ompTool'
 import { keepEach, keepIfSame, keyedMemo, sameData, weakMemo } from '~/utils/keepIfSame'
+import type { VNode } from 'vue'
 import type { RunMark } from '~/composables/useCodeRun'
 import { duplicateImages } from '#shared/imageDupes'
 import { PLACE_LABELS, stripPosition, type PathFound } from '#shared/filePaths'
@@ -392,6 +393,27 @@ function blocksToSettle() {
   return hiddenBlocks.value ? Math.max(0, Math.min(MORE_BLOCKS, KEEP_BLOCKS - drawn)) : 0
 }
 let letting = false
+// The rows to let go, hidden first, all at once: each step then costs no layout.
+function tuckRows() {
+  const rows = listEl.value?.children
+  for (let i = (rows?.length ?? 0) - KEEP_MAX - 1; i >= 0; i--) if (!rows![i]!.hasAttribute('data-tucked')) rows![i]!.setAttribute('data-tucked', '')
+}
+const untuckRows = () => listEl.value?.querySelectorAll(':scope > [data-tucked]').forEach(r => r.removeAttribute('data-tucked'))
+// Once off the page they are released a few at a time: with a thousand dropped at once, the
+// browser's next memory cleaning was one pause of 200 to 300 ms (WHR-1022).
+const RELEASE = 20
+const RELEASE_MS = 5000
+let droppedRows: unknown[] = []
+let releaseTimer: ReturnType<typeof setInterval> | undefined
+function releaseSlowly(row: VNode) {
+  if (unmounted) return
+  droppedRows.push(row.component)
+  releaseTimer ??= setInterval(() => {
+    droppedRows.splice(0, RELEASE)
+    if (!droppedRows.length) { clearInterval(releaseTimer); releaseTimer = undefined }
+  }, RELEASE_MS)
+}
+onBeforeUnmount(() => { unmounted = true; clearInterval(releaseTimer); droppedRows = [] })
 const visibleBlocks = computed(() => (hiddenBlocks.value ? blocks.value.slice(hiddenBlocks.value) : blocks.value))
 // A coordinator's workflow changes: each card (ProposalCard) under the last
 // reply of the turn that proposed it (utils/proposalPlace.ts), the one waiting
@@ -433,6 +455,7 @@ async function revealMore(n: number) {
   const gen = resetGen
   const b = box.value
   const fromBottom = b ? b.scrollHeight - b.scrollTop : 0
+  untuckRows()
   shown.value = n === Infinity ? Infinity : blocks.value.length - hiddenBlocks.value + n
   await nextTick()
   // An old reveal must not reposition the new conversation.
@@ -455,8 +478,8 @@ function revealLater() {
     // duration outlasts the network response.
     // (Following the end scrolls all the time: only the reader's own gesture holds back letting go.)
     if (skeleton.value || (n < 0 ? hasGesture() : Date.now() - lastScroll < 400) || document.hidden) return revealLater()
-    if (n < 0) shown.value = blocks.value.length - hiddenBlocks.value + n
-    ;(n < 0 ? nextTick() : revealMore(n)).then(() => { if (blocksToSettle()) revealLater(); else letting = false })
+    if (n < 0) { tuckRows(); shown.value = blocks.value.length - hiddenBlocks.value + n }
+    ;(n < 0 ? nextTick() : revealMore(n)).then(() => { if (blocksToSettle()) return revealLater(); letting = false; untuckRows() })
   }
   const idle = (globalThis as { requestIdleCallback?: (f: () => void, o?: { timeout: number }) => number }).requestIdleCallback
   // Letting go does not wait for an idle moment: a page this full has none.
@@ -1491,7 +1514,7 @@ watch([refJump, rendered, () => props.pane.id], ([, shown]) => {
 }, { immediate: true })
 // Quote tapped: scrolls to the original message and highlights it.
 async function gotoOrigin(key: string | null) {
-  if (key && !msgEl(key) && hiddenBlocks.value) await revealAll()
+  if (key && hiddenBlocks.value && (!msgEl(key) || msgEl(key)!.closest('[data-tucked]'))) await revealAll()
   if (key && !msgEl(key)) await openFolds(key)
   const el = key ? msgEl(key) : null
   if (!el) return toast(t('Original message not found (further up the conversation?)'), true)
@@ -2252,7 +2275,7 @@ defineExpose({ scrollToEnd, reload: () => setTimeout(loadChat, 400), focusSearch
             </div>
           </template>
           <!-- The conversation, then the messages still on their way: one keyed list, so a bubble keeps its element until the transcript has it. -->
-          <ChatRow v-for="row in listBlocks" :key="(row.k === 'user' && row.vkey) || row.key" v-slot="{ b }" :b="row">
+          <ChatRow v-for="row in listBlocks" :key="(row.k === 'user' && row.vkey) || row.key" v-slot="{ b }" :b="row" @vue:before-unmount="releaseSlowly">
               <!-- "!" command running, with messages written after it started: above them. -->
               <ChatShellRun v-if="runAt(b.key)" :tool="liveRun!" :agent="agent" live />
               <Transition name="new-sep"><div v-if="b.key === freshKey" class="day-sep new-sep" data-testid="new-sep"><span>{{ t('New') }}</span></div></Transition>
