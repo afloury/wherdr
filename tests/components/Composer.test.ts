@@ -375,6 +375,19 @@ describe('Composer: Escape stops on the second press', () => {
     await vi.waitFor(() => expect(interrupts).toEqual(['w1:e3']))
     w.unmount()
   })
+
+  // WHR-1022: with no answer yet, the tap shows on the button and more taps ask nothing more.
+  it('Stop shows pressed from the first tap until the answer, asked once', async () => {
+    const { w } = await working('w1:e4')
+    const btn = () => w.find('button.prompt-send')
+    btn().trigger('click')
+    await nextTick()
+    expect(btn().classes()).toContain('pressed')
+    await btn().trigger('click')
+    await vi.waitFor(() => expect(btn().classes()).not.toContain('pressed'))
+    expect(interrupts).toEqual(['w1:e4'])
+    w.unmount()
+  })
 })
 
 // A double tap on Send must not stop the agent the message just reached.
