@@ -138,12 +138,18 @@ Claude Code, Codex, omp, Devin, Command Code, Antigravity, Hermes Agent, OpenCod
   button for a task instead of telling you to go and find it (`wherdr pm ui action resume|step|open
   <task>`): *Resume WHR-12* for a stopped task, the step's own button (*Merge*, *Approve
   screenshots*) for a step that waits for you, or *Open WHR-12*. The card says who suggests it and
-  sits in the reply (a ```wherdr block of `action <id>` lines). Only your click runs it, through
+  sits in the reply (a ```wherdr block of `action <id>` lines). It says what you decide, read live
+  from the task and never from what the agent wrote: the task's id and title, and what the button
+  does (*Accept: merges the PR into main once it is ready*). You can look first: *Open the task*
+  opens its sheet, and *Screenshots (3)*, when the task has some, opens them as `ui show shots`
+  does; closing either brings you back to the conversation, and neither runs the action. On a phone
+  they are full-width rows above the button. Only your click runs it, through
   the same action as the task sheet, and only if the task still waits the same way: if it moved
-  on since, the card says *This changed since* and runs nothing, with a button to open the task.
+  on since, the card says *This changed since* and runs nothing.
   After the click it shows the outcome (*Merge: done by you · 14:02*, or *approved by you, merges
   once ready* for an approved merge whose PR is not ready yet); a refused step action (a PR in conflict, red
-  checks) keeps the button, with the reason under it, as the task sheet does. The agent can add one only
+  checks) keeps the button, with the reason under it, as the task sheet does. Done or
+  changed, the card keeps the task's title and *Open the task*. The agent can add one only
   in a turn that follows your message, never in an Autopilot wake, and a coordinator only for its
   own project's tasks. A button lasts a day, and a new one for the same task and action replaces
   the older one. An agent's token cannot click (`/api/ui/act` refuses it); without a passkey,
