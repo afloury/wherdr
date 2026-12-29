@@ -28,6 +28,9 @@ import type { ReleaseIdle } from './releaseIdle'
 // wake, an automation, a mission, a project's webhook.
 export type TaskOrigin = 'user' | 'coordinator' | 'automation' | 'mission' | 'webhook'
 
+// origin: the issue or PR the task was added from (githubLink.ts), never the task's own PR.
+export interface TaskLink { label: string, url: string, origin?: true }
+
 export interface Task {
   id: string // <project key>-<n>
   project: string
@@ -65,7 +68,7 @@ export interface Task {
   fromBranch?: string // a branch to continue (a v2 task's): its first start takes it when the remote still has it, else starts from the base
   prefs?: Prefs
   tags?: string[] // short texts, shown on the card
-  links?: { label: string, url: string }[] // the PR, the ticket…
+  links?: TaskLink[] // the PR, the ticket…
   shotToken?: string // the agent's key for POST /api/pm/shot (never sent to the browser)
   log?: TaskLogEntry[] // who changed what, newest last
   specNotes?: SpecNote[] // spec changes added after its description (task note, tell --spec), newest last
@@ -128,7 +131,7 @@ export const prUrl = (u: string) => /^(.*\/pull\/\d+)(?:[/?#].*)?$/.exec(u)?.[1]
 export const linkedPr = <P extends { url: string }>(prs: P[], link: string | undefined) => (link ? prs.find(x => prUrl(x.url) === link) : undefined)
 // A task's PR, when a step or its worker linked one (a worker's report, the PR step's proof): the last linked.
 export const prLink = (t: Pick<Task, 'links' | 'step'>) =>
-  [...(t.links ?? []).map(l => l.url), ...Object.values(t.step?.proofs ?? {}).map(p => p?.link ?? '')].map(prUrl).filter(Boolean).at(-1)
+  [...(t.links ?? []).filter(l => !l.origin).map(l => l.url), ...Object.values(t.step?.proofs ?? {}).map(p => p?.link ?? '')].map(prUrl).filter(Boolean).at(-1)
 
 // The task's PR as its steps recorded it: the one its github.pr step opened,
 // else the last PR a step gave as its proof (its worker opened it).
