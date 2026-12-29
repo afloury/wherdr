@@ -312,7 +312,8 @@ Claude Code, Codex, omp, Devin, Command Code, Antigravity, Hermes Agent, OpenCod
   terminal to this screen) on your first key, text or tap; a failed screen read leaves it open, and a
   screen already handled in Terminal view does not bring it back on return to Conversation. **Stop** (or `Esc`
   in the empty field) interrupts the agent (right after a send the button stays Send for 1.5 s,
-  so a double tap does not stop it) and says what core observed. Stopped before Claude replied,
+  so a double tap does not stop it) and says what core observed. The button shows pressed from the
+  first tap until the answer; more taps meanwhile ask nothing more. Stopped before Claude replied,
   the message comes back into the field: its *Sending…* bubble goes, and sending it again is
   not refused as *Already sent*. A message Claude refuses (usage policy) and puts back into its
   input shows once, as that input's card: *Refused by Claude — put back in its input to edit*,
