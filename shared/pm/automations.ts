@@ -73,7 +73,7 @@ export function markOf(t: Task): Mark {
     ...(failed ? { failed } : {}),
     ...(s?.yourTurn || t.state === 'waiting' ? { needs: true } : {}),
     // Done with a PR: merged. A study task ends done without one; one marked done where it stood is not merged.
-    ...(landed(s) && (t.links ?? []).some(l => isPrUrl(l.url)) ? { merged: true } : {}),
+    ...(landed(s) && (t.links ?? []).some(l => !l.origin && isPrUrl(l.url)) ? { merged: true } : {}),
   }
 }
 

@@ -4,7 +4,7 @@
 // puts it in Your turn, whatever its step, with a badge saying what to do.
 import { actionField, type Holder } from './workflow'
 import { caughtUpSettled, stepLabels, waitsToMerge, type PlannedStep, type StepState } from './steps'
-import { askText, followsPr, type Run, type SpecNote, type Task, type WaitKind } from './run'
+import { askText, followsPr, type Run, type SpecNote, type Task, type TaskLink, type WaitKind } from './run'
 import { taskRun, taskWorker } from './attempts'
 import { notStarted, type Stopped } from './stop'
 import { movingNow, movingText, type CardMove } from './move'
@@ -53,7 +53,7 @@ export interface Card {
   stall?: Stall // stalled, the machine may still fix it (blocked.ts); past HANDLE_AFTER_MS, also its yourTurn
   userLabel?: string // the button of a step that waits for the user
   tags: string[]
-  links: { label: string, url: string }[]
+  links: TaskLink[]
   log: { at: number, by: string, text: string }[] // newest last: tags, links, the coordinator's choices and their reason
   plan: PlannedStep[]
   state?: StepState
@@ -299,17 +299,17 @@ export function goesWhenDone(id: string, cards: Waiter[]) {
   }
 }
 
-export const mainLink = (c: Pick<Card, 'links'>) => c.links.find(l => /^pr$/i.test(l.label)) ?? c.links[0]
+export const mainLink = (c: Pick<Card, 'links'>) => c.links.find(l => /^pr$/i.test(l.label)) ?? c.links.find(l => !l.origin) ?? c.links[0]
 // A pull request's address, whatever its host: GitHub /pull/12, Bitbucket
 // /pull-requests/12, GitLab /merge_requests/12, Azure DevOps /pullrequest/12;
 // a proof stored with a sentence's period after it ('…/12.') still counts.
 const PR_URL = /\/(?:pull|pull-requests|merge_requests|pullrequest)\/(\d+)(?![\w-])/i
 const prNumber = (url: string) => PR_URL.exec(url)?.[1]
 export const isPrUrl = (url: string) => !!prNumber(url)
-// The card's PR: its first link to a pull request.
-export const prLink = (c: Pick<Card, 'links'>) => c.links.find(l => isPrUrl(l.url))
+// The card's PR: its first link to a pull request, not the one it was added from.
+export const prLink = (c: Pick<Card, 'links'>) => c.links.find(l => !l.origin && isPrUrl(l.url))
 // A PR's link reads 'PR #12'; any other keeps its label.
-export const linkLabel = (l: { label: string, url: string }) => { const n = prNumber(l.url); return n ? `PR #${n}` : l.label }
+export const linkLabel = (l: TaskLink) => { const n = !l.origin && prNumber(l.url); return n ? `PR #${n}` : l.label }
 
 // A commit's page on the Git host, read from a PR link of the task (GitHub,
 // GitLab, Azure DevOps /commit/<sha>, Bitbucket /commits/<sha>); none without one.
