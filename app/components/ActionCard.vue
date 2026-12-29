@@ -94,7 +94,7 @@ async function act(cancel = false) {
 </script>
 
 <template>
-  <div class="action-card" :class="card?.state ?? 'off'" data-testid="action-card">
+  <div class="action-card" :class="[card?.state ?? 'off', { 'for-task': card?.task }]" data-testid="action-card">
     <span class="action-by">{{ !card ? t('Action') : card.setting ? tl(`Setting change proposed · by ${card.by}`) : card.theme ? tl(`Theme proposed · by ${card.by}`) : card.change ? tl(`Change proposed · by ${card.by}`) : tl(`${card.by} suggests`) }}</span>
     <p v-if="card === undefined" class="action-line">{{ t('Loading…') }}</p>
     <p v-else-if="!card" class="action-line">{{ t('This action is no longer available') }}</p>

@@ -415,6 +415,8 @@ onBeforeUnmount(() => {
 .md-body :deep(.svg-block) { background: transparent; }
 .md-body :deep(.wherdr-block .ui-open-card) { margin: 0; }
 .md-body :deep(.wherdr-block) { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); gap: 8px; margin: 8px 0; }
+/* A task's action card has its own row, wide enough for its buttons side by side. */
+.md-body :deep(.action-slot:has(.action-card.for-task)) { grid-column: 1 / -1; max-width: 560px; }
 .md-body :deep(img.svg-preview) {
   display: block; width: 100%; max-width: 100%; max-height: 65dvh;
   object-fit: contain; margin: 0; padding: 12px; border: 0;
