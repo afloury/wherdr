@@ -164,6 +164,8 @@ const readOnly = computed(() => Boolean(props.pane?.stopped || props.pane?.promp
 // Offline, no Stop: UChatPromptSubmit ignores `disabled` in "streaming" mode.
 // omp running the user's "!" / "$" command stays idle: Stop cancels the command.
 const shellRun = computed(() => Boolean(props.pane && props.pane.agent === 'omp' && props.pane.ompShell && props.pane.status !== 'working'))
+const piBusy = computed(() => Boolean(props.pane && props.pane.agent === 'pi' && (props.pane.status === 'working' || props.pane.status === 'blocked')))
+const canQueuePiFollowUp = computed(() => Boolean(piBusy.value && viaPrompt(props.pane) && !readOnly.value && canSend.value && !isSlashCommand(typedText.value.trim())))
 // Right after Send the button stays Send (inert) a moment: a double tap must
 // not stop the agent the message just reached.
 const SEND_GUARD_MS = 1500
@@ -217,6 +219,12 @@ function onKeydown(e: KeyboardEvent) {
   if (e.key === 'Tab' && !e.shiftKey && !imeComposing(e) && suggestion.value && !text.value) {
     e.preventDefault()
     useSuggestion()
+    return
+  }
+  if (piBusy.value && viaPrompt(props.pane) && !readOnly.value && e.key === 'Enter' && e.altKey && !e.shiftKey && !e.ctrlKey && !e.metaKey && !imeComposing(e)) {
+    e.preventDefault()
+    e.stopImmediatePropagation()
+    if (canQueuePiFollowUp.value) submit({ followUp: true })
     return
   }
   if (enterSends.value && e.key === 'Enter' && !e.shiftKey && !imeComposing(e) && !text.value.trim()) {
@@ -334,7 +342,8 @@ function keepDraft(why: string) {
   toast(why, true)
 }
 onBeforeUnmount(() => { waitingFor.value = null })
-async function submit() {
+async function submit(opts?: { followUp?: boolean } | Event) {
+  const followUp = Boolean(opts && 'followUp' in opts && opts.followUp)
   if (readOnly.value) return toast(t('Sending unavailable offline'), true)
   if (stopMode.value) return interrupt()
   if (attachments.value.some(a => a.error)) return toast(t('Remove the attachment that failed'), true)
@@ -372,7 +381,7 @@ async function submit() {
   }
   guardSend()
   const p = props.pane
-  if (p?.status === 'working') sentWhileWorking.value = true
+  if (p?.status === 'working' && !followUp) sentWhileWorking.value = true
   // omp question with "Other": the message is its free answer.
   const prompt = p && p.status === 'blocked' ? p.prompt : null
   const free = prompt ? prompt.options.findIndex(o => o.free) : -1
@@ -386,7 +395,11 @@ async function submit() {
     rememberPastes(pastes)
     haptic()
     emit('sent', null)
-    outboxSend(p, props.paneId, msg).then(() => { if (block) checklist.confirmSent(block.marks); emit('sent', null); answered(p) }, (err: Error) => toast(err.message, true))
+    outboxSend(p, props.paneId, msg, followUp).then((q) => {
+      if (block) checklist.confirmSent(block.marks)
+      emit('sent', null)
+      if (!q || q.state !== 'held') answered(p)
+    }, (err: Error) => toast(err.message, true))
     return
   }
   sending.value = true
@@ -408,13 +421,13 @@ async function submit() {
     let queued: QueuedMessage | null = null
     if (prompt && free >= 0) {
       if (!(await choose(props.paneId, free, prompt.options[free]!.label, prompt.identity, { text: msg, question: prompt.question }))) return giveBack()
-    } else queued = await sendMessage(p, props.paneId, msg)
+    } else queued = await sendMessage(p, props.paneId, msg, undefined, undefined, false, followUp)
     if (block) checklist.confirmSent(block.marks)
     rememberSent(typed)
     for (const a of atts) releaseAtt(a, true)
     haptic()
     emit('sent', queued)
-    if (!isSlashCommand(msg)) answered(p)
+    if (!isSlashCommand(msg) && (!queued || queued.state !== 'held')) answered(p)
   } catch (err) {
     giveBack()
     toast((err as Error).message, true)
@@ -458,11 +471,12 @@ async function interrupt() {
   interrupting.value = 'running'
   stoppingShell.value = shellRun.value
   // A queued message starts as soon as Escape interrupts the turn: the agent is
-  // then "still working" on that message, which is not a failure.
-  const hadQueued = Boolean(props.pane?.queued?.length) || sentWhileWorking.value
+  // then "still working" on that message, which is not a failure. Pi's queued
+  // follow-ups never start: the server gives them back (useOutbox.ts outboxReturned).
+  const hadQueued = Boolean(props.pane?.queued?.some(q => !q.followUp)) || sentWhileWorking.value
   sentWhileWorking.value = false
   try {
-    const r = await api<{ stopped: boolean, outcome?: string, background: number, shell?: boolean, restored?: string, lost?: number }>('/api/interrupt', { pane_id: props.paneId, restore: Boolean(props.takeBack) })
+    const r = await api<{ stopped: boolean, outcome?: string, background: number, shell?: boolean, restored?: string, lost?: number, returned?: number }>('/api/interrupt', { pane_id: props.paneId, restore: Boolean(props.takeBack), device: outboxDevice() })
     const nextStarted = r.outcome === 'still_working' && !r.stopped && !r.shell && hadQueued
     interrupting.value = r.stopped || nextStarted ? null : 'failed'
     stoppingShell.value = Boolean(r.shell)
@@ -480,7 +494,7 @@ async function interrupt() {
       const back = tl('Stopped: your message is back in the field', 'Arrêté : ton message est revenu dans le champ')
       if (r.lost) toast(back, true, lostPhotosText(r.lost))
       else toast(back)
-    } else if (r.stopped) toast(r.background ? tl(`Agent stopped (${r.background} background task${r.background > 1 ? 's' : ''} stopped)`, `Agent arrêté (${r.background} tâche${r.background > 1 ? 's' : ''} de fond arrêtée${r.background > 1 ? 's' : ''})`) : t('Agent stopped'))
+    } else if (r.stopped && !r.returned) toast(r.background ? tl(`Agent stopped (${r.background} background task${r.background > 1 ? 's' : ''} stopped)`, `Agent arrêté (${r.background} tâche${r.background > 1 ? 's' : ''} de fond arrêtée${r.background > 1 ? 's' : ''})`) : t('Agent stopped'))
   } catch (err) {
     interrupting.value = null
     toast((err as Error).message, true)
@@ -767,6 +781,7 @@ function openPlus() {
   ]
   if (p.agent) {
     items.push({ kind: 'separator' })
+    if (piBusy.value && viaPrompt(p)) items.push({ label: t('Queue follow-up'), icon: 'i-lucide-list-plus', desc: t('Send after the current turn finishes'), kbds: ['alt', 'enter'], disabled: !canQueuePiFollowUp.value, run: () => submit({ followUp: true }) })
     items.push({ kind: 'command', cmd: 'esc', desc: t('Interrupt agent'), run: () => props.sendKeys(['esc']) })
     if (hasSlashList(p.agent) && !text.value) items.push({ kind: 'command', cmd: '/', desc: t('Browse commands and skills'), run: browseSlash })
     for (const [cmd, desc] of SLASH[p.agent] || []) {
@@ -957,6 +972,7 @@ defineExpose({
         <!-- Public marker (docs/plugins.md): plugins append their buttons here, before Send. -->
         <span data-wherdr="composer-actions" class="composer-actions" />
         <span v-if="hint && suggestion" class="prompt-hint"><UKbd value="tab" size="sm" /> {{ t('suggestion') }} <span class="sep">·</span> <UKbd value="enter" size="sm" /> {{ t('send') }}</span>
+        <span v-else-if="hint && piBusy && viaPrompt(pane)" class="prompt-hint"><UKbd value="enter" size="sm" /> {{ t('steer') }} <span class="sep">·</span> <UKbd value="alt" size="sm" /><UKbd value="enter" size="sm" /> {{ t('follow-up') }} <span class="sep">·</span> <UKbd value="shift" size="sm" /><UKbd value="enter" size="sm" /> {{ t('new line') }}</span>
         <span v-else-if="hint" class="prompt-hint"><UKbd value="enter" size="sm" /> {{ t('send') }} <span class="sep">·</span> <UKbd value="shift" size="sm" /><UKbd value="enter" size="sm" /> {{ t('new line') }}</span>
         <span v-else-if="desk && escStops && stopMode && interrupting !== 'running'" class="prompt-hint" :class="{ armed: escArmed }" data-testid="esc-hint">
           <template v-if="escArmed"><UKbd value="escape" size="sm" /> {{ t('again to stop') }}</template>

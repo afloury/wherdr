@@ -574,7 +574,7 @@ async function followTask(deps: PmLaunchDeps, task: Task, projects: Project[], r
   } else if (prLink(task)) {
     // A PR its worker opened, before its merge step (or with none): read for its base only,
     // the branch line's; the one linked, not another PR of the branch. Not found: left as it was.
-    const link = prLink(task), r = await readPr(task, run, sh, now).catch(() => null)
+    const link = prLink(task), r = await readPr(task, run, sh, now, link, 'base').catch(() => null)
     // Unreadable: read again next tick.
     const pr = linkedPr(r?.code === 0 ? readPrInfo(r.out)?.prs ?? [] : [], link)
     if (pr) facts.task = task = await keepPrBase(store, task, pr)
@@ -602,28 +602,31 @@ async function noteLimit(store: PmStore, task: Task, until: number | undefined):
 // to its agent is read each tick, to see the push. at: the tick it was read
 // (a read of this tick serves it, whatever its pace); same: reads in a row
 // that found the PR unchanged (print); group: its project and machine, whose
-// base tips (tips) say when a base moved.
-type Read = { at: number, until: number, mark: string, r: ShellResult, print: string, same: number, group?: string, base?: string }
+// base tips (tips) say when a base moved; quiet: a base read whose newest PR is
+// not the linked one, at a quiet pace whatever that PR does, never a merge step's.
+type Read = { at: number, until: number, mark: string, r: ShellResult, print: string, same: number, group?: string, base?: string, quiet?: boolean }
 const prReads = new Map<string, Read>()
 const tips = new Map<string, string>()
 const markOf = (task: Task, run: Run) => JSON.stringify([task.step, task.log?.at(-1), run.worktree, run.branch])
 const fresh = (last: Read | undefined, task: Task, run: Run, now: number) =>
-  !!last && last.mark === markOf(task, run) && (last.at === now || (now < last.until && !task.step?.agent))
-function keepRead(task: Task, run: Run, r: ShellResult, now: number, group?: string) {
+  !!last && last.mark === markOf(task, run) && (last.at === now || (now < last.until && (last.quiet || !task.step?.agent)))
+function keepRead(task: Task, run: Run, r: ShellResult, now: number, group?: string, baseOf?: string) {
   const info = r.code === 0 ? readPrInfo(r.out) : undefined
   if (!info) return void prReads.delete(task.id)
   const pr = info.prs[0], last = prReads.get(task.id)
   const print = JSON.stringify([info.head, pr?.headRefOid, pr?.mergeStateStatus, pr?.baseRefName, pr?.merged, (pr?.statusCheckRollup ?? []).map(c => [c.name || c.context, c.status, c.conclusion, c.state])])
   const same = last?.print === print ? last.same + 1 : 0
-  const pace = prPace(pr, info.head, Math.random(), { queue: task.queue, queueOut: task.queueOut, same })
-  prReads.set(task.id, { at: now, until: now + pace, mark: markOf(task, run), r, print, same, group: group ?? last?.group, base: pr?.baseRefName })
+  const quiet = !!baseOf && !linkedPr(pr ? [pr] : [], baseOf)
+  const pace = prPace(pr, info.head, Math.random(), { queue: task.queue, queueOut: task.queueOut, same, quiet })
+  prReads.set(task.id, { at: now, until: now + pace, mark: markOf(task, run), r, print, same, group: group ?? last?.group, base: pr?.baseRefName, quiet })
 }
-// link: the PR its worker linked, which its merge step merges (linkedMerge).
-async function readPr(task: Task, run: Run, sh: Seen['sh'], now: number, link?: string) {
+// link: the PR its worker linked, which its merge step merges (linkedMerge);
+// mode base: read for the branch line only.
+async function readPr(task: Task, run: Run, sh: Seen['sh'], now: number, link?: string, mode?: 'base') {
   const last = prReads.get(task.id)
-  if (fresh(last, task, run, now)) return last!.r
-  const r = await sh(SCRIPT.prInfo, [run.worktree, run.branch, ...(link ? [link] : [])])
-  keepRead(task, run, r, now)
+  if (fresh(last, task, run, now) && (mode || !last!.quiet)) return last!.r
+  const r = await sh(SCRIPT.prInfo, [run.worktree, run.branch, ...(link ? [link] : []), ...(mode ? [mode] : [])])
+  keepRead(task, run, r, now, undefined, mode && link)
   return r
 }
 

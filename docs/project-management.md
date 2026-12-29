@@ -1775,7 +1775,8 @@ link in the chat (`#/board?task=ID`) open it over the page you are on (a bottom
 sheet on a phone), with `?task=ID` added to that page's address, so it survives a
 reload and can be shared; closing it (the close cross at the header's top right, Escape, a tap outside or, on a phone, a swipe down) leaves the page as it was. It opens at once, even on a slow link: the title and id badge from the board, skeletons under them until the whole task is read. A read sent before an action or a delete never brings back the task as it was, or a deleted task on the board. The sheet's header holds only what matters first. Its id badge sits by the title (a tap copies it; a long title takes two lines at most, cut with an ellipsis, a tap shows it whole, the Description keeping it in full; on a phone one line once the sheet is scrolled or you type). Then which branch merges into
 which once it has one (*task/WHR-12 → develop · 3 commits*, or *task/WHR-12 will
-open a PR to v3* before its PR, with a button to copy the branch name), the
+open a PR to v3* before its PR, with a button to copy the branch name; with several open PRs on the branch, the one
+its worker linked gives the base), the
 task's PR as a badge on that line with its state (*PR #646 · open ↗*: *open*, *merged*, *closed*, *conflict* or *red CI*; opens it in a new tab; on a phone
 it wraps under the branches; once that line scrolls away, the badge shows in the
 sheet's header by the id, so the PR stays one tap away; nothing before a PR; before it, a short line says where the task stands), the task's total time at the end of that line, small and muted, and only the buttons that make sense now: the step's own first (*Merge*, *Approve screenshots*…, its state said under it in To do), *Start*,
@@ -2785,6 +2786,14 @@ worktree of several GB with its `node_modules` takes a while) and locks the
 worktree first, so no `git worktree prune` forgets it: one a removal left
 halfway, its tracked files only deleted, is finished by the next sweep; one
 with a file changed or added stays, as one locked by you does.
+
+A worktree you removed yourself is done too: what still works in it is killed
+and git forgets it, so its branch can be checked out again. A branch with
+commits neither pushed nor merged is never deleted, and the log counts them:
+*its worktree was already gone; its branch task/WHR-9 stays, with 3 commits
+neither pushed nor merged*. A branch another worktree uses stays as well
+(*removed its worktree (612 MB freed); its branch task/WHR-9 stays, in use in*
+that folder).
 
 ### Processes an agent leaves behind
 

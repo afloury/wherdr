@@ -14,7 +14,7 @@ import { folderGuesses } from '~/utils/pathFallback'
 import { uploadNames, uploadSrc } from '#shared/queuedMatch'
 import { userMessageParts } from '~/utils/userMessage'
 import { AGENT_MESSAGE, isAgentMessage, senderOf, showWrappers } from '#shared/agentMessage'
-import { type CarriedBubble, type PendingMessage, type WaitingOn, carryBubbles, inputShown, pendingLabel, pendingQueue, rememberSent, rolledBack, withoutRolledBack } from '~/utils/pendingQueue'
+import { type CarriedBubble, type PendingMessage, carryBubbles, inputShown, pendingLabel, pendingQueue, rememberSent, rolledBack, waitingOn, withoutRolledBack } from '~/utils/pendingQueue'
 import { clampRange, createSelectionSettler, lastLineRect, selectionReplyPos } from '~/utils/selectionReply'
 import { addAnswer, addQuote, answerEnd, answerOf, forgetReply, isQuoted, replyTargets, rowOf, rowRef, rowSettled, tableRank, tableRef, tappedAnswer, toggleOkAll, unansweredCount, withQuestions, type Answer } from '~/utils/questionReply'
 import { applyToolUpdates, chatReadTimeoutMs, createFlipGuard, createTailLoader, itemKeys, mergeToolUpdates, nextTail, restartsTail, retainToolUpdates, swapTail, tailQuery } from '~/utils/chatTail'
@@ -1764,13 +1764,6 @@ function onListKey(e: KeyboardEvent) {
 // "!" command at the end; the screen already says it is running, and which
 // messages were sent or are still in its queue (see shared/queuedPhase.ts).
 // omp: only the "!" / "$" command it runs (it stays idle meanwhile).
-// What a message waits on before the agent reads it.
-function waitingOn(p: Pane): WaitingOn {
-  if (!p.agent || p.stopped) return 'stopped'
-  if (p.installing) return 'installing'
-  if (p.prompt || p.status === 'blocked') return 'question'
-  return p.status === 'working' ? 'working' : 'sending'
-}
 const screen = computed<ClaudeScreen | null>(old => keepIfSame(old, liveScreen()))
 function liveScreen(): ClaudeScreen | null {
   if (readOnly.value) return null
@@ -1876,6 +1869,7 @@ function queuedLabel(q: Pick<PendingMessage, 'phase' | 'state' | 'inAgentQueue' 
     case 'input': return t('Not sent yet · waiting in the agent’s input')
     case 'stopped': return t('Queued · ') + t('agent stopped')
     case 'installing': return t('Queued · ') + tl('sent when Codex is ready')
+    case 'ready': return t('Queued · ') + tl('sent when Pi is ready')
     case 'question': return t('Queued · ') + t('after you answer the question')
     case 'agent-queue':
       if (l.agent === 'claude') return t('Queued by Claude · sent when it finishes')
