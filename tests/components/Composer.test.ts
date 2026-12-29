@@ -7,10 +7,12 @@ import { createError, readBody } from 'h3'
 import { defineComponent, h, nextTick, ref } from 'vue'
 import { UApp } from '#components'
 import Composer from '~/components/Composer.vue'
-import { coarse, eventsOpen } from '~/composables/useHerdr'
+import { coarse, desk, eventsOpen, herdrState, setToaster } from '~/composables/useHerdr'
 import { kbOpen } from '~/composables/useViewport'
-import { claimSend, outboxFor } from '~/composables/useOutbox'
-import type { Pane } from '#shared/types'
+import { useDraft } from '~/composables/useDraft'
+import { claimSend, outboxFor, outboxRetry } from '~/composables/useOutbox'
+import { menuState } from '~/composables/useUi'
+import type { Pane, QueuedMessage } from '#shared/types'
 
 // An agent kind without a model picker: the test stays on the field and the send button.
 const pane = (id: string, status: Pane['status'] = 'idle'): Pane => ({
@@ -23,14 +25,34 @@ const release = () => pending.shift()?.()
 // The next send once it reached the server (sends of a conversation go one after the other).
 const releaseNext = async () => { await vi.waitFor(() => expect(pending.length).toBeGreaterThan(0)); release() }
 const prompts: string[] = []
+const promptBodies: Record<string, unknown>[] = []
+let promptFail = false
+let nextHeldReply: QueuedMessage | null = null
 // Bubbles of a conversation the server has not answered yet.
 const sendingIn = (paneId: string) => outboxFor(paneId).filter(q => q.state === 'sending')
 registerEndpoint('/api/prompt', {
   method: 'POST',
   handler: async (event) => {
+    if (promptFail) {
+      promptFail = false
+      const body = await readBody<{ text: string } & Record<string, unknown>>(event)
+      prompts.push(body.text)
+      promptBodies.push(body)
+      throw createError({ statusCode: 400, statusMessage: 'prompt refused' })
+    }
+    if (nextHeldReply) {
+      const queued = nextHeldReply
+      nextHeldReply = null
+      const body = await readBody<{ text: string } & Record<string, unknown>>(event)
+      prompts.push(body.text)
+      promptBodies.push(body)
+      return { ok: true, queued }
+    }
     const { promise, resolve } = Promise.withResolvers<{ ok: boolean }>()
     pending.push(() => resolve({ ok: true }))
-    prompts.push((await readBody<{ text: string }>(event)).text)
+    const body = await readBody<{ text: string } & Record<string, unknown>>(event)
+    prompts.push(body.text)
+    promptBodies.push(body)
     return promise
   },
 })
@@ -48,15 +70,30 @@ registerEndpoint('/api/input', {
   },
 })
 const interrupts: string[] = []
+// Takes of a returned follow-up, and what each is answered (null: the answer is lost).
+const takes: { id: string, done: boolean }[] = []
+const takeAnswers: (boolean | null)[] = []
+registerEndpoint('/api/returned', {
+  method: 'POST',
+  handler: async (event) => {
+    takes.push(await readBody(event))
+    const yours = takeAnswers.shift()
+    if (yours === null) throw createError({ statusCode: 502 })
+    return { yours: Boolean(yours) }
+  },
+})
 // The text Claude put back on the next Stop, if any.
 let restored: string | undefined
+let interruptOutcome: { stopped: boolean, outcome: string } | undefined
 registerEndpoint('/api/interrupt', {
   method: 'POST',
   handler: async (event) => {
     interrupts.push((await readBody<{ pane_id: string }>(event)).pane_id)
     const back = restored
+    const out = interruptOutcome ?? { stopped: true, outcome: 'stopped' }
     restored = undefined
-    return { stopped: true, background: 0, ...(back === undefined ? {} : { restored: back }) }
+    interruptOutcome = undefined
+    return { ...out, background: 0, ...(back === undefined ? {} : { restored: back }) }
   },
 })
 
@@ -536,6 +573,98 @@ describe('Composer iOS resume', () => {
     resume()
     expect(document.activeElement).not.toBe(el)
     expect(scroll).toHaveBeenCalledWith(0, 0)
+    w.unmount()
+  })
+})
+
+describe('Composer pi busy turn & follow-up UX', () => {
+  const toasts: { title?: string }[] = []
+
+  beforeEach(() => {
+    eventsOpen.value = true
+    pending.length = 0
+    promptBodies.length = 0
+    prompts.length = 0
+    promptFail = false
+    nextHeldReply = null
+    interruptOutcome = undefined
+    toasts.length = 0
+    menuState.open = false
+    menuState.items = []
+    setToaster({ clear: () => {}, add: (t: { title?: string }) => toasts.push(t) } as unknown as Parameters<typeof setToaster>[0])
+  })
+
+  afterEach(() => {
+    eventsOpen.value = false
+    desk.value = false
+    menuState.open = false
+    menuState.items = []
+    setToaster(null as never)
+  })
+
+  it('steers on plain Enter and queues follow_up: true on Alt+Enter while pi is working, preserving follow_up on retry', async () => {
+    const working = pane('pi-busy-1', 'working')
+    const w = await mountSuspended(Composer, { props: { pane: working, paneId: working.id, sendKeys: async () => {} } })
+    const field = w.find('textarea')
+
+    await field.setValue('Steer right away')
+    await field.trigger('keydown', { key: 'Enter' })
+    await releaseNext()
+    await vi.waitFor(() => expect(promptBodies).toHaveLength(1))
+    expect(promptBodies[0]).toMatchObject({ text: 'Steer right away' })
+    expect('follow_up' in promptBodies[0]!).toBe(false)
+
+    promptFail = true
+    await field.setValue('Queue after turn')
+    await field.trigger('keydown', { key: 'Enter', altKey: true })
+    await vi.waitFor(() => expect(promptBodies).toHaveLength(2))
+    expect(promptBodies[1]).toMatchObject({ text: 'Queue after turn', follow_up: true })
+    await vi.waitFor(() => expect(outboxFor(working.id).find(q => q.text === 'Queue after turn')?.state).toBe('failed'))
+
+    const failedId = outboxFor(working.id).find(q => q.text === 'Queue after turn')!.id
+    nextHeldReply = { id: failedId, text: 'Queue after turn', state: 'held' }
+    await outboxRetry(working, working.id, failedId)
+    expect(promptBodies[2]).toMatchObject({ text: 'Queue after turn', follow_up: true, client_id: failedId })
+    expect(outboxFor(working.id).find(q => q.id === failedId)?.state).toBe('held')
+    w.unmount()
+  })
+
+  it('puts a follow-up the server gave back into the field of the device that takes it, once', async () => {
+    const p = pane('pi-returned', 'working')
+    const paste = Array.from({ length: 14 }, (_, i) => `log ${i}`).join('\n')
+    const followUp = { id: 'w-back1', text: `See:\n${paste}`, pasted: [paste], state: 'held' as const, followUp: true }
+    const state = (s: Partial<typeof herdrState.value>) => { herdrState.value = { ...herdrState.value, ok: true, panes: [], ...s } }
+    state({ panes: [{ ...p, queued: [followUp] }] })
+    await vi.waitFor(() => expect(outboxFor(p.id)).toMatchObject([{ id: 'w-back1', state: 'held' }]))
+    // Pi is gone. Its first answer is lost, then another device has it for now: nothing guessed meanwhile.
+    const taken = { id: 'w-back1', pane: p.id, why: 'gone' as const, text: followUp.text, pasted: [paste] }
+    takeAnswers.push(null, false, true, true)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    // One that another device took already is not even asked for.
+    state({ returned: [{ ...taken, id: 'w-other', by: 'another-device' }, taken] })
+    for (const asked of [1, 2]) {
+      await vi.waitFor(() => expect(takes).toHaveLength(asked))
+      expect(useDraft(p.id)).toMatchObject({ text: '', atts: [] })
+      await vi.waitFor(() => { vi.advanceTimersByTime(1000); expect(takes.length).toBeGreaterThan(asked) })
+    }
+    vi.useRealTimers()
+    await vi.waitFor(() => expect(takes.at(-1)).toMatchObject({ id: 'w-back1', done: true }))
+    expect(takes.every(t => t.id === 'w-back1')).toBe(true)
+    expect(outboxFor(p.id)).toEqual([])
+    expect(useDraft(p.id)).toMatchObject({ text: 'See:', atts: [{ paste }] })
+    expect(toasts.at(-1)?.title).toBe('Pi stopped before your message reached it: it is back in the field')
+    state({ returned: [{ ...taken }] })
+    await nextTick()
+    expect(useDraft(p.id).atts).toHaveLength(1)
+    state({})
+  })
+
+  it('keeps Ctrl+Enter on the other agents: it stops from an empty field', async () => {
+    const p = { ...pane('claude-keys', 'working'), agent: 'claude' }
+    const w = await mountSuspended(Composer, { props: { pane: p, paneId: p.id, sendKeys: async () => {} } })
+    interrupts.length = 0
+    await w.find('textarea').trigger('keydown', { key: 'Enter', ctrlKey: true })
+    await vi.waitFor(() => expect(interrupts).toEqual([p.id]))
     w.unmount()
   })
 })
