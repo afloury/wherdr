@@ -22,8 +22,8 @@ export function permissionKeys(choices: Choices | null, allow: boolean): string[
 
 const CHANGED = 'The agent\'s permission request changed: open the agent'
 
-// A command as written, its spaces collapsed and a leading "$ " left out, to compare whole.
-const commandOf = (s: string) => s.replace(/\s+/g, ' ').trim().replace(/^\$ /, '')
+// A command as written, a leading "$ " left out, to compare whole: its spaces and lines count (quoted arguments, one command or two).
+const commandOf = (s: string) => s.trim().replace(/^\$ /, '')
 // What the task's wait names: the tool, and the command or file after its colon
 // ("approve Bash: npm test", "approve Edit: app/title.ts"). undefined: no permission wait.
 export interface AskedFor { tool: string, target?: string }
@@ -66,9 +66,15 @@ export function readAsk(text: string, program: string): { choices: Choices | nul
 }
 // The request in one text, as herdr-core words one: "approve Bash: npm test", its command whole.
 export const promptText = (p: PromptDetail) => `approve ${p.tool.replace(/ command$/i, '')}: ${p.file || p.command}`
-// The same tool, file and whole command (or diff), however the screen wraps them.
+// The same tool, file and whole command (or diff), to the space: what Allow needs. A screen resized since wraps
+// the command elsewhere and is refused, until the engine's next read shows it so.
 export const samePrompt = (a: PromptDetail | undefined, b: PromptDetail | undefined) =>
-  !!a && !!b && a.tool === b.tool && (a.file ?? '') === (b.file ?? '') && commandOf(a.command ?? '') === commandOf(b.command ?? '')
+  !!a && !!b && a.tool === b.tool && (a.file ?? '') === (b.file ?? '') && (a.command ?? '') === (b.command ?? '')
+// Likely the same request, only wrapped elsewhere: it begins no new wait. Never enough for an Allow.
+export const rewrapped = (a: PromptDetail | undefined, b: PromptDetail | undefined) => {
+  const flat = (p: PromptDetail) => ({ ...p, command: p.command?.replace(/\s+/g, ' ') })
+  return !!a && !!b && samePrompt(flat(a), flat(b))
+}
 
 // `paint`: a terminal's colored screen (corePaint), for a prompt whose cursor only shows in color.
 // asked, prompt: the request as the user saw it (askText, PermissionAsk.prompt): answered or another one asked since, refused as stale.

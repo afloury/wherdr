@@ -686,7 +686,19 @@ it('shows what a permission asks, a long command folded, and no Allow on one it 
   // Its countdown over and still there: listed as any other.
   q('review-next')!.click()
   await expect.poll(shown).toBe('HO-4')
-  expect(!!q('todo-allow')).toBe(true)
+  expect([!!q('todo-allow'), q('ends-itself')]).toEqual([true, null])
+  w.unmount()
+})
+
+it('folds a command of one line that wraps over many rows', async () => {
+  const { default: PromptDetailBlock } = await import('~/components/PromptDetailBlock.vue')
+  const height = vi.spyOn(Element.prototype, 'scrollHeight', 'get').mockReturnValue(16 + 12 * 19)
+  const w = await mountSuspended(PromptDetailBlock, { props: { detail: { tool: 'Bash command', command: 'x'.repeat(500) } } })
+  await expect.poll(() => w.find('pre').classes()).toContain('collapsed')
+  expect(w.find('.prompt-detail-more').text()).toBe('Show all')
+  await w.find('.prompt-detail-more').trigger('click')
+  expect(w.find('pre').classes()).not.toContain('collapsed')
+  height.mockRestore()
   w.unmount()
 })
 

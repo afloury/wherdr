@@ -46,7 +46,7 @@ import { isPaused, type Project } from '../../shared/pm/project'
 import { noteBack, noteStall } from './pmStall'
 import { asksTrust } from './coreScreen'
 import { askedQuestion } from './pmRead'
-import { promptText, readAsk, samePrompt } from './pmPermission'
+import { promptText, readAsk, rewrapped, samePrompt } from './pmPermission'
 import { OPENCODE_ASK, opencodeAt, opencodePending } from './opencodeApi'
 import { showIds, shownTaskId } from '../../shared/pm/projectKey'
 import { killTerminal } from './pmProcs'
@@ -114,7 +114,7 @@ export async function syncWaits(deps: PmLaunchDeps) {
     const ask = kind === 'permission' ? askOf(task, screen, run!.program, pending) : undefined
     const says = trustAsked.has(run!.id) ? TRUST_WAIT : ask?.prompt ? promptText(ask.prompt) : msg && !/^permission prompt$/i.test(msg) ? msg : WAITS.permission
     if (task.state === 'working' && kind) await set({ state: 'waiting', waiting: kind === 'permission' ? says : (asked ? `${WAITS.question}: ${asked.line}` : WAITS[kind]), waitKind: kind, waitAsk: shown, perm: ask, question: asked?.full, waitAt: Date.now(), ...(asked ? { replied: undefined } : {}) })
-    else if (task.state === 'waiting' && task.waitKind === 'permission' && kind === 'permission' && (screen || shown)) await follow(store, task, { waiting: says, waitAsk: shown ?? task.waitAsk, perm: ask })
+    else if (task.state === 'waiting' && task.waitKind === 'permission' && kind === 'permission' && (screen || shown || !task.perm)) await follow(store, task, { waiting: says, waitAsk: shown ?? task.waitAsk, perm: ask })
     else if (!kind) await clearWait(store, task)
   }
 }
@@ -122,17 +122,19 @@ export async function syncWaits(deps: PmLaunchDeps) {
 const screenOf = async (deps: PmLaunchDeps, run: Run) => String((await deps.call<{ text?: string }>('terminal.read', { terminal: run.terminal, lines: 0 }, 3000).catch(() => null))?.text || '')
 // The request on the agent's screen (`pending`: from OpenCode's own API, which answers it by its id). until: when it ends by itself; under
 // 5 s left, the end already known stays, so that a countdown stuck at 0:00 ends too.
+// A screen that could not be read is unread too: no Allow on what nobody saw.
 function askOf(task: Task, screen: string, program: string, pending?: Choices | null): PermissionAsk {
   const r = readAsk(screen, program), detail = pending?.detail, prompt = detail?.command || detail?.file ? detail : r.prompt
   const until = r.left === undefined ? undefined : r.left < 5000 && task.perm?.until ? task.perm.until : Date.now() + r.left
-  return { ...(prompt ? { prompt } : screen && !pending && !asksTrust(screen) ? { unread: true as const } : {}), ...(until ? { until } : {}) }
+  return { ...(prompt ? { prompt } : !pending && !asksTrust(screen) ? { unread: true as const } : {}), ...(until ? { until } : {}) }
 }
 // The wait follows what the screen asks now: another request begins a new wait (HOLD.permission counts again).
 async function follow(store: PmStore, task: Task, next: Pick<Task, 'waiting' | 'waitAsk' | 'perm'>) {
   const was = task.perm, now = next.perm
-  const same = next.waitAsk === task.waitAsk && (now?.prompt || was?.prompt ? samePrompt(now?.prompt, was?.prompt) : next.waiting === task.waiting)
+  const same = next.waitAsk === task.waitAsk && (now?.prompt || was?.prompt ? rewrapped(now?.prompt, was?.prompt) : next.waiting === task.waiting)
   const moved = Math.abs((now?.until ?? 0) - (was?.until ?? 0)) > 3000
-  if (same && !moved && was?.unread === now?.unread && was?.prompt?.reason === now?.prompt?.reason) return
+  const exact = !now?.prompt || samePrompt(now.prompt, was?.prompt)
+  if (same && exact && !moved && was?.unread === now?.unread && was?.prompt?.reason === now?.prompt?.reason) return
   await store.updateTask(task.id, x => (sameWait(x, task) ? { ...x, ...next, ...(was && !same ? { waitAt: Date.now() } : {}) } : null))
 }
 // Before the push of what waits: each permission request read again, so that one that took the place of
@@ -145,7 +147,8 @@ export async function followAsks(deps: PmLaunchDeps) {
     const run = runs.find(r => r.id === task.run)
     if (!run?.terminal || run.state === 'ended') continue
     const ask = askOf(task, await screenOf(deps, run), run.program)
-    if (ask.prompt) await follow(deps.store, task, { waiting: promptText(ask.prompt), waitAsk: undefined, perm: ask })
+    // A countdown counts even over a command that cannot be read; a screen that says neither changes nothing.
+    if (ask.prompt || ask.until) await follow(deps.store, task, { waiting: ask.prompt ? promptText(ask.prompt) : task.perm?.prompt ? WAITS.permission : task.waiting, waitAsk: undefined, perm: ask })
   }
 }
 

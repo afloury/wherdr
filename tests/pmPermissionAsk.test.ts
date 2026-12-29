@@ -97,6 +97,31 @@ it('without a countdown it calls after HOLD.permission; Allow answers the reques
   expect(keys).toEqual([['enter']])
 })
 
+it('Allow compares the command to the space, inside quotes too', async () => {
+  const quoted = (gap: string) => plain.replaceAll(PLAIN, `rm "old${gap}notes.txt"`)
+  screen = quoted(' ')
+  await syncWaits(deps())
+  const shown = (await task()).perm!.prompt
+  screen = quoted('  ')
+  await expect(answerPermission(deps() as never, 'CO-1', true, undefined, shown)).rejects.toThrow('permission request changed')
+  await syncWaits(deps())
+  expect((await task()).perm!.prompt!.command).toBe('rm "old  notes.txt"')
+  await expect(answerPermission(deps() as never, 'CO-1', true, undefined, shown)).rejects.toThrow('permission request changed')
+  expect(keys).toEqual([])
+})
+
+it('a screen that could not be read is unread; a countdown over a command it cannot read calls nobody', async () => {
+  screen = ''
+  await syncWaits(deps())
+  expect((await task()).perm).toEqual({ unread: true })
+  await expect(answerPermission(deps() as never, 'CO-1', true)).rejects.toThrow('cannot be read')
+  pass(21_000)
+  screen = countdown.replace(` ${COMMAND}\n╌`, ' … +12 lines\n╌')
+  await followAsks(deps())
+  expect((await task()).perm).toEqual({ unread: true, until: Date.now() + 39_000 })
+  expect(await calls()).toEqual([0, 0, 'working'])
+})
+
 it('a request that cannot be read is said so: it calls, and Allow is refused', async () => {
   screen = cut
   await syncWaits(deps())
