@@ -109,12 +109,15 @@ export async function syncWaits(deps: PmLaunchDeps) {
     // Each change is made on the task as it is now, and only if a stop, an
     // answer or an archive did not change it during the reads above.
     const set = (change: Partial<Task>) => store.updateTask(task.id, x => (sameWait(x, task) ? { ...x, ...change } : null))
-    const words = asked ? { question: asked.full, questionAt: asked.at, questionDraft: atWork ? true as const : undefined, replied: undefined } : {}
+    const words = asked ? { question: asked.full, questionAt: asked.at, questionAfter: asked.after, questionDraft: atWork ? true as const : undefined, replied: undefined } : {}
     if (task.state === 'waiting' && task.waitKind === 'question' && kind === 'question') {
-      const line = asked && `${WAITS.question}: ${asked.line}`
       if (asked && !task.question) await set(words)
-      else if (asked && (asked.full !== task.question || (asked.at && task.questionAt && asked.at !== task.questionAt))) await set({ ...words, waiting: line, ...(task.questionDraft ? {} : { waitAt: Date.now() }) })
-      else if (asked && task.questionDraft) await set({ questionDraft: undefined })
+      else if (asked) {
+        const other = asked.full !== task.question || (!!asked.at && !!task.questionAt && asked.at !== task.questionAt)
+        // A draft's other words end the same question, unless the user wrote in between.
+        const next = task.questionDraft ? asked.after !== task.questionAfter : other
+        if (next || other || task.questionDraft) await set({ ...words, waiting: `${WAITS.question}: ${asked.line}`, ...(next ? { waitAt: Date.now() } : {}) })
+      }
       continue
     }
     // An OpenCode wherdr started: the id of the permission request shown, for the one-tap answer

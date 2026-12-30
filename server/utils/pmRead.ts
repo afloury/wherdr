@@ -16,9 +16,18 @@ export function lastMessage(items: ChatItem[] | null | undefined, lines: number)
 }
 
 type Deps = Pick<CoreAdminDeps, 'call' | 'panes' | 'chat'>
-async function fromConversation(deps: Deps, terminal: string, lines: number) {
+async function conversation(deps: Deps, terminal: string) {
   const pane = deps.chat && deps.panes().find(p => p.coreAddress === terminal)
-  return pane ? lastMessage(await deps.chat!(pane).catch(() => null), lines) : undefined
+  return pane ? deps.chat!(pane).catch(() => null) : null
+}
+const fromConversation = async (deps: Deps, terminal: string, lines: number) => lastMessage(await conversation(deps, terminal), lines)
+
+// The user's message the agent's last one comes after (its time, else its words): another one,
+// and the agent speaks in a later exchange.
+function saidAfter(items: ChatItem[] | null | undefined) {
+  const last = items?.findLastIndex(x => x.role === 'assistant' && x.text.trim()) ?? -1
+  const user = items?.slice(0, Math.max(0, last)).findLast(x => x.role === 'user')
+  return user && (user.ts || user.text.slice(0, 200))
 }
 
 export type LastWords = { from: 'conversation' | 'screen', text: string, at?: string | null }
@@ -38,7 +47,7 @@ export const QUESTION_MAX = 100_000
 export const wholeQuestion = (text: string) =>
   text.length > QUESTION_MAX ? `${text.slice(0, QUESTION_MAX / 2)}\n\n[…]\n\n${text.slice(-QUESTION_MAX / 2)}` : text
 export async function askedQuestion(deps: Deps, terminal: string) {
-  const said = await fromConversation(deps, terminal, Infinity)
+  const items = await conversation(deps, terminal), said = lastMessage(items, Infinity), after = saidAfter(items)
   const line = said?.text.replace(/\s+/g, ' ').trim()
-  return line ? { line: line.length > 500 ? `…${line.slice(-499)}` : line, full: wholeQuestion(said!.text), ...(said!.at ? { at: said!.at } : {}) } : undefined
+  return line ? { line: line.length > 500 ? `…${line.slice(-499)}` : line, full: wholeQuestion(said!.text), ...(said!.at ? { at: said!.at } : {}), ...(after ? { after } : {}) } : undefined
 }

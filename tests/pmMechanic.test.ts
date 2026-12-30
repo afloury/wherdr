@@ -423,8 +423,8 @@ describe('what a task waits for', () => {
       const t = await store.addTask({ project: 'CO', title: 'Fix', type: 'feature' })
       await store.saveRun({ id: 'r1', task: t.id, role: 'worker', program: 'claude', model: 'opus', machine: '', worktree: '/w', branch: 'b', instructions: '', terminal: 'host/t3', attempt: 1, state: 'running', startedAt: 1 })
       await store.saveTask({ ...t, state: 'working', run: 'r1' })
-      let term: Record<string, unknown> = {}, said = { text: '', ts: '' }
-      const deps = { store, call: async () => ({ terminals: [term] }), panes: () => [{ id: 'p', coreAddress: 'host/t3' }], chat: async () => [{ role: 'assistant', ...said }] } as unknown as Parameters<typeof syncWaits>[0]
+      let term: Record<string, unknown> = {}, said = { text: '', ts: '' }, answer = { text: 'Fix it', ts: '0' as string | null }
+      const deps = { store, call: async () => ({ terminals: [term] }), panes: () => [{ id: 'p', coreAddress: 'host/t3' }], chat: async () => [{ role: 'user', ...answer }, { role: 'assistant', ...said }] } as unknown as Parameters<typeof syncWaits>[0]
       const task = async () => (await store.task(t.id))!, pass = (ms: number) => vi.setSystemTime(Date.now() + ms)
       const ask = async (text: string, ts: string, state = 'idle') => {
         pass(60_000)
@@ -441,6 +441,14 @@ describe('what a task waits for', () => {
       expect(second).toBeGreaterThan(first!)
       expect(await task()).toMatchObject({ question: 'Which host?', waiting: 'The agent asks a question: Which host?' })
       expect(await ask('Which host?', '4')).toBeGreaterThan(second!) // the same words, another message
+      // Read while its agent still worked, then answered and followed by the next question, both unseen.
+      for (const ts of ['5', null]) {
+        await store.saveTask({ ...(await task()), state: 'working', waitKind: undefined, question: undefined })
+        const draft = await ask('Which user?', '6', 'working')
+        answer = { text: `alice ${ts}`, ts }
+        expect(await ask('Which group?', '7')).toBeGreaterThan(draft!)
+        expect(await task()).toMatchObject({ question: 'Which group?', waiting: 'The agent asks a question: Which group?' })
+      }
 
       // The same command again after more than the settle at work, seen by one look only.
       await store.saveTask({ ...(await task()), state: 'waiting', waitKind: 'permission', waiting: 'Run it?', waitAt: Date.now(), question: undefined })
