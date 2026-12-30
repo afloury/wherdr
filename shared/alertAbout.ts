@@ -18,11 +18,13 @@ export const taggedPane = (tag: string) => tag.startsWith(PANE) ? tag.slice(PANE
 export const ABOUT_DECISIONS_MAX = 100
 // Asked about in one request: each came in a push of at most 4 KB, and a request holds 256 KB.
 export const ABOUT_ALERTS_MAX = 50
+const TAG_MAX = 4096 // in characters: a push holds no longer one
+const DECISION_KEY = /^[\w-]{12}$/ // decisionKey
 
 export function isShownAlert(v: { tag?: unknown, about?: unknown } | null | undefined): v is ShownAlert {
-  if (typeof v?.tag !== 'string' || typeof v.about !== 'object' || v.about === null) return false
+  if (typeof v?.tag !== 'string' || v.tag.length > TAG_MAX || typeof v.about !== 'object' || v.about === null) return false
   const a = v.about as Record<string, unknown>
   if (typeof a.at !== 'number') return false
-  if (Array.isArray(a.decisions)) return a.decisions.length > 0 && a.decisions.length <= ABOUT_DECISIONS_MAX && a.decisions.every(k => typeof k === 'string')
+  if (Array.isArray(a.decisions)) return a.decisions.length > 0 && a.decisions.length <= ABOUT_DECISIONS_MAX && a.decisions.every(k => typeof k === 'string' && DECISION_KEY.test(k))
   return taggedPane(v.tag) !== null && (a.kind === 'needs-you' || a.kind === 'screen' || (a.kind === 'finished' && Number.isInteger(a.turn)))
 }

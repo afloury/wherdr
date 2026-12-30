@@ -230,8 +230,8 @@ export async function poll() {
   void coreTranscriptsOf().observe(state.panes)
   corePreviews().apply(state.panes)
   paneModels.apply(state.panes)
-  // A task's question or permission gone from its agent leaves Tasks to review now (pmMechanic.ts).
-  if (state.ok !== false) { const panes = state.panes; void import('./pmMechanic').then(m => m.clearGoneWaits(pmStore(), panes)).catch(() => {}) }
+  // A task's question or permission gone from its agent leaves Tasks to review without the engine's pass (pmMechanic.ts).
+  if (state.ok !== false) { const panes = state.panes.filter(reachable); void import('./pmMechanic').then(m => m.clearGoneWaits(pmStore(), panes)).catch(() => {}) }
   const changed = frames.next(state)
   if (changed) broadcastState(changed.frame)
 }
@@ -360,10 +360,16 @@ function notifyScreenQuestions(coreStatus: Map<string, string | null | undefined
 // The agent's last message, whole.
 const lastSaid = async (p: Pane) => (await transcripts.chat(p)).items?.findLast(i => i.role === 'assistant' && i.text.trim())?.text ?? ''
 
-// An agent a notification tells about (alertsOver.ts).
+// Its machine answers: what is held of its agent is its state now, not the last one known.
+function reachable(p: Pane) {
+  return state.ok !== false && (state.machines?.find(m => m.key === p.machine)?.status ?? 'online') === 'online'
+}
+
+// An agent a notification tells about (alertsOver.ts); undefined while its state is not sure:
+// its machine offline or reconnecting, or its wait ended a moment ago (a flicker).
 export function alertAgent(pane: string) {
-  const address = state.panes.find(x => x.id === pane)?.coreAddress
-  return address ? coreSession?.get(address) : undefined
+  const p = state.panes.find(x => x.id === pane), address = p?.coreAddress
+  return p && address && reachable(p) && !coreAlerts?.justLeft(address) ? coreSession?.get(address) : undefined
 }
 
 async function notifyCorePane(address: string, kind: CoreAlertKind, since?: number) {

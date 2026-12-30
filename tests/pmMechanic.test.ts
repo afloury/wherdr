@@ -364,7 +364,20 @@ describe('what a task waits for', () => {
       // The state polled for the interface clears it, without the engine's pass: not while the pane still waits, nor for another pane.
       await clearGoneWaits(store, [{ coreAddress: 'host/t3', wait: 'permission' }, { coreAddress: 'host/t9' }])
       expect((await store.task(t.id))!.state).toBe('waiting')
-      await clearGoneWaits(store, [{ coreAddress: 'host/t3' }])
+      // Gone for less than the settle, then back: the same wait goes on. Gone for longer: it ends.
+      const { waitAt } = (await store.task(t.id))!, now = Date.now()
+      const look = (ms: number, wait?: 'permission') => clearGoneWaits(store, [{ coreAddress: 'host/t3', wait }], now + ms)
+      await look(0)
+      await look(1000, 'permission')
+      await look(-10_000)
+      expect(await store.task(t.id)).toMatchObject({ state: 'waiting', waitAt })
+      // No status (its machine offline): not known to be over, however long.
+      const live = term
+      term = { address: 'host/t3', status: null }
+      await syncWaits(deps)
+      expect((await store.task(t.id))!.state).toBe('waiting')
+      term = live
+      await look(0)
       const cleared = (await store.task(t.id))!
       expect([cleared.state, cleared.waitKind, cleared.waitAt]).toEqual(['working', undefined, undefined])
       term = { address: 'host/t3', status: { state: 'working' } }

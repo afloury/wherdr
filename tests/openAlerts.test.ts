@@ -1,7 +1,13 @@
-import { expect, it, vi } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import { askInBatches, closeOpenAlerts } from '../app/utils/openAlerts'
 import { alertsOver, decisionKey } from '../server/utils/alertsOver'
-import { isShownAlert, paneTag, type AlertAbout, type ShownAlert } from '../shared/alertAbout'
+import { HerdrError } from '../server/utils/herdr'
+import { ABOUT_ALERTS_MAX, ABOUT_DECISIONS_MAX, isShownAlert, paneTag, type AlertAbout, type ShownAlert } from '../shared/alertAbout'
+
+vi.mock('../server/utils/state', () => ({ alertAgent: () => undefined }))
+vi.mock('../server/utils/pmStore', () => ({ pmStore: () => ({}) }))
+vi.mock('../server/utils/pmDecisions', () => ({ openDecisions: async () => [] }))
+afterEach(() => { vi.unstubAllGlobals() })
 
 // A device's notifications: one per tag, listed as new objects each time, as browsers do.
 function device(alerts: (ShownAlert | { tag: string })[]) {
@@ -82,4 +88,13 @@ it('the grouped decisions are over once none of them waits, not while that is un
 it('takes nothing else for what a notification tells about', () => {
   for (const about of [undefined, null, 'p1', {}, { at: 1 }, { at: 1, kind: 'finished' }, { at: 1, decisions: [] }, { at: 1, decisions: [1] }, { kind: 'needs-you' }]) expect(isShownAlert({ tag: 'pane-p1', about })).toBe(false)
   expect(isShownAlert({ tag: 'test', about: { at: 1, kind: 'needs-you' } })).toBe(false)
+})
+it('the server refuses a null, malformed or oversized body as bad input (a 400)', async () => {
+  vi.stubGlobal('defineApi', (h: unknown) => h)
+  vi.stubGlobal('HerdrError', HerdrError)
+  const over = (await import('../server/api/push/over.post')).default as unknown as (e: unknown, b: unknown) => Promise<unknown>
+  const key = decisionKey('one'), grouped = (decisions: string[]) => ({ alerts: [{ tag: 'pm-decisions', about: { at: 1, decisions } }] })
+  expect(await over({}, grouped([key]))).toEqual({ over: [true] })
+  for (const body of [null, [], 'x', {}, { alerts: [null] }, { alerts: Array(ABOUT_ALERTS_MAX + 1).fill(asks('p')) }, { alerts: [asks('x'.repeat(5000))] },
+    grouped([key.repeat(100)]), grouped(Array(ABOUT_DECISIONS_MAX + 1).fill(key))]) await expect(over({}, body)).rejects.toMatchObject({ code: 'bad_input' })
 })

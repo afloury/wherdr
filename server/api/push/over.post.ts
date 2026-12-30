@@ -7,6 +7,7 @@ import { pmStore } from '../../utils/pmStore'
 import { alertAgent } from '../../utils/state'
 
 export default defineApi(async (_event, b) => {
-  if (!Array.isArray(b.alerts) || b.alerts.length > ABOUT_ALERTS_MAX || !b.alerts.every(isShownAlert)) throw new HerdrError('bad_input', 'Invalid notifications')
+  // The body may be any JSON, null too.
+  if (!Array.isArray(b?.alerts) || b.alerts.length > ABOUT_ALERTS_MAX || !b.alerts.every(isShownAlert)) throw new HerdrError('bad_input', 'Invalid notifications')
   return { over: await alertsOver(b.alerts, { agent: alertAgent, decisions: () => openDecisions(pmStore()) }) }
 })

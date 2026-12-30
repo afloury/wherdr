@@ -1,5 +1,5 @@
 // Which of the notifications a device still shows are over: read, or settled.
-// What cannot be told for sure (an agent not listed, no status, projects off) stays.
+// What cannot be told for sure (an agent not listed, its machine offline, no status, projects off) stays.
 import { createHash } from 'node:crypto'
 import { seenTurn, type CoreTerminal } from '../../shared/coreInventory'
 import { taggedPane, type ShownAlert } from '../../shared/alertAbout'
@@ -7,7 +7,7 @@ import { taggedPane, type ShownAlert } from '../../shared/alertAbout'
 export const decisionKey = (id: string) => createHash('sha256').update(id).digest('base64url').slice(0, 12)
 
 export interface AlertsOverDeps {
-  // The agent as herdr-core last said it.
+  // The agent as herdr-core says it now, undefined when that is not sure.
   agent: (pane: string) => Pick<CoreTerminal, 'labels' | 'status'> | undefined
   // The ids of every decision still open, or null when that is not known.
   decisions: () => Promise<string[] | null>

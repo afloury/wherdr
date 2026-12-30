@@ -19,7 +19,7 @@ export const DECISION_GROUPS = ['agent', 'stopped', 'arbitrate', 'proposal', 'st
 export type DecisionGroup = typeof DECISION_GROUPS[number]
 
 export interface Decision {
-  id: string // stable while the same thing waits: the grouped push tells only new ones
+  id: string // stable while the same thing waits, another one for the agent's next request (waitAt): the grouped push tells only new ones
   group: DecisionGroup
   project: string
   task?: string
@@ -80,7 +80,7 @@ export function decisionsOf({ cards, tasks, coordinators, wakes, asks = [], now 
     // Stopped: how to go on is the only thing asked.
     if (t?.stopped) { out.push({ ...base, id: `stopped:${c.id}:${t.stopped.at}`, group: 'stopped', text: stoppedText(t.stopped), at: t.stopped.at }); continue }
     if (t?.state === 'waiting' && t.waitKind && !heldBack(t, asks.includes(c.project), now))
-      out.push({ ...base, id: `agent:${c.id}:${t.waitKind}`, group: 'agent', kind: t.waitKind, text: t.waiting?.split('\n')[0] || KIND_TEXT[t.waitKind] })
+      out.push({ ...base, id: `agent:${c.id}:${t.waitKind}:${t.waitAt ?? 0}`, group: 'agent', kind: t.waitKind, text: t.waiting?.split('\n')[0] || KIND_TEXT[t.waitKind] })
     const y = c.state?.yourTurn
     if (!y || c.state?.done) continue
     const id = `${y.reason}:${c.id}:${c.step}:${y.badge}`
