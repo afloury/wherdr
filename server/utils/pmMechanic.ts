@@ -17,6 +17,7 @@ import { caughtUpSettled, onEvent, reviewedCommit, waitsToMerge, type PlannedSte
 import { LABEL, followsPr, hookGuards, isLoginPrompt, refusedModelOf, linkedMerge, linkedPr, prLink, taskPlan, trustKeys, waitOf, type LabelledTerminal, type PermissionAsk, type Run, type Task } from '../../shared/pm/run'
 import { taskRun, taskWorker } from '../../shared/pm/attempts'
 import { PATH_SETUP } from './coreCreate'
+import { NOTIFY_SETTLE_MS } from './env'
 import { HerdrError } from './herdr'
 import { CoreError } from './core'
 import { actionShell, takeUpdate } from './pmActions'
@@ -91,6 +92,7 @@ export async function syncWaits(deps: PmLaunchDeps) {
     if (!term || term.state === 'finished') continue
     if (task.state === 'working' && await refusedModel(deps, task, run!, term)) continue
     const kind = waitOf(term) ?? (trustAsked.has(run!.id) ? 'permission' : undefined)
+    if (kind) await waitBack(store, task)
     // A login prompt, not a permission: one login incident for the machine's account, the task waits for the engine.
     let screen = ''
     if (kind === 'permission' && (task.state === 'working' || task.waitKind === 'permission')) {
@@ -100,12 +102,24 @@ export async function syncWaits(deps: PmLaunchDeps) {
     // What herdr-core says is asked ("approve Bash: npm test"), else the kind.
     const msg = trustAsked.has(run!.id) ? TRUST_WAIT : typeof term.status === 'object' ? term.status?.msg?.trim().slice(0, 300) : undefined
     // A question carries its text, for the board and the coordinator's wake; it ends the mark of a direct reply (Task.replied).
-    // A question waiting from before its whole message was kept: read once more.
-    const asked = kind === 'question' && (task.state === 'working' || (task.waitKind === 'question' && !task.question)) ? await askedQuestion(deps, run!.terminal!) : undefined
+    // One already waiting is read again while its agent rests: another message is its next question, the answer
+    // and the label's change having gone unseen; or the end of the one read while it still worked.
+    const state = typeof term.status === 'string' ? term.status : term.status?.state, atWork = state === 'working'
+    const asked = kind === 'question' && (task.state === 'working' || (task.waitKind === 'question' && (!task.question || !atWork))) ? await askedQuestion(deps, run!.terminal!) : undefined
     // Each change is made on the task as it is now, and only if a stop, an
     // answer or an archive did not change it during the reads above.
     const set = (change: Partial<Task>) => store.updateTask(task.id, x => (sameWait(x, task) ? { ...x, ...change } : null))
-    if (task.state === 'waiting' && task.waitKind === 'question' && kind === 'question' && asked && !task.question) { await set({ question: asked.full, replied: undefined }); continue }
+    const words = asked ? { question: asked.full, questionAt: asked.at, questionAfter: asked.after, questionDraft: atWork ? true as const : undefined, replied: undefined } : {}
+    if (task.state === 'waiting' && task.waitKind === 'question' && kind === 'question') {
+      if (asked && !task.question) await set(words)
+      else if (asked) {
+        const other = asked.full !== task.question || (!!asked.at && !!task.questionAt && asked.at !== task.questionAt)
+        // A draft's other words end the same question, unless its agent was written to in between.
+        const next = task.questionDraft ? asked.after !== task.questionAfter : other || (!!task.questionAfter && asked.after !== task.questionAfter)
+        if (next || other || task.questionDraft) await set({ ...words, waiting: `${WAITS.question}: ${asked.line}`, ...(next ? { waitAt: Date.now() } : {}) })
+      }
+      continue
+    }
     // An OpenCode wherdr started: the id of the permission request shown, for the one-tap answer
     // (pmPermission); another one asked since then, the wait shows that one.
     const api = kind === 'permission' && opencodeLike(run!.program) ? opencodeAt(run!.terminal) : undefined
@@ -113,9 +127,10 @@ export async function syncWaits(deps: PmLaunchDeps) {
     // What the screen asks, whole; else what herdr-core says, unless it only says that something is asked.
     const ask = kind === 'permission' ? askOf(task, screen, run!.program, pending) : undefined
     const says = trustAsked.has(run!.id) ? TRUST_WAIT : ask?.prompt ? promptText(ask.prompt) : msg && !/^permission prompt$/i.test(msg) ? msg : WAITS.permission
-    if (task.state === 'working' && kind) await set({ state: 'waiting', waiting: kind === 'permission' ? says : (asked ? `${WAITS.question}: ${asked.line}` : WAITS[kind]), waitKind: kind, waitAsk: shown, perm: ask, question: asked?.full, waitAt: Date.now(), ...(asked ? { replied: undefined } : {}) })
+    if (task.state === 'working' && kind) await set({ state: 'waiting', waiting: kind === 'permission' ? says : (asked ? `${WAITS.question}: ${asked.line}` : WAITS[kind]), waitKind: kind, waitAsk: shown, perm: ask, question: undefined, waitAt: Date.now(), ...words })
     else if (task.state === 'waiting' && task.waitKind === 'permission' && kind === 'permission' && (screen || shown || !task.perm)) await follow(store, task, { waiting: says, waitAsk: shown ?? task.waitAsk, perm: ask })
-    else if (!kind) await clearWait(store, task)
+    // No status says nothing of a permission (its machine may be offline): its wait stays, unless its agent reports done.
+    else if (!kind && (task.waitKind !== 'permission' || known(state) || term.labels?.[LABEL.report] === 'done')) await clearWait(store, task)
   }
 }
 
@@ -157,17 +172,38 @@ export async function followAsks(deps: PmLaunchDeps) {
 const goneWait = (task: Task): Partial<Task> | undefined =>
   task.state === 'waiting' && (task.waitKind === 'question' || task.waitKind === 'permission') ? { state: 'working', waiting: undefined, waitKind: undefined, waitAsk: undefined, perm: undefined, waitAt: undefined, answered: undefined, question: undefined }
     : task.answered && task.state === 'working' ? { answered: undefined } : undefined
-const clearWait = async (store: PmStore, task: Task) => {
-  const change = goneWait(task)
+// A permission is herdr-core's status, which may flicker: its wait ends once gone for the settle, so
+// that it stays the same request. A label's question or an answer given in wherdr ends at once.
+const goneSince = new Map<string, number>()
+const known = (status?: string | null) => !!status && status !== 'unknown'
+const waitKey = (task: Task) => `${task.id}:${task.waitAt ?? 0}`
+const flickers = (task: Task, now: number) => {
+  if (task.state !== 'waiting' || task.waitKind !== 'permission') return false
+  const key = waitKey(task), since = goneSince.get(key)
+  if (since !== undefined && now - since >= NOTIFY_SETTLE_MS) { goneSince.delete(key); return false }
+  if (since === undefined) {
+    if (goneSince.size > 2000) goneSince.clear()
+    goneSince.set(key, now)
+  }
+  return true
+}
+// Its wait is there. Gone for the settle before that: its agent asks again, a new wait even in the same words.
+const waitBack = async (store: PmStore, task: Task, now = Date.now()) => {
+  const key = waitKey(task), since = goneSince.get(key)
+  goneSince.delete(key)
+  if (since !== undefined && now - since >= NOTIFY_SETTLE_MS) await store.updateTask(task.id, x => (sameWait(x, task) && x.waitAt === task.waitAt ? { ...x, waitAt: now } : null))
+}
+const clearWait = async (store: PmStore, task: Task, now = Date.now()) => {
+  const change = flickers(task, now) ? undefined : goneWait(task)
   if (change) await store.updateTask(task.id, x => (sameWait(x, task) ? { ...x, ...change } : null))
 }
 
 // The same clearing from the state the server already polls for the
-// interface (state.ts: every 5 s and on core's events, so at once after an
+// interface (state.ts: every 5 s and on core's events, so soon after an
 // answer, a tell or a restart), without waiting for the engine's pass. Only
 // clears: a wait is set by syncWaits. One pass at a time.
 let clearing = false
-export async function clearGoneWaits(store: PmStore, panes: Pick<Pane, 'coreAddress' | 'wait'>[]) {
+export async function clearGoneWaits(store: PmStore, panes: (Pick<Pane, 'coreAddress' | 'wait'> & { status?: Pane['status'] | null })[], now = Date.now()) {
   if (clearing) return
   clearing = true
   try {
@@ -178,7 +214,9 @@ export async function clearGoneWaits(store: PmStore, panes: Pick<Pane, 'coreAddr
     for (const task of tasks) {
       const run = runs.find(r => r.id === task.run)
       const pane = run?.terminal && run.state !== 'ended' ? panes.find(p => p.coreAddress === run.terminal) : undefined
-      if (pane && !pane.wait) await clearWait(store, task)
+      if (pane?.wait) await waitBack(store, task, now)
+      // No status: whether a permission is over is not known.
+      else if (pane && (task.waitKind !== 'permission' || known(pane.status))) await clearWait(store, task, now)
     }
   } finally { clearing = false }
 }

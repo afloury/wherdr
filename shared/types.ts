@@ -158,7 +158,7 @@ export interface Pane {
   task?: string
   // Its role on that task ('worker', 'reviewer'), from its wherdr.role label.
   role?: string
-  // A task agent's wait (its wherdr.report label or a permission prompt): its task's wait clears as soon as it goes (pmMechanic.ts clearGoneWaits).
+  // A task agent's wait (its wherdr.report label or a permission prompt): its task's wait clears once it goes (pmMechanic.ts clearGoneWaits).
   wait?: 'question' | 'permission' | 'auth'
   // Agent name shown by Herdr (`display_agent`), if it says more than the agent kind.
   displayAgent?: string
