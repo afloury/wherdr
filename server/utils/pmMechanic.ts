@@ -114,8 +114,8 @@ export async function syncWaits(deps: PmLaunchDeps) {
       if (asked && !task.question) await set(words)
       else if (asked) {
         const other = asked.full !== task.question || (!!asked.at && !!task.questionAt && asked.at !== task.questionAt)
-        // A draft's other words end the same question, unless the user wrote in between.
-        const next = task.questionDraft ? asked.after !== task.questionAfter : other
+        // A draft's other words end the same question, unless its agent was written to in between.
+        const next = task.questionDraft ? asked.after !== task.questionAfter : other || (!!task.questionAfter && asked.after !== task.questionAfter)
         if (next || other || task.questionDraft) await set({ ...words, waiting: `${WAITS.question}: ${asked.line}`, ...(next ? { waitAt: Date.now() } : {}) })
       }
       continue

@@ -4,6 +4,8 @@
 // and the "agent asks a question" wake.
 import type { ChatItem } from '../../shared/types'
 import type { CoreAdminDeps } from './coreCreate'
+import { AGENT_MESSAGE } from '../../shared/agentMessage'
+import { hash12 } from './stepPages'
 
 export const READ_LINES = 40
 
@@ -22,12 +24,16 @@ async function conversation(deps: Deps, terminal: string) {
 }
 const fromConversation = async (deps: Deps, terminal: string, lines: number) => lastMessage(await conversation(deps, terminal), lines)
 
-// The user's message the agent's last one comes after (its time, else its words): another one,
-// and the agent speaks in a later exchange.
+// Which message this is: its time, else its place in the conversation (its reference, else how many
+// came before it), with its words. The same words said twice are two messages.
+const messageKey = (it: ChatItem, before: number) => `${it.ts || it.ref || before}:${hash12(it.raw ?? it.text)}`
+
+// The message to the agent (the user's, or another agent's: `hc send`) its last one comes after:
+// another one, and the agent speaks in a later exchange.
 function saidAfter(items: ChatItem[] | null | undefined) {
   const last = items?.findLastIndex(x => x.role === 'assistant' && x.text.trim()) ?? -1
-  const user = items?.slice(0, Math.max(0, last)).findLast(x => x.role === 'user')
-  return user && (user.ts || user.text.slice(0, 200))
+  const told = items?.slice(0, Math.max(0, last)).filter(x => x.role === 'user' || (x.role === 'notice' && x.name === AGENT_MESSAGE)) ?? []
+  return told.length ? messageKey(told.at(-1)!, told.length) : undefined
 }
 
 export type LastWords = { from: 'conversation' | 'screen', text: string, at?: string | null }

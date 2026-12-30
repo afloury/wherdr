@@ -117,8 +117,8 @@ export interface Task {
   tldrHeld?: true // a new one waits for the pace of the Claude account
   question?: string // its agent's last message while it waits on a question, whole (Markdown)
   questionAt?: string // when that message was written, as its conversation says
-  questionAfter?: string // the user's message it came after (its time, else its words)
-  questionDraft?: true // read while its agent still worked: until the user's next message, other words are the same question
+  questionAfter?: string // the message to its agent it came after (pmRead.ts messageKey)
+  questionDraft?: true // read while its agent still worked: until the next message to its agent, other words are the same question
   questionTldr?: TaskTldr // that question in a few plain lines, per question (summary.ts)
   replied?: RepliedMark // the user answered its agent from its conversation (pmReply.ts): its sheet says so until the engine accepts the agent's report, verdict or question, which drop it; never moves the task
   recovery?: Recovery // its agent gone with an incident: the engine resumes it (recovery.ts)

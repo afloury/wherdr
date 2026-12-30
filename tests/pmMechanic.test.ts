@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { AGENT_MESSAGE } from '../shared/agentMessage'
 import { nextMove, redCiText, redOutTurn, type MechFacts, type PrState } from '../shared/pm/mechanic'
 import { combineGuards } from '../shared/pm/guards'
 import { caughtUpSettled, GOES_ON_MAX, MERGE_WAIT, onEvent, SETTLE_MS, type PlannedStep, type StepState } from '../shared/pm/steps'
@@ -423,8 +424,8 @@ describe('what a task waits for', () => {
       const t = await store.addTask({ project: 'CO', title: 'Fix', type: 'feature' })
       await store.saveRun({ id: 'r1', task: t.id, role: 'worker', program: 'claude', model: 'opus', machine: '', worktree: '/w', branch: 'b', instructions: '', terminal: 'host/t3', attempt: 1, state: 'running', startedAt: 1 })
       await store.saveTask({ ...t, state: 'working', run: 'r1' })
-      let term: Record<string, unknown> = {}, said = { text: '', ts: '' }, answer = { text: 'Fix it', ts: '0' as string | null }
-      const deps = { store, call: async () => ({ terminals: [term] }), panes: () => [{ id: 'p', coreAddress: 'host/t3' }], chat: async () => [{ role: 'user', ...answer }, { role: 'assistant', ...said }] } as unknown as Parameters<typeof syncWaits>[0]
+      let term: Record<string, unknown> = {}, said = { text: '', ts: '' }, told: object[] = [{ role: 'user', text: 'Fix it', ts: '0' }]
+      const deps = { store, call: async () => ({ terminals: [term] }), panes: () => [{ id: 'p', coreAddress: 'host/t3' }], chat: async () => [...told, { role: 'assistant', ...said }] } as unknown as Parameters<typeof syncWaits>[0]
       const task = async () => (await store.task(t.id))!, pass = (ms: number) => vi.setSystemTime(Date.now() + ms)
       const ask = async (text: string, ts: string, state = 'idle') => {
         pass(60_000)
@@ -442,12 +443,26 @@ describe('what a task waits for', () => {
       expect(await task()).toMatchObject({ question: 'Which host?', waiting: 'The agent asks a question: Which host?' })
       expect(await ask('Which host?', '4')).toBeGreaterThan(second!) // the same words, another message
       // Read while its agent still worked, then answered and followed by the next question, both unseen.
-      for (const ts of ['5', null]) {
+      const long = 'x'.repeat(300), user = { role: 'user', text: 'yes', ts: null }
+      for (const [before, answer] of [
+        [{ ...user, ts: '0' }, { ...user, ts: '5' }],
+        [{ ...user, ref: '1:0' }, { ...user, ref: '3:0' }], // the same words, no time
+        [{ ...user, text: `${long}a` }, { ...user, text: `${long}b` }],
+        [user, user],
+        [user, { ...user, role: 'notice', name: AGENT_MESSAGE }], // answered with hc send
+      ] as const) {
+        told = [before]
         await store.saveTask({ ...(await task()), state: 'working', waitKind: undefined, question: undefined })
         const draft = await ask('Which user?', '6', 'working')
-        answer = { text: `alice ${ts}`, ts }
+        expect(await ask('Which user? alice or bob', '6')).toBe(draft)
+        await store.saveTask({ ...(await task()), questionDraft: true })
+        told = [before, answer]
         expect(await ask('Which group?', '7')).toBeGreaterThan(draft!)
         expect(await task()).toMatchObject({ question: 'Which group?', waiting: 'The agent asks a question: Which group?' })
+        // The same question, answered in the same words, in a conversation with no times.
+        const last = (await task()).waitAt!
+        told = [before, answer, { ...answer, ref: '9:0', ts: null }]
+        expect(await ask('Which group?', '')).toBeGreaterThan(last)
       }
 
       // The same command again after more than the settle at work, seen by one look only.
