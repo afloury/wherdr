@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { nextMove, redCiText, redOutTurn, type MechFacts, type PrState } from '../shared/pm/mechanic'
 import { combineGuards } from '../shared/pm/guards'
 import { caughtUpSettled, GOES_ON_MAX, MERGE_WAIT, onEvent, SETTLE_MS, type PlannedStep, type StepState } from '../shared/pm/steps'
@@ -366,9 +366,13 @@ describe('what a task waits for', () => {
       expect((await store.task(t.id))!.state).toBe('waiting')
       // Gone for less than the settle, then back: the same wait goes on. Gone for longer: it ends.
       const { waitAt } = (await store.task(t.id))!, now = Date.now()
-      const look = (ms: number, wait?: 'permission') => clearGoneWaits(store, [{ coreAddress: 'host/t3', wait }], now + ms)
+      const look = (ms: number, wait?: 'permission', status: 'working' | 'unknown' = 'working') => clearGoneWaits(store, [{ coreAddress: 'host/t3', wait, status }], now + ms)
       await look(0)
       await look(1000, 'permission')
+      // Connected, its agent's status unknown: not known to be over.
+      await look(-90_000, undefined, 'unknown')
+      await look(-80_000, undefined, 'unknown')
+      expect(await store.task(t.id)).toMatchObject({ state: 'waiting', waitAt })
       await look(-10_000)
       expect(await store.task(t.id)).toMatchObject({ state: 'waiting', waitAt })
       // No status (its machine offline): not known to be over, however long.
@@ -404,6 +408,53 @@ describe('what a task waits for', () => {
       expect(kept).toMatchObject({ state: 'waiting', stopped: { by: 'the user' } })
       expect(kept.question).toBeUndefined()
     } finally { await fs.rm(dir, { recursive: true, force: true }) }
+  })
+
+  it('a request answered and asked again between two looks is a new wait; a flicker or a message still being written is not', async () => {
+    const fs = await import('node:fs/promises'), os = await import('node:os'), path = await import('node:path')
+    const { createPmStore } = await import('../server/utils/pmStore')
+    const { clearGoneWaits, syncWaits } = await import('../server/utils/pmMechanic')
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pm-mech-'))
+    vi.useFakeTimers({ toFake: ['Date'], now: 1_800_000_000_000 })
+    try {
+      const store = createPmStore(dir)
+      await store.setEnabled(true)
+      await fs.writeFile(store.files.projects, JSON.stringify({ v: 1, projects: [{ key: 'CO', name: 'CO', machine: '', path: '/src', addedAt: 1 }] }))
+      const t = await store.addTask({ project: 'CO', title: 'Fix', type: 'feature' })
+      await store.saveRun({ id: 'r1', task: t.id, role: 'worker', program: 'claude', model: 'opus', machine: '', worktree: '/w', branch: 'b', instructions: '', terminal: 'host/t3', attempt: 1, state: 'running', startedAt: 1 })
+      await store.saveTask({ ...t, state: 'working', run: 'r1' })
+      let term: Record<string, unknown> = {}, said = { text: '', ts: '' }
+      const deps = { store, call: async () => ({ terminals: [term] }), panes: () => [{ id: 'p', coreAddress: 'host/t3' }], chat: async () => [{ role: 'assistant', ...said }] } as unknown as Parameters<typeof syncWaits>[0]
+      const task = async () => (await store.task(t.id))!, pass = (ms: number) => vi.setSystemTime(Date.now() + ms)
+      const ask = async (text: string, ts: string, state = 'idle') => {
+        pass(60_000)
+        said = { text, ts }
+        term = { address: 'host/t3', labels: { 'wherdr.report': 'blocked:question' }, status: { state } }
+        await syncWaits(deps)
+        return (await task()).waitAt
+      }
+      const first = await ask('Let me', '1', 'working')
+      expect(await ask('Which port?', '2')).toBe(first) // the message it was writing
+      expect((await task()).question).toBe('Which port?')
+      expect(await ask('Which port?', '2')).toBe(first)
+      const second = await ask('Which host?', '3')
+      expect(second).toBeGreaterThan(first!)
+      expect(await task()).toMatchObject({ question: 'Which host?', waiting: 'The agent asks a question: Which host?' })
+      expect(await ask('Which host?', '4')).toBeGreaterThan(second!) // the same words, another message
+
+      // The same command again after more than the settle at work, seen by one look only.
+      await store.saveTask({ ...(await task()), state: 'waiting', waitKind: 'permission', waiting: 'Run it?', waitAt: Date.now(), question: undefined })
+      const at = (await task()).waitAt!
+      const look = (wait?: 'permission') => clearGoneWaits(store, [{ coreAddress: 'host/t3', wait, status: wait ? 'blocked' : 'working' }])
+      await look()
+      pass(1000)
+      await look('permission')
+      expect((await task()).waitAt).toBe(at)
+      await look()
+      pass(4500)
+      await look('permission')
+      expect(await task()).toMatchObject({ state: 'waiting', waitAt: at + 5500 })
+    } finally { vi.useRealTimers(); await fs.rm(dir, { recursive: true, force: true }) }
   })
 
   it('syncWaits keeps the OpenCode permission request the wait shows, and follows a newer one', async () => {

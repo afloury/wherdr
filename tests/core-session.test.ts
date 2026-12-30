@@ -248,6 +248,12 @@ it('another permission alerts even at once after the first, other words for the 
   expect(sent).toHaveLength(2)
   await to('blocked', 500, 'approve Edit: app/title.ts')
   expect(sent).toHaveLength(3)
+  await to('working', 50)
+  await to('blocked', 50, 'approve Bash: npm ci') // then other words for it before the settle
+  await to('blocked', 500, 'permission prompt')
+  expect(sent).toHaveLength(4)
+  await to('blocked', 500, 'approve Bash: npm ci')
+  expect(sent).toHaveLength(4)
 })
 
 it('says when the work that ended began: a flicker is the same work, an answered question starts a new one', async () => {

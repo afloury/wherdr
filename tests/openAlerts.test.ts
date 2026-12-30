@@ -96,5 +96,6 @@ it('the server refuses a null, malformed or oversized body as bad input (a 400)'
   const key = decisionKey('one'), grouped = (decisions: string[]) => ({ alerts: [{ tag: 'pm-decisions', about: { at: 1, decisions } }] })
   expect(await over({}, grouped([key]))).toEqual({ over: [true] })
   for (const body of [null, [], 'x', {}, { alerts: [null] }, { alerts: Array(ABOUT_ALERTS_MAX + 1).fill(asks('p')) }, { alerts: [asks('x'.repeat(5000))] },
+    { alerts: [{ ...asks('p'), about: { at: 1, kind: 'needs-you', decisions: null } }] }, { alerts: [{ ...asks('p'), about: { at: 1, kind: 'needs-you', decisions: [key] } }] },
     grouped([key.repeat(100)]), grouped(Array(ABOUT_DECISIONS_MAX + 1).fill(key))]) await expect(over({}, body)).rejects.toMatchObject({ code: 'bad_input' })
 })

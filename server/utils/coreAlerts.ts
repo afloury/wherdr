@@ -26,6 +26,7 @@ export function createCoreAlerts(deps: CoreAlertDeps) {
   const began = new Map<string, number>() // address → when it went to work
   const sent = new Set<string>() // the finished turns told
   const asked = new Map<string, { turn: number, msg?: string, left?: number }>() // address → the request told; left: when its wait ended
+  const names = new Map<string, string>() // address → the permission core last named in the wait under way
   const holds = (kind: CoreAlertKind, t?: CoreTerminal) => kind === 'needs-you'
     ? waits(stateOf(t))
     : stateOf(t) === 'idle' || stateOf(t) === 'done'
@@ -36,10 +37,16 @@ export function createCoreAlerts(deps: CoreAlertDeps) {
       const was = stateOf(before)
       const now = stateOf(after)
       const told = asked.get(address), msg = after.status?.msg
+      if (moved(now)) names.delete(address)
+      else if (waits(now) && named(msg)) {
+        if (names.size > 2000) names.clear()
+        names.set(address, msg!)
+      }
       if (told && moved(now)) told.left ??= Date.now()
       else if (told && waits(now)) {
-        // Over since the settle, or while wherdr was not told (a reconnect): this is another request.
-        if (told.left === undefined ? moved(was) : Date.now() - told.left >= deps.settleMs) asked.delete(address)
+        // Over since the settle, or while wherdr was not told (a reconnect), or another permission named:
+        // another request, whatever words core uses for it by the end of the settle.
+        if ((told.left === undefined ? moved(was) : Date.now() - told.left >= deps.settleMs) || another(told.msg, msg)) asked.delete(address)
         else {
           told.left = undefined
           if (!named(told.msg)) told.msg = msg
@@ -64,10 +71,9 @@ export function createCoreAlerts(deps: CoreAlertDeps) {
         if (!latest || latest.parent || !holds(kind, latest)) return
         const turn = latest.turn ?? 0
         if (kind === 'needs-you') {
-          const last = asked.get(address), msg = latest.status?.msg
-          if (last?.turn === turn && !another(last.msg, msg)) return
+          if (asked.get(address)?.turn === turn) return
           if (asked.size > 2000) asked.clear()
-          asked.set(address, { turn, msg })
+          asked.set(address, { turn, msg: names.get(address) ?? latest.status?.msg })
         } else {
           const key = `${address}:${turn}`
           if (sent.has(key)) return
@@ -84,6 +90,6 @@ export function createCoreAlerts(deps: CoreAlertDeps) {
       const left = asked.get(address)?.left
       return left !== undefined && Date.now() - left < deps.settleMs
     },
-    stop() { for (const t of timers.values()) clearTimeout(t); timers.clear(); began.clear() },
+    stop() { for (const t of timers.values()) clearTimeout(t); timers.clear(); began.clear(); names.clear() },
   }
 }

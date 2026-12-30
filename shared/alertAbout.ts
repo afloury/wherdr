@@ -24,7 +24,8 @@ const DECISION_KEY = /^[\w-]{12}$/ // decisionKey
 export function isShownAlert(v: { tag?: unknown, about?: unknown } | null | undefined): v is ShownAlert {
   if (typeof v?.tag !== 'string' || v.tag.length > TAG_MAX || typeof v.about !== 'object' || v.about === null) return false
   const a = v.about as Record<string, unknown>
-  if (typeof a.at !== 'number') return false
-  if (Array.isArray(a.decisions)) return a.decisions.length > 0 && a.decisions.length <= ABOUT_DECISIONS_MAX && a.decisions.every(k => typeof k === 'string' && DECISION_KEY.test(k))
+  if (!Number.isFinite(a.at)) return false
+  // One kind or the other: a grouped push names no agent's need.
+  if ('decisions' in a) return !('kind' in a) && Array.isArray(a.decisions) && a.decisions.length > 0 && a.decisions.length <= ABOUT_DECISIONS_MAX && a.decisions.every(k => typeof k === 'string' && DECISION_KEY.test(k))
   return taggedPane(v.tag) !== null && (a.kind === 'needs-you' || a.kind === 'screen' || (a.kind === 'finished' && Number.isInteger(a.turn)))
 }
