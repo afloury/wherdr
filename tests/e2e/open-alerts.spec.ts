@@ -6,8 +6,12 @@ import { fixture, startCore } from './core'
 import { decisionKey } from '../../server/utils/alertsOver'
 import { common } from '../../shared/pm/examples'
 
-// The browser's own notification centre, not the system's: a real service worker shows, lists and closes.
-test.use({ serviceWorkers: 'allow', launchOptions: { args: ['--disable-features=NativeNotifications'] } })
+// Chromium's headless shell denies notifications even after a permission grant.
+test.use({
+  channel: ({ channel }, use) => use(channel ?? 'chromium'),
+  serviceWorkers: 'allow',
+  launchOptions: { args: ['--disable-features=NativeNotifications'] },
+})
 
 interface PushWorker {
   registration: ServiceWorkerRegistration
