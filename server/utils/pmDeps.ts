@@ -14,6 +14,7 @@ import { SETUP_TIMEOUT, durationSecs, type Template, type WorktreeSetup } from '
 import type { InstallOutcome } from '../../shared/pm/sharedInstall'
 import { PATH_SETUP, type CoreAdminDeps } from './coreCreate'
 import { exec } from './pmLaunch'
+import { REBUILDABLE_REMOVING } from './pmRebuildable'
 
 // Arguments: clone, worktree, lockfile, the files to copy and the folders to
 // share (each list one path per line), then the install cache (INSTALL_CACHE).
@@ -21,10 +22,11 @@ import { exec } from './pmLaunch'
 // `copy ok|kept|tracked|missing|nested|failed <path>` (nested: in or holding
 // another git repository, such as a workspace member under its root's own) and `share ok|kept <path>` or
 // (`cached <path>` first when taken from the install cache), or
-// `share no <path> nolock|differs|absent|nested|stale|failed` (differs: first a
+// `share no <path> nolock|differs|absent|nested|stale|failed|unfinished` (differs: first a
 // `clone <behind> <branch>` line, the clone's branch and its commits behind the
 // worktree's start, - unknown; stale: the clone's folder was not installed for
-// its lockfile, see installed below), then `need` when the
+// its lockfile, see installed below; unfinished: what a cleanup cut short left
+// of it could not be discarded), then `need` when the
 // setup command is due: a folder was not shared, or none is listed, and the
 // command has not succeeded in this worktree yet (a marker in its git folder).
 // A hash of the lockfile a folder was installed for, written in it by wherdr's own installs.
@@ -69,8 +71,23 @@ share() { why=failed tmp=$dir/$f.wherdr-partial
   done
   IFS='
 '; rm -rf "$tmp"; [ -z "$why" ]; }
+# What a cleanup cut short (REBUILDABLE_REMOVE_SCRIPT) left of a folder: discarded, so that it is
+# prepared again, never kept. Only a folder git ignores whole; a file or link put there since is not ours.
+one=; [ "$(uname -s)" = Linux ] && one=--one-file-system
+discard() { [ -d "$dir/$1" ] && [ ! -L "$dir/$1" ] || return 0
+  git -C "$dir" check-ignore -q -- "./$1/" && tracked=$(git -C "$dir" ls-files -- ":(literal)$1") && [ -z "$tracked" ] || return 1
+  [ -z "$(find "$dir/$1" -name .git -print -quit 2>/dev/null)" ] || return 1
+  rm -rf $one -- "$dir/$1" 2>/dev/null; [ ! -e "$dir/$1" ]; }
+left=
+if [ -f "$g/${REBUILDABLE_REMOVING}" ]; then
+  while IFS= read -r f; do discard "$f" || left="$left$f
+"; done < "$g/${REBUILDABLE_REMOVING}"
+  if [ -n "$left" ]; then printf %s "$left" > "$g/${REBUILDABLE_REMOVING}"; else rm -f "$g/${REBUILDABLE_REMOVING}"; fi
+fi
 IFS='
 '
+# $1 is still one of them, however its path is written.
+unfinished() { for l in $left; do [ "$dir/$1" -ef "$dir/$l" ] && return 0; done; return 1; }
 for f in $copy; do
   src=$repo/$f
   if git -C "$dir" ls-files --error-unmatch -- "$f" >/dev/null 2>&1; then echo "copy tracked $f"
@@ -82,8 +99,9 @@ for f in $copy; do
 done
 for f in $share; do
   src=$repo/$f
-  if [ -e "$dir/$f" ]; then echo "share kept $f"; continue; fi
-  if [ ! -f "$dir/$lock" ]; then why=nolock
+  if [ -e "$dir/$f" ] && ! unfinished "$f"; then echo "share kept $f"; continue; fi
+  if [ -e "$dir/$f" ]; then why=unfinished
+  elif [ ! -f "$dir/$lock" ]; then why=nolock
   elif [ -n "$hit" ] && [ -e "$hit/$f" ] && share "$hit/$f"; then echo "cached $f"
   elif ! cmp -s "$repo/$lock" "$dir/$lock"; then why=differs
     # Once: the clone's branch and its commits behind the worktree's start (read only).
@@ -114,7 +132,7 @@ g=$(git -C "$dir" rev-parse --absolute-git-dir) || exit 1
 : > "$g/wherdr-setup.failed"; start=$(date +%s)
 (cd "$dir" && sh -c "$cmd") > "$g/wherdr-setup.log" 2>&1 </dev/null; code=$?
 echo "run $code $(( $(date +%s) - start ))"
-if [ "$code" = 0 ]; then rm -f "$g/wherdr-setup.failed"; : > "$g/wherdr-setup"
+if [ "$code" = 0 ]; then rm -f "$g/wherdr-setup.failed" "$g/${REBUILDABLE_REMOVING}"; : > "$g/wherdr-setup"
   h=$(sha "$dir/$lock"); IFS='
 '; for f in $share; do [ -n "$h" ] && [ -d "$dir/$f" ] && echo "$h" > "$dir/$f/${LOCK_MARK}"; done
 else tail -n 20 "$g/wherdr-setup.log" | sed 's/^/out /'; fi`
@@ -195,7 +213,7 @@ export interface SetupResult {
 export function setupOf(out: string, w: WorktreeSetup): SetupResult {
   const r: SetupResult = { copied: [], skipped: [], shared: [], notShared: [], need: false }
   const lock = lockOf(w), cached = new Set<string>()
-  const WHY: Record<string, string> = { nolock: `no ${lock}`, differs: `${lock} differs from the clone's`, absent: 'not in the clone', stale: `not installed for its ${lock} in the clone`, failed: 'the copy failed', tracked: 'tracked by git', missing: 'not in the clone', nested: 'another git repository' }
+  const WHY: Record<string, string> = { nolock: `no ${lock}`, differs: `${lock} differs from the clone's`, absent: 'not in the clone', stale: `not installed for its ${lock} in the clone`, failed: 'the copy failed', unfinished: 'an unfinished cleanup left part of it', tracked: 'tracked by git', missing: 'not in the clone', nested: 'another git repository' }
   for (const line of out.split('\n')) {
     const [kind, how, ...rest] = line.trim().split(' ')
     if (kind === 'need') r.need = true
@@ -292,9 +310,10 @@ export function setupNote(r: SetupResult, w: WorktreeSetup): string | undefined 
 
 // What this setup says of the project's shared install on its machine: the
 // first folder it could not share (a missing lockfile is the project's set-up,
-// not the clone's), ok when it shared one, nothing when it shared none afresh.
+// an unfinished cleanup the worktree's, not the clone's), ok when it shared one,
+// nothing when it shared none afresh.
 export function installOutcome(r: SetupResult, w: WorktreeSetup): InstallOutcome | undefined {
-  const off = toSay(r, w).find(x => x.code !== 'nolock')
+  const off = toSay(r, w).find(x => x.code !== 'nolock' && x.code !== 'unfinished')
   if (off) return { why: off.code, ...(off.code === 'differs' && r.clone ? { branch: r.clone.branch, ...(r.clone.behind !== undefined ? { behind: r.clone.behind } : {}) } : {}) }
   return r.shared.some(x => !x.kept) ? {} : undefined
 }
