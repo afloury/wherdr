@@ -468,20 +468,22 @@ export async function startNext(deps: PmLaunchDeps, now = Date.now()) {
 // Kept for the board: since when the agent holding the step sits idle while
 // the step waits for its report (pm/blocked.ts), also past its timeout. Unread
 // status: unchanged. Idle, then seen working, or a timeout in Your turn while it works: back to work (backToWork).
-// Null: the task moved on while its terminal was read (another step, run or state, or a workflow
-// saved with its step elsewhere): neither the reading nor the plan is its own any more, nothing is written.
+// Null, nothing written: the task moved on while its terminal was read (another step, run or state, or a
+// workflow saved with its step elsewhere), or `runs` is older than its agent: the reading or the plan is not its own.
 export async function noteIdle(deps: PmLaunchDeps, task: Task, plan: PlannedStep[], runs: Run[], now: number): Promise<Task | null> {
   const open = task.step?.yourTurn?.reason === 'timeout' ? { ...task, step: { ...task.step, yourTurn: undefined } } : task
   const step = awaitsHolder(open, plan) ? plan[task.step!.at] : undefined
   const holder = (step?.holder === 'worker' || step?.holder === 'reviewer') && taskRun(runs.filter(r => r.state !== 'ended' && r.terminal), task, step.holder)
+  // Its recorded agent started after `runs` was read, or had no terminal yet: never another run's reading in its place.
+  const recorded = runs.find(r => r.id === task.run)
+  if (step && task.run && (!recorded || (holder && recorded.role === holder.role && recorded.state !== 'ended' && recorded.id !== holder.id))) return null
   let idle: number | undefined
   // On the task as it is now: what was written while its terminal was read stays.
   const save = () => deps.store.updateTask(task.id, x => (sameTurn(x, task) ? { ...x, idle } : null))
   if (holder) {
     const st = await deps.call<{ status?: string | { state?: string } }>('terminal.get', { terminal: holder.terminal }, 3000).catch(() => null)
-    if (!st) return task
-    const s = typeof st.status === 'string' ? st.status : st.status?.state
-    idle = s === 'idle' || s === 'done' ? task.idle ?? now : undefined
+    const s = typeof st?.status === 'string' ? st.status : st?.status?.state
+    idle = !st ? task.idle : s === 'idle' || s === 'done' ? task.idle ?? now : undefined
     // A timeout in Your turn goes too when its agent is seen working, even if it was never seen idle
     // (the user wrote to it, the coordinator moved the task on, or the idle reading was lost meanwhile).
     if (s === 'working' && (task.idle !== undefined || task.step?.yourTurn?.reason === 'timeout')) {
@@ -492,8 +494,9 @@ export async function noteIdle(deps: PmLaunchDeps, task: Task, plan: PlannedStep
   }
   if (idle !== task.idle) return save()
   if (!holder) return task
+  // The task as it is now goes on through the pass, which saves it whole; not when something was logged on it meanwhile.
   const fresh = await deps.store.task(task.id)
-  return fresh && sameTurn(fresh, task) ? task : null
+  return fresh && sameTurn(fresh, task) && JSON.stringify(fresh.log?.at(-1)) === JSON.stringify(task.log?.at(-1)) ? fresh : null
 }
 
 // doing: told each stage, for the log of a pass that outlasts its interval (server/plugins/pm.ts).
