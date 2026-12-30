@@ -652,6 +652,7 @@ function proved() {
   setNetDown(false)
   restartUntil = until
   cachedAt.value = null
+  sendViewing()
 }
 export function reconnectEvents() {
   eventProbe.cancel()
@@ -736,6 +737,7 @@ export function connectEvents() {
       // Its very first answer, before it read anything, is no state either.
       const state = got.ready === false && !got.ok ? null : settleState(lastStateAt ? fullState : null, got, Date.now() < settleUntil)
       if (!state) { if (got.ready === false) noteRestart(); return }
+      const first = !evFed
       evFed = true
       if (!evOld) setNetDown(false)
       fullState = state
@@ -744,6 +746,7 @@ export function connectEvents() {
       lastStateAt = Date.now()
       cachedAt.value = null
       if (state.ok && mayReadOffline(readOfflineAccess())) saveHome(herdrState.value)
+      if (first) sendViewing()
     }
     catch { /* message illisible */ }
   }
@@ -778,11 +781,21 @@ export function noteNotificationActivity() {
   notificationActivityAt = Date.now()
   if (!notificationLastVisible || notificationActivityAt - notificationLastSentAt >= 1000) sendViewing()
 }
+// What a page back from the background still shows may be older than its notifications.
+const liveState = () => evWs?.readyState === 1 && evFed && !evOld && !away && !connecting.value && !netDown.value
+// The conversation being read: its agent is in the last state as sent (evRaw, not one kept
+// on screen meanwhile), on a machine that answers.
+const reading = () => {
+  const p = notificationLastVisible && liveState() && evRaw?.ok ? evRaw.panes.find(p => p.id === curPane.value) : undefined
+  return p && !paneStale(p) ? p.id : null
+}
 export function sendViewing() {
   notificationLastSentAt = Date.now()
   const visible = pageVisible.value && document.hasFocus() && Date.now() - notificationActivityAt < 120_000
   notificationLastVisible = visible
-  if (evWs && evWs.readyState === 1) evWs.send(JSON.stringify({ type: 'viewing', pane: curPane.value, visible, shown: pageVisible.value, device: desk.value ? 'computer' : 'phone', idle: Date.now() - notificationActivityAt }))
+  if (!evWs || evWs.readyState !== 1) return
+  evWs.send(JSON.stringify({ type: 'viewing', pane: curPane.value, visible, shown: pageVisible.value, device: desk.value ? 'computer' : 'phone', idle: Date.now() - notificationActivityAt }))
+  if (liveState()) void closeAlerts(reading)
 }
 watch(curPane, sendViewing)
 

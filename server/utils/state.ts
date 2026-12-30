@@ -23,6 +23,7 @@ import { coreCall } from './core'
 import { createCodexDaemonHistory } from './codexDaemon'
 import { createCodexDaemonRpc } from './codexDaemonRpc'
 import { createCorePreviews } from './corePreview'
+import { paneTag } from '../../shared/alertAbout'
 import { agentNotificationTitle, pushSend } from './push'
 import { machineOfPane } from './machines'
 import { createCodexStatus, dirWritable } from './codexStatus'
@@ -359,9 +360,18 @@ function notifyScreenQuestions(coreStatus: Map<string, string | null | undefined
 // The agent's last message, whole.
 const lastSaid = async (p: Pane) => (await transcripts.chat(p)).items?.findLast(i => i.role === 'assistant' && i.text.trim())?.text ?? ''
 
+// An agent a notification tells about (alertsOver.ts).
+export function alertAgent(pane: string) {
+  const address = state.panes.find(x => x.id === pane)?.coreAddress
+  return address ? coreSession?.get(address) : undefined
+}
+
 async function notifyCorePane(address: string, kind: CoreAlertKind, since?: number) {
   const p = state.panes.find(x => x.coreAddress === address)
   if (!p) return
+  const terminal = coreSession?.get(address), core = terminal?.status?.state
+  // A question core does not report (notifyScreenQuestions): its status never says that it ended.
+  const tells = kind === 'finished' ? { kind, turn: terminal?.turn ?? 0 } : { kind: core === 'blocked' || core === 'error' ? kind : 'screen' as const }
   // Before anything is left out: a turn seen on screen is told too.
   const about: Finish | null = kind === 'finished' ? await finishOf(pmStore(), address, coreSession?.get(address)?.labels, () => lastSaid(p)) : { event: 'ask' }
   if (!about || isViewed(p.id)) return
@@ -379,7 +389,7 @@ async function notifyCorePane(address: string, kind: CoreAlertKind, since?: numb
     if (!as) return
     const { title, titleFr } = agentNotificationTitle(as === 'ask' ? 'blocked' : 'done', `${on}${coordinator?.name || agentLabel(p.agent)}`)
     const badge = state.panes.filter(x => x.status === 'blocked' || x.status === 'done').length
-    const sent = await pushSend({ title, titleFr, body: where || p.id, tag: `pane-${p.id}`, url: `/#/a/${encodeURIComponent(p.id)}`, badge })
+    const sent = await pushSend({ title, titleFr, body: where || p.id, tag: paneTag(p.id), url: `/#/a/${encodeURIComponent(p.id)}`, badge, about: { at: Date.now(), ...tells } })
     return sent ? as : undefined
   }
   // Held: the switches and exceptions as they are when it goes.

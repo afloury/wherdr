@@ -10,7 +10,8 @@ import type { Finding } from '../shared/pm/verdict'
 import type { Wake } from '../shared/pm/wakes'
 import { createPmStore } from '../server/utils/pmStore'
 import { userDecide } from '../server/utils/pmBoard'
-import { decisions, decisionsTick, resetDecisionsTold } from '../server/utils/pmDecisions'
+import { decisions, decisionsTick, openDecisions, resetDecisionsTold } from '../server/utils/pmDecisions'
+import { decisionKey } from '../server/utils/alertsOver'
 
 const card = (id: string, state: Partial<StepState>, more: Partial<Card> = {}): Card => ({
   id, project: 'CO', title: `Task ${id}`, description: '', column: 'Review', phase: 'working', step: 'review', holder: 'none', tags: [], links: [], log: [], plan: [],
@@ -115,6 +116,18 @@ it('the user settles a review in one tap, and the grouped push tells only what i
   await store.saveTask({ ...task, state: 'waiting', waitKind: 'question', waiting: 'Which port?' })
   expect(await decisionsTick(store, notify, allow)).toEqual({ title: '2 decisions wait for you', titleFr: '2 décisions t’attendent', body: 'GH-1: Which port?' })
   expect(notify).toHaveBeenCalledTimes(1)
+  // It tells about every decision it counts, not only the new one.
+  expect(notify).toHaveBeenCalledWith(expect.anything(), 2, { at: expect.any(Number), decisions: (await decisions(store)).map(d => decisionKey(d.id)) })
+  // Held back again for now, or projects switched off: not settled.
+  await store.saveTask({ ...task, state: 'waiting', waitKind: 'permission', waiting: 'Run it?', waitAt: Date.now() })
+  expect((await decisions(store)).map(d => d.group)).not.toContain('agent')
+  expect(await openDecisions(store)).toContain('agent:GH-1:permission')
+  await store.setEnabled(false)
+  expect(await openDecisions(store)).toBeNull()
+  await store.setEnabled(true)
+  let looks = 0 // switched off, then maybe on again, while it is read: they still wait
+  expect(await openDecisions({ ...store, enabled: async () => ++looks !== 2 })).toContain('agent:GH-1:permission')
+  await store.saveTask({ ...task, state: 'waiting', waitKind: 'question', waiting: 'Which port?' })
   expect(await decisionsTick(store, notify, allow)).toBeNull()
   // A muted project's new decision is not pushed, nor told once unmuted.
   muted = true

@@ -27,6 +27,16 @@ notification itself keeps the app icon. Android draws only that image's transpar
 replacement in `BRANDING_DIR` (`icons/badge-96.png`) must be white on transparent. A device that
 already gets notifications takes a new image with the app's next update, without enabling them again.
 
+**A notification closes by itself** on a device whose app is open, once what it tells is read or
+over. An agent's: when you read its conversation on that device, when it no longer waits for you,
+or when its finished turn was marked read elsewhere. The grouped *decisions wait for you*: when none
+of the decisions it counts waits any more (opening one of them changes nothing). The app looks when
+it opens or comes back, then every 10 seconds; while it is closed, notifications stay. So do these,
+until you swipe them away: those shown before this version; the other kinds (*needs you now*, a
+stalled task, a coordinator not answering); a grouped one of more than 100 decisions; those of an
+agent wherdr no longer lists. A question only the agent's screen shows (a folder to trust, a Codex
+question asked while it works) closes only when you read its conversation.
+
 Every push goes through the same rules: the grouped *decisions wait for you* push leaves out
 the types switched off and the projects whose coordinator is muted, and *the coordinator is not
 answering* follows that coordinator's exception, like an agent's push.
