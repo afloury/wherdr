@@ -123,7 +123,9 @@ export async function reviveWorker(deps: PmLaunchDeps, id: string, why: string, 
   const text = omp && worker.stalled ? undefined : resume ?? (omp ? `${revivedText(why, worker.instructions)}\n${work}`.trimEnd() : undefined)
   const kept = text === undefined ? {} : await keptSession(deps, worker)
   const session = kept.session ?? (text !== undefined && worker.program === 'codex' ? await codexSession(deps, worker) : undefined)
-  const started = await startTask(deps, id, { handover, revive: true, ...(session ? { resume: { session, ...(text ? { text } : {}), program: worker.program, agent: worker.agent, model: worker.model } } : {}) })
+  const started = await startTask(deps, id, { handover, revive: true, ...(now ? { toDo: now } : {}), ...(session ? { resume: { session, ...(text ? { text } : {}), program: worker.program, agent: worker.agent, model: worker.model } } : {}) })
+  // Stopped meanwhile: nothing failed, the stop stays.
+  if (started.stopped && started.stopped.at !== task.stopped?.at) return started
   if (started.state !== 'working') return store.logTask(started, 'engine', `could not start the worker again (${why}): ${started.waiting ?? ''}`)
   // The handover gives the step's text: not sent again.
   const step = started.step && { ...started.step, told: started.step.since }

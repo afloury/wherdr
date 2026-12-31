@@ -4,6 +4,7 @@
 // puts it in Your turn, whatever its step, with a badge saying what to do.
 import { actionField, type Holder } from './workflow'
 import { caughtUpSettled, stepLabels, waitsToMerge, type PlannedStep, type StepState } from './steps'
+import { NO_MODEL } from './watchdog'
 import { askText, endsItself, followsPr, type PermissionAsk, type Run, type SpecNote, type Task, type TaskLink, type WaitKind } from './run'
 import { taskRun, taskWorker } from './attempts'
 import { notStarted, type Stopped } from './stop'
@@ -154,7 +155,9 @@ export function cardOf(task: Task, plan: PlannedStep[], runs: Run[], now = Date.
   // Just updated with its base: the user's turn waits for GitHub's read of the new commit (prUpdating).
   const settling = !!s?.caughtUp && !caughtUpSettled(s.caughtUp, undefined, now)
   const needsHuman = s?.done || task.stopped ? undefined : needsHumanOpen(task)
-  const yourTurn = s?.done || move ? undefined : (needsHuman ? needsHumanTurn(needsHuman) : undefined) || ((queued && s?.yourTurn?.reason === 'action') || settling ? undefined : s?.yourTurn?.badge) || (task.state === 'waiting' && !recovering(task) ? task.waiting || 'Waiting' : undefined)
+  // An agent without a model comes before what its step waits for.
+  const noModel = task.state === 'waiting' && task.waiting?.startsWith(NO_MODEL) ? task.waiting : undefined
+  const yourTurn = s?.done || move ? undefined : noModel || (needsHuman ? needsHumanTurn(needsHuman) : undefined) || ((queued && s?.yourTurn?.reason === 'action') || settling ? undefined : s?.yourTurn?.badge) || (task.state === 'waiting' && !recovering(task) ? task.waiting || 'Waiting' : undefined)
     || (stall && now - stall.since >= HANDLE_AFTER_MS ? stallTurn(stall) : undefined)
     // Work handed to an agent that cannot do it, no coordinator woken for it: the user's.
     || (s?.agent?.waits && s.agent.told === 'user' && !s.done ? s.agent.waits : undefined)

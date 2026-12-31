@@ -3,18 +3,21 @@
 // started again (the worker in its worktree with a handover, an omp one in its
 // conversation; the reviewer by the next advance pass). Its machine offline or paused, no room, or the start
 // refused: the status line says why; at the second failure the coordinator is
-// woken once. The rules are in shared/pm/watchdog.ts.
-import { LABEL, staleStarts, taskPlan, type LabelledTerminal, type Task } from '../../shared/pm/run'
+// woken once. One that runs without a model (noModels) is started again once, then
+// the task is the user's and the coordinator is woken. The rules are in shared/pm/watchdog.ts.
+import { LABEL, staleStarts, taskPlan, waitOf, type Run, type Task } from '../../shared/pm/run'
 import { ownLast, taskRun, taskWorker } from '../../shared/pm/attempts'
 import { MACHINE_OFFLINE, MACHINE_PAUSED } from '../../shared/pm/release'
 import { isReadHold } from '../../shared/pm/sentinel'
-import { AGENTLESS_WHY, agentlessText, agentNeeded, reviewRestartRefusal, reviewRestarted, watchAgent, watchFailed, type AgentWatch } from '../../shared/pm/watchdog'
+import { AGENTLESS_WHY, NO_MODEL, NO_MODEL_MS, NO_MODEL_WHY, agentlessText, agentNeeded, noModelComposer, unsentLaunch, reviewRestartRefusal, reviewRestarted, watchAgent, watchFailed, type AgentWatch } from '../../shared/pm/watchdog'
 import { isPaused, type Project } from '../../shared/pm/project'
 import { showIds } from '../../shared/pm/projectKey'
 import { reviveWorker } from './pmRelease'
 import { HerdrError } from './herdr'
 import { killTerminal } from './pmProcs'
-import { askRun } from './pmIncidents'
+import { askRun, type CoreList } from './pmIncidents'
+import { lostToRestart, type CoreTerminal } from '../../shared/coreInventory'
+import { recovering } from '../../shared/pm/incident'
 import type { PmLaunchDeps } from './pmLaunch'
 
 // Task id → its missing agent's watch. In memory: a restart starts the minutes again.
@@ -46,10 +49,108 @@ function machineWait(deps: PmLaunchDeps, p: Project, machine: string) {
   return isPaused(p, machine) ? MACHINE_PAUSED : undefined
 }
 
+type AgentTerminal = CoreList['terminals'][number] & Pick<CoreTerminal, 'status' | 'turn' | 'foreground'>
+// At work, asking something, or past its first turn (omp counts a first message no model took as one): it has a model.
+const inUse = (t: AgentTerminal) => !!waitOf(t) || t.status?.state === 'working' || (t.turn ?? 0) > 1
+
+// An omp agent idle on its first message because it has no model: ended, and
+// started again once with what it was told. The one before it had none either, or it
+// cannot start now: the task waits for the user with why, its coordinator woken.
+async function noModels(deps: PmLaunchDeps, tasks: Task[], runs: Run[], terminals: AgentTerminal[], wake: (task: Task, why: string) => Promise<string[]>, now: number) {
+  const { store } = deps, projects = await store.projects(), restarted: string[] = []
+  const ended = async (run: Run) => (await askRun(deps, run)).is === 'gone'
+  // The user's, once: only the write that hands it over wakes the coordinator.
+  const handOver = async (id: string, mark: NonNullable<Task['noModel']>, why: string, holds: (t: Task) => boolean) => {
+    const text = `${mark.said}: ${why}`
+    const waits = await store.updateTask(id, t => (holds(t) ? { ...t, state: 'waiting', waiting: text, waitKind: undefined, held: undefined, noModel: { ...mark, told: true } } : null), { by: 'engine', text })
+    if (!waits) return
+    const woken = await wake(waits, showIds(projects, `${id} (${waits.title}): ${text}. What its ${mark.role} was last told was not read.`))
+    if (woken.length) await store.updateTask(id, t => t, { by: 'engine', text: `woke ${woken.join(' and ')}: ${NO_MODEL}` })
+  }
+  // The agent of that role started after this one.
+  const since = (all: Run[], task: Task, dead: Run) => taskRun(all.filter(r => r.startedAt > dead.startedAt), task, dead.role)
+  for (const run of runs) {
+    // Ended meanwhile (its task stopped), its kill still not confirmed: no start waits for it once it is.
+    if (run.ending && run.state === 'ended' && await ended(run)) await store.updateRun(run.id, r => ({ ...r, ending: undefined }))
+    if (run.program !== 'omp' || run.state !== 'running' || now - run.startedAt < NO_MODEL_MS) continue
+    const task = tasks.find(t => t.id === run.task), term = terminals.find(x => x.address === run.terminal)
+    // Said once in the task's log: nothing else shows why no agent starts in its place.
+    const unsure = async () => {
+      const text = `${NO_MODEL} (omp ${run.model}): could not confirm that this ${run.role} ended, so no other starts until then. Close its terminal, or stop the task`
+      if (task && !task.log?.some(e => e.text === text && e.at >= run.startedAt)) await store.updateTask(task.id, t => t, { by: 'engine', text })
+    }
+    // Its kill was sent, its end not confirmed: gone on with once it is. Still there: judged again as it is now.
+    const killed = !!run.ending && (!term || term.state === 'finished')
+    if (killed && !(await ended(run))) { await unsure(); continue }
+    const goesOn = () => store.updateRun(run.id, r => (r.ending ? { ...r, ending: undefined } : null))
+    if (term && term.state !== 'finished' && inUse(term)) { if (run.ending) await goesOn(); continue }
+    const over = async () => {
+      const r = (await store.runs()).find(x => x.id === run.id)!
+      await store.saveRun({ ...r, ...(r.state === 'ended' ? {} : { state: 'ended', endedBy: 'exit' }), ending: undefined, noModel: true })
+    }
+    if (!task || task.state !== 'working' || task.stopped || task.parked || task.step?.done) { if (killed) await over(); continue }
+    let composer: string | undefined
+    if (!killed) {
+      if (!term || term.state === 'finished' || lostToRestart(term)) continue
+      composer = noModelComposer((await deps.call<{ text?: string }>('terminal.read', { terminal: run.terminal, lines: 40 }, 3000).catch(() => null))?.text ?? '')
+      if (!composer) continue
+    }
+    // As it is now: stopped meanwhile, or its review over, no agent is missing.
+    const fresh = await store.task(run.task), p = projects.find(x => x.key === fresh?.project)
+    const t = p && await store.workflow(p.key).catch(() => null)
+    if (!fresh || !p || !t) continue
+    const plan = taskPlan(t, fresh, p)
+    const holds = (x: Task) => x.state === 'working' && !x.stopped && !x.parked && !x.step?.done && x.run === fresh.run && !(run.role === 'reviewer' && reviewRestartRefusal(x, plan))
+    if (!holds(fresh)) { if (killed) await over(); continue }
+    if (composer) {
+      // Put to use since, a draft and not the message it was started with, or a conversation of its own already
+      // (omp writes its file with the first answer): it has a model, and lives on.
+      const hasModel = (x: AgentTerminal) => inUse(x) || !unsentLaunch(composer!, x.foreground?.argv?.at(-1) ?? `Read ${run.instructions} and follow it.`)
+        || (!!run.session && !x.foreground?.argv?.some(a => a.startsWith('--resume')))
+      const seen = await deps.call<AgentTerminal>('terminal.get', { terminal: run.terminal }, 5000).catch(() => null)
+      if (!seen) continue
+      if (hasModel(seen)) { if (run.ending) await goesOn(); continue }
+      // Kept with the run: until its end is confirmed, nothing else nudges it, ends it or starts another beside it.
+      await store.updateRun(run.id, r => (r.state === 'running' && !r.ending ? { ...r, ending: true } : null))
+      let used = false
+      await killTerminal<AgentTerminal>(deps, run.terminal!, (x) => { used = hasModel(x); return used ? 'it has a model' : undefined }).catch(() => {})
+      if (used) { await goesOn(); continue }
+      if (!(await ended(run))) { await unsure(); continue }
+    }
+    const before = taskRun(runs.filter(r => r.state === 'ended' && r.startedAt < run.startedAt), task, run.role)
+    await over()
+    const latest = await store.runs()
+    const owns = (x: Task) => holds(x) && !since(latest, x, run)
+    const mark = { role: run.role, run: run.id, at: fresh.step?.at, said: `${NO_MODEL} (omp ${run.model})` }
+    let hold = before?.noModel ? undefined : machineWait(deps, p, run.machine)
+    if (!before?.noModel && !hold) {
+      // Its idle time was the ended agent's: the new one is not stalled yet.
+      if (!(await store.updateTask(task.id, x => (owns(x) ? { ...x, idle: undefined, noModel: mark } : null), { by: 'engine', text: `${mark.said}: its ${run.role} starts again once` }))) continue
+      const again = await (run.role === 'reviewer' ? restartReview(deps, task.id, 'engine', 'its reviewer had no model: started again')
+        : reviveWorker(deps, task.id, 'no model answered', run.asked, (h) => { hold = h }, NO_MODEL_WHY)).catch((e: Error) => { if (!(e instanceof HerdrError && e.code === 'busy')) hold = e.message })
+      if (again || !hold) { restarted.push(task.id); continue }
+    }
+    await handOver(task.id, mark, hold ? `it could not start again: ${hold}` : 'check omp\'s model settings and login on its machine, then start the task again', owns)
+  }
+  // The one start again, refused (a reviewer's by the advance pass): the user's, with both reasons.
+  const after = await store.runs()
+  for (const { id, noModel: mark } of await store.tasks()) {
+    if (!mark || mark.told) continue
+    const open = (t: Task) => !!t.noModel && !t.noModel.told && !t.stopped && !t.step?.done && t.step?.at === mark.at
+    const refused = (t: Task) => open(t) && t.state === 'waiting' && !recovering(t) && t.waitKind !== 'question' && t.waitKind !== 'permission'
+    const task = await store.task(id), dead = after.find(r => r.id === mark.run)
+    if (!task) continue
+    const last = dead && since(after, task, dead)
+    if (refused(task) && last?.state !== 'running') await handOver(id, mark, `it could not start again: ${task.waiting?.split('\n')[0]}`, refused)
+    else if (!open(task) || last?.state === 'running') await store.updateTask(id, t => (t.noModel && !t.noModel.told ? { ...t, noModel: undefined } : null))
+  }
+  return restarted
+}
+
 // wake: the task's coordinators woken with why; returns who was (pmWakes's wakeCoordinators).
 export async function watchAgents(deps: PmLaunchDeps, wake: (task: Task, why: string) => Promise<string[]>, now = Date.now()) {
   const { store } = deps
-  const { terminals } = await deps.call<{ terminals: LabelledTerminal[] }>('terminal.list', { all: true, labels: { [LABEL.install]: await store.install() } }, 8000)
+  const { terminals } = await deps.call<{ terminals: AgentTerminal[] }>('terminal.list', { all: true, labels: { [LABEL.install]: await store.install() } }, 8000)
   // A start never confirmed: its terminal adopted by its labels, else the run ends (lost).
   // The one that has the task ends last (ownLast): ended first, it would leave the task to another one lost in the same pass.
   const stale = staleStarts(await store.runs(), terminals, await store.install(), now)
@@ -60,14 +161,15 @@ export async function watchAgents(deps: PmLaunchDeps, wake: (task: Task, why: st
     const terminal = f.state === 'running' ? f.terminal : asked?.is === 'there' ? asked.terminal!.address : undefined
     await store.saveRun(terminal || f.state === 'running' ? { ...f.run, terminal, state: 'running' } : { ...f.run, state: 'ended', endedBy: f.state })
   }
-  const runs = await store.runs(), projects = await store.projects(), restarted: string[] = []
+  const restarted = await noModels(deps, await store.tasks(), await store.runs(), terminals, wake, now)
+  const runs = await store.runs(), projects = await store.projects()
   for (const task of await store.tasks()) {
     const p = projects.find(x => x.key === task.project)
     const t = p ? await store.workflow(p.key).catch(() => null) : null
     const role = p && t ? agentNeeded(task, taskPlan(t, task, p)) : undefined
     const run = role && taskRun(runs, task, role)
     // A run still starting has no terminal yet: there (for STARTING_MS, staleStarts above).
-    const there = !!run && run.state !== 'ended' && (!run.terminal || terminals.some(x => x.address === run.terminal && x.state !== 'finished'))
+    const there = !!run && run.state !== 'ended' && (!run.terminal || !!run.ending || terminals.some(x => x.address === run.terminal && x.state !== 'finished'))
     const worker = taskWorker(runs, task)
     const { watch, due } = watchAgent(watches.get(task.id), !!role && !there && !!worker, now)
     if (!watch) {
