@@ -67,7 +67,7 @@ describe('released agents start again', () => {
       if (method === 'terminal.list') return { terminals: [...env.live].map(address => ({ address, labels: env.labels[address] ?? {}, state: 'running', status: { state: env.status }, turn: env.turn })) }
       if (method === 'terminal.read') return { text: env.screens[String(p.terminal)] ?? env.screen }
       if (method === 'terminal.get' && env.getError) throw env.getError
-      return { state: env.live.has(String(p.terminal)) ? 'running' : 'finished', status: { state: env.status }, turn: env.turn, foreground: { argv: ['omp', '--model', '@default', env.launched] } }
+      return { state: env.live.has(String(p.terminal)) ? 'running' : 'finished', labels: env.labels[String(p.terminal)], status: { state: env.status }, turn: env.turn, foreground: { argv: ['omp', '--model', '@default', env.launched] } }
     }
     const deps = { call, store, machines: () => [{ key: 'm1', label: 'm1', local: false, status: env.online ? 'online' : 'offline' }], launchWatchMs: 0 } as unknown as PmLaunchDeps
     await startTask(deps, 'WH-1')
@@ -359,6 +359,39 @@ describe('released agents start again', () => {
     env.killError = undefined
     await pass(1)
     expect([env.live.size, (await store.runs()).filter(r => r.ending).length]).toEqual([0, 0])
+    expect(await store.task('WH-1')).toMatchObject({ state: 'waiting', stopped: { why: 'enough' } })
+  })
+
+  it('its address given to another agent meanwhile, one lookup unanswered: that agent is not ended', async () => {
+    const { store, deps, env, pass } = await dead()
+    env.on['terminal.run'] = async () => {
+      await stopTask(deps, 'WH-1', { who: 'user' }, 'enough', 'user')
+      env.killError = new Error('rejected')
+    }
+    await pass(3)
+    env.killError = undefined
+    env.labels['m1/t2'] = { [LABEL.run]: 'another' }
+    env.on['terminal.get'] = () => { throw new CoreError('timeout', 'no answer') }
+    await pass(1)
+    expect([...env.live]).toEqual(['m1/t2'])
+    expect((await store.runs()).filter(r => r.ending)).toEqual([])
+  })
+
+  it.each(['worker', 'reviewer'])('a stop while the %s\'s start prepares its worktree is not undone by what the start logs', async (role) => {
+    const s = await dead(), { store, deps, env, starts } = s
+    if (role === 'reviewer') await review(s)
+    const before = starts()
+    let stopped = false
+    const arm = () => { env.on['machine.exec'] = async () => {
+      if (!(env.calls.at(-1)![1].argv as string[])[2]!.startsWith('dir=$1 name=$2')) return arm()
+      stopped = true
+      await stopTask(deps, 'WH-1', { who: 'user' }, 'enough', 'user')
+    } }
+    arm()
+    await (role === 'reviewer' ? advanceTick(deps) : s.pass(3))
+    expect(stopped).toBe(true)
+    expect(starts()).toBe(before)
+    expect(env.live.size).toBe(0)
     expect(await store.task('WH-1')).toMatchObject({ state: 'waiting', stopped: { why: 'enough' } })
   })
 

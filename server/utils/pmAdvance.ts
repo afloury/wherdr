@@ -21,7 +21,7 @@ import { reviewAccount, reviewCap, reviewTurn, reviewerOut, runningReviews } fro
 import { policyIn, readPolicies } from './pacingPolicies'
 import { showIds } from '../../shared/pm/projectKey'
 import { PATH_SETUP, launchFailure, runTerminal } from './coreCreate'
-import { WRITE_SCRIPT, contextFolders, endStopped, exec, linkSkills, oneStart, prepareGemini, prepareTmp, runOn, saveSession, startTask, unconfirmed, workspaceFiles, type PmLaunchDeps } from './pmLaunch'
+import { WRITE_SCRIPT, contextFolders, endStopped, exec, linkSkills, noteStart, oneStart, prepareGemini, prepareTmp, runOn, saveSession, startTask, unconfirmed, workspaceFiles, type PmLaunchDeps } from './pmLaunch'
 import { handoverText } from '../../shared/pm/stop'
 import { holdSwitch } from './pmSwitch'
 import { bindOpencodeTerminal, newOpencodeAccess, trackOpencodeSession } from './opencodeApi'
@@ -427,7 +427,7 @@ async function reviewer(deps: PmLaunchDeps, { task, p, t, on }: Ctx, text: strin
   if (live && worker && 'program' in main && !isMain(live) && fallback && !busy()) {
     await killTerminal(deps, live.terminal!).catch(() => {})
     await store.saveRun({ ...live, state: 'ended', endedBy: 'stopped' })
-    task = await store.logTask(task, 'engine', `review: ${programName(main.program)} has quota again, the fallback reviewer (${live.program} ${live.model}) ends`)
+    task = await noteStart(store, task, `review: ${programName(main.program)} has quota again, the fallback reviewer (${live.program} ${live.model}) ends`)
     live = false
   }
   const plan = out ? reviewerPlan(t, task, out, named) : main
@@ -441,8 +441,8 @@ async function reviewer(deps: PmLaunchDeps, { task, p, t, on }: Ctx, text: strin
     const turn = reviewTurn(task, acc.key, tasks, running, reviewCap(acc.quota, now))
     if ('ahead' in turn) {
       const held = `Review waits: ${turn.ahead} ahead on ${acc.name}`
-      if (task.reviewWait !== acc.key) await store.logTask({ ...task, held, reviewWait: acc.key }, 'engine', `review: waits, ${turn.ahead} ahead on ${acc.name}`)
-      else if (task.held !== held) await store.saveTask({ ...task, held })
+      if (task.reviewWait !== acc.key) await noteStart(store, { ...task, held, reviewWait: acc.key }, `review: waits, ${turn.ahead} ahead on ${acc.name}`)
+      else if (task.held !== held) await noteStart(store, { ...task, held })
       return
     }
   }
@@ -459,14 +459,14 @@ async function reviewer(deps: PmLaunchDeps, { task, p, t, on }: Ctx, text: strin
   if (live) {
     await clearSignal(deps, live.terminal!)
     await deps.call('terminal.send', { terminal: live.terminal, text: `Review again: read ${files.review} and follow it.` }, 30000)
-    return void await store.logTask({ ...task, step: told, run: live.id }, 'engine', 'review: sent to the reviewer')
+    return void await noteStart(store, { ...task, step: told, run: live.id }, 'review: sent to the reviewer')
   }
   const tmp = await prepareTmp(deps, on, worker.worktree)
   if (tmp.why) return void await waitFor(deps, task.id, `The reviewer was not started: ${tmp.why}`)
-  if (tmp.note) task = await store.logTask(task, 'engine', tmp.note)
+  if (tmp.note) task = await noteStart(store, task, tmp.note)
   // Skills added at the workspace's root since the worker started are linked too (the worker's start logged them).
   const skills = await linkSkills(deps, store, on, p, worker.machine, worker.worktree)
-  if (skills.includes('could not')) task = await store.logTask(task, 'engine', skills)
+  if (skills.includes('could not')) task = await noteStart(store, task, skills)
   const { switched, command: _command, ...who } = plan
   let run: Run = { id: randomUUID().replace(/-/g, '').slice(0, 12), task: task.id, role: 'reviewer', ...who, machine: worker.machine, worktree: worker.worktree, branch: worker.branch, instructions: files.review, attempt: 1, state: 'starting', startedAt: Date.now(), ...(ctx.folders.length ? { context: ctx.folders } : {}) }
   // Restarted after a login incident: told once to go on, in its first message.

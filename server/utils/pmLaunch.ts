@@ -340,9 +340,17 @@ export async function workspaceFiles(deps: PmLaunchDeps, task: Task, p: Project,
   const { wsFiles: _old, ...rest } = task
   const kept = { names, hash, ...(worker ? (hash ? { worker: hash } : {}) : was?.worker ? { worker: was.worker } : {}) }
   const next = { ...rest, ...(hash || kept.worker ? { wsFiles: kept } : {}) }
-  if (hash === (was?.hash ?? '')) return { lines, task: await deps.store.saveTask(next), changed }
+  if (hash === (was?.hash ?? '')) return { lines, task: await noteStart(deps.store, next), changed }
   const said = [names.length ? `Workspace instructions: ${names.join(', ')}` : 'Workspace instructions: none', ...r.log].join('; ')
-  return { lines, task: await deps.store.logTask(next, 'engine', said), changed }
+  return { lines, task: await noteStart(deps.store, next, said), changed }
+}
+
+// What a start changes or logs on its task before it launches, from the copy it read:
+// on one stopped since, only the line, so the start's own claim still sees the stop.
+export async function noteStart(store: PmStore, next: Task, text?: string): Promise<Task> {
+  const stopped = (now: Task) => !!now.stopped && now.stopped.at !== next.stopped?.at
+  const saved = await store.updateTask(next.id, now => (stopped(now) ? now : next), text ? { by: 'engine', text } : undefined)
+  return saved && !stopped(saved) ? saved : next
 }
 
 // The read-only context folders of a run (context.ts) on its machine: for each
@@ -375,7 +383,7 @@ export async function contextFolders(deps: PmLaunchDeps, task: Task, p: Project,
     skipped.push(...members.map(m => ({ key: shownKey(m), why: (e as Error).message })))
   }
   const got = folders.filter(Boolean)
-  return { task: await deps.store.logTask(task, 'engine', contextLine(got, skipped)), folders: got, lines: contextSection(got) }
+  return { task: await noteStart(deps.store, task, contextLine(got, skipped)), folders: got, lines: contextSection(got) }
 }
 
 // origin: the address the user reached wherdr at (the start request's).
@@ -598,7 +606,7 @@ async function startOnce(deps: PmLaunchDeps, id: unknown, { handover, toDo, read
   if (out && fallback) {
     if ('reason' in fallback) return wait(store, task, `${out}: ${fallback.reason}`)
     plan = fallback
-    task = await store.logTask(task, 'engine', `${out}: the fallback worker starts instead (${plan.program} ${plan.model})`)
+    task = await noteStart(store, task, `${out}: the fallback worker starts instead (${plan.program} ${plan.model})`)
   }
   if (!(await kindsOf(deps, on)).includes(plan.program)) return wait(store, task, `${plan.program} is not installed on ${label}`)
   const lacking = agentsMissing(taskAgents(t, task, named), named, machine)
@@ -615,7 +623,7 @@ async function startOnce(deps: PmLaunchDeps, id: unknown, { handover, toDo, read
   if (fetched && fetched.code !== 0 && fetched.code !== 2) return wait(store, task, `Could not fetch branch \`${task.fromBranch}\` to continue: ${fetched.out.split('\n').slice(-2).join(' ') || 'timeout'}`)
   const cont = fetched?.code === 0
   const contLine = fetched?.code === 2 ? `Branch \`${task.fromBranch}\` is no longer on the remote: this task starts from the base branch instead.` : ''
-  if (contLine) task = await store.logTask(task, 'engine', contLine)
+  if (contLine) task = await noteStart(store, task, contLine)
   // A promotion's type starts from its own branch, pinned at the first start (the task's branch keeps that commit); never the working branch instead.
   const start = cont ? undefined : t.taskTypes[task.type]?.start
   const at = start && !task.branch && !task.run ? await exec(deps, on, START_BRANCH_SCRIPT, [repo, start]) : undefined
@@ -633,20 +641,20 @@ async function startOnce(deps: PmLaunchDeps, id: unknown, { handover, toDo, read
   if (wt.code !== 0) return wait(store, task, `git worktree failed: ${wt.out.split('\n').slice(-3).join(' ') || 'timeout'}`)
   const missing = /^wherdr-base-missing ?(.*)$/m.exec(wt.out)
   if (missing) {
-    task = await store.logTask(task, 'engine', missingBaseNote(base, missing[1]!.trim()))
+    task = await noteStart(store, task, missingBaseNote(base, missing[1]!.trim()))
     base = missing[1]!.trim()
     task = { ...task, base } // its instructions name that branch too
   }
   // Its worktree is there now: the task stays on this machine.
-  if (task.machine !== machine) task = await store.saveTask({ ...task, machine })
+  if (task.machine !== machine) task = await noteStart(store, { ...task, machine })
   const tmp = await prepareTmp(deps, on, paths.worktree)
   if (tmp.why) return wait(store, task, tmp.why)
-  if (tmp.note) task = await store.logTask(task, 'engine', tmp.note)
+  if (tmp.note) task = await noteStart(store, task, tmp.note)
   const skills = await linkSkills(deps, store, on, p, machine, paths.worktree, home)
-  if (skills) task = await store.logTask(task, 'engine', skills)
+  if (skills) task = await noteStart(store, task, skills)
   // The project's worktree setup (files copied, folders shared, its command); a failed command: the user's turn.
   const setup = await prepareWorktree(deps, on, repo, paths.worktree, t, installCache(home, pmDir(), p.key), startRef ?? base)
-  if (setup.log) task = await store.logTask(task, 'engine', setup.log)
+  if (setup.log) task = await noteStart(store, task, setup.log)
   // The project's shared install on this machine, and the card's badge when this task installs its own.
   if (setup.install) {
     const at = Date.now(), change = (prev?: SharedInstall) => nextInstall(prev, setup.install!, base, at)
@@ -683,7 +691,7 @@ async function startOnce(deps: PmLaunchDeps, id: unknown, { handover, toDo, read
   // omp's: checked on the plan started here, which may have changed since the caller read the task.
   const changed = resume?.program === 'omp' && !sameAgent(resume, plan)
   if (resume?.only && (changed || resume.program !== plan.program)) return wait(store, task, `its conversation could not be taken up again (${AGENT_CHANGED})`)
-  if (changed) task = await store.logTask(task, 'engine', `its conversation could not be taken up again (${AGENT_CHANGED}): a new agent reads a handover note`)
+  if (changed) task = await noteStart(store, task, `its conversation could not be taken up again (${AGENT_CHANGED}): a new agent reads a handover note`)
   const taken = !changed && (!out || (!!resume && sameAgent(resume, plan))) && (resume?.program ?? 'claude') === plan.program && ['claude', 'codex', 'opencode', 'kilo', 'omp', 'gemini', 'qwen', 'copilot'].includes(plan.program) ? resume : undefined
   const session = () => (plan.program === 'claude' || plan.program === 'gemini' || plan.program === 'qwen' || plan.program === 'copilot' ? { session: randomUUID() } : {})
   const { command: _command, ...who } = plan
