@@ -444,7 +444,8 @@ async function unended(deps: PmLaunchDeps, id: string, role: Run['role']) {
   }
 }
 
-// The task was stopped while this agent was starting: the stop stays, and the agent ends.
+// The task was stopped while this agent was starting: the stop stays, and the agent ends
+// (its kill refused: the watchdog's to try again).
 export async function endStopped(deps: PmLaunchDeps, run: Run) {
   if (!(await deps.store.task(run.task))?.stopped) return false
   await killTerminal(deps, run.terminal!).catch(() => {})
@@ -515,7 +516,8 @@ async function machineHold(deps: PmLaunchDeps, task: Task, machine: string, now 
 // only: that conversation or nothing: when it cannot be taken up, the task waits, no new one starts.
 // moving: the move's own start (pmMove.ts); any other is refused while a task moves.
 // toDo: what this start is to do first, kept with its receipt (Run.asked).
-type StartOpts = { handover?: string, toDo?: string, revive?: true, moving?: true, on?: string, by?: string, anyway?: true, resume?: { session: string, text?: string, program?: string, agent?: string, model?: string, only?: true } }
+// read: the task as the caller read it, when it awaited since: a stop after that one stays.
+type StartOpts = { handover?: string, toDo?: string, read?: Task, revive?: true, moving?: true, on?: string, by?: string, anyway?: true, resume?: { session: string, text?: string, program?: string, agent?: string, model?: string, only?: true } }
 export const AGENT_CHANGED = 'the task\'s agent or model was changed'
 export async function startTask(deps: PmLaunchDeps, id: unknown, opts: StartOpts = {}): Promise<Task> {
   return oneStart(String(id), 'worker', async () => {
@@ -532,10 +534,12 @@ export async function startTask(deps: PmLaunchDeps, id: unknown, opts: StartOpts
   })
 }
 
-async function startOnce(deps: PmLaunchDeps, id: unknown, { handover, toDo, revive, moving, on: asked, by = 'engine', anyway, resume }: StartOpts): Promise<Task> {
+async function startOnce(deps: PmLaunchDeps, id: unknown, { handover, toDo, read, revive, moving, on: asked, by = 'engine', anyway, resume }: StartOpts): Promise<Task> {
   const { store } = deps
   const asRead = await store.task(id)
   if (!asRead) throw new HerdrError('not_found', 'Unknown task')
+  const stopAt = (read ?? asRead).stopped?.at
+  if (asRead.stopped && asRead.stopped.at !== stopAt) return asRead
   const busy = moving ? undefined : movingRefusal(asRead)
   if (busy) throw new HerdrError('busy', busy)
   if (asRead.kind === 'feature') throw new HerdrError('refused', `${asRead.id} is a feature: it runs no agent, start its sub-tasks`)
@@ -698,7 +702,7 @@ async function startOnce(deps: PmLaunchDeps, id: unknown, { handover, toDo, revi
   for (;;) {
     await store.saveRun(run) // the receipt, before the terminal exists
     const { id: runId } = run
-    const claimed = await store.updateTask(task.id, now => (now.stopped && now.stopped.at !== asRead.stopped?.at ? null
+    const claimed = await store.updateTask(task.id, now => (now.stopped && now.stopped.at !== stopAt ? null
       : { ...task, state: 'working', waiting: undefined, waitKind: undefined, stopped: undefined, held: undefined, sameFiles: undefined, machineWait: undefined, run: runId, step, base, branch: paths.branch, branchStart: task.branchStart ?? paths.branch, ...(shotToken ? { shotToken } : {}) }))
     // Stopped since the start read the task: the stop stays.
     if (!claimed) {

@@ -469,11 +469,12 @@ async function reviewer(deps: PmLaunchDeps, { task, p, t, on }: Ctx, text: strin
   if (skills.includes('could not')) task = await store.logTask(task, 'engine', skills)
   const { switched, command: _command, ...who } = plan
   let run: Run = { id: randomUUID().replace(/-/g, '').slice(0, 12), task: task.id, role: 'reviewer', ...who, machine: worker.machine, worktree: worker.worktree, branch: worker.branch, instructions: files.review, attempt: 1, state: 'starting', startedAt: Date.now(), ...(ctx.folders.length ? { context: ctx.folders } : {}) }
+  // Restarted after a login incident: told once to go on, in its first message.
+  const said = task.recovery?.say ? loginRestartText('reviewer') : undefined
+  if (said) run.asked = said
   // The receipt first: an unconfirmed start is found again by its labels, never started twice.
   await store.saveRun(run)
   const again = wasReleased(taskRun(await store.runs(), task, 'reviewer')) ? ' again in its worktree' : ''
-  // Restarted after a login incident: told once to go on, in its first message.
-  const said = task.recovery?.say ? loginRestartText('reviewer') : undefined
   const { id: runId } = run
   const claimed = await store.updateTask(task.id, now => (now.stopped ? null : { ...task, step: told, run: runId, ...(said ? { recovery: { ...task.recovery!, say: undefined } } : {}) }), { by: 'engine',
     text: (switched ? `review: ${switched}, reviewed by ${plan.program} ${plan.model}` : `review: started the reviewer${again} (${plan.program} ${plan.model})`) + (said ? `; told it: ${said}` : '') })

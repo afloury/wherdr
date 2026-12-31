@@ -67,13 +67,22 @@ async function noModels(deps: PmLaunchDeps, tasks: Task[], runs: Run[], terminal
     const woken = await wake(waits, showIds(projects, `${id} (${waits.title}): ${text}. What its ${mark.role} was last told was not read.`))
     if (woken.length) await store.updateTask(id, t => t, { by: 'engine', text: `woke ${woken.join(' and ')}: ${NO_MODEL}` })
   }
+  // The start before this one: an agent that exited at once and its second attempt are one.
+  const startBefore = (run: Run, task: Task) => {
+    const prior = (x?: Run) => x && taskRun(runs.filter(r => r.state === 'ended' && r.startedAt < x.startedAt), task, run.role)
+    return run.attempt > 1 ? prior(prior(run)) : prior(run)
+  }
   // The agent of that role started after this one.
   const since = (all: Run[], task: Task, dead: Run) => taskRun(all.filter(r => r.startedAt > dead.startedAt), task, dead.role)
   for (const run of runs) {
-    // Ended meanwhile (its task stopped), its kill still not confirmed: no start waits for it once it is.
-    if (run.ending && run.state === 'ended' && await ended(run)) await store.updateRun(run.id, r => ({ ...r, ending: undefined }))
+    // Ended meanwhile (its task stopped), its kill still not confirmed: tried again, and no start waits for it once it is.
+    if (run.ending && run.state === 'ended') {
+      if (!(await ended(run))) await killTerminal(deps, run.terminal!).catch(() => {})
+      if (await ended(run)) await store.updateRun(run.id, r => ({ ...r, ending: undefined }))
+    }
     if (run.program !== 'omp' || run.state !== 'running' || now - run.startedAt < NO_MODEL_MS) continue
-    const task = tasks.find(t => t.id === run.task), term = terminals.find(x => x.address === run.terminal)
+    // An address given again since is another run's terminal.
+    const task = tasks.find(t => t.id === run.task), term = terminals.find(x => x.address === run.terminal && (x.labels?.[LABEL.run] ?? run.id) === run.id)
     // Said once in the task's log: nothing else shows why no agent starts in its place.
     const unsure = async () => {
       const text = `${NO_MODEL} (omp ${run.model}): could not confirm that this ${run.role} ended, so no other starts until then. Close its terminal, or stop the task`
@@ -117,17 +126,18 @@ async function noModels(deps: PmLaunchDeps, tasks: Task[], runs: Run[], terminal
       if (used) { await goesOn(); continue }
       if (!(await ended(run))) { await unsure(); continue }
     }
-    const before = taskRun(runs.filter(r => r.state === 'ended' && r.startedAt < run.startedAt), task, run.role)
+    const before = startBefore(run, task)
     await over()
     const latest = await store.runs()
     const owns = (x: Task) => holds(x) && !since(latest, x, run)
     const mark = { role: run.role, run: run.id, at: fresh.step?.at, said: `${NO_MODEL} (omp ${run.model})` }
     let hold = before?.noModel ? undefined : machineWait(deps, p, run.machine)
     if (!before?.noModel && !hold) {
-      // Its idle time was the ended agent's: the new one is not stalled yet.
-      if (!(await store.updateTask(task.id, x => (owns(x) ? { ...x, idle: undefined, noModel: mark } : null), { by: 'engine', text: `${mark.said}: its ${run.role} starts again once` }))) continue
+      // Its idle time was the ended agent's: the new one is not stalled yet. What a reviewer was told is said again.
+      const say = run.role === 'reviewer' && run.asked ? { say: true as const } : {}
+      if (!(await store.updateTask(task.id, x => (owns(x) ? { ...x, idle: undefined, noModel: mark, ...(x.recovery ? { recovery: { ...x.recovery, ...say } } : {}) } : null), { by: 'engine', text: `${mark.said}: its ${run.role} starts again once` }))) continue
       const again = await (run.role === 'reviewer' ? restartReview(deps, task.id, 'engine', 'its reviewer had no model: started again')
-        : reviveWorker(deps, task.id, 'no model answered', run.asked, (h) => { hold = h }, NO_MODEL_WHY)).catch((e: Error) => { if (!(e instanceof HerdrError && e.code === 'busy')) hold = e.message })
+        : reviveWorker(deps, task.id, 'no model answered', run.asked, (h) => { hold = h }, NO_MODEL_WHY, undefined, true)).catch((e: Error) => { if (!(e instanceof HerdrError && e.code === 'busy')) hold = e.message })
       if (again || !hold) { restarted.push(task.id); continue }
     }
     await handOver(task.id, mark, hold ? `it could not start again: ${hold}` : 'check omp\'s model settings and login on its machine, then start the task again', owns)
@@ -201,7 +211,7 @@ export async function watchAgents(deps: PmLaunchDeps, wake: (task: Task, why: st
     }
     if (run && run.state !== 'ended') await store.saveRun({ ...run, state: 'ended', endedBy: 'exit' })
     let hold: string | undefined
-    const started = await reviveWorker(deps, task.id, 'its agent was not running', undefined, (h) => { hold = h }, AGENTLESS_WHY, worker!.program === 'omp' ? agentlessText(worker!.instructions) : undefined)
+    const started = await reviveWorker(deps, task.id, 'its agent was not running', undefined, (h) => { hold = h }, AGENTLESS_WHY, worker!.program === 'omp' ? agentlessText(worker!.instructions) : undefined, true)
       .then(x => x ?? null, (e: Error) => (e instanceof HerdrError && e.code === 'busy' ? undefined : e))
     // Started another way meanwhile: looked at again on the next pass.
     if (started === undefined) continue

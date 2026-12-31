@@ -96,9 +96,11 @@ const heldLogged = new Set<string>()
 // worker's conversation is taken up again (keptSession; Codex's when found), with
 // that first message ('': none). Not given: an omp worker's still is, told to read
 // its handover (revivedText). An omp worker that stalled (Run.stalled): a new agent.
-export async function reviveWorker(deps: PmLaunchDeps, id: string, why: string, now?: string, onHold?: (hold: string) => void, stopped?: string, resume?: string): Promise<Task | undefined> {
+// automatic: nobody asked for it now, so never over a stop.
+export async function reviveWorker(deps: PmLaunchDeps, id: string, why: string, now?: string, onHold?: (hold: string) => void, stopped?: string, resume?: string, automatic?: boolean): Promise<Task | undefined> {
   const { store } = deps
   const { task, plan } = await load(deps, id)
+  if (automatic && task.stopped) return
   const move = movingNow(task)
   if (move) return void onHold?.(movingText(move))
   const worker = taskWorker(await store.runs(), task)
@@ -109,7 +111,7 @@ export async function reviveWorker(deps: PmLaunchDeps, id: string, why: string, 
   const placed = await placeFor(deps, task, { weight })
   if ('hold' in placed) {
     onHold?.(placed.hold)
-    if (!heldLogged.has(id)) await store.logTask(task, 'engine', `the worker starts again once there is room (${why}): ${placed.hold}`)
+    if (!heldLogged.has(id)) await store.updateTask(id, t => t, { by: 'engine', text: `the worker starts again once there is room (${why}): ${placed.hold}` })
     return void heldLogged.add(id)
   }
   heldLogged.delete(id)
@@ -123,7 +125,7 @@ export async function reviveWorker(deps: PmLaunchDeps, id: string, why: string, 
   const text = omp && worker.stalled ? undefined : resume ?? (omp ? `${revivedText(why, worker.instructions)}\n${work}`.trimEnd() : undefined)
   const kept = text === undefined ? {} : await keptSession(deps, worker)
   const session = kept.session ?? (text !== undefined && worker.program === 'codex' ? await codexSession(deps, worker) : undefined)
-  const started = await startTask(deps, id, { handover, revive: true, ...(now ? { toDo: now } : {}), ...(session ? { resume: { session, ...(text ? { text } : {}), program: worker.program, agent: worker.agent, model: worker.model } } : {}) })
+  const started = await startTask(deps, id, { handover, revive: true, read: task, ...(todo ? { toDo: todo } : {}), ...(session ? { resume: { session, ...(text ? { text } : {}), program: worker.program, agent: worker.agent, model: worker.model } } : {}) })
   // Stopped meanwhile: nothing failed, the stop stays.
   if (started.stopped && started.stopped.at !== task.stopped?.at) return started
   if (started.state !== 'working') return store.logTask(started, 'engine', `could not start the worker again (${why}): ${started.waiting ?? ''}`)

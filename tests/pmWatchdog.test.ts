@@ -334,6 +334,78 @@ describe('released agents start again', () => {
     expect(await store.task('WH-1')).toMatchObject({ state: 'waiting', stopped: { why: 'enough' } })
   })
 
+  it('a stop while the start again looks for room stays: nothing starts', async () => {
+    const { store, deps, env, starts, log, pass } = await dead()
+    let claimed: string[] = []
+    env.on['terminal.kill'] = () => { env.on['machine.exec'] = async () => {
+      claimed = await log()
+      await stopTask(deps, 'WH-1', { who: 'user' }, 'enough', 'user')
+    } }
+    await pass(3)
+    expect(claimed).toContain(`${NO_MODEL} (omp @default): its worker starts again once`)
+    expect(starts()).toBe(1)
+    expect(env.live.size).toBe(0)
+    expect(await store.task('WH-1')).toMatchObject({ state: 'waiting', stopped: { why: 'enough' } })
+  })
+
+  it('a stop during the launch, the late agent\'s kill refused: tried again until it is over', async () => {
+    const { store, deps, env, pass } = await dead()
+    env.on['terminal.run'] = async () => {
+      await stopTask(deps, 'WH-1', { who: 'user' }, 'enough', 'user')
+      env.killError = new Error('rejected')
+    }
+    await pass(3)
+    expect([env.live.size, (await store.runs()).filter(r => r.ending).length]).toEqual([1, 1])
+    env.killError = undefined
+    await pass(1)
+    expect([env.live.size, (await store.runs()).filter(r => r.ending).length]).toEqual([0, 0])
+    expect(await store.task('WH-1')).toMatchObject({ state: 'waiting', stopped: { why: 'enough' } })
+  })
+
+  it('a message given only as the first of a conversation taken up again is said again', async () => {
+    const { store, deps, env, starts, pass } = await dead()
+    env.live.clear()
+    await store.updateRun((await store.runs())[0]!.id, r => ({ ...r, state: 'ended', endedBy: 'exit', session: '/home/u/.omp/agent/sessions/x/a.jsonl' }))
+    await reviveWorker(deps, 'WH-1', 'WH-0 is done', undefined, undefined, undefined, 'WH-0 is done: go on')
+    // The fake omp's command line never says --resume: its session would count as its own.
+    await store.updateRun((await store.runs()).find(r => r.state === 'running')!.id, r => ({ ...r, session: undefined }))
+    await pass(3)
+    expect(starts()).toBe(3)
+    expect((await store.runs()).filter(r => r.asked === 'WH-0 is done: go on')).toHaveLength(2)
+  })
+
+  it('a reviewer started again after a login incident is told so again', async () => {
+    const s = await dead(), { store, deps, env, starts } = s
+    await review(s)
+    await store.updateTask('WH-1', t => ({ ...t, recovery: { incident: 'i', cause: 'login', machine: 'm1', label: 'm1', at: 1, n: 1, say: true } }))
+    await advanceTick(deps)
+    await s.pass(3)
+    await advanceTick(deps)
+    expect(starts()).toBe(3)
+    const lines = env.calls.filter(c => c[0] === 'terminal.run').slice(1).map(c => JSON.stringify(c[1]))
+    expect(lines.every(l => l.includes(loginRestartText('reviewer').slice(0, 20)))).toBe(true)
+  })
+
+  it('one start again, also when the new agent exits at once and its second attempt has no model', async () => {
+    const { store, starts, woken, pass } = await dead()
+    await pass(3)
+    expect(starts()).toBe(2)
+    const last = (await store.runs()).find(r => r.state === 'running')!
+    await store.saveRun({ ...last, id: 'exited', state: 'ended', endedBy: 'exit', startedAt: last.startedAt - 1 })
+    await store.updateRun(last.id, r => ({ ...r, attempt: 2 }))
+    await pass(3)
+    expect(starts()).toBe(2)
+    expect(woken).toHaveLength(1)
+  })
+
+  it('an address given to another run\'s agent since: that agent is left alone', async () => {
+    const { env, starts, pass } = await dead()
+    env.labels['m1/t1'] = { [LABEL.run]: 'another' }
+    await pass(3)
+    expect(env.calls.filter(c => c[0] === 'terminal.kill')).toEqual([])
+    expect(starts()).toBe(1)
+  })
+
   it('every kill refused, with the whole engine: one agent, never nudged nor doubled, and started again once it is over', async () => {
     const { store, deps, env, starts } = await dead()
     env.killError = new Error('rejected')
