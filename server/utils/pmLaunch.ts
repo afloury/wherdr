@@ -24,6 +24,7 @@ import { isPublic } from '../../shared/pm/visibility'
 import { cloneOn, taskMachine } from '../../shared/pm/project'
 import { ensureVisibility, readLeakCheck } from './pmVisibility'
 import { installCache, prepareWorktree } from './pmDeps'
+import { rebuildableTerminalRefusal, terminalRuns } from './pmRebuildable'
 import { installReason, nextInstall, type SharedInstall } from '../../shared/pm/sharedInstall'
 import { ensureReady } from './pmReady'
 import { refreshGit } from './pmFolder'
@@ -617,7 +618,9 @@ async function startOnce(deps: PmLaunchDeps, id: unknown, { handover, revive, mo
   const skills = await linkSkills(deps, store, on, p, machine, paths.worktree, home)
   if (skills) task = await store.logTask(task, 'engine', skills)
   // The project's worktree setup (files copied, folders shared, its command); a failed command: the user's turn.
-  const setup = await prepareWorktree(deps, on, repo, paths.worktree, t, installCache(home, pmDir(), p.key), startRef ?? base)
+  const place = { task: task.id, machine, worktree: paths.worktree }
+  const setup = await prepareWorktree(deps, on, repo, paths.worktree, t, installCache(home, pmDir(), p.key), startRef ?? base,
+    async () => rebuildableTerminalRefusal(deps, on, place, terminalRuns(place, await store.runs())))
   if (setup.log) task = await store.logTask(task, 'engine', setup.log)
   // The project's shared install on this machine, and the card's badge when this task installs its own.
   if (setup.install) {

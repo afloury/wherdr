@@ -14,7 +14,7 @@ import { SETUP_TIMEOUT, durationSecs, type Template, type WorktreeSetup } from '
 import type { InstallOutcome } from '../../shared/pm/sharedInstall'
 import { PATH_SETUP, type CoreAdminDeps } from './coreCreate'
 import { exec } from './pmLaunch'
-import { REBUILDABLE_REMOVING } from './pmRebuildable'
+import { REBUILDABLE_CUT_SHORT, REBUILDABLE_KEPT, REBUILDABLE_REMOVE_SCRIPT, REBUILDABLE_REMOVING } from './pmRebuildable'
 
 // Arguments: clone, worktree, lockfile, the files to copy and the folders to
 // share (each list one path per line), then the install cache (INSTALL_CACHE).
@@ -25,8 +25,8 @@ import { REBUILDABLE_REMOVING } from './pmRebuildable'
 // `share no <path> nolock|differs|absent|nested|stale|failed|unfinished` (differs: first a
 // `clone <behind> <branch>` line, the clone's branch and its commits behind the
 // worktree's start, - unknown; stale: the clone's folder was not installed for
-// its lockfile, see installed below; unfinished: what a cleanup cut short left
-// of it could not be discarded), then `need` when the
+// its lockfile, see installed below; unfinished: a cleanup cut short left part
+// of it), then `need` when the
 // setup command is due: a folder was not shared, or none is listed, and the
 // command has not succeeded in this worktree yet (a marker in its git folder).
 // A hash of the lockfile a folder was installed for, written in it by wherdr's own installs.
@@ -46,6 +46,14 @@ const LOCK_CMP = 'const f=require("fs"),[a,b]=process.argv.slice(1).map(p=>JSON.
   + 'process.exit(Object.keys(b).every(k=>a[k]&&s(a[k],b[k]))&&Object.keys(a).every(k=>!k.includes("node_modules/")||b[k]||a[k].optional||a[k].devOptional)?0:1)'
 
 const SHA = 'sha() { { sha256sum "$1" || shasum -a 256 "$1"; } 2>/dev/null | cut -c1-64; }'
+
+// The folders whose cleanup was cut short and has still() true, in $left: only they stay recorded.
+const RECORDED = `left= removing=$g/${REBUILDABLE_REMOVING}
+if [ -f "$removing" ]; then
+  while IFS= read -r l; do still "$l" && left="$left$l
+"; done < "$removing"
+  if [ -z "$left" ]; then rm -f "$removing"; else printf %s "$left" > "$removing.new" && mv -f "$removing.new" "$removing"; fi
+fi`
 
 export const SETUP_SCRIPT = `${PATH_SETUP}
 repo=$1 dir=$2 lock=$3 copy=$4 share=$5 cache=$6
@@ -71,22 +79,13 @@ share() { why=failed tmp=$dir/$f.wherdr-partial
   done
   IFS='
 '; rm -rf "$tmp"; [ -z "$why" ]; }
-# What a cleanup cut short (REBUILDABLE_REMOVE_SCRIPT) left of a folder: discarded, so that it is
-# prepared again, never kept. Only a folder git ignores whole; a file or link put there since is not ours.
-one=; [ "$(uname -s)" = Linux ] && one=--one-file-system
-discard() { [ -d "$dir/$1" ] && [ ! -L "$dir/$1" ] || return 0
-  git -C "$dir" check-ignore -q -- "./$1/" && tracked=$(git -C "$dir" ls-files -- ":(literal)$1") && [ -z "$tracked" ] || return 1
-  [ -z "$(find "$dir/$1" -name .git -print -quit 2>/dev/null)" ] || return 1
-  rm -rf $one -- "$dir/$1" 2>/dev/null; [ ! -e "$dir/$1" ]; }
-left=
-if [ -f "$g/${REBUILDABLE_REMOVING}" ]; then
-  while IFS= read -r f; do discard "$f" || left="$left$f
-"; done < "$g/${REBUILDABLE_REMOVING}"
-  if [ -n "$left" ]; then printf %s "$left" > "$g/${REBUILDABLE_REMOVING}"; else rm -f "$g/${REBUILDABLE_REMOVING}"; fi
-fi
+# What a cleanup cut short (REBUILDABLE_REMOVE_SCRIPT) left of a folder is never taken for a ready
+# one, nor removed here (prepareWorktree). A folder gone or replaced by a link or file is not ours any more.
+still() { [ -d "$dir/$1" ] && [ ! -L "$dir/$1" ]; }
+${RECORDED}
 IFS='
 '
-# $1 is still one of them, however its path is written.
+# $1 is one of them, however its path is written.
 unfinished() { for l in $left; do [ "$dir/$1" -ef "$dir/$l" ] && return 0; done; return 1; }
 for f in $copy; do
   src=$repo/$f
@@ -132,9 +131,13 @@ g=$(git -C "$dir" rev-parse --absolute-git-dir) || exit 1
 : > "$g/wherdr-setup.failed"; start=$(date +%s)
 (cd "$dir" && sh -c "$cmd") > "$g/wherdr-setup.log" 2>&1 </dev/null; code=$?
 echo "run $code $(( $(date +%s) - start ))"
-if [ "$code" = 0 ]; then rm -f "$g/wherdr-setup.failed" "$g/${REBUILDABLE_REMOVING}"; : > "$g/wherdr-setup"
+if [ "$code" = 0 ]; then rm -f "$g/wherdr-setup.failed"; : > "$g/wherdr-setup"
   h=$(sha "$dir/$lock"); IFS='
-'; for f in $share; do [ -n "$h" ] && [ -d "$dir/$f" ] && echo "$h" > "$dir/$f/${LOCK_MARK}"; done
+'
+  # Made whole again: a folder it was asked for.
+  still() { for f in $share; do [ "$dir/$f" -ef "$dir/$1" ] && return 1; done; [ -d "$dir/$1" ]; }
+  ${RECORDED}
+  for f in $share; do [ -n "$h" ] && [ -d "$dir/$f" ] && echo "$h" > "$dir/$f/${LOCK_MARK}"; done
 else tail -n 20 "$g/wherdr-setup.log" | sed 's/^/out /'; fi`
 // The install cache's entry for the worktree's lockfile, built once, in calls
 // that each stay under machine.exec's maximum (EXEC_MAX_SECS). LOCK_SCRIPT takes
@@ -207,6 +210,7 @@ export interface SetupResult {
   notShared: { path: string, why: string, code: string }[], need: boolean, ran?: { code: number | null, secs: number, tail: string, why?: string }
   clone?: { branch: string, behind?: number } // the clone's branch when a lockfile differs
   built?: { how: string, secs: number, why?: string } // the install cache's build (buildCache), when tried; why it failed
+  held?: string // why what an unfinished cleanup left must stay: the command does not run over it
   why?: string // SETUP_SCRIPT itself refused or failed
 }
 
@@ -301,7 +305,8 @@ export function setupNote(r: SetupResult, w: WorktreeSetup): string | undefined 
   const drift = todo.some(x => x.code === 'differs' || x.code === 'stale') ? `${clone} This comes from the clone's install being out of date, not from your work: leave the clone alone.` : ''
   const lines = [
     ...(ready.length ? [`Worktree setup done by wherdr: ${ready.join('; ')}. Do not reinstall: run the install again only if ${lock} changes.`] : []),
-    ...(todo.length && !r.ran ? [`Not prepared: ${todo.map(x => `${x.path} (${x.why})`).join(', ')}: ${lock === 'package-lock.json' ? 'run npm ci first' : 'set it up first'}.${drift}`] : []),
+    ...(r.why && !r.ran ? [`Worktree setup did not finish (${r.why}): files or folders can be missing or only partly there. Check them before you rely on them.`] : []),
+    ...(todo.length && !r.ran ? [`Not prepared: ${todo.map(x => `${x.path} (${x.why})`).join(', ')}: ${r.held ? 'look at what is in it before you reinstall' : lock === 'package-lock.json' ? 'run npm ci first' : 'set it up first'}.${drift}`] : []),
     // The command ran instead: still why the clone's could not be shared.
     ...(drift && r.ran ? [`Not shared from the clone: ${todo.map(x => `${x.path} (${x.why})`).join(', ')}.${drift}`] : []),
   ]
@@ -318,25 +323,51 @@ export function installOutcome(r: SetupResult, w: WorktreeSetup): InstallOutcome
   return r.shared.some(x => !x.kept) ? {} : undefined
 }
 
+// Removes what a cleanup cut short left of these folders, behind the guards of
+// the cleanup itself. Returned: why it must stay, but for a folder that only
+// could not be deleted, which the setup command may still replace.
+async function discardUnfinished(deps: Pick<CoreAdminDeps, 'call'>, on: string | undefined, repo: string, worktree: string, folders: string[], inUse?: () => Promise<string | undefined>): Promise<string | undefined> {
+  const busy = await inUse?.()
+  if (busy) return busy
+  const out = await run(deps, on, REBUILDABLE_REMOVE_SCRIPT, [repo, worktree, '*', ...folders], 300)
+  if (out.code === 0) return
+  const kept = out.out.split('\n').filter(l => l.startsWith(REBUILDABLE_KEPT)).map(l => l.slice(REBUILDABLE_KEPT.length))
+  if (out.code !== 3 || !kept.length) return `the cleanup did not finish: ${out.why}`
+  return kept.filter(l => !l.startsWith(REBUILDABLE_CUT_SHORT)).join('; ') || undefined
+}
+
 // Runs the setup in a task's worktree. failed: why the worker may not start,
 // with the command's last output (the task then waits for the user).
 // cache: the project's install cache on that machine (installCache), tried first;
 // base: the branch the worktree started from, whose lockfile an entry is built for.
-export async function prepareWorktree(deps: Pick<CoreAdminDeps, 'call'>, on: string | undefined, repo: string, worktree: string, t: Template, cache = '', base = ''): Promise<{ log: string, note?: string, failed?: string, install?: InstallOutcome }> {
+// inUse: why a terminal keeps the worktree in use, asked only before a removal.
+export async function prepareWorktree(deps: Pick<CoreAdminDeps, 'call'>, on: string | undefined, repo: string, worktree: string, t: Template, cache = '', base = '', inUse?: () => Promise<string | undefined>): Promise<{ log: string, note?: string, failed?: string, install?: InstallOutcome }> {
   const w = t.worktree ?? {}
   // A copy of a large node_modules on a cold disk can take minutes.
-  const out = await run(deps, on, SETUP_SCRIPT, [repo, worktree, lockOf(w), (w.copy ?? []).join('\n'), shareOf(w).join('\n'), cache], 300)
+  const prepare = (copy: string[] = []) => run(deps, on, SETUP_SCRIPT, [repo, worktree, lockOf(w), copy.join('\n'), shareOf(w).join('\n'), cache], 300)
+  const out = await prepare(w.copy)
   let r: SetupResult = { ...setupOf(out.out, w), ...(out.why ? { why: out.why } : {}) }
+  const retry = async () => {
+    const again = await prepare()
+    r = again.why ? { ...r, why: again.why } : { ...setupOf(again.out, w), copied: r.copied, skipped: r.skipped }
+  }
+  const unfinished = () => r.notShared.filter(x => x.code === 'unfinished')
+  let held: string | undefined
+  if (unfinished().length) {
+    held = await discardUnfinished(deps, on, repo, worktree, unfinished().map(x => x.path), inUse)
+    await retry()
+  }
   // Not shared from the clone: the install cache's entry for this lockfile, built once, then shared from it.
   if (cache && base && w.command?.trim() && r.need && r.notShared.some(x => ['differs', 'stale', 'absent'].includes(x.code))) {
     const built = await buildCache(deps, on, worktree, w, cache, base)
-    if (built.how === 'ok' || built.how === 'ready') {
-      const again = await run(deps, on, SETUP_SCRIPT, [repo, worktree, lockOf(w), '', shareOf(w).join('\n'), cache], 300)
-      r = again.why ? { ...r, why: again.why } : { ...setupOf(again.out, w), copied: r.copied, skipped: r.skipped }
-    }
+    if (built.how === 'ok' || built.how === 'ready') await retry()
     if (built.how !== 'skip' && built.how !== 'ready') r.built = built
   }
-  if (w.command?.trim() && r.need) {
+  if (held && unfinished().length) {
+    r.held = held
+    for (const x of unfinished()) x.why += `, kept: ${held}`
+  }
+  if (w.command?.trim() && r.need && !r.held) {
     const ran = await run(deps, on, RUN_SCRIPT, [worktree, w.command, lockOf(w), shareOf(w).join('\n')], durationSecs(w.timeout ?? SETUP_TIMEOUT))
     r.ran = { ...ranOf(ran.out), ...(ran.why && !ran.late ? { why: ran.why } : {}) }
     if (r.ran.code === null) r.ran.tail = (await run(deps, on, TAIL_SCRIPT, [worktree])).out
