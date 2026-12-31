@@ -120,3 +120,28 @@ it('after a failed first read, shows Retry instead of the form, then sends only 
     await vi.waitFor(() => expect(posts[1]).toEqual({ key: 'API', prefs: { model: 'computer-model' } }))
   } finally { w.unmount() }
 })
+
+// Remove rebuildable folders after: where there is a git repository of its own, saved as a number at the top level.
+it.each<[string, Partial<Project>, boolean]>([
+  ['a repository', {}, true],
+  ['a workspace member', { workspace: 'CO' }, true],
+  ['a workspace', { kind: 'workspace' }, false],
+  ['a folder without git', { git: false } as Partial<Project>, false],
+])('%s: offers to remove rebuildable folders after a delay only with a repository, and saves the delay and Off', async (_what, more, shown) => {
+  const posts: Record<string, unknown>[] = [], own = { ...project, ...more } as Project
+  vi.stubGlobal('fetch', vi.fn(async (_: unknown, init?: RequestInit) => {
+    if (init?.body) posts.push(JSON.parse(String(init.body)))
+    return new Response(JSON.stringify({ project: own, workflow: null, log: [], local: ['main'] }), { headers: { 'content-type': 'application/json' } })
+  }))
+  const w = await mountSuspended(ProjectSheet, { props: { project: own, tab: 'general' }, global: { stubs: { ProjectMachines: true, ProjectShownIn: true, ProjectFollow: true } }, attachTo: document.body })
+  try {
+    await vi.waitFor(() => expect(document.querySelector('[data-testid="pm-archive-after"]')).not.toBeNull())
+    const picker = () => w.findAllComponents({ name: 'USelect' }).find(s => s.vm.$attrs['data-testid'] === 'pm-rebuildable-cleanup-after')
+    expect(!!picker()).toBe(shown)
+    if (!shown) return
+    for (const days of [7, 0]) {
+      picker()!.vm.$emit('update:modelValue', String(days))
+      await vi.waitFor(() => expect(posts.at(-1)).toMatchObject({ key: 'API', rebuildableCleanupAfter: days }), { timeout: 4000 })
+    }
+  } finally { w.unmount() }
+})
