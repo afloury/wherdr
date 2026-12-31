@@ -11,7 +11,7 @@ import { FIX_MOVE, blockOf, escalation, fixOf, mayTry, noteFix } from '../../sha
 import { addSkip, wakesFor } from '../../shared/pm/wakes'
 import { MAIN } from '../../shared/pm/coordinator'
 import { inMergeQueue, mergeAfterWake, mergeOrder, ordinal, queueOut } from '../../shared/pm/mergeQueue'
-import { awaitsHolder } from '../../shared/pm/blocked'
+import { awaitsHolder, backToWork } from '../../shared/pm/blocked'
 import { MODEL_REFUSED, modelRefusal } from '../../shared/pm/refusal'
 import { caughtUpSettled, onEvent, reviewedCommit, waitsToMerge, type PlannedStep, type StepEvent } from '../../shared/pm/steps'
 import { LABEL, followsPr, hookGuards, isLoginPrompt, refusedModelOf, linkedMerge, linkedPr, prLink, taskPlan, trustKeys, waitOf, type LabelledTerminal, type PermissionAsk, type Run, type Task } from '../../shared/pm/run'
@@ -33,7 +33,7 @@ import { coordinatorKey } from '../../shared/pm/workspace'
 import { CHAIN_WAIT, chainState } from '../../shared/pm/advance'
 import { isResumeWait, resumeWait } from '../../shared/pm/recovery'
 import { loginExpired, resumeInterrupted, wakeIncidents } from './pmRecovery'
-import { advanceTick } from './pmAdvance'
+import { advanceTick, sameTurn } from './pmAdvance'
 import { forgetMemory } from './pmMemory'
 import { samplePeaks } from './pmPeaks'
 import { releaseIdle, reviveWorker } from './pmRelease'
@@ -44,7 +44,7 @@ import { startFileWaits, syncFiles } from './pmFiles'
 import { agentBack, agentWaits, fixWatch, handToAgent, handedWatch, MACHINE_OFFLINE, MACHINE_PAUSED, retriesAction, roomWakeDue, type WorkerNow } from '../../shared/pm/release'
 import { isRoomHold } from '../../shared/pm/placement'
 import { isPaused, type Project } from '../../shared/pm/project'
-import { noteBack, noteStall } from './pmStall'
+import { noteStall } from './pmStall'
 import { asksTrust } from './coreScreen'
 import { askedQuestion } from './pmRead'
 import { promptText, readAsk, rewrapped, samePrompt } from './pmPermission'
@@ -506,24 +506,35 @@ export async function startNext(deps: PmLaunchDeps, now = Date.now()) {
 // Kept for the board: since when the agent holding the step sits idle while
 // the step waits for its report (pm/blocked.ts), also past its timeout. Unread
 // status: unchanged. Idle, then seen working, or a timeout in Your turn while it works: back to work (backToWork).
-export async function noteIdle(deps: PmLaunchDeps, task: Task, plan: PlannedStep[], runs: Run[], now: number): Promise<Task> {
+// Null, nothing written: the task moved on while its terminal was read (another step, run or state, or a
+// workflow saved with its step elsewhere), or `runs` is older than its agent: the reading or the plan is not its own.
+export async function noteIdle(deps: PmLaunchDeps, task: Task, plan: PlannedStep[], runs: Run[], now: number): Promise<Task | null> {
   const open = task.step?.yourTurn?.reason === 'timeout' ? { ...task, step: { ...task.step, yourTurn: undefined } } : task
   const step = awaitsHolder(open, plan) ? plan[task.step!.at] : undefined
   const holder = (step?.holder === 'worker' || step?.holder === 'reviewer') && taskRun(runs.filter(r => r.state !== 'ended' && r.terminal), task, step.holder)
+  // Its recorded agent started after `runs` was read, or had no terminal yet: never another run's reading in its place.
+  const recorded = runs.find(r => r.id === task.run)
+  if (step && task.run && (!recorded || (holder && recorded.role === holder.role && recorded.state !== 'ended' && recorded.id !== holder.id))) return null
   let idle: number | undefined
+  // On the task as it is now: what was written while its terminal was read stays.
+  const save = () => deps.store.updateTask(task.id, x => (sameTurn(x, task) ? { ...x, idle } : null))
   if (holder) {
     const st = await deps.call<{ status?: string | { state?: string } }>('terminal.get', { terminal: holder.terminal }, 3000).catch(() => null)
-    if (!st) return task
-    const s = typeof st.status === 'string' ? st.status : st.status?.state
-    idle = s === 'idle' || s === 'done' ? task.idle ?? now : undefined
+    const s = typeof st?.status === 'string' ? st.status : st?.status?.state
+    idle = !st ? task.idle : s === 'idle' || s === 'done' ? task.idle ?? now : undefined
     // A timeout in Your turn goes too when its agent is seen working, even if it was never seen idle
     // (the user wrote to it, the coordinator moved the task on, or the idle reading was lost meanwhile).
     if (s === 'working' && (task.idle !== undefined || task.step?.yourTurn?.reason === 'timeout')) {
-      const saved = await deps.store.saveTask({ ...task, idle })
-      return noteBack(deps.store, saved, plan, 'engine', `the ${step!.holder} is working again`, now)
+      const back = await deps.store.updateTask(task.id, x => (sameTurn(x, task) ? backToWork({ ...x, idle }, plan, now) ?? null : null),
+        { by: 'engine', text: `back to work: the ${step!.holder} is working again` })
+      return back ?? save()
     }
   }
-  return idle === task.idle ? task : deps.store.saveTask({ ...task, idle })
+  if (idle !== task.idle) return save()
+  if (!holder) return task
+  // The task as it is now goes on through the pass, which saves it whole; not when something was logged on it meanwhile.
+  const fresh = await deps.store.task(task.id)
+  return fresh && sameTurn(fresh, task) && JSON.stringify(fresh.log?.at(-1)) === JSON.stringify(task.log?.at(-1)) ? fresh : null
 }
 
 // doing: told each stage, for the log of a pass that outlasts its interval (server/plugins/pm.ts).
@@ -598,8 +609,10 @@ async function followTask(deps: PmLaunchDeps, task: Task, projects: Project[], r
   let on: string | undefined
   try { on = runOn(deps, run) } catch (e) { await noteCannotFollow(store, task, `its machine: ${(e as Error).message}`); return }
   const sh = actionShell(deps, on)
-  task = await noteIdle(deps, task, plan, runs, now)
-  task = await noteFixWork(deps, task, plan, run, now)
+  const read = await noteIdle(deps, task, plan, runs, now)
+  // Moved on meanwhile: the next tick reads it again, with its plan.
+  if (!read) return
+  task = await noteFixWork(deps, read, plan, run, now)
   const facts: MechFacts = { task, plan, guards: taskGuards(t, task.type, hookGuards(task)), branch: run.branch, agentBusy: false, now }
   if (task.state === 'waiting' && task.waitKind === 'auth') {
     facts.loggedIn = (await exec(deps, on, `${PATH_SETUP}\n${LOGIN_SCRIPT}`, [run.program]).catch(() => null))?.code === 0
