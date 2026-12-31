@@ -3,7 +3,7 @@
 // the top of the agent list: the project coordinators that run, or whose
 // conversation stopped (its terminal ended), or that never started (Start), those the home tab picked shows
 // (useMachineBar.projectOnBar). One tap opens its conversation, or asks whether
-// to resume the stopped one or start a new one. Its menu (right click, or long
+// to resume the stopped one (one stopped for being idle resumes at once) or start a new one. Its menu (right click, or long
 // press on a touch screen) opens its board, its settings or autopilot tab,
 // renames it inline, mutes it, restarts it with another agent (which becomes
 // its default) or stops it. Hidden while project management is off.
@@ -94,7 +94,11 @@ const showError = (c: CoordinatorView, e: unknown) => {
 }
 function open(c: CoordinatorView) {
   if (busy.value || rowMenu.swallowClick() || dnd.swallowClick()) return
-  if (coordinatorStopped(c)) { stopped.value = c; return }
+  if (coordinatorStopped(c)) {
+    if (c.idleStopped) startStopped(c, 'resume')
+    else stopped.value = c
+    return
+  }
   // Running, it only opens: nothing starts, so no row changes under the click.
   if (coordinatorPane(c)) { error.value = ''; void openCoordinator(c).catch(e => showError(c, e)); return }
   void run(c, () => openCoordinator(c))
@@ -118,6 +122,9 @@ function restartStopped(how: 'resume' | 'new') {
   const c = stopped.value
   if (!c || busy.value) return
   stopped.value = null
+  startStopped(c, how)
+}
+function startStopped(c: CoordinatorView, how: 'resume' | 'new') {
   const stay = whileHere()
   void run(c, async () => {
     const p = await launchCoordinator(c.project, how === 'resume' ? 'resume' : coordinatorAgent(c))
@@ -136,7 +143,7 @@ const sub = (c: CoordinatorView) => {
   if (p && paneOfflineLabel(p)) return paneOfflineLabel(p)
   if (c.undelivered) return tl('First message not delivered: Send again in its menu')
   if (p) return `${program} · ${statusLabel(p)}`
-  if (coordinatorStopped(c)) return `${program} · ${tl('Stopped')}`
+  if (coordinatorStopped(c)) return `${program} · ${c.idleStopped ? tl('Stopped while idle') : tl('Stopped')}`
   return `${program} · ${tl('Not started')}`
 }
 const startError = (c: CoordinatorView) => coordinatorStartErrors.value[c.project]

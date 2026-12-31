@@ -3,15 +3,15 @@
 // user's own message (started first when it does not run), never to the agent.
 import { REPORT_MAX, reportMessage, reviewLine } from '../../shared/pm/report'
 import { ASKED_COORDINATOR, cardOf, coordinatorWait, mainLink } from '../../shared/pm/board'
-import { programRuns, type CoreTerminal } from '../../shared/coreInventory'
 import { taskPlan } from '../../shared/pm/run'
 import { currentStep, durationMs, initialState } from '../../shared/pm/steps'
 import { shotUrl } from '../../shared/pm/shots'
 import { shownTaskId } from '../../shared/pm/projectKey'
-import { launchSettled, startCoordinator, type CoordinatorUrls } from './pmCoordinator'
+import { startCoordinator, type CoordinatorUrls } from './pmCoordinator'
 import { noteTurn } from './coordinatorTurn'
 import { mayHaveReached } from './coreHeld'
 import { userWroteTo } from './pmFinish'
+import { sendOrStart, takenUp } from './pmCoordinatorRest'
 import { noteBack } from './pmStall'
 import type { CoreAdminDeps } from './coreCreate'
 import type { PmStore } from './pmStore'
@@ -81,19 +81,13 @@ export async function withdrawReport(store: PmStore, id: unknown) {
 }
 
 // Typed into its terminal as the user's message; a coordinator that does not
-// run starts with it as its first message.
+// run takes its conversation up again (or starts one) with it as its first message.
 async function toCoordinator(deps: Deps, project: string, msg: string, said: string, urls: CoordinatorUrls) {
   // A member's task: its workspace's coordinator.
   const key = coordinatorKey(project, await deps.store.projects())
-  // One a wake is starting now gets the message, rather than a second start in its place.
-  await launchSettled(key)
-  const c = await deps.store.coordinator(key)
-  // A shell kept across a herdr-core restart is no coordinator: started again (the shell killed).
-  const live = c?.terminal && await deps.call<CoreTerminal>('terminal.get', { terminal: c.terminal }, 3000).then(programRuns, () => false)
-  if (live) {
-    const wrote = () => userWroteTo(deps.store, c!.terminal)
-    await deps.call('terminal.send', { terminal: c!.terminal, text: msg }, 30000).catch(async (e) => { if (mayHaveReached(e)) await wrote(); throw e })
-    await wrote()
-  } else await startCoordinator(deps, key, {}, urls, [msg], true)
+  const wrote = async () => userWroteTo(deps.store, (await deps.store.coordinator(key))?.terminal)
+  const how = await sendOrStart(deps, key, msg, (c, check) => startCoordinator(deps, key, takenUp(c) ?? {}, urls, [msg], true, check))
+    .catch(async (e) => { if (mayHaveReached(e)) await wrote(); throw e })
+  if (how === 'sent') await wrote()
   await noteTurn(deps.store, key, 'user', said)
 }
