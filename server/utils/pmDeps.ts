@@ -341,7 +341,7 @@ async function discardUnfinished(deps: Pick<CoreAdminDeps, 'call'>, on: string |
 // cache: the project's install cache on that machine (installCache), tried first;
 // base: the branch the worktree started from, whose lockfile an entry is built for.
 // inUse: why a terminal keeps the worktree in use, asked only before a removal.
-export async function prepareWorktree(deps: Pick<CoreAdminDeps, 'call'>, on: string | undefined, repo: string, worktree: string, t: Template, cache = '', base = '', inUse?: () => Promise<string | undefined>): Promise<{ log: string, note?: string, failed?: string, install?: InstallOutcome }> {
+export async function prepareWorktree(deps: Pick<CoreAdminDeps, 'call'>, on: string | undefined, repo: string, worktree: string, t: Template, cache = '', base = '', inUse?: () => Promise<string | undefined>): Promise<{ log: string, note?: string, warn?: string, failed?: string, install?: InstallOutcome }> {
   const w = t.worktree ?? {}
   // A copy of a large node_modules on a cold disk can take minutes.
   const prepare = (copy: string[] = []) => run(deps, on, SETUP_SCRIPT, [repo, worktree, lockOf(w), copy.join('\n'), shareOf(w).join('\n'), cache], 300)
@@ -376,5 +376,8 @@ export async function prepareWorktree(deps: Pick<CoreAdminDeps, 'call'>, on: str
     ? `The worktree setup command failed: \`${w.command}\` ${r.ran.code === null ? r.ran.why ? `did not run to its end (${r.ran.why})` : `ran past its ${w.timeout ?? SETUP_TIMEOUT} limit` : `exited with code ${r.ran.code}`}. Last output:\n${r.ran.tail || '(none)'}`
     : undefined
   const install = installOutcome(r, w)
-  return { log: setupLog(r, w), note: setupNote(r, w), ...(failed ? { failed } : {}), ...(install ? { install } : {}) }
+  const note = setupNote(r, w)
+  // Left partly there: said to a conversation taken up again too (warned, pmLaunch.ts).
+  const warn = !r.ran && (r.why || unfinished().length) ? note : undefined
+  return { log: setupLog(r, w), note, ...(warn ? { warn } : {}), ...(failed ? { failed } : {}), ...(install ? { install } : {}) }
 }

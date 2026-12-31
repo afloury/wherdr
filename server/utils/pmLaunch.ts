@@ -497,12 +497,32 @@ async function machineHold(deps: PmLaunchDeps, task: Task, machine: string, now 
 // moving: the move's own start (pmMove.ts); any other is refused while a task moves.
 type StartOpts = { handover?: string, revive?: true, moving?: true, on?: string, by?: string, anyway?: true, resume?: { session: string, text?: string, program?: string, agent?: string, model?: string, only?: true } }
 export const AGENT_CHANGED = 'the task\'s agent or model was changed'
+// A conversation taken up again does not read the instructions file: it is told itself.
+const warned = <T extends { text?: string }>(resume: T | undefined, warn?: string): T | undefined =>
+  resume && warn ? { ...resume, text: [resume.text, warn].filter(Boolean).join('\n\n') } : resume
+// Start pressed by the user, not a resume, a revive or a move.
+const plainUserStart = (o: StartOpts) => o.by === 'user' && !o.revive && !o.moving && o.resume === undefined && o.handover === undefined
+const launching = new Map<string, Promise<Task>>()
 export async function startTask(deps: PmLaunchDeps, id: unknown, opts: StartOpts = {}): Promise<Task> {
-  return oneStart(String(id), 'worker', async () => {
+  const asked = String(id), running = starting.has(`${asked} worker`)
+  // The user's own start, asked for while another one runs: that one's worker is what they asked for.
+  const other = running && plainUserStart(opts) ? launching.get(asked) : undefined
+  if (other) {
+    await other.catch(() => {})
+    return startTask(deps, id, opts) // working: as it is; else it starts now, or says why it cannot
+  }
+  const mine = startHere(deps, asked, opts)
+  if (running) return mine // refused: the hold is another's
+  launching.set(asked, mine)
+  try { return await mine } finally { if (launching.get(asked) === mine) launching.delete(asked) }
+}
+
+function startHere(deps: PmLaunchDeps, id: string, opts: StartOpts): Promise<Task> {
+  return oneStart(id, 'worker', async () => {
     const before = await deps.store.task(id)
     if (!before) throw new HerdrError('not_found', 'Unknown task')
     // Asked for by another name: the start is held under the task's own id, the one the cleanup holds.
-    if (before.id !== String(id)) return await startTask(deps, before.id, opts)
+    if (before.id !== id) return await startTask(deps, before.id, opts)
     try { return await startOnce(deps, before.id, opts) } catch (e) {
       // The engine's first start, its machine out of reach: the task as it was before, held for it.
       if (!outOfReach(e) || (opts.by ?? 'engine') !== 'engine' || opts.revive || before.step?.started || before.state === 'working') throw e
@@ -515,14 +535,15 @@ export async function startTask(deps: PmLaunchDeps, id: unknown, opts: StartOpts
   })
 }
 
-async function startOnce(deps: PmLaunchDeps, id: unknown, { handover, revive, moving, on: asked, by = 'engine', anyway, resume }: StartOpts): Promise<Task> {
-  const { store } = deps
+async function startOnce(deps: PmLaunchDeps, id: unknown, opts: StartOpts): Promise<Task> {
+  const { handover, revive, moving, on: asked, by = 'engine', anyway, resume } = opts, { store } = deps
   const asRead = await store.task(id)
   if (!asRead) throw new HerdrError('not_found', 'Unknown task')
   const busy = moving ? undefined : movingRefusal(asRead)
   if (busy) throw new HerdrError('busy', busy)
   if (asRead.kind === 'feature') throw new HerdrError('refused', `${asRead.id} is a feature: it runs no agent, start its sub-tasks`)
   let task = asRead
+  if (task.state === 'working' && plainUserStart(opts)) return task // the engine's start came first
   if (task.state === 'working' && !revive) throw new HerdrError('busy', 'This task is already working')
   const found = (await store.projects()).find(x => x.key === asRead.project)
   if (!found) throw new HerdrError('not_found', 'Unknown project')
@@ -661,7 +682,7 @@ async function startOnce(deps: PmLaunchDeps, id: unknown, { handover, revive, mo
   const changed = resume?.program === 'omp' && !sameAgent(resume, plan)
   if (resume?.only && (changed || resume.program !== plan.program)) return wait(store, task, `its conversation could not be taken up again (${AGENT_CHANGED})`)
   if (changed) task = await store.logTask(task, 'engine', `its conversation could not be taken up again (${AGENT_CHANGED}): a new agent reads a handover note`)
-  const taken = !changed && (!out || (!!resume && sameAgent(resume, plan))) && (resume?.program ?? 'claude') === plan.program && ['claude', 'codex', 'opencode', 'kilo', 'omp', 'gemini', 'qwen', 'copilot'].includes(plan.program) ? resume : undefined
+  const taken = !changed && (!out || (!!resume && sameAgent(resume, plan))) && (resume?.program ?? 'claude') === plan.program && ['claude', 'codex', 'opencode', 'kilo', 'omp', 'gemini', 'qwen', 'copilot'].includes(plan.program) ? warned(resume, setup.warn) : undefined
   const session = () => (plan.program === 'claude' || plan.program === 'gemini' || plan.program === 'qwen' || plan.program === 'copilot' ? { session: randomUUID() } : {})
   const { command: _command, ...who } = plan
   let run: Run = { id: randomUUID().replace(/-/g, '').slice(0, 12), task: task.id, role: 'worker', ...who, machine, ...paths, attempt: 1, state: 'starting', startedAt: Date.now(), ...(taken ? { session: taken.session } : session()), ...(ctx.folders.length ? { context: ctx.folders } : {}) }
