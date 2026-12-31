@@ -498,9 +498,11 @@ async function machineHold(deps: PmLaunchDeps, task: Task, machine: string, now 
 type StartOpts = { handover?: string, revive?: true, moving?: true, on?: string, by?: string, anyway?: true, resume?: { session: string, text?: string, program?: string, agent?: string, model?: string, only?: true } }
 export const AGENT_CHANGED = 'the task\'s agent or model was changed'
 export async function startTask(deps: PmLaunchDeps, id: unknown, opts: StartOpts = {}): Promise<Task> {
-  const before = await deps.store.task(id)
-  if (!before) throw new HerdrError('not_found', 'Unknown task')
-  return oneStart(before.id, 'worker', async () => {
+  return oneStart(String(id), 'worker', async () => {
+    const before = await deps.store.task(id)
+    if (!before) throw new HerdrError('not_found', 'Unknown task')
+    // Asked for by another name: the start is held under the task's own id, the one the cleanup holds.
+    if (before.id !== String(id)) return await startTask(deps, before.id, opts)
     try { return await startOnce(deps, before.id, opts) } catch (e) {
       // The engine's first start, its machine out of reach: the task as it was before, held for it.
       if (!outOfReach(e) || (opts.by ?? 'engine') !== 'engine' || opts.revive || before.step?.started || before.state === 'working') throw e
