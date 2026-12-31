@@ -37,7 +37,7 @@ import { ownLast } from '../../shared/pm/attempts'
 import { NO_MODEL } from '../../shared/pm/watchdog'
 import { killTerminal } from './pmProcs'
 import { isOpen, type Incident, type Recovery } from '../../shared/pm/incident'
-import { askRun, heldRuns, noteReach, recordGone, type CoreList } from './pmIncidents'
+import { askRun, heldRuns, noteReach, recordGone, type CoreList, type CoreTerminal } from './pmIncidents'
 import { interruptTask } from './pmRecovery'
 import { pmDir, shortTmps } from './pmHome'
 import { bindOpencodeTerminal, newOpencodeAccess, trackOpencodeSession } from './opencodeApi'
@@ -441,11 +441,24 @@ async function liveWorker(deps: PmLaunchDeps, id: string) {
   }
 }
 
+// Whether that terminal is this run's: its address may have been given again since, to a plain shell too.
+export const isOwn = (run: Pick<Run, 'id'>, x: Pick<CoreTerminal, 'labels'>) => x.labels?.[LABEL.run] === run.id
+
+// Whether the run's agent is known to be over: it answered so, or its address is another's now.
+export async function runOver(deps: PmLaunchDeps, run: Run) {
+  const { is, terminal } = await askRun(deps, run)
+  return is === 'gone' || (!!terminal && !isOwn(run, terminal))
+}
+
+// Ends the run's own terminal, never the one its address was given to since. keep, a refusal: killTerminal's.
+export const killRun = (deps: PmLaunchDeps, run: Run, keep?: (t: CoreTerminal) => string | undefined) =>
+  killTerminal<CoreTerminal>(deps, run.terminal!, x => (isOwn(run, x) ? keep?.(x) : 'its address is another terminal\'s now')).catch(() => {})
+
 // Why no agent of that role may start for the task: the kill of one was sent (Run.ending, its run
 // ended since or not) and its end is still not certain. No answer proves nothing.
 async function unended(deps: PmLaunchDeps, id: string, role: Run['role']) {
   for (const r of (await deps.store.runs()).filter(x => x.task === id && x.role === role && x.ending)) {
-    if ((await askRun(deps, r)).is === 'gone') continue
+    if (await runOver(deps, r)) continue
     let how = 'close its terminal, then try again'
     try { machineOn(deps, r.machine) } catch (e) { how = `${(e as Error).message}. Try again once it answers, or archive the task if that machine is gone for good` }
     return `Could not confirm that this task's ${role} ended (${r.program} ${r.model}): ${how}`
@@ -456,8 +469,8 @@ async function unended(deps: PmLaunchDeps, id: string, role: Run['role']) {
 // (its kill refused: the watchdog's to try again).
 export async function endStopped(deps: PmLaunchDeps, run: Run) {
   if (!(await deps.store.task(run.task))?.stopped) return false
-  await killTerminal(deps, run.terminal!).catch(() => {})
-  const over = (await askRun(deps, run)).is === 'gone'
+  await killRun(deps, run)
+  const over = await runOver(deps, run)
   await deps.store.saveRun({ ...run, state: 'ended', endedBy: 'stopped', ...(over ? {} : { ending: true }) })
   return true
 }
@@ -560,7 +573,7 @@ async function startOnce(deps: PmLaunchDeps, id: unknown, { handover, toDo, read
   const same = task.step?.started || revive || anyway ? undefined : fileConflict(task, await store.tasks(), await mergingOf(store))
   if (same) {
     if (task.state === 'todo' && task.sameFiles === same.task) return task
-    return store.logTask({ ...task, state: 'todo', waiting: undefined, waitKind: undefined, sameFiles: same.task }, 'engine', `waits for ${same.task}: same files (${same.files.join(', ')})`)
+    return noteStart(store, { ...task, state: 'todo', waiting: undefined, waitKind: undefined, sameFiles: same.task }, `waits for ${same.task}: same files (${same.files.join(', ')})`)
   }
   const { project: current, error: unchecked } = found.git === false ? await refreshGit(deps, found) : { project: found, error: undefined }
   if (current.git === false) {
@@ -584,7 +597,8 @@ async function startOnce(deps: PmLaunchDeps, id: unknown, { handover, toDo, read
     const unsure = held.holder === 'reviewer' && await unended(deps, task.id, 'reviewer')
     if (unsure) throw new HerdrError('busy', unsure)
     const { told: _told, ...step } = actAgain(steps!, s!, Date.now())
-    const saved = await store.saveTask({ ...task, state: 'working', waiting: undefined, waitKind: undefined, stopped: undefined, held: undefined, sameFiles: undefined, machineWait: undefined, step })
+    const saved = await store.updateTask(task.id, now => (now.stopped?.at !== stopAt ? null : { ...task, state: 'working', waiting: undefined, waitKind: undefined, stopped: undefined, held: undefined, sameFiles: undefined, machineWait: undefined, step }))
+    if (!saved) return (await store.task(task.id)) ?? task // stopped meanwhile
     return noteBack(store, saved, taskPlan(t, saved, p), by, `started again by the ${by}`)
   }
   // Only where a worker is launched: a running one, or one not known to be gone, would share its worktree.

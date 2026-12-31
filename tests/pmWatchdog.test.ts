@@ -60,6 +60,7 @@ describe('released agents start again', () => {
         if (env.runError) throw env.runError
         const address = `m1/t${env.calls.filter(c => c[0] === 'terminal.run').length}`
         env.live.add(address)
+        env.labels[address] = p.labels as Record<string, string>
         return { address }
       }
       if (method === 'machine.list') return { machines: [{ name: 'm1', id: 'c1', state: 'connected' }] }
@@ -362,7 +363,7 @@ describe('released agents start again', () => {
     expect(await store.task('WH-1')).toMatchObject({ state: 'waiting', stopped: { why: 'enough' } })
   })
 
-  it('its address given to another agent meanwhile, one lookup unanswered: that agent is not ended', async () => {
+  it.each([['another agent', { [LABEL.run]: 'another' }], ['a plain shell', {}]])('its address given to %s meanwhile, one lookup unanswered: that terminal is not ended', async (_name, labels) => {
     const { store, deps, env, pass } = await dead()
     env.on['terminal.run'] = async () => {
       await stopTask(deps, 'WH-1', { who: 'user' }, 'enough', 'user')
@@ -370,11 +371,38 @@ describe('released agents start again', () => {
     }
     await pass(3)
     env.killError = undefined
-    env.labels['m1/t2'] = { [LABEL.run]: 'another' }
+    env.labels['m1/t2'] = labels
     env.on['terminal.get'] = () => { throw new CoreError('timeout', 'no answer') }
     await pass(1)
     expect([...env.live]).toEqual(['m1/t2'])
     expect((await store.runs()).filter(r => r.ending)).toEqual([])
+  })
+
+  it('a stop during a launch whose terminal is already another\'s: that one is not ended', async () => {
+    const { store, deps, env, pass } = await dead()
+    env.on['terminal.run'] = async () => {
+      await stopTask(deps, 'WH-1', { who: 'user' }, 'enough', 'user')
+      env.on['terminal.get'] = () => { env.labels['m1/t2'] = {} }
+    }
+    await pass(3)
+    expect([...env.live]).toEqual(['m1/t2'])
+    expect((await store.runs()).every(r => r.state === 'ended' && !r.ending)).toBe(true)
+  })
+
+  it('a stop while Continue checks the review step\'s old agent is not undone', async () => {
+    const s = await dead(), { store, deps, env, starts } = s
+    await review(s)
+    await advanceTick(deps)
+    const run = (await store.runs()).find(r => r.role === 'reviewer')!
+    await store.updateRun(run.id, r => ({ ...r, state: 'ended', ending: true }))
+    env.live.delete(run.terminal!)
+    await store.updateTask('WH-1', t => ({ ...t, state: 'waiting', waiting: 'no model' }))
+    env.on['terminal.get'] = () => stopTask(deps, 'WH-1', { who: 'user' }, 'enough', 'user')
+    const before = starts()
+    await startTask(deps, 'WH-1', { by: 'user' }).catch(() => {})
+    await advanceTick(deps)
+    expect(starts()).toBe(before)
+    expect(await store.task('WH-1')).toMatchObject({ state: 'waiting', stopped: { why: 'enough' } })
   })
 
   it.each(['worker', 'reviewer'])('a stop while the %s\'s start prepares its worktree is not undone by what the start logs', async (role) => {

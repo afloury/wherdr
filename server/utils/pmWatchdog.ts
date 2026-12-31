@@ -18,7 +18,7 @@ import { killTerminal } from './pmProcs'
 import { askRun, type CoreList } from './pmIncidents'
 import { lostToRestart, type CoreTerminal } from '../../shared/coreInventory'
 import { recovering } from '../../shared/pm/incident'
-import type { PmLaunchDeps } from './pmLaunch'
+import { isOwn, killRun, runOver, type PmLaunchDeps } from './pmLaunch'
 
 // Task id → its missing agent's watch. In memory: a restart starts the minutes again.
 const watches = new Map<string, AgentWatch>()
@@ -58,7 +58,6 @@ const inUse = (t: AgentTerminal) => !!waitOf(t) || t.status?.state === 'working'
 // cannot start now: the task waits for the user with why, its coordinator woken.
 async function noModels(deps: PmLaunchDeps, tasks: Task[], runs: Run[], terminals: AgentTerminal[], wake: (task: Task, why: string) => Promise<string[]>, now: number) {
   const { store } = deps, projects = await store.projects(), restarted: string[] = []
-  const ended = async (run: Run) => (await askRun(deps, run)).is === 'gone'
   // The user's, once: only the write that hands it over wakes the coordinator.
   const handOver = async (id: string, mark: NonNullable<Task['noModel']>, why: string, holds: (t: Task) => boolean) => {
     const text = `${mark.said}: ${why}`
@@ -67,8 +66,6 @@ async function noModels(deps: PmLaunchDeps, tasks: Task[], runs: Run[], terminal
     const woken = await wake(waits, showIds(projects, `${id} (${waits.title}): ${text}. What its ${mark.role} was last told was not read.`))
     if (woken.length) await store.updateTask(id, t => t, { by: 'engine', text: `woke ${woken.join(' and ')}: ${NO_MODEL}` })
   }
-  // An address given again since is another run's terminal.
-  const isOf = (run: Run, x: AgentTerminal) => (x.labels?.[LABEL.run] ?? run.id) === run.id
   // The start before this one: an agent that exited at once and its second attempt are one.
   const startBefore = (run: Run, task: Task) => {
     const prior = (x?: Run) => x && taskRun(runs.filter(r => r.state === 'ended' && r.startedAt < x.startedAt), task, run.role)
@@ -79,11 +76,11 @@ async function noModels(deps: PmLaunchDeps, tasks: Task[], runs: Run[], terminal
   for (const run of runs) {
     // Ended meanwhile (its task stopped), its kill still not confirmed: tried again, and no start waits for it once it is.
     if (run.ending && run.state === 'ended') {
-      if (!(await ended(run))) await killTerminal<AgentTerminal>(deps, run.terminal!, x => (isOf(run, x) ? undefined : 'it is another agent\'s')).catch(() => {})
-      if (await ended(run)) await store.updateRun(run.id, r => ({ ...r, ending: undefined }))
+      if (!(await runOver(deps, run))) await killRun(deps, run)
+      if (await runOver(deps, run)) await store.updateRun(run.id, r => ({ ...r, ending: undefined }))
     }
     if (run.program !== 'omp' || run.state !== 'running' || now - run.startedAt < NO_MODEL_MS) continue
-    const task = tasks.find(t => t.id === run.task), term = terminals.find(x => x.address === run.terminal && isOf(run, x))
+    const task = tasks.find(t => t.id === run.task), term = terminals.find(x => x.address === run.terminal && isOwn(run, x))
     // Said once in the task's log: nothing else shows why no agent starts in its place.
     const unsure = async () => {
       const text = `${NO_MODEL} (omp ${run.model}): could not confirm that this ${run.role} ended, so no other starts until then. Close its terminal, or stop the task`
@@ -91,7 +88,7 @@ async function noModels(deps: PmLaunchDeps, tasks: Task[], runs: Run[], terminal
     }
     // Its kill was sent, its end not confirmed: gone on with once it is. Still there: judged again as it is now.
     const killed = !!run.ending && (!term || term.state === 'finished')
-    if (killed && !(await ended(run))) { await unsure(); continue }
+    if (killed && !(await runOver(deps, run))) { await unsure(); continue }
     const goesOn = () => store.updateRun(run.id, r => (r.ending ? { ...r, ending: undefined } : null))
     if (term && term.state !== 'finished' && inUse(term)) { if (run.ending) await goesOn(); continue }
     const over = async () => {
@@ -118,15 +115,14 @@ async function noModels(deps: PmLaunchDeps, tasks: Task[], runs: Run[], terminal
       const hasModel = (x: AgentTerminal) => inUse(x) || !unsentLaunch(composer!, x.foreground?.argv?.at(-1) ?? `Read ${run.instructions} and follow it.`)
         || (!!run.session && !x.foreground?.argv?.some(a => a.startsWith('--resume')))
       const seen = await deps.call<AgentTerminal>('terminal.get', { terminal: run.terminal }, 5000).catch(() => null)
-      if (!seen) continue
-      if (!isOf(run, seen)) continue
+      if (!seen || !isOwn(run, seen)) continue
       if (hasModel(seen)) { if (run.ending) await goesOn(); continue }
       // Kept with the run: until its end is confirmed, nothing else nudges it, ends it or starts another beside it.
       await store.updateRun(run.id, r => (r.state === 'running' && !r.ending ? { ...r, ending: true } : null))
       let used = false
-      await killTerminal<AgentTerminal>(deps, run.terminal!, (x) => { used = isOf(run, x) && hasModel(x); return used ? 'it has a model' : isOf(run, x) ? undefined : 'it is another agent\'s' }).catch(() => {})
+      await killRun(deps, run, (x) => { used = hasModel(x as AgentTerminal); return used ? 'it has a model' : undefined })
       if (used) { await goesOn(); continue }
-      if (!(await ended(run))) { await unsure(); continue }
+      if (!(await runOver(deps, run))) { await unsure(); continue }
     }
     const before = startBefore(run, task)
     await over()
