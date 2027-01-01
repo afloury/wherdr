@@ -1,0 +1,54 @@
+import { expect, it } from 'vitest'
+import { homeQuotaDisplay, mergeQuotas, pacingEntries } from '../server/utils/quotas'
+import { DEFAULT_PACE, paceVerdict } from '../shared/pm/pacing'
+import { reviewerOut } from '../shared/pm/reviewQueue'
+
+const now = 1_800_000_000_000
+const fingerprint = '1111111122222222'
+const other = '1111111133333333'
+const five = { used: 10, resetsAt: now + 3600000, minutes: 300 }
+const week = { used: 20, resetsAt: now + 86400000, minutes: 10080 }
+const reading = { five, week, at: now - 1000, account: fingerprint }
+const high = { five: { ...five, used: 99 }, week, at: now }
+
+it('uses the full fingerprint and provider, never a short key, even across cached snapshots', () => {
+  const a = { key: 'a', label: 'A', claude: reading, codex: null }
+  const b = { key: 'b', label: 'B', claude: { ...reading, account: other }, codex: null }
+  const first = mergeQuotas([a, b])
+  const second = mergeQuotas([b, a])
+  const omp = [
+    { agent: 'claude' as const, fingerprint: other, q: high },
+    { agent: 'codex' as const, fingerprint: other, q: high },
+    { agent: 'claude' as const, fingerprint: null, q: high },
+  ]
+  expect(homeQuotaDisplay(second, omp).omp?.[0]?.account).toBe('claude:11111111')
+  const display = homeQuotaDisplay(first, omp)
+  expect(display.omp).toEqual([
+    { agent: 'claude', account: 'claude:11111111-2', q: high },
+    { agent: 'codex', q: high }, { agent: 'claude', q: high },
+  ])
+  expect(JSON.stringify(display)).not.toContain(other)
+})
+
+it('keeps omp separate when native Codex grouped a machine by windows alone', () => {
+  const a = { key: 'a', label: 'A', claude: null, codex: reading }
+  const b = { ...a, key: 'b', codex: { ...reading, account: null, lastAccount: fingerprint } }
+  const native = mergeQuotas([a, b])
+  expect(native.accounts?.[0]?.machines).toEqual(['a', 'b'])
+  const omp = [{ agent: 'codex' as const, fingerprint, q: high }]
+  expect(homeQuotaDisplay(native, omp).omp?.[0]).not.toHaveProperty('account')
+  expect(homeQuotaDisplay(mergeQuotas([a]), omp).omp?.[0]?.account).toBe('codex:11111111')
+})
+
+it('a newer 99% Home gauge cannot hold work, switch the reviewer or enter the pacing log', () => {
+  const machines = [{ key: '', label: 'Local', claude: reading, codex: null }]
+  const native = mergeQuotas(machines)
+  const display = homeQuotaDisplay(native, [{ agent: 'claude', fingerprint, q: high }])
+  expect(display.omp?.[0]?.account).toBe('claude:11111111')
+  expect(native).not.toHaveProperty('omp')
+  const policy = { ...DEFAULT_PACE, mode: 'free' as const }
+  expect(paceVerdict(policy, high, now).go).toBe(false)
+  expect(paceVerdict(policy, display.claude, now).go).toBe(true)
+  expect(reviewerOut(display, 'claude', '', () => policy, now)).toBeUndefined()
+  expect(pacingEntries(display, machines)).toMatchObject([{ five: 10, at: reading.at }])
+})
