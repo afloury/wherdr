@@ -27,7 +27,7 @@ async function fire(deps: PmLaunchDeps, p: Project, a: Automation, f: Omit<Firin
     const { on, short: held } = goesTo(await placeFor(deps, task, { waits: pace?.waits }))
     if (held && f.by !== 'user') return { ...f, task: (await deps.store.logTask({ ...task, held }, 'engine', held)).id, error: held, held: true }
     if (on !== undefined) forgetMemory(on)
-    const started = await startTask(deps, task.id, on !== undefined ? { on } : {}).catch((e: Error) => ({ ...task, state: 'waiting' as const, waiting: e.message }))
+    const started = await startTask(deps, task.id, { ...(on !== undefined ? { on } : {}), ...(f.by !== 'user' ? { auto: 'held' as const } : {}) }).catch((e: Error) => ({ ...task, state: 'waiting' as const, waiting: e.message }))
     if (started.state === 'todo' && started.held) return { ...f, task: task.id, error: started.held, held: true }
     return { ...f, task: task.id, ...(started.state === 'waiting' ? { error: started.waiting ?? 'Not started' } : {}) }
   } catch (e) { return { ...f, error: (e as Error).message } }

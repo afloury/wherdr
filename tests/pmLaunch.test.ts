@@ -13,7 +13,8 @@ import { wherdr } from '../shared/pm/examples'
 import { planSteps } from '../shared/pm/steps'
 import { dueText } from '../shared/pm/advance'
 import { startFileWaits } from '../server/utils/pmFiles'
-import { startHeld } from '../server/utils/pmMechanic'
+import { startChained, startHeld, startNext } from '../server/utils/pmMechanic'
+import { DEFAULT_AUTOPILOT } from '../shared/pm/autopilot'
 import { forgetMemory } from '../server/utils/pmMemory'
 import { CAPACITY_SCRIPT } from '../shared/pm/capacity'
 import { interruptTask, resumeInterrupted } from '../server/utils/pmRecovery'
@@ -633,6 +634,59 @@ describe('startTask', () => {
     expect(await store.task('WEB-1')).toMatchObject({ state: 'working', machine })
     expect(runs).toHaveLength(1)
   })
+  it('an autopilot start throttled after its placement stays automatic: not started once the load clears with the autopilot off', async () => {
+    const { store, deps, runs, clear } = await throttledAfterPlacement()
+    const autopilot = (on: boolean) => store.saveCoordinator({ project: 'WEB', tokenHash: '', autopilot: { ...DEFAULT_AUTOPILOT, on } })
+    await autopilot(true)
+    expect(await startNext(deps)).toEqual([])
+    expect(await store.task('WEB-1')).toMatchObject({ state: 'todo', held: expect.stringMatching(/75/), startWait: { kind: 'busy' } })
+    await autopilot(false)
+    clear()
+    expect(await startHeld(deps)).toEqual([])
+    expect(await startNext(deps)).toEqual([])
+    expect(runs).toHaveLength(0)
+    await autopilot(true)
+    expect(await startNext(deps)).toEqual(['WEB-1'])
+    expect(runs).toHaveLength(1)
+  })
+
+  // Low load at the placement, full at the start's own check, then low again.
+  const throttledAfterPlacement = async () => {
+    let reads = 0, load = 4
+    const s = await setup({ exec: script => script === CAPACITY_SCRIPT
+      ? `cores: 4\nloadavg: ${reads++ ? load : 1}\nMemTotal: 16000000 kB\nMemAvailable: 12000000 kB` : undefined })
+    await s.store.updateProject('WEB', { throttlePercent: 75 })
+    return { ...s, clear: () => { load = 1; forgetMemory(s.machine) } }
+  }
+
+  it('a chained start throttled after its placement is left to the chain, not started as a user\'s', async () => {
+    const { store, deps, runs, clear } = await throttledAfterPlacement()
+    await store.saveTask({ ...(await store.task('WEB-1'))!, state: 'done', step: { at: 1, started: true, since: 1, proofs: {}, rounds: {}, done: true } })
+    await store.addTask({ project: 'WEB', title: 'Next', type: 'simple', after: 'WEB-1' })
+    expect(await startChained(deps)).toEqual([])
+    expect(await store.task('WEB-2')).toMatchObject({ state: 'todo', held: expect.stringMatching(/75/) })
+    expect((await store.task('WEB-2'))!.startWait).toBeUndefined()
+    clear()
+    expect(await startHeld(deps)).toEqual([])
+    expect(runs).toHaveLength(0)
+    expect(await startChained(deps)).toEqual(['WEB-2'])
+    expect(runs).toHaveLength(1)
+  })
+
+  it('a wake\'s held start throttled after its placement is dropped, not started, once the autopilot is off', async () => {
+    const { store, deps, runs, clear } = await throttledAfterPlacement()
+    const autopilot = (on: boolean) => store.saveCoordinator({ project: 'WEB', tokenHash: '', autopilot: { ...DEFAULT_AUTOPILOT, on } })
+    await autopilot(true)
+    await store.saveTask({ ...(await store.task('WEB-1'))!, autopilot: true, held: 'Waits for room' })
+    expect(await startHeld(deps)).toEqual([])
+    expect(await store.task('WEB-1')).toMatchObject({ state: 'todo', held: expect.stringMatching(/75/) })
+    await autopilot(false)
+    clear()
+    expect(await startHeld(deps)).toEqual([])
+    expect((await store.task('WEB-1'))!.held).toBeUndefined()
+    expect(runs).toHaveLength(0)
+  })
+
   it('a start once its files are free, its machine out of reach midway (herdr-core answers unreachable): held, started by the next tick once it is back', async () => {
     const { store, deps, runs } = await setup()
     const first = await store.saveTask({ ...(await store.task('WEB-1'))!, state: 'working', step: { at: 1, started: true, since: 1, proofs: {}, rounds: {} }, changed: ['app/x.vue'] })

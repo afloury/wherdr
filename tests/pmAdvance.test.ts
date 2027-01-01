@@ -4,7 +4,9 @@ import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { execFileSync } from 'node:child_process'
 import { DONE_CMD, READ_SEP, chainState, dueText, parseRead, proofsOf, runsNow, signalEvent, signalKept, type SignalRead } from '../shared/pm/advance'
-import { SIGNAL_READ_SCRIPT } from '../server/utils/pmAdvance'
+import { SIGNAL_READ_SCRIPT, advanceTick } from '../server/utils/pmAdvance'
+import { createPmStore } from '../server/utils/pmStore'
+import { reviewTurn, reviewQueueLines, runningReviews } from '../shared/pm/reviewQueue'
 import { shortTmps } from '../server/utils/pmHome'
 // The temp folder script's answer: the first short name linked.
 const tmpOut = (argv: string[]) => (argv[2]!.includes('df -Pk /tmp') ? `tmp ${argv[6]}` : '')
@@ -314,6 +316,45 @@ describe('advanceTick (store and a fake herdr-core)', () => {
       const runs = calls.filter(([m]) => m === 'terminal.run')
       expect(runs).toHaveLength(1)
       expect(runs[0]![1]).toMatchObject({ cwd: '/w', labels: { 'wherdr.role': 'reviewer' } })
+    }
+    finally { await fs.rm(dir, { recursive: true, force: true }) }
+  })
+
+  it.each([
+    ['not yet in the account queue', undefined],
+    ['already in the account queue', 'codex'],
+  ])('a throttled review %s, once past the throttle, counts in it and stays ahead of a newer one', async (_case, reviewWait) => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pm-advance-'))
+    try {
+      const store = createPmStore(dir)
+      await store.setEnabled(true)
+      await store.saveTemplate({ ...github, prefs: { ...github.prefs, reviewAgent: 'codex', reviewModel: 'gpt-6.1-sol' } })
+      await store.addProject({ key: 'CO', machine: '', path: '/src', template: 'github' }, async (_m, p) => p)
+      const at = planSteps(github, { type: 'simple' }).findIndex(s => s.id === 'review')
+      const install = await store.install()
+      const terminals: { address: string, labels: Record<string, string> }[] = []
+      // CO-1 and CO-2 hold the account's two slots; CO-3's review was held by the throttle.
+      for (const n of [1, 2, 3]) {
+        const t = await store.addTask({ project: 'CO', title: `Fix ${n}`, type: 'simple' })
+        const role = n < 3 ? 'reviewer' as const : 'worker' as const
+        await store.saveRun({ id: `r${n}`, task: t.id, role, program: n < 3 ? 'codex' : 'claude', model: 'gpt-6.1-sol', machine: '', worktree: `/w${n}`, branch: `task/CO-${n}`, instructions: `/h/.wherdr/pm/tasks/CO-${n}/instructions.md`, attempt: 1, state: n < 3 ? 'running' : 'ended', startedAt: n, ...(n < 3 ? { terminal: `h/t${n}` } : {}) })
+        if (n < 3) terminals.push({ address: `h/t${n}`, labels: { 'wherdr.install': install, 'wherdr.task': t.id, 'wherdr.run': `r${n}`, 'wherdr.role': role } })
+        const step = { at, started: true, since: n, told: n < 3 ? n : 0, proofs: {}, rounds: {} }
+        await store.saveTask(n < 3
+          ? { ...t, state: 'waiting', waiting: 'Holds a review slot', run: `r${n}`, step }
+          : { ...t, state: 'todo', held: 'Not enough memory', startWait: { kind: 'reviewer' }, reviewWait, run: `r${n}`, step })
+      }
+      const call = async (method: string) => method === 'terminal.list' ? { terminals } : method === 'machine.exec' ? { code: 0, stdout: '' } : {}
+      const quotas = async () => ({ claude: null, codex: { at: Date.now(), five: null, week: null }, accounts: [] })
+      await advanceTick({ store, call, quotas, machines: () => [{ key: '', local: true, label: 'host' }], launchWatchMs: 0 } as unknown as Parameters<typeof advanceTick>[0])
+      const older = (await store.task('CO-3'))!
+      expect(older).toMatchObject({ state: 'working', reviewWait: 'codex', held: 'Review waits: 2 ahead on Codex' })
+      expect(older.startWait).toBeUndefined()
+      const tasks = await store.tasks(), running = runningReviews(tasks, await store.runs(), r => r.program)
+      expect(reviewQueueLines(tasks, running, () => null, Date.now())).toEqual({ codex: '2 running, 1 waiting (2 at once)' })
+      // One slot frees: it is the older review's, not a newer one's.
+      const newer = { ...older, id: 'CO-4', reviewWait: undefined, step: { ...older.step!, since: 4 } }
+      expect(reviewTurn(newer, 'codex', [...tasks, newer], 1, 2)).toEqual({ ahead: 2 })
     }
     finally { await fs.rm(dir, { recursive: true, force: true }) }
   })

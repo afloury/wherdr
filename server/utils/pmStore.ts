@@ -846,8 +846,15 @@ export function createPmStore(dir = path.join(DATA_DIR, 'projects')) {
       const moved = list.map((p): Project => (p.machine !== from && !holds(p) && !holds(p.shared)) ? p
         : { ...move(p), machine: swap(p.machine), ...(p.shared ? { shared: move(p.shared) } : {}) })
       if (moved.some((p, i) => p !== list[i])) await writeJson(files.projects, { v: 1, projects: moved })
-      for (const t of (await tasks()).filter(x => x.machine === from || x.machineWait === from)) {
-        await writeTask({ ...t, ...(t.machine === from ? { machine: to } : {}), ...(t.machineWait === from ? { machineWait: to } : {}) })
+      for (const t of await tasks()) {
+        const pending = t.startWait?.kind === 'manual' && t.startWait.on === from ? t.startWait : undefined
+        if (t.machine !== from && t.machineWait !== from && !pending) continue
+        await writeTask({
+          ...t,
+          ...(t.machine === from ? { machine: to } : {}),
+          ...(t.machineWait === from ? { machineWait: to } : {}),
+          ...(pending ? { startWait: { ...pending, on: to } } : {}),
+        })
       }
       for (const r of (await runs()).filter(x => x.machine === from && x.state !== 'ended')) await writeJson(path.join(files.runs, `${r.id}.json`), { ...r, machine: to })
     }),

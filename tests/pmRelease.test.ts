@@ -9,12 +9,12 @@ import { releaseIdle, reviveWorker, wakeReleased } from '../server/utils/pmRelea
 import { chatPolled, forgetTalk, userWrote } from '../server/utils/pmTalk'
 import { advanceTick } from '../server/utils/pmAdvance'
 import { resumeTask, stopTask } from '../server/utils/pmStop'
-import { mechanicTick, noteIdle, startHeld } from '../server/utils/pmMechanic'
+import { mechanicTick, noteIdle, startHeld, startWorkerFor } from '../server/utils/pmMechanic'
 import { forgetMemory } from '../server/utils/pmMemory'
 import { askAgentFix } from '../server/utils/pmFix'
 import { releaseIdleMs, releaseIdleText, releasedWhy, isReleaseIdle } from '../shared/pm/releaseIdle'
 import { CODEX_SESSION_SCRIPT, FIX_QUIET_MS, RELEASE_IDLE_MS, RELEASE_TALK_MS, ROOM_WAKE_MS, agentBack, agentsAtWork, fixAskText, fixAskedStep, fixWatch, fixableBlock, handFix, handToAgent, idleSince, releaseDue, retriesAction, roomWanted } from '../shared/pm/release'
-import { cardStatus } from '../shared/pm/board'
+import { cardStatus, mergeStuck } from '../shared/pm/board'
 import { initialState, onEvent, planSteps, type PlannedStep } from '../shared/pm/steps'
 import { wherdr } from '../shared/pm/examples'
 import type { Run, Task } from '../shared/pm/run'
@@ -457,6 +457,28 @@ describe('work the engine handed the worker', () => {
     const t = (await store.task('WH-1'))!
     expect(t.step!.agent).toMatchObject({ kind: 'ci-to-agent', text: expect.stringContaining('CI failed on smoke') })
     expect(cardStatus({ plan: [], state: t.step })?.text).toBe('the agent is updating the PR')
+  })
+
+  it('a throttled Start the worker keeps the conflict work on the queued task, no merge warning, revived only once it starts', async () => {
+    const { store, deps, env } = await setup()
+    const t = (await store.task('WH-1'))!, plan = (await store.workflow('WH'))!.taskTypes.visual!.steps as PlannedStep[]
+    await store.saveTask({ ...t, step: { ...t.step!, yourTurn: undefined, approved: { by: 'user', at: 1 }, catchUp: { base: 'v3', from: 'abc1234', at: 0 } } })
+    await store.saveRun({ ...(await store.runs())[0]!, state: 'ended', endedBy: 'exit' })
+    await store.updateProject('WH', { throttlePercent: 80 })
+    env.capacity = 'cores: 8\nloadavg: 8 1 1\nMemTotal: 32768000 kB\nMemAvailable: 30000000 kB\n'
+    forgetMemory('m1')
+    const queued = await startWorkerFor(deps, 'WH-1')
+    expect(queued).toMatchObject({ state: 'todo', startWait: { kind: 'revive' } })
+    expect(queued.step!.agent).toMatchObject({ kind: 'catch-up', head: 'abc1234', text: expect.stringContaining('Merge origin/v3') })
+    expect(queued.step!.agent!.revived).toBeUndefined()
+    expect(mergeStuck({ plan, state: queued.step, held: queued.held })).toBeUndefined()
+    env.capacity = ''
+    forgetMemory('m1')
+    expect(await startHeld(deps)).toEqual(['WH-1'])
+    expect(env.calls.filter(c => c[0] === 'terminal.run')).toHaveLength(2)
+    const started = (await store.task('WH-1'))!
+    expect(started.step!.agent).toMatchObject({ kind: 'catch-up', revived: expect.any(Number) })
+    expect(mergeStuck({ plan, state: started.step })).toBeUndefined()
   })
 
   it('a worker whose machine goes offline: the status says why, no wake; back online and ended, it starts again; ended again, the coordinator is woken', async () => {
