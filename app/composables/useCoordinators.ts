@@ -175,7 +175,9 @@ export const coordinatorMismatch = (c: CoordinatorView) => !!coordinatorPane(c) 
 // unless one is given), or its last one resumed, then its pane once herdr-core shows it.
 export async function launchCoordinator(project: string, agent?: CoordinatorAgent | 'resume') {
   const c = coordinators.value.find(x => x.project === project)
-  const how = agent === 'resume' ? { resume: true, ...(c?.terminal && !coordinatorPane(c) ? { stopped: c.terminal } : {}) } : agent ?? (c ? coordinatorAgent(c) : undefined)
+  // The ended terminal this page shows: one resumed since is not started twice. Alfred's own view: with projects off, he is in no list.
+  const stopped = project === MAIN ? (alfredPane.value ? undefined : alfred.value?.terminal) : c && !coordinatorPane(c) ? c.terminal : undefined
+  const how = agent === 'resume' ? { resume: true, ...(stopped ? { stopped } : {}) } : agent ?? (c ? coordinatorAgent(c) : undefined)
   const { [project]: _before, ...others } = coordinatorStartErrors.value
   coordinatorStartErrors.value = others
   let terminal: string

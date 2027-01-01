@@ -1372,7 +1372,8 @@ does. It covers Alfred, also with project management off.
   Settings › Machines (Auto by default), or its swap is nearly full; the project's log says why it waits.
 - Each restart resumes a coordinator once. A start that fails is logged and left
   to you; one whose machine is out of reach is tried again. A start herdr-core does
-  not confirm is never repeated: its terminal is taken once herdr-core lists it.
+  not confirm is never repeated: its terminal is taken once herdr-core lists it, and
+  until then, or for 2 minutes, any other start is refused.
 - It never opens a new conversation in place of the last one: an omp or Copilot
   coordinator with no saved session stays stopped, and the log says so.
 - One you stopped, one that stopped again after a wake and one whose agent exited

@@ -87,8 +87,8 @@ export interface CoordinatorRecord {
   openTab?: string // Alfred's: the home tab the user had open at their last message (a note scope: all, *group:…, machine:…)
   briefs?: Record<string, number> // Alfred's: when it last ran `brief` for each scope
   wokenBy?: WokenBy // started by a wake while stopped: stops again once at rest (pmCoordinatorRest.ts)
-  resumes?: string // its terminal, seen running with "Resume coordinators after a restart" on: resumed, once, if a restart ends it (pmCoordinatorResume.ts)
-  lostStart?: string // that resume's `wherdr.start` label, when herdr-core did not confirm it: its terminal is taken once listed
+  resumes?: { terminal: string, period: string } // its terminal, seen running with "Resume coordinators after a restart" on, and that period's id: resumed, once, if a restart ends it (pmCoordinatorResume.ts)
+  lostStart?: { id: string, at: number } // that resume's `wherdr.start` label, when herdr-core did not confirm it: nothing else starts until its terminal is listed, and taken
   wakeStarts?: DayCount & { full?: true } // those starts that day; full: the log said the cap (WAKE.STARTS_PER_DAY) was reached
   rested?: { terminal: string, at: number, guessed?: true } // its terminal ended (the user's Stop, or stopped again after a wake): only a wake that came since `at` starts it again. guessed: only seen ended (noteStopped), when is not known
 }

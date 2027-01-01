@@ -9,7 +9,7 @@ import { readBody } from 'h3'
 import AlfredRow from '~/components/AlfredRow.vue'
 import { agentOrder, appConfig, coarse, curPane, desk, herdrState, hiddenAgents } from '~/composables/useHerdr'
 import { menuState } from '~/composables/useUi'
-import { loadAlfred } from '~/composables/useCoordinators'
+import { launchCoordinator, loadAlfred } from '~/composables/useCoordinators'
 import { MAIN } from '#shared/pm/coordinator'
 import type { Pane } from '#shared/types'
 
@@ -164,6 +164,15 @@ it('no ••• button: right click (computer) and long press (touch) open its 
     ;(document.querySelector('[data-testid="alfred-start"]') as HTMLElement).click()
     await vi.waitFor(() => expect(posts).toEqual([{ project: MAIN, program: 'codex' }]))
   } finally { desk.value = false; coarse.value = false; menuState.open = false }
+})
+
+it('resuming him from a stale row, projects off, names the ended terminal it shows', async () => {
+  herdrState.value = { ok: true, workspaces: [], panes: [] }
+  view = { name: 'Alfred', program: 'claude', ran: 'claude', terminal: 'host/t1' }
+  await mount()
+  await vi.waitFor(() => expect(alfred.value?.terminal).toBe('host/t1'))
+  void launchCoordinator(MAIN, 'resume').catch(() => {})
+  await vi.waitFor(() => expect(posts).toEqual([{ project: MAIN, resume: true, stopped: 'host/t1' }]))
 })
 
 it('Restart with… the agent that ran it resumes its conversation', async () => {

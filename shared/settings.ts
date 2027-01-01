@@ -31,6 +31,8 @@ export const SYNCED_SETTINGS = [
   'stopWokenCoordinators',
   // '1': the coordinators a herdr-core restart ended resume by themselves (server/utils/pmCoordinatorResume.ts), read by the server
   'resumeCoordinators',
+  // Written by the server alone, each time that setting is turned on
+  'resumeCoordinatorsPeriod',
   // Conversation
   'typewriterSpeed', 'encryptedText', 'defaultViewMode', 'copyOnSelect', 'conversationNotices',
   // Board

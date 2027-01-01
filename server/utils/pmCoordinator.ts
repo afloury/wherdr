@@ -1063,7 +1063,7 @@ export async function startCoordinatorHeld(deps: Deps, key: string, agent: Start
   const projects = await deps.store.projects()
   const ws = coordinatorKey(key, projects)
   if (ws !== key) throw new HerdrError('refused', `${key} is a member of workspace ${ws}, whose coordinator handles its tasks: it has none of its own`)
-  // One that did start after all is replaced below, never left beside this one.
+  // One that did start after all is replaced below, never left beside this one; refused while that is not known.
   await adoptLost(deps, key)
   const before = await deps.store.coordinator(key)
   const resumeAsked = agent.resume === true
