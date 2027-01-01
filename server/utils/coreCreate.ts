@@ -20,10 +20,11 @@ import { machineKey } from '../../shared/coreState'
 import { codexInstalling, codexLine } from '../../shared/codexLaunch'
 import { coreCapabilities, hasPort, type CoreCapabilities } from '../../shared/coreCapabilities'
 import { lingerOff } from '../../shared/coreState'
-import type { ChatItem, DirEntry, DirListing, MachineConfig, MachineInfo, Pane, QueuedMessage, Workspace } from '../../shared/types'
+import type { ChatItem, ChatResponse, DirEntry, DirListing, MachineConfig, MachineInfo, Pane, QueuedMessage, Workspace } from '../../shared/types'
 
 export interface CoreAdminDeps {
   call: <T>(method: string, params: object, timeout: number) => Promise<T>
+  inTurn?: <T>(terminal: string, run: (call: CoreAdminDeps['call']) => Promise<T>) => Promise<T> // `run` once the earlier writers of this terminal are done; its `call` waits no more (terminalTurns.ts)
   machines: () => MachineInfo[]
   panes: () => Pane[]
   workspaces: () => Workspace[]
@@ -31,6 +32,7 @@ export interface CoreAdminDeps {
   recent: (m: MachineInfo) => Promise<string[]>
   remember: (dir: string, m: MachineInfo) => Promise<unknown>
   chat?: (pane: Pane, since?: number) => Promise<ChatItem[] | null> // the end of an agent's conversation, on any machine (pmRead.ts), read back to `since` when given; null: not known
+  readChat?: (pane: Pane, opts: { exact: true, before?: number, until?: number }) => Promise<ChatResponse> // a page of the conversation it is in right now, naming its session (coordinatorFirst.ts)
   openJobs?: (pane: Pane, since: number) => Promise<number | null> // its background jobs started since then and still open; null: not known (pmCoordinatorRest.ts)
   ompSession?: (pane: Pane) => Promise<{ file: string | null } | null> // the session its omp is in now, on any machine (file null: cannot be kept); null: not known (pmSession.ts)
   launchWatchMs?: number // how long a new agent is watched for an immediate failure (default 2 s)
@@ -177,8 +179,8 @@ const READ_MISSES = 5
 // A send that timed out or lost core may have been typed: 'uncertain', never sent again.
 // `seen.held`, on 'dialog': a real question waits for the user (core says blocked, or
 // Claude's live trust box), not just a screen that looks like a dialog.
-// `seen.sentAt`: when it was given to core, just before.
-export async function sendFirstMessage(deps: CoreAdminDeps, address: string, text: string, seen?: { held?: boolean, sentAt?: number }): Promise<'sent' | 'skipped' | 'dialog' | 'installing' | 'uncertain'> {
+// `seen.onSend`: awaited just before it is given to core, once the earlier writers are done.
+export async function sendFirstMessage(deps: CoreAdminDeps, address: string, text: string, seen?: { held?: boolean, onSend?: () => Promise<void> }): Promise<'sent' | 'skipped' | 'dialog' | 'installing' | 'uncertain'> {
   const step = deps.pollMs ?? 500
   const end = Date.now() + (deps.readyWatchMs ?? 15000)
   let last = '', stable = 0, sawStatus = false, misses = 0
@@ -197,8 +199,11 @@ export async function sendFirstMessage(deps: CoreAdminDeps, address: string, tex
     stable = screen.trim() && screen === last ? stable + 1 : 0
     last = screen
     if (state === 'idle' ? stable >= 2 : !sawStatus && stable >= STILL_POLLS) {
-      if (seen) seen.sentAt = Date.now()
-      try { await deps.call('terminal.send', { terminal: address, text }, 30000); return 'sent' } catch (e) { return mayHaveBeenSent(e) ? 'uncertain' : 'skipped' }
+      const send = async (call: CoreAdminDeps['call']) => {
+        await seen?.onSend?.()
+        await call('terminal.send', { terminal: address, text }, 30000)
+      }
+      try { await (deps.inTurn ? deps.inTurn(address, send) : send(deps.call)); return 'sent' } catch (e) { return mayHaveBeenSent(e) ? 'uncertain' : 'skipped' }
     }
     await new Promise(r => setTimeout(r, step))
   }
