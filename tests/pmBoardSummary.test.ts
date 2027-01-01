@@ -14,7 +14,7 @@ vi.mock('../server/utils/pmStore', async importOriginal => ({ ...await importOri
 vi.mock('../server/utils/coreAdminDeps', () => ({ coreAdminDeps: () => ({ machines: () => [] }) }))
 
 const { createPmStore } = await import('../server/utils/pmStore')
-const { board } = await import('../server/utils/pmBoard')
+const { board, prStatus, waitingForTask } = await import('../server/utils/pmBoard')
 import { SUMMARY_MAX_PROJECTS, parseBoardQuery, summaryCard, summaryOf, type BoardSummary } from '../shared/pm/boardSummary'
 import { cardOf, type Board } from '../shared/pm/board'
 import { initialState, planSteps } from '../shared/pm/steps'
@@ -33,7 +33,7 @@ beforeAll(async () => {
       const t = await store.addTask({ project, title: `${kind} in ${project}`, type: 'feature', description: 'A long description only the sheet shows.' })
       const done = { state: 'working' as const, step: step({ at: 6, done: true, merged: true }) }
       await store.saveTask({ ...t, createdAt: 1_700_000_000_000 + i,
-        ...(kind === 'working' ? { state: 'working', step: step({ at: 1 }) } : {}),
+        ...(kind === 'working' ? { state: 'working', step: step({ at: 1 }), links: [{ label: 'PR', url: 'https://example.com/org/repo/pull/412' }] } : {}),
         ...(kind === 'done' ? done : {}),
         ...(kind === 'archived' ? { ...done, archived: 5000 } : {}) })
     }
@@ -49,6 +49,23 @@ const route = async () => {
   return async (query: Record<string, unknown> = {}) => handler({ query })
 }
 const ids = (cards: { id: string }[]) => cards.map(c => c.id)
+
+it('matches a PR in its own project, not a number prefix or pattern', async () => {
+  expect(await prStatus(store, 'web#412')).toMatchObject({ task: 'WEB-2', title: 'PR WEB#412', lines: ['WEB-2 · working in WEB'] })
+  expect(await prStatus(store, 'WEB#41')).toBeNull()
+  expect(await prStatus(store, 'WEB#.*')).toBeNull()
+})
+
+it('lists only dependants released by Mark done, in board order', async () => {
+  const tasks = (await store.tasks()).map(t => {
+    if (t.id === 'WEB-1') return { ...t, after: 'API-2, OPS-3', order: 1 }
+    if (t.id === 'OPS-1') return { ...t, after: 'API-2' }
+    if (t.id === 'API-1') return { ...t, after: 'API-2, WEB-1' }
+    if (t.id === 'WEB-2') return { ...t, mergeAfter: 'API-2' }
+    return t
+  })
+  expect(await waitingForTask({ tasks: async () => tasks }, 'API-2')).toEqual({ start: ['WEB-1', 'OPS-1'], merge: ['WEB-2'] })
+})
 
 describe('the query', () => {
   const refused = (q: Record<string, unknown>) => (parseBoardQuery(q) as { refused?: string }).refused
