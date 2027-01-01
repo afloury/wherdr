@@ -1,7 +1,8 @@
 // WHR-202: a `task <ID>` line of a `wherdr` block shows the task's live card
 // (read on its own), and a tap opens its sheet over the conversation. Parsed with
 // marked (the renderer md() installs): happy-dom cannot run DOMPurify, see ChatMarkdownSvg.
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
+import ChatTaskCard from '~/components/ChatTaskCard.vue'
 import { mountSuspended, registerEndpoint } from '@nuxt/test-utils/runtime'
 import { marked } from 'marked'
 import { useRouter } from '#app'
@@ -10,7 +11,12 @@ import { md } from '~/utils/markdown'
 import type { Card } from '#shared/pm/board'
 
 const card = { id: 'CO-4', shown: 'CO-4', project: 'co', title: 'Fix login redirect', column: 'merge', phase: 'working', holder: 'none', yourTurn: 'Look at the screenshots, then merge', state: { yourTurn: { reason: 'user' } }, userLabel: 'Merge' } as unknown as Card
-registerEndpoint('/api/pm/archived', e => ({ card: new URL(e.path, 'http://x').searchParams.get('id') === 'CO-4' ? card : null }))
+const reads: string[] = []
+registerEndpoint('/api/pm/archived', e => {
+  const id = new URL(e.path, 'http://x').searchParams.get('id')!
+  reads.push(id)
+  return { card: id === 'CO-9' ? null : { ...card, id } }
+})
 
 it('shows each task line as its live card, and a tap opens its sheet', async () => {
   md('')
@@ -27,3 +33,30 @@ it('shows each task line as its live card, and a tap opens its sheet', async () 
   w.unmount()
   await useRouter().replace('/')
 }, 40000)
+
+it('shares one visible-page poll and refreshes only the tasks still displayed', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+  reads.length = 0
+  const a = await mountSuspended(ChatTaskCard, { props: { id: 'CO-6' } })
+  const b = await mountSuspended(ChatTaskCard, { props: { id: 'CO-6' } })
+  try {
+    await vi.waitFor(() => expect(b.text()).toContain('Fix login redirect'))
+    hidden.mockReturnValue(true)
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(reads).toEqual(['CO-6'])
+    hidden.mockReturnValue(false)
+    await vi.advanceTimersByTimeAsync(15_000)
+    await vi.waitFor(() => expect(reads).toEqual(['CO-6', 'CO-6']))
+    a.unmount()
+    await b.setProps({ id: 'CO-8' })
+    await vi.waitFor(() => expect(b.text()).toContain('Fix login redirect'))
+    taskChanged()
+    await vi.waitFor(() => expect(reads.slice(2)).toEqual(['CO-8', 'CO-8']))
+  } finally {
+    if (a.exists()) a.unmount()
+    b.unmount()
+    hidden.mockRestore()
+    vi.useRealTimers()
+  }
+})

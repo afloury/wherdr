@@ -10,20 +10,22 @@ import type { BoardSummary } from '#shared/pm/boardSummary'
 const route = useRoute()
 const id = computed(() => (route.path !== BOARD_PATH && typeof route.query.task === 'string' ? route.query.task : null))
 const data = ref<BoardSummary | null>(null)
-const load = () => { if (id.value) readCard(id.value); return api<BoardSummary>('/api/pm/board?view=summary').then((b) => { data.value = b }, () => {}) }
-let timer: ReturnType<typeof setInterval> | undefined
-watch(id, (v) => {
-  clearInterval(timer)
+let latest = 0
+const load = () => {
+  const n = ++latest
+  return api<BoardSummary>('/api/pm/board?view=summary').then((b) => { if (n === latest) data.value = b }, () => {})
+}
+watch(id, (v, _, cleanup) => {
   if (!v) return
   load()
-  timer = setInterval(() => { if (!document.hidden) load() }, 10_000)
+  const timer = setInterval(() => { if (!document.hidden) { readCard(v); load() } }, 10_000)
+  cleanup(() => { latest++; clearInterval(timer) })
 }, { immediate: true })
 watch(taskSheetTick, () => { if (id.value) load() })
 watchTaskAgents()
-onBeforeUnmount(() => clearInterval(timer))
 
 // By any key its project had, archived ones too.
-const whole = useArchivedCard(() => id.value, () => true)
+const whole = useArchivedCard(() => id.value, 'sheet')
 // Until it is read, the sheet opens at once on its title, id and badge (cardHead).
 const card = computed(() => whole.value ?? (id.value ? cardHead(id.value, data.value?.cards) : null))
 const pane = computed(() => (card.value?.terminal ? herdrState.value?.panes.find(p => p.coreAddress === card.value!.terminal) : undefined))
