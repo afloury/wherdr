@@ -168,7 +168,12 @@ export async function advanceTick(deps: PmLaunchDeps, now = Date.now()) {
     if (isNeedsHuman(said)) { if (await needsHumanReport(deps, run, said!, now).then(() => true, () => false)) await clearSignal(deps, run.terminal!); continue }
     if (said !== 'done' && !isNoChange(said)) continue
     // Cleared once handled; a failure leaves it for the next tick.
-    if (await signal(deps, run, now, said === 'done' ? undefined : said).then(() => true, () => false)) await clearSignal(deps, run.terminal!)
+    try {
+      await signal(deps, run, now, said === 'done' ? undefined : said)
+      await clearSignal(deps, run.terminal!)
+    } catch (e) {
+      await noteTaskError(store, run.task, e)
+    }
   }
   const limited = await readLimits(deps, alive, now).catch(() => new Set<string>())
   // One task's error is logged on it, once, and never stops the others' pass.
@@ -186,8 +191,14 @@ async function signal(deps: PmLaunchDeps, run: Run, now: number, noChange?: stri
   const sep = `${READ_SEP}-${randomUUID()}`
   const r = await exec(deps, c.on, SIGNAL_READ_SCRIPT, [run.worktree, run.branch, files.note, files.verdict, c.task.base ?? '', files.before, sep])
   const read = parseRead(r.out, sep)
-  // The worker rewrote its report file: the earlier rounds go back on top.
-  if (read.rewrote && run.role === 'worker') await exec(deps, c.on, 'printf \'%s\\n\' "$2" > "$1"', [files.note, read.whole!])
+  // Send the combined report on stdin (it can exceed the argument limit).
+  // Keep the worker's new round intact for the next tick if the write fails.
+  if (read.rewrote && run.role === 'worker') {
+    const write = await exec(deps, c.on, `tmp=$(mktemp "$1.XXXXXX") || exit 1
+trap 'rm -f "$tmp"' EXIT
+cat > "$tmp" && mv -f "$tmp" "$1"`, [files.note], `${read.whole}\n`)
+    if (write.code !== 0) throw new Error(`Could not restore the worker's report: ${write.err || (write.timedOut ? 'timed out' : `exit ${write.code}`)}`)
+  }
   const tell = (text: string) => deps.call('terminal.send', { terminal: run.terminal, text: showIds([c.p], text) }, 30000)
   const claim = noChange === undefined ? undefined : await noChangeClaim(deps, c, run, read, noChange)
   if (claim && 'refused' in claim) return void await Promise.all([tell(claim.refused), deps.store.logTask(c.task, 'engine', `${step?.id ?? 'step'}: ${claim.refused}`)])
