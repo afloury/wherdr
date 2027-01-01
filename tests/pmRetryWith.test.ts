@@ -4,6 +4,7 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import { execFile, spawn } from 'node:child_process'
 import { promisify } from 'node:util'
+import { once } from 'node:events'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CoreError } from '../server/utils/core'
@@ -15,7 +16,7 @@ import { reviveWorker } from '../server/utils/pmRelease'
 import { resumeTask, stopTask } from '../server/utils/pmStop'
 import { watchAgents } from '../server/utils/pmWatchdog'
 import { onEvent } from '../shared/pm/steps'
-import { CODEX_OPEN_SCRIPT } from '../shared/pm/release'
+import { CODEX_OPEN_SCRIPT, codexWorker } from '../shared/pm/release'
 import { PROCS_SCRIPT } from '../shared/pm/procs'
 import { reviewerPlan, taskPlan, type Run, type Task } from '../shared/pm/run'
 import { retryPlan, sameTalk } from '../shared/pm/retryWith'
@@ -75,7 +76,7 @@ describe('retryWith on the server', () => {
   beforeEach(async () => { dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pm-retry-')) })
   afterEach(() => { quotas.q = null; return fs.rm(dir, { recursive: true, force: true }) })
 
-  async function setup(t: Template, opts: { kill?: () => Promise<unknown>, run?: (n: number) => unknown, list?: () => unknown, send?: () => void, exit?: (n: number) => boolean, out?: (s: string) => string | undefined } = {}) {
+  async function setup(t: Template, opts: { kill?: () => Promise<unknown>, run?: (n: number) => unknown, list?: () => unknown, send?: () => void, exit?: (n: number) => boolean, out?: (s: string, args: string[]) => string | undefined } = {}) {
     const store = createPmStore(path.join(dir, String(++n)))
     await store.setEnabled(true)
     await store.saveTemplate(t)
@@ -88,14 +89,14 @@ describe('retryWith on the server', () => {
         const [, , script, , ...args] = p.argv as string[]
         const out = script!.includes('command -v') ? 'claude\ncodex\nomp' : script!.includes('$HOME') && !script!.includes('.omp') ? '/home/u' : ''
         if (p.input) files[args[0]!] = Buffer.from(p.input as string, 'base64').toString()
-        return { code: 0, stdout: Buffer.from(opts.out?.(script!) ?? out).toString('base64') }
+        return { code: 0, stdout: Buffer.from(opts.out?.(script!, args) ?? out).toString('base64') }
       }
       if (method === 'terminal.run') {
         lines.push(String(p.line))
         await opts.run?.(lines.length)
         return { address: `m1/t${lines.length}` }
       }
-      if (method === 'terminal.list') return { terminals: [...extra, ...(await store.runs()).filter(r => r.state !== 'ended' && r.terminal).map(r => ({ address: r.terminal, labels: { 'wherdr.install': install, 'wherdr.task': r.task, 'wherdr.run': r.id, 'wherdr.role': r.role, ...(done.has(r.terminal!) ? { 'wherdr.report': 'done' } : {}) }, state: 'running', status: status[r.terminal!] }))] }
+      if (method === 'terminal.list') return { terminals: [...extra, ...(await store.runs()).filter(r => r.state !== 'ended' && r.terminal && !extra.some(x => x.address === r.terminal)).map(r => ({ address: r.terminal, labels: { 'wherdr.install': install, 'wherdr.task': r.task, 'wherdr.run': r.id, 'wherdr.role': r.role, ...(done.has(r.terminal!) ? { 'wherdr.report': 'done' } : {}) }, state: 'running', status: status[r.terminal!] }))] }
       if (method === 'machine.list' && opts.list) return opts.list()
       if (method === 'terminal.send') {
         sent.push(`${p.terminal}: ${p.text}`)
@@ -104,6 +105,7 @@ describe('retryWith on the server', () => {
       if (method === 'terminal.kill') {
         await opts.kill?.()
         killed.push(String(p.terminal))
+        extra.splice(0, extra.length, ...extra.filter(x => x.address !== p.terminal))
       }
       if (method === 'terminal.get' && opts.out) return { state: 'running', pid: 41 }
       if (method === 'terminal.get' && opts.exit?.(lines.length)) return { state: 'finished', exit_code: 1 }
@@ -380,8 +382,8 @@ describe('retryWith on the server', () => {
     await thrice(s)
     s.status['m1/t1'] = 'idle'
     await advanceTick(s.deps)
-    const late = (await s.workers()).at(-1)!
-    return { ...s, late, show: (more = {}) => { s.extra.splice(0, 1, { address: 'm1/late', labels: { 'wherdr.install': '', 'wherdr.task': 'DM-1', 'wherdr.run': late.id, 'wherdr.role': 'worker' }, state: 'running', ...more }) } }
+    const late = (await s.workers()).at(-1)!, install = await s.store.install()
+    return { ...s, late, show: (more = {}) => { s.extra.splice(0, 1, { address: 'm1/late', labels: { 'wherdr.install': install, 'wherdr.task': 'DM-1', 'wherdr.run': late.id, 'wherdr.role': 'worker' }, state: 'running', ...more }) } }
   }
   const reviewers = async (s: Awaited<ReturnType<typeof setup>>) => (await s.store.runs()).filter(r => r.role === 'reviewer' && r.state !== 'ended')
 
@@ -458,14 +460,42 @@ describe('retryWith on the server', () => {
     forgetMemory('m1')
   })
 
-  it('a Codex worker goes on in the one conversation its own process has open, else it is kept and the task waits', async () => {
+  it('one the watchdog found, that a stop could not end, keeps its receipt: ended before the review starts', async () => {
+    let refuse = false
+    const s = await lostStart(async () => { if (refuse) throw new CoreError('timeout', 'no answer') })
+    s.show()
+    await watchAgents(s.deps, async () => [], Date.now() + 61_000)
+    expect((await s.workers()).at(-1)).toMatchObject({ id: s.late.id, terminal: 'm1/late', pending: s.late.pending })
+    refuse = true
+    await stopTask(s.deps, 'DM-1', user, 'wait', 'user')
+    await resumeTask(s.deps, 'DM-1', 'as-is', user, 'user')
+    await advanceTick(s.deps)
+    await advanceTick(s.deps)
+    expect([s.killed.includes('m1/late'), await reviewers(s)]).toEqual([false, []])
+    expect((await s.log()).join()).toContain('could not end the worker (no answer): tried again before anything else starts')
+    refuse = false
+    await advanceTick(s.deps)
+    expect([s.killed.at(-1), (await reviewers(s)).length]).toEqual(['m1/late', 1])
+  })
+
+  it('a Codex worker goes on in the one conversation its own Codex writes, else it is kept and the task waits', async () => {
     const a = '0a000000-0000-4000-8000-000000000001', b = '0a000000-0000-4000-8000-000000000002'
-    for (const open of [a, '', `${a}\n${b}`]) {
+    // The processes under its terminal's first one (41), and the conversations each has open.
+    const cases: [string[], Record<string, string>][] = [
+      [['41 1 codex'], { 41: a }],
+      [['41 1 node', '42 41 codex', '43 42 sh'], { 42: a, 43: b }], // npm's launcher
+      [['41 1 codex'], {}],
+      [['41 1 codex'], { 41: `${a}\n${b}` }],
+      [['41 1 codex', '42 41 sh'], { 42: b }], // a command it started has another's open
+      [['41 1 sh', '42 41 sh'], { 42: a }], // no Codex seen
+    ]
+    for (const [i, [procs, open]] of cases.entries()) {
+      const ps = procs.map(l => l.split(' ')).map(([pid, ppid, comm]) => `p${pid}\nP${ppid}\ng41\nc${comm}`).join('\n')
       // The newest conversation that read the same instructions file is another's.
-      const out = (t: string) => (t === CODEX_OPEN_SCRIPT ? open : t === PROCS_SCRIPT ? 'p41\nP1\ng41\nccodex' : t.includes('-mmin') ? b : undefined)
+      const out = (t: string, args: string[]) => (t === CODEX_OPEN_SCRIPT ? open[args[0]!] ?? '' : t === PROCS_SCRIPT ? ps : t.includes('-mmin') ? b : undefined)
       const s = await setup(flow({ retryWith: { model: 'gpt-strong' } }, { agent: 'codex', model: 'gpt-base', reviewModel: 'gpt-review' }), { out })
       await thrice(s)
-      if (open === a) {
+      if (i < 2) {
         expect(await s.live()).toMatchObject({ model: 'gpt-strong', session: a })
         expect(s.lines[1]).toContain(a)
         continue
@@ -475,13 +505,25 @@ describe('retryWith on the server', () => {
     }
   })
 
-  it('reads the conversations open in a process, and no other', async () => {
+  it('the Codex of a terminal is the one no other Codex started, and only when it is the only one', () => {
+    const ps = (...l: [number, number, string][]) => l.map(([pid, ppid, comm]) => ({ pid, ppid, comm }))
+    expect(codexWorker(ps([41, 1, 'node'], [42, 41, '/opt/bin/codex'], [43, 42, 'codex'], [44, 42, 'sh']), 41)).toBe(42)
+    expect(codexWorker(ps([41, 1, 'sh'], [42, 41, 'codex'], [43, 41, 'codex']), 41)).toBeUndefined()
+    expect(codexWorker(ps([41, 1, 'sh'], [42, 1, 'codex']), 41)).toBeUndefined()
+  })
+
+  it('reads the conversation a process writes, not one it only reads', async () => {
     const id = '0a000000-0000-4000-8000-000000000003', f = path.join(dir, `rollout-2026-01-01T00-00-00-${id}.jsonl`)
     await fs.writeFile(f, '{}')
-    const p = spawn('sh', ['-c', 'exec 3<"$1"; echo up; read x', 'sh', f], { stdio: ['pipe', 'pipe', 'ignore'] })
-    await new Promise(ok => p.stdout.once('data', ok))
-    const read = async (...pids: number[]) => (await promisify(execFile)('sh', ['-c', CODEX_OPEN_SCRIPT, 'sh', ...pids.map(String)])).stdout.trim()
-    expect([await read(p.pid!), await read(process.pid)]).toEqual([id, ''])
-    p.kill()
+    const hold = async (how: string) => {
+      const p = spawn('sh', ['-c', `exec 3${how}"$1"; echo up; read x`, 'sh', f], { stdio: ['pipe', 'pipe', 'ignore'] })
+      await once(p.stdout, 'data')
+      return p
+    }
+    const writes = await hold('>>'), reads = await hold('<')
+    const read = async (pid: number) => (await promisify(execFile)('sh', ['-c', CODEX_OPEN_SCRIPT, 'sh', String(pid)])).stdout.trim()
+    expect([await read(writes.pid!), await read(reads.pid!), await read(process.pid)]).toEqual([id, '', ''])
+    writes.kill()
+    reads.kill()
   })
 })

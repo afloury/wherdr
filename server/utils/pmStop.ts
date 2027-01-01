@@ -63,6 +63,8 @@ export async function endAgents(deps: Pick<PmLaunchDeps, 'store' | 'call'> & Par
     // Its start not confirmed: its receipt stays, and the engine ends it once it shows (pmAdvance.ts settleStarts).
     if (r.pending !== undefined && !r.terminal) { saved = await store.logTask(saved, 'engine', `the ${r.role}'s start is not confirmed yet: it is ended if it shows up`); continue }
     const err = r.terminal ? await killTerminal(deps, r.terminal).then(() => '', (e: Error) => e.message) : ''
+    // Not confirmed either, and still there: its receipt stays too, so that nothing starts beside it before it is ended (settleStarts tries again).
+    if (err && r.pending !== undefined) { saved = await store.logTask(saved, 'engine', `could not end the ${r.role} (${err}): tried again before anything else starts`); continue }
     await store.saveRun({ ...r, state: 'ended', endedBy, ...(endedBy === 'released' ? { endedAt: Date.now() } : {}), ...extra })
     saved = await store.logTask(saved, 'engine', err ? `could not end the ${r.role} (${err}): close its terminal by hand` : `ended the ${r.role} (${r.program} ${r.model})${why}; its worktree stays`)
   }
