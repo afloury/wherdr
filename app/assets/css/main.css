@@ -627,6 +627,7 @@ body.short-bottom { --safe-bottom: 0px; }
   border: 1px solid var(--line-strong); font: 400 12px/1.4 var(--mono); color: var(--text-3);
 }
 .settings-group .update-banner { margin: 12px 0; }
+.settings-group .usage-history-setting { margin: 14px 0; }
 /* WHERDR_TRUSTED_NETWORKS=any: the warning keeps the banner's frame, in rose. */
 .open-network-banner { margin-top: 0; border-color: color-mix(in srgb, var(--rose) 55%, transparent); }
 .settings-group .open-network-banner { margin: 12px 0 0; }

@@ -233,6 +233,20 @@ conversation stays open on the tabs that show its project. The board follows the
 its picker is on *Follow machine tab* ([Board](project-management.md#board)); notifications stay
 global.
 
+#### Usage history
+
+Off by default. With *Show memory and CPU usage on coordinators* on, *Usage history*, under that
+switch, keeps the memory and CPU of each coordinator and task, with its machine, for 7, 14 or 30
+days. The usage window then has **Now** and **History**: what used the most memory or CPU over 24
+hours, 7 days or 30 days (when more than 7 are kept), in every project. Tap a coordinator's figures,
+then **History**; a coordinator with nothing running shows **History** in place of its figures.
+
+wherdr saves the figures it already reads once a minute, as one average and one peak every 5
+minutes, in `DATA_DIR/usage-history/`: at most 2 MB a day (about 10 MB for 30 days with 30 agents
+always at work), only ids, machine names, numbers and times. Older days are deleted by themselves;
+choosing fewer days deletes the older ones within a minute. Off, or with the figures on coordinators
+turned off, nothing more is saved, and the days already saved are deleted as they pass 30 days.
+
 ### Tasks to review
 
 Under Alfred (and the project tabs) and *Needs you now*, above the coordinators, while something waits for you on the tab's projects, one **Tasks to

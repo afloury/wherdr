@@ -1,10 +1,11 @@
 // One look per machine and minute: it raises the running runs' memory peaks
 // (pmPeaks.ts) and, with Show memory and CPU usage on coordinators on, also keeps
 // what each coordinator and its tasks' agents take there (shared/pm/usage.ts).
-// In memory only: after a restart, nothing shows until the first look.
+// Only the optional history is saved (pmUsageHistory.ts).
 import { PEAK_SCRIPT } from '../../shared/pm/peaks'
 import { MAIN } from '../../shared/pm/coordinator'
 import { CPU_WINDOW_MS, USAGE_SCRIPT, attribute, byLine, coresOf, cpuSince, lookTimes, parseLook, usageTotal, type CpuSpan, type LookProc, type LookTimes, type UsageApart, type UsageDetail, type UsageLine } from '../../shared/pm/usage'
+import { usageHistoryDays } from '../../shared/pm/usageHistory'
 import { coordinatorKey, handledBy } from '../../shared/pm/workspace'
 import type { Task } from '../../shared/pm/run'
 import { HerdrError } from './herdr'
@@ -12,6 +13,7 @@ import { readSettings } from './settings'
 import { exec, runOn, type PmLaunchDeps } from './pmLaunch'
 import { raisePeaks } from './pmPeaks'
 import type { PmStore } from './pmStore'
+import type { UsageRecorder } from './pmUsageHistory'
 
 // A machine online whose look fails keeps its figures this long.
 const STALE_MS = 3 * 60_000
@@ -29,10 +31,12 @@ export const forgetUsage = () => looks.clear()
 
 const lineId = (l: Line) => `${l.project} ${l.task ?? ''} ${l.role ?? ''}`
 
-export async function sampleUsage(deps: PmLaunchDeps, now = Date.now(), settings: typeof readSettings = readSettings) {
+export async function sampleUsage(deps: PmLaunchDeps, now = Date.now(), settings: typeof readSettings = readSettings, history?: Pick<UsageRecorder, 'tick' | 'record'>) {
   const { store } = deps
+  const set = await settings(), days = usageHistoryDays(set)
+  history?.tick(now, days)
   if (!(await store.enabled())) return forgetUsage()
-  const shown = (await settings()).coordinatorUsage === '1'
+  const shown = set.coordinatorUsage === '1'
   if (!shown) forgetUsage()
   const machines = deps.machines()
   const hostOf = (key: string) => machines.find(m => m.key === key)?.baseKey ?? key
@@ -114,6 +118,10 @@ export async function sampleUsage(deps: PmLaunchDeps, now = Date.now(), settings
       ...here.map((a, i) => measured(a.line, mine[i]!)),
       ...[...trees.values()].flatMap((t, i) => (left[i]!.length ? [measured({ project: t.project, task: t.id, machine: labelOf(host) }, left[i]!)] : [])),
     ]
+    if (days && history) {
+      const ms = last && now - prev!.at! <= STALE_MS ? now - prev!.at! : undefined
+      history.record(now, lines.map((l, i) => ({ id: l.task ?? l.project, machine: l.machine, mb: l.mb!, secs: uses[i]!.secs })), ms)
+    }
     looks.set(host, {
       at: now,
       times: lookTimes(procs, last),

@@ -29,6 +29,8 @@ export const SYNCED_SETTINGS = [
   'coordinatorOrder',
   // '1': each row shows the memory and CPU it and its tasks use, read each minute (server/utils/pmUsage.ts), read by the server
   'coordinatorUsage',
+  // Days of that use kept: '7', '14' or '30'; anything else: none (usageHistoryDays in shared/pm/usageHistory.ts), read by the server
+  'usageHistoryDays',
   // '1': a wake starts a stopped coordinator, which stops again after it (stopsWoken in shared/pm/autopilot.ts), read by the server
   'stopWokenCoordinators',
   // Conversation

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { PEAK_SCRIPT, parsePeaks } from '../shared/pm/peaks'
 import { USAGE_SCRIPT, coresOf, cpuSince, lookTimes, parseLook, type LookProc } from '../shared/pm/usage'
 import { forgetUsage, sampleUsage, usageDetail, usageOf } from '../server/utils/pmUsage'
@@ -60,6 +60,7 @@ function world() {
     exited: [] as number[], // of host-a's processes
     detail: (key: string, now: number) => usageDetail(deps.store, key, now),
     look: (now: number) => sampleUsage(deps, now, async () => (w.setting ? { coordinatorUsage: w.setting } : {})),
+    deps: () => deps,
   }
   const store = {
     enabled: async () => w.enabled,
@@ -101,6 +102,31 @@ it('takes a process\'s share of the memory, else its RSS, and leaves out one gon
 })
 
 describe('the sampler', () => {
+  it('records each good look once, without processor time across a gap, and ticks even when disabled', async () => {
+    const w = world(), history = { tick: vi.fn(), record: vi.fn() }
+    const look = (now: number) => sampleUsage(w.deps(), now, async () => ({ coordinatorUsage: w.setting, usageHistoryDays: '7' }), history)
+    cpu.set(20, 10)
+    await look(0)
+    cpu.set(20, 40)
+    w.fails = true
+    await look(60_000)
+    w.fails = false
+    await look(240_000)
+    w.setting = '0'
+    await look(300_000)
+    w.enabled = false
+    await look(360_000)
+    expect(history.tick.mock.calls).toEqual([[0, 7], [60_000, 7], [240_000, 7], [300_000, 0], [360_000, 0]])
+    expect(history.record).toHaveBeenCalledTimes(5)
+    expect(history.record).toHaveBeenCalledWith(60_000, [
+      { id: 'DEMO', machine: 'host-a', mb: 1000, secs: 30 },
+      { id: 'DEMO-2', machine: 'host-a', mb: 750, secs: undefined },
+      { id: 'DEMO-2', machine: 'host-a', mb: 360, secs: undefined },
+      { id: 'DEMO-1', machine: 'host-a', mb: 130, secs: undefined },
+    ], 60_000)
+    expect(history.record).toHaveBeenCalledWith(240_000, [expect.objectContaining({ id: 'LIB-1', machine: 'laptop', mb: 750 })], undefined)
+  })
+
   it('counts each process once: agents with all they started, what a task left running, nothing of the user\'s', async () => {
     const w = world()
     expect(usageOf(['DEMO'], 0)).toBeUndefined()

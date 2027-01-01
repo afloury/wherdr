@@ -144,7 +144,14 @@ const sub = (c: CoordinatorView) => {
 const usageOf = (c: CoordinatorView) => (coordinatorUsage.value ? c.usage : undefined)
 const usageFor = ref<CoordinatorView | null>(null)
 const usageOpen = computed({ get: () => !!usageFor.value && coordinatorUsage.value, set: (v) => { if (!v) usageFor.value = null } })
-const openUsage = (c: CoordinatorView) => { if (!dnd.swallowClick()) usageFor.value = c }
+// While a history is kept, a row with nothing running still leads to it.
+const pastOnly = (c: CoordinatorView) => !c.main && !usageOf(c) && coordinatorUsage.value && !!usageHistoryDaysSetting.value
+const usagePast = ref(false)
+function openUsage(c: CoordinatorView) {
+  if (dnd.swallowClick()) return
+  usagePast.value = pastOnly(c)
+  usageFor.value = c
+}
 const startError = (c: CoordinatorView) => coordinatorStartErrors.value[c.project]
 const state = (c: CoordinatorView) => (busy.value === c.project ? tl('Starting…', 'Lancement…') : sub(c))
 // Its state square, as on agent cards: hollow grey while stopped or not started.
@@ -283,7 +290,7 @@ onUnmounted(() => clearInterval(timer))
         <template #item-label="{ item }"><UTooltip :text="item.tip" :content="{ side: 'right' }"><span class="pick-option">{{ item.label }}</span></UTooltip></template>
       </UDropdownMenu>
     </h2>
-    <p v-if="!visible.length" class="muted coord-none" data-testid="coordinators-none">{{ SHOW[coordinatorsShow].none }}</p>
+    <p v-if="!visible.length" class="muted coord-none" data-testid="coordinators-none">{{ SHOW[coordinatorsShow].none }} <UButton v-if="rows.some(pastOnly)" color="neutral" variant="link" class="hit-44" data-testid="coordinators-history" @click="openUsage(rows.find(pastOnly)!)">{{ tl('Usage history') }}</UButton></p>
     <div v-else ref="list" class="card-list coord-box" :class="{ dragging: !!dnd.drag.value }">
       <div
         v-for="{ c, chips } in shownChips" :key="c.project" class="coord-item press-row" :class="{ sel: selected(c), moving: dnd.drag.value?.id === c.project }" :data-order-id="c.project"
@@ -312,6 +319,10 @@ onUnmounted(() => clearInterval(timer))
           v-if="usageOf(c) && renaming !== c.project" type="button" class="coord-usage" data-testid="coordinator-usage"
           :title="usageText(usageOf(c)!)" :aria-label="tl(`Memory and CPU of ${coordinatorName(c)}: ${usageText(usageOf(c)!)}`)" @click="openUsage(c)"
         ><span v-for="l in usageLines(usageOf(c)!)" :key="l.is" :class="l.is">{{ l.text }}</span></button>
+        <button
+          v-else-if="pastOnly(c) && renaming !== c.project" type="button" class="coord-usage" data-testid="coordinator-usage"
+          :aria-label="tl(`Memory and CPU history of ${coordinatorName(c)}`)" @click="openUsage(c)"
+        >{{ tl('History') }}</button>
         <WorkspaceCounts v-if="countsOf(c) && renaming !== c.project" :counts="countsOf(c)!" only="waiting" class="coord-needs" @open="ids => openWaiting(ids, c.project, !c.workspace)" />
         </div>
         <template v-if="c.workspace && hasStrip(c)">
@@ -344,7 +355,7 @@ onUnmounted(() => clearInterval(timer))
 
   <ProjectGroupSheet v-model:open="groupingOpen" :project="grouping?.project ?? ''" :name="grouping ? coordinatorName(grouping) : ''" />
 
-  <CoordinatorUsageSheet v-model:open="usageOpen" :project="usageFor?.project ?? ''" :name="usageFor ? coordinatorName(usageFor) : ''" />
+  <CoordinatorUsageSheet v-model:open="usageOpen" :project="usageFor?.project ?? ''" :name="usageFor ? coordinatorName(usageFor) : ''" :past="usagePast" />
 
   <AppSheet v-model:open="stoppedOpen" :title="stopped ? coordinatorName(stopped) : ''">
     <div class="sheet-form coord-stopped" data-testid="coordinator-stopped">

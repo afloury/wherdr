@@ -16,7 +16,7 @@
 // 5 minutes, the processes left in the worktrees of tasks with no live agent
 // are killed (pmProcs.ts). A merge cut by the last restart goes on
 // (resumeMerges), coordinators' first messages cut by it are typed (resumeFirst),
-// and a shutdown first waits a little for a merge that runs.
+// and shutdown saves the last usage interval and waits a little for a merge.
 import { coreAdminDeps } from '../utils/coreAdminDeps'
 import { reconcileRuns } from '../utils/pmLaunch'
 import { recoverMoves } from '../utils/pmMove'
@@ -36,6 +36,7 @@ import { mergesSettled } from '../utils/pmActions'
 import { sweepOrphans } from '../utils/pmProcs'
 import { summaryTick } from '../utils/pmSummary'
 import { sampleUsage } from '../utils/pmUsage'
+import { usageHistory } from '../utils/pmUsageHistory'
 import { Holds } from '../utils/pmHold'
 import { runOnState } from '../utils/pmOnState'
 import { resumeFirst } from '../utils/coordinatorFirst'
@@ -103,11 +104,12 @@ export default defineNitroPlugin((nitroApp) => {
   const moves = every('moves', 30_000, () => recoverMoves({ ...coreAdminDeps(), store: pmStore() }))
   const automations = every('automations', 30_000, () => automationTick({ ...coreAdminDeps(), store: pmStore() }))
   const summaries = every('summaries', 60_000, () => summaryTick({ store: pmStore() }))
-  const usage = every('usage', 60_000, () => sampleUsage({ ...coreAdminDeps(), store: pmStore() }))
+  const usage = every('usage', 60_000, () => sampleUsage({ ...coreAdminDeps(), store: pmStore() }, undefined, undefined, usageHistory()))
   const resumes = every('resume-at-reset', 30_000, () => resumeAtReset().tick(getState()))
   const orphans = every('orphans', 300_000, () => sweepOrphans({ ...coreAdminDeps(), store: pmStore() }))
   nitroApp.hooks.hook('close', async () => {
     clearInterval(timer); clearInterval(wakes); clearInterval(mechanic); clearInterval(decisions); clearInterval(needsHuman); clearInterval(moves); clearInterval(automations); clearInterval(summaries); clearInterval(usage); clearInterval(orphans); clearInterval(resumes)
+    await usageHistory().close()
     await mergesSettled(MERGE_WAIT_MS)
   })
 })

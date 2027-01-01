@@ -5,8 +5,15 @@
 import type { UsageDetail, UsageLine, UsageTotal } from '#shared/pm/usage'
 import { gb } from '#shared/pm/memory'
 
-const props = defineProps<{ project: string, name: string }>()
+// past: opens on History (nothing runs to show now).
+const props = defineProps<{ project: string, name: string, past?: boolean }>()
 const open = defineModel<boolean>('open', { default: false })
+const view = ref('now')
+const views = [{ label: tl('Now'), value: 'now' }, { label: tl('History'), value: 'history' }]
+watch([open, usageHistoryDaysSetting], ([visible, days]) => {
+  if (!visible || !days) view.value = 'now'
+})
+watch(open, (v) => { if (v && props.past && usageHistoryDaysSetting.value) view.value = 'history' }, { immediate: true })
 const detail = ref<UsageDetail | null>(null)
 const error = ref('')
 let asked = 0
@@ -28,16 +35,16 @@ function retry() {
   void load()
 }
 let timer: ReturnType<typeof setInterval> | undefined
-watch([open, () => props.project], ([v]) => {
+watch([open, () => props.project, view], ([v]) => {
   clearInterval(timer)
   asked++
-  if (!v) return
+  if (!v || view.value !== 'now') return
   detail.value = null
   error.value = ''
   void load()
   timer = setInterval(() => { if (pageVisible.value) void load() }, 30_000)
 }, { immediate: true })
-watch(pageVisible, (v) => { if (v && open.value) void load() })
+watch(pageVisible, (v) => { if (v && open.value && view.value === 'now') void load() })
 onBeforeUnmount(() => clearInterval(timer))
 
 // The coordinator's own line, then the lines of each task together (sorted by the server, byLine).
@@ -46,11 +53,6 @@ const groups = computed(() => {
   for (const l of detail.value?.lines ?? []) by.set(l.task ?? '', [...by.get(l.task ?? '') ?? [], l])
   return [...by]
 })
-const badge = (id: string) => {
-  const i = id.lastIndexOf('-')
-  const project = projectBadgeOf(id.slice(0, i))
-  return { text: `${project?.label ?? id.slice(0, i)}${id.slice(i)}`, color: project?.color }
-}
 const who = (l: UsageLine) => !l.task ? tl('Coordinator') : l.role === 'worker' ? tl('Worker') : l.role === 'reviewer' ? tl('Reviewer') : tl('Left running')
 const seenAt = (at: number) => new Date(at).toDateString() === new Date().toDateString()
   ? new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
@@ -63,7 +65,9 @@ const figures = (u: UsageLine | UsageTotal) => (u.mb === undefined && u.offline 
 <template>
   <AppSheet v-model:open="open" :title="tl(`${name} · Usage`)">
     <div class="usage" data-testid="usage-sheet">
-      <template v-if="!detail && !error">
+      <SettingsChoice v-if="usageHistoryDaysSetting" v-model="view" class="usage-view" :label="tl('Usage')" :items="views" />
+      <LazyUsageHistory v-if="view === 'history'" />
+      <template v-else-if="!detail && !error">
         <USkeleton v-for="i in 3" :key="i" class="usage-skel" />
       </template>
       <p v-else-if="!detail" class="usage-note">{{ error }} <UButton color="neutral" variant="link" @click="retry">{{ t('Try again') }}</UButton></p>
@@ -76,7 +80,7 @@ const figures = (u: UsageLine | UsageTotal) => (u.mb === undefined && u.offline 
         </p>
         <div v-for="[task, lines] in groups" :key="task" class="usage-group">
           <button v-if="task" type="button" class="usage-task" data-testid="usage-task" @click="openTaskSheet(task)">
-            <ProjectBadge :text="badge(task).text" :color="badge(task).color" /><span>{{ lines.find(l => l.title)?.title }}</span>
+            <ProjectBadge v-bind="taskBadgeOf(task)" /><span>{{ lines.find(l => l.title)?.title }}</span>
           </button>
           <p v-for="(l, i) in lines" :key="i" class="usage-row" :class="{ own: !task }" data-testid="usage-line">
             <span>{{ who(l) }} <small>{{ l.machine }}<template v-if="l.offline"> · {{ offline(l) }}</template></small></span>
@@ -99,6 +103,7 @@ const figures = (u: UsageLine | UsageTotal) => (u.mb === undefined && u.offline 
 
 <style scoped>
 .usage { display: grid; grid-template-columns: minmax(0, 1fr); }
+.usage-view { margin: 5px 0 12px; }
 .usage-skel { height: 40px; margin-bottom: 8px; }
 .usage-row { display: grid; grid-template-columns: minmax(0, 1fr) 56px 76px; align-items: baseline; gap: 10px; margin: 0; padding: 6px 0; font-size: 14px; overflow-wrap: anywhere; }
 .usage-row small { margin-left: 6px; color: var(--muted); font: 12px/1.4 var(--mono); }

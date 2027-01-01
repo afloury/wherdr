@@ -14,6 +14,7 @@ import { APP_START_DEFAULT, readAppStart, writeAppStart, type AppStart } from '#
 import { chatFilesLevel, type ChatFilesLevel } from '#shared/chatFiles'
 import { projectTarget, uiTarget, uiTargetName, type UiTargetId } from '#shared/uiTargets'
 import { followElement, showHalo, waitForElement } from '~/utils/uiHalo'
+import { USAGE_HISTORY_DAYS } from '#shared/pm/usageHistory'
 
 // panel: beside the conversation on a wide computer (utils/settingsPanel.ts);
 // the section lives in the conversation's URL, the full page stays one click away.
@@ -161,6 +162,8 @@ onMounted(async () => {
 const countersOn = showCounters
 const quotasOn = showQuotas
 const usageOn = coordinatorUsage
+const historyDays = computed({ get: () => String(usageHistoryDaysSetting.value), set: (v) => { usageHistoryDaysSetting.value = Number(v) } })
+const historyItems = [{ label: t('Off'), value: '0' }, ...USAGE_HISTORY_DAYS.map(d => ({ label: tl(`${d} days`), value: String(d) }))]
 const autoReorderOn = autoReorderReady
 const encryptedOn = encryptedText
 const agentClipboardOn = agentClipboard
@@ -488,6 +491,11 @@ onMounted(() => {
               <span><b>{{ t('Show memory and CPU usage on coordinators') }}</b><small>{{ t('Show the memory and processor cores each coordinator and its tasks use, read every minute.') }}</small></span>
               <USwitch v-model="usageOn" size="xl" />
             </label>
+            <div v-if="usageOn" class="settings-group usage-history-setting" data-testid="usage-history-setting">
+              <h3>{{ t('Usage history') }}</h3>
+              <SettingsChoice v-model="historyDays" :items="historyItems" :label="t('Usage history')" />
+              <p class="muted settings-hint">{{ t('Keeps the memory and CPU of each coordinator and task: tap a coordinator’s figures on Home, then History. Older days are deleted. About 10 MB for 30 days with 30 agents always at work.') }}</p>
+            </div>
             <MachineBarSettings data-ui-target="appearance.machine-tabs" />
             <MachineBarSettings projects data-ui-target="appearance.project-tabs" />
           </div>
