@@ -46,6 +46,18 @@ function setup(root: string): Fixture {
   return { root, repo, tree, git, marker, put, cleanup }
 }
 
+// unshare can fail before sh starts (e.g. setting mount propagation). Probe
+// only the bind, so a failure in cleanup can never be mistaken for a skip.
+function bindMount(source: string, target: string, skip: (reason: string) => never) {
+  const via = ['unshare', '-Urm', 'sh', '-c', 'mount --bind "$1" "$2" || exit 1; shift 2; exec "$@"', 'sh', source, target]
+  const probe = spawnSync(via[0]!, [...via.slice(1), 'true'], { encoding: 'utf8', timeout: 8000 })
+  if (probe.error?.code === 'ENOENT') skip('unshare unavailable')
+  if (probe.error) throw probe.error
+  if (probe.status === null) throw new Error(`Bind probe terminated by ${probe.signal}`)
+  if (probe.status !== 0) skip(probe.stderr.trim())
+  return via
+}
+
 function removed(r: SpawnSyncReturns<string>, folder: string) {
   expect(r.status, r.stdout + r.stderr).toBe(0)
   expect(r.stdout).toContain(`Removed rebuildable folder: ${folder}`)
@@ -122,6 +134,32 @@ describe('rebuildable folder cleanup in a real worktree', () => {
       expect(fs.existsSync(file)).toBe(true)
     } finally { child.stdin.end('\n'); await ended }
     removed(cleanup(['node_modules']), 'node_modules')
+  })())
+
+  it.each([
+    ['outside', 'task/node_modules', 'a mount overlaps the folder'],
+    ['outside', 'task/node_modules/holding', 'a mount overlaps the folder'],
+    ['task/out/subdir', 'alias', 'a process is using the worktree (PID 4242)'],
+    ['task-other', 'alias', ''],
+  ])('checks Linux bind mount %s at %s without a mount namespace', (source, point, reason) => fixture(({ root, repo, tree, marker, put }) => {
+    const file = put('node_modules/holding/keep')
+    const mountPath = (relative: string) => path.join(root, relative).replaceAll(' ', '\\040')
+    put('pid/self/mountinfo', `1 0 8:1 / / rw - ext4 /dev/root rw\n2 1 8:1 ${mountPath(source)} ${mountPath(point)} rw - ext4 /dev/root rw\n`, root)
+    fs.mkdirSync(path.join(root, 'pid/4242'))
+    fs.symlinkSync(path.join(root, 'alias'), path.join(root, 'pid/4242/cwd'))
+
+    // Keep the six-character prefix used to extract the PID. BSD rm lacks the GNU flag.
+    const script = `fixture_root=$PWD
+      uname() { echo Linux; }
+      perl() (cd "$fixture_root" && command perl "$@")
+      ${process.platform === 'darwin' ? 'rm() { if [ "$2" = --one-file-system ]; then shift 2; command rm -rf "$@"; else command rm "$@"; fi; }' : ''}
+      ${REBUILDABLE_REMOVE_SCRIPT.replaceAll('/proc/', './pid/')}`
+    const result = spawnSync('sh', ['-c', script, 'sh', repo, tree, '*', 'node_modules'], { encoding: 'utf8', cwd: root, timeout: 8000 })
+    if (reason) {
+      expect(result.status, result.stderr).toBe(3)
+      expect(result.stdout).toContain(`node_modules: ${reason}`)
+    } else removed(result, 'node_modules')
+    for (const kept of [file, marker]) expect(fs.existsSync(kept)).toBe(Boolean(reason))
   })())
 
   // A program its user may run but not read hides its /proc entries, as a protected browser helper does.
@@ -319,9 +357,7 @@ describe('rebuildable folder cleanup in a real worktree', () => {
       await fixture(async (f) => {
         partial(f)
         const held = path.dirname(f.put('outside/other', 'partial', f.root))
-        const via = ['unshare', '-Urm', 'sh', '-c', 'mount --bind "$1" "$2" || exit 77; shift 2; exec "$@"', 'sh', held, path.join(f.tree, 'node_modules')]
-        const probe = spawnSync(via[0]!, [...via.slice(1), 'true'])
-        if (probe.error || probe.status !== 0) { skip(); return }
+        const via = bindMount(held, path.join(f.tree, 'node_modules'), skip)
         await refuses(f, 'a mount overlaps the folder', { via })
         expect(fs.readdirSync(held)).toEqual(['other'])
       })()
@@ -368,8 +404,8 @@ describe('rebuildable folder cleanup in a real worktree', () => {
       put('out/subdir/file')
       const alias = path.join(root, 'alias')
       fs.mkdirSync(alias)
-      const result = spawnSync('unshare', ['-Urm', 'sh', '-c', `
-        mount --bind "$2/out/subdir" "$1/alias" || exit 77
+      const via = bindMount(path.join(tree, 'out/subdir'), alias, skip)
+      const result = spawnSync(via[0]!, [...via.slice(1), 'sh', '-c', `
         mkfifo "$1/ready" "$1/stop" || exit 2
         (cd "$1/alias" && echo ready > "$1/ready" && read -r stop < "$1/stop") &
         pid=$!
@@ -380,9 +416,8 @@ describe('rebuildable folder cleanup in a real worktree', () => {
         wait "$pid"
         exit "$rc"
       `, 'sh', root, tree, REBUILDABLE_REMOVE_SCRIPT, repo], { encoding: 'utf8', cwd: root, timeout: 8000 })
-      if (result.error?.code === 'ENOENT' || result.status === 77 || /unshare failed/.test(result.stderr)) { skip(); return }
-      expect(result.status).not.toBe(0)
-      expect(result.stdout).toContain('a process is using the worktree')
+      expect(result.status, result.stderr).not.toBe(0)
+      expect(result.stdout, result.stderr).toContain('a process is using the worktree')
       expect(fs.existsSync(file)).toBe(true)
       expect(fs.existsSync(marker)).toBe(true)
     })()
@@ -393,13 +428,11 @@ describe('rebuildable folder cleanup in a real worktree', () => {
       const held = put('outside/file', 'survives bind', root)
       const nested = put('node_modules/holding/own')
       for (const mountpoint of ['node_modules', 'node_modules/holding']) {
-        const result = spawnSync('unshare', ['-Urm', 'sh', '-c', `
-          mount --bind "$1" "$2/$3" || exit 77
-          exec sh -c "$4" sh "$5" "$2" '*' node_modules
-        `, 'sh', path.dirname(held), tree, mountpoint, REBUILDABLE_REMOVE_SCRIPT, repo], { encoding: 'utf8', cwd: root, timeout: 8000 })
-        if (mountpoint === 'node_modules' && (result.error?.code === 'ENOENT' || result.status === 77 || /unshare failed/.test(result.stderr))) { skip(); return }
-        expect(result.status).not.toBe(0)
-        expect(result.stdout).toContain('mount overlaps')
+        const via = bindMount(path.dirname(held), path.join(tree, mountpoint), skip)
+        const result = spawnSync(via[0]!, [...via.slice(1), 'sh', '-c', REBUILDABLE_REMOVE_SCRIPT, 'sh', repo, tree, '*', 'node_modules'],
+          { encoding: 'utf8', cwd: root, timeout: 8000 })
+        expect(result.status, result.stderr).not.toBe(0)
+        expect(result.stdout, result.stderr).toContain('mount overlaps')
       }
       for (const file of [held, nested, marker]) expect(fs.existsSync(file)).toBe(true)
     })()
