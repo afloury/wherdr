@@ -15,34 +15,39 @@ function coreDelivery(opts: { viewed?: boolean, allowed?: boolean, taskAgent?: b
   const pane = { id: 'w1:p1', coreAddress: 'm/t1', machine: 'k', workspace: 'w1', agent: 'claude', status: 'blocked', title: opts.title ?? 'Example' }
   const pushSend = vi.fn(async () => 1), holdFinish = vi.fn(), asksNotTold = vi.fn(async () => {})
   const notify = bindFunction(source, 'notifyCorePane', {
-    notificationAllowed: async (e: NotificationEvent) => opts.types?.includes(e) ?? opts.allowed ?? true, isViewed: () => opts.viewed ?? false,
+    notificationAllowed: async (e: NotificationEvent) => opts.types?.includes(e) ?? opts.allowed ?? true, isViewed: () => opts.viewed ?? false, notificationTitle: (s: string) => s,
     NEED, LABEL, askedQuestion, notificationCopy, cleanTitle, shownTaskId, paneNeed: bindFunction(source, 'paneNeed', { isLoginPrompt, askedCommand, askedQuestion }),
     state: { workspaces: [{ id: 'w1', label: 'demo' }], panes: [pane], machines: [{ key: 'k', label: 'laptop' }, { key: '', label: 'Local' }] },
     isTaskAgent: async () => opts.taskAgent ?? false, coordinatorAt: async () => opts.coordinator,
-    agentLabel: () => 'Claude', pushSend, log: () => {},
+    agentLabel: () => 'Claude', agentNotificationTitle: (kind: string, who: string) => ({ title: `${who} ${kind}`, titleFr: '' }), pushSend, log: () => {},
     finishOf: async () => opts.finish === undefined ? { event: 'finished' } : opts.finish, holdFinish, asksNotTold, pmStore: () => ({ projects: async () => [{ key: 'CO', label: 'CMP' }], task: async () => ({ title: 'Fix it' }) }), paneTag, coreSession: { get: () => ({ turn: opts.turn, labels: { [LABEL.role]: opts.role }, status: { state: opts.core ?? 'blocked', msg: opts.msg } }) }, lastSaid: async () => '',
   })
   return { notify, pushSend, holdFinish, asksNotTold }
 }
-it('titles an agent\'s alert with its conversation and what it needs, its agent and machine below', async () => {
+it('pushes a core agent alert to every device, naming its machine', async () => {
+  const d = coreDelivery()
+  await d.notify('m/t1', 'needs-you')
+  expect(d.pushSend).toHaveBeenCalledWith(expect.objectContaining({ title: 'laptop · Claude blocked', tag: 'pane-w1:p1', body: 'demo · Example' }))
+})
+it('details an agent\'s alert with its conversation and what it needs, its agent and machine below', async () => {
   for (const [opts, title] of [
     [{}, 'Example: Needs your input'], [{ msg: 'Which port?' }, 'Example: Which port?'], [{ msg: 'approve Bash: npm test' }, 'Example: Allow `npm test`?'],
     [{ msg: 'Please run /login' }, 'Example: Log in again'], [{ core: 'error' }, 'Example: Stopped on an error'],
   ] as const) {
     const d = coreDelivery(opts)
     await d.notify('m/t1', 'needs-you')
-    expect(d.pushSend).toHaveBeenCalledWith(expect.objectContaining({ title, tag: 'pane-w1:p1', body: 'Claude · laptop · demo' }))
+    expect(d.pushSend).toHaveBeenCalledWith(expect.objectContaining({ detailed: { title, body: 'Claude · laptop · demo' } }))
   }
   const untitled = coreDelivery({ title: '✳ ' })
   await untitled.notify('m/t1', 'needs-you')
-  expect(untitled.pushSend).toHaveBeenCalledWith(expect.objectContaining({ title: 'Claude: Needs your input', body: 'laptop · demo' }))
+  expect(untitled.pushSend).toHaveBeenCalledWith(expect.objectContaining({ detailed: { title: 'Claude: Needs your input', body: 'laptop · demo' } }))
 })
-it('titles a task agent\'s finish with its task\'s shown id and its role', async () => {
+it('details a task agent\'s finish with its task\'s shown id and its role', async () => {
   for (const [event, role, title] of [['task-finished', 'worker', 'CMP-1: Worker finished'], ['task-finished', 'reviewer', 'CMP-1: Reviewer finished'], ['scheduled', 'worker', 'CMP-1: Automation finished']] as const) {
     const d = coreDelivery({ finish: { event, task: 'CO-1' }, role })
     await d.notify('m/t1', 'finished')
     await d.holdFinish.mock.calls[0]![1]()
-    expect(d.pushSend).toHaveBeenCalledWith(expect.objectContaining({ title, body: 'Fix it' }))
+    expect(d.pushSend).toHaveBeenCalledWith(expect.objectContaining({ title: 'laptop · Claude done', detailed: { title, body: 'Fix it' } }))
   }
 })
 it('says what it tells about: a question of core\'s or only of its screen, or the turn that ended, also held', async () => {
@@ -70,9 +75,9 @@ it('an agent\'s notification stays while its machine is offline, core cannot be 
 it('names a coordinator by its name, not its agent', async () => {
   const d = coreDelivery({ coordinator: { target: 'coordinator:CO', name: 'Pilot' } })
   await d.notify('m/t1', 'needs-you')
-  expect(d.pushSend).toHaveBeenCalledWith(expect.objectContaining({ title: 'Pilot: Needs your input' }))
+  expect(d.pushSend).toHaveBeenCalledWith(expect.objectContaining({ title: 'laptop · Pilot blocked', detailed: { title: 'Pilot: Needs your input', body: 'Claude · laptop · demo' } }))
   await d.notify('m/t1', 'finished')
-  expect(d.pushSend).toHaveBeenLastCalledWith(expect.objectContaining({ title: 'Pilot: Replied' }))
+  expect(d.pushSend).toHaveBeenLastCalledWith(expect.objectContaining({ title: 'laptop · Pilot done', detailed: { title: 'Pilot: Replied', body: 'Claude · laptop · demo' } }))
 })
 it('pushes nothing for a viewed agent, a muted one or an unknown terminal', async () => {
   for (const [opts, address] of [[{ viewed: true }, 'm/t1'], [{ allowed: false }, 'm/t1'], [{}, 'm/other']] as const) {
@@ -91,11 +96,11 @@ it('a task agent\'s finish waits for its task; a coordinator\'s question is push
   await worker.notify('m/t1', 'finished', 7)
   expect(worker.pushSend).not.toHaveBeenCalled()
   expect(worker.holdFinish).toHaveBeenCalledWith('CO-1', expect.any(Function), undefined, 7)
-  for (const [types, title] of [[['ask'], 'Example: Which port?'], [['finished'], 'Example: Finished'], [['stuck'], null]] as const) {
+  for (const [types, title, detailed] of [[['ask'], 'laptop · Claude blocked', 'Example: Which port?'], [['finished'], 'laptop · Claude done', 'Example: Finished'], [['stuck'], null, null]] as const) {
     const d = coreDelivery({ finish: { event: 'ask', or: 'finished', asks: ['"Which port?" | "80" | "81"'] }, types: [...types] })
     await d.notify('m/t1', 'finished')
     expect(d.asksNotTold).toHaveBeenCalledTimes(types[0] === 'ask' ? 0 : 1)
-    if (title) expect(d.pushSend).toHaveBeenCalledWith(expect.objectContaining({ title }))
+    if (title) expect(d.pushSend).toHaveBeenCalledWith(expect.objectContaining({ title, detailed: expect.objectContaining({ title: detailed }) }))
     else expect(d.pushSend).not.toHaveBeenCalled()
   }
   // The switches and exceptions of when it is sent decide.

@@ -55,12 +55,12 @@ it('pushes the user each time it is due, once per slot, and drops a finished tas
   expect(saved.get('CO-2')!.needsHuman).toBeUndefined()
 })
 
-it('titles its push with the task and what the person must do, its link left in the app', async () => {
+it('titles its detailed push with the task and what the person must do, its link left in the app', async () => {
   for (const [kind, pushed, need] of [['login', 0, 'Log in'], ['LOGIN', 1, 'Log in (again)'], ['signature', 0, 'Needs you now: signature']] as const) {
     const t = task({ needsHuman: { kind, url: 'https://example.com/login?code=1', at: 0, pushed, step: 1 } })
     const store = { projects: async () => [], tasks: async () => [t], saveTask: async (x: Task) => x }
     await needsHumanTick(store as never, 5 * MIN, undefined, async () => true)
-    expect(pushSend).toHaveBeenLastCalledWith(expect.objectContaining({ title: `CO-1: ${need}`, body: 'T' }))
+    expect(pushSend).toHaveBeenLastCalledWith(expect.objectContaining({ title: `CO-1 needs you now${pushed ? ' (again)' : ''}`, body: `T: ${kind} https://example.com/login?code=1`, detailed: { title: `CO-1: ${need}`, body: 'T' } }))
   }
 })
 

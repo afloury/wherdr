@@ -1,6 +1,6 @@
 // What waits for the user's choice, and one grouped push every 30 s for what is
 // new among it (server/plugins/pm.ts), instead of one per item. A tap opens Tasks to review.
-import { decisionEvent, decisionsOf, decisionsPush, heldWaits, type DecisionsInput } from '../../shared/pm/decisions'
+import { decisionEvent, decisionsOf, decisionsPush, heldWaits, type DecisionsInput, type DecisionsPush } from '../../shared/pm/decisions'
 import { board } from './pmBoard'
 import type { PmStore } from './pmStore'
 import { dueFinishes, handedOver, resetTold, stillAsked } from './pmFinish'
@@ -41,7 +41,7 @@ async function readInput(store: PmStore, now: number): Promise<DecisionsInput> {
 let told: Set<string> | null = null
 // Among them, those a push named (a type may have been switched off, or on, since).
 let pushed = new Set<string>()
-type Notify = (p: { title: string, titleFr?: string, body: string }, badge: number, about?: AlertAbout) => Promise<unknown>
+type Notify = (p: DecisionsPush, badge: number, about?: AlertAbout) => Promise<unknown>
 const pushNotify: Notify = (p, badge, about) => pushSend({ ...p, tag: 'pm-decisions', url: `/${REVIEW_LINK}`, badge, about })
 
 // allow: whether a project may notify of this type (a type switched off, a mute…): what it may not is left out of the push.

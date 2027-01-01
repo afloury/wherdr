@@ -50,7 +50,8 @@ const askAllowed = (task: Pick<Task, 'machine' | 'project'>) =>
   notificationAllowed('ask', { workspaces: [] }, undefined, { machine: task.machine ?? '', project: task.project, board: true })
 const NEEDS: Record<string, string> = { 'login': 'Log in', 'passkey': 'Use your passkey', '2fa': 'Complete two-factor authentication', 'payment': 'Confirm the payment', 'approval': 'Give your approval' }
 const pushNotify: Notify = (task, n, shown, again) => pushSend({
-  ...notificationCopy(shown, `${NEEDS[n.kind.toLowerCase()] ?? `Needs you now: ${n.kind}`}${again ? ' (again)' : ''}`, task.title),
+  title: `${shown} needs you now${again ? ' (again)' : ''}`, body: `${task.title}: ${n.kind}${n.url ? ` ${n.url}` : ''}`.slice(0, 200),
+  detailed: notificationCopy(shown, `${NEEDS[n.kind.toLowerCase()] ?? `Needs you now: ${n.kind}`}${again ? ' (again)' : ''}`, task.title),
   tag: `pm-needs-human-${task.id}`, url: `/#/board?task=${encodeURIComponent(task.id)}`,
 })
 

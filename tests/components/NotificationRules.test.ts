@@ -196,6 +196,7 @@ it('orders the Notifications section: Do not disturb, default, exceptions, this 
   expect(at('notification-default')).toBeLessThan(at('notification-exceptions'))
   expect(at('notification-exceptions')).toBeLessThan(at('push-card'))
   expect(w.find('[data-testid="notification-quiet"]').text()).toContain('Turns off every notification, no exceptions')
+  expect(w.find('[data-testid="notification-detailed"] [role="switch"]').attributes('aria-checked')).toBe('false')
   // No subscription on this device: its card shows first, with Enable notifications.
   await flushPromises()
   const device = () => w.find('[data-ui-target="notifications.device"]')

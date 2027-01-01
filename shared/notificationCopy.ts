@@ -1,5 +1,5 @@
 // What a notification says: who it is about, then what is needed, as one line a
-// lock screen can show. Private notifications replace it (server/utils/push.ts).
+// lock screen can show. Sent only with Detailed titles on (server/utils/push.ts).
 import { askedLines } from './askedLines'
 
 // One line of plain text: no terminal sequence, icon glyph or bold mark.
@@ -14,15 +14,17 @@ const limit = (text: string, n: number) => text.length <= n ? text : `${text.sli
 const secretLike = (value: string) => /^[A-Za-z0-9+=]{20,}$/.test(value)
   || (value.length >= 6 && !/^\d+-[a-z]+$/i.test(value) && (/[\d$#@^&*+=]/.test(value) || /[a-z][A-Z].*[a-z][A-Z]/.test(value)))
 
+const LINK = /(?:\b[a-z][a-z0-9+.-]*:\/\/|\bwww\.)[^\s<>"'`()[\]]*[^\s<>"'`()[\].?!,:;]/gi
+
 // Links, paths and credentials stay in the app. "and/or" or "12/31" is no path: one starts
 // at a root (/, ~/, ./, ../, a drive) or has a dotted name in it (src/app.ts, example.com/demo).
 const masked = (text: string) => text
   .replace(/(["'`])(?:[a-z]:\\|\\\\|(?:~|\.{1,2})?\/)[^"'`]+\1/gi, '[path]')
-  .replace(/(?:\b[a-z][a-z0-9+.-]*:\/\/|\bwww\.)[^\s<>"'`()[\]]*[^\s<>"'`()[\].?!,:;]/gi, '[link]')
+  .replace(LINK, '[link]')
   .replace(/(?<![\p{L}\p{M}\p{N}\p{Sc}_%*)\]/])(?:[a-z]:\\|\\\\|(?:~|\.{1,2})?\/)[^\s<>"'`()[\]]*[^\s<>"'`()[\].?!,:;]/giu, '[path]')
   .replace(/(?<![\p{L}\p{M}\p{N}_.@%+~/-])[\p{L}\p{M}\p{N}_.@%+~-]+(?:\/[\p{L}\p{M}\p{N}_.@%+~-]+)+(?<!\.)/gu, words => /\.\p{L}/u.test(words) ? '[path]' : words)
   .replace(/\b(authorization["']?\s*[:=]\s*["']?)?(?:bearer|basic)\s+([\w.~+/=-]+)/gi, (all, header: string | undefined, value: string) => header || secretLike(value) ? `${header ?? ''}[credential]` : all)
-  .replace(/\b(?:[\w-]*[_-])?(?:api[_ -]?key|token|password|passwd|secret)(\s*=\s*|["']?\s*:\s*)("[^"]*"|'[^']*'|[^\s,;?!]+)/gi, (all, sign: string, value: string) => sign.includes('=') || secretLike(value.replace(/^(["'])(.*)\1$/, '$2')) ? '[credential]' : all)
+  .replace(/\b(?:[\w-]*[_-])?(?:api[_ -]?key|token|password|passwd|secret)(\s*=\s*|["']?\s*:\s*)("[^"]*"|'[^']*'|[^\s,;?!]+)/gi, (all, sign: string, value: string) => sign.trim() !== ':' || secretLike(value.replace(/^(["'])(.*)\1$/, '$2')) ? '[credential]' : all)
   .replace(/\b(?:sk[-_][\w-]{12,}|gh[pousr]_[A-Za-z0-9]{12,}|github_pat_\w+|AKIA[A-Z0-9]{16})\b/g, '[credential]')
 
 // Said as is by the real notifications and by the examples of Settings.
@@ -39,12 +41,14 @@ export function askedQuestion(message: string): string {
   return (card && questionIn(card)) || questionIn(message.replace(/^[ \t]*```[\s\S]*?(?:^[ \t]*```|$(?![\s\S]))/gm, ''))
 }
 function questionIn(text: string) {
-  for (const line of text.split(/[\r\n]+/).map(plain).reverse()) {
+  for (const raw of text.split(/[\r\n]+/).reverse()) {
+    const line = plain(raw).replace(LINK, '[link]')
     if (/^choices ["“]/.test(line)) continue
     // A card's question, apart from its options.
     const quoted = /^["“]((?:\\.|[^\\”"])+)["”]\s*\|/.exec(line)?.[1]
     if (quoted) return quoted.replace(/\\"/g, '"')
-    const end = line.lastIndexOf('?')
+    // Not the one of an address ("example.com/demo?ref=faq").
+    const end = line.search(/\?(?![\p{L}\p{N}_=&%])(?!.*\?(?![\p{L}\p{N}_=&%]))/u)
     // Without the sentences before it on its line.
     if (end >= 0) return line.slice(0, end + 1).replace(/^.*[.!]\s+/, '').replace(/^[->#*\s]+/, '')
   }

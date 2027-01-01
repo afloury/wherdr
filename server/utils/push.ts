@@ -43,6 +43,7 @@ export interface PushPayload {
   bodyFr?: string
   tag: string
   url: string
+  detailed?: { title: string, titleFr?: string, body: string } // the text with Detailed titles on
   badge?: number
   about?: AlertAbout // the open app closes the notification once this is read or settled
 }
@@ -141,6 +142,13 @@ export async function writeGlobalQuiet(quiet: Quiet | null) {
   await writeJsonAtomic(QUIET_FILE, { quiet })
 }
 
+// Title of an agent notification ("laptop · Claude needs your input"), in both languages.
+export function agentNotificationTitle(kind: 'blocked' | 'done', who: string): { title: string, titleFr: string } {
+  return kind === 'blocked'
+    ? { title: `${who} needs your input`, titleFr: `${who} attend ta réponse` }
+    : { title: `${who} has finished`, titleFr: `${who} a terminé` }
+}
+
 // A subscription saved under an earlier lock generation (Lock all devices
 // since): the device has no session any more and gets nothing.
 export const staleSub = (sub: PushSub, generation: string) => sub.gen !== undefined && sub.gen !== generation
@@ -158,26 +166,33 @@ export async function dropAllSubs(): Promise<number> {
 export const PRIVATE_PUSH = { title: 'wherdr', body: 'An agent needs you' }
 export const privatePayload = (p: PushPayload): PushPayload =>
   ({ ...PRIVATE_PUSH, tag: p.tag, url: '/', ...(p.badge === undefined ? {} : { badge: p.badge }), ...(p.about ? { about: p.about } : {}) })
-// The setting last read: an unreadable settings file keeps it.
-let lastPrivate = false
-const privateOn = () => loadSettings().then(s => (lastPrivate = s.privateNotifications === '1'), () => lastPrivate)
+// The settings last read: an unreadable settings file keeps them.
+let last = { private: false, detailed: false }
+const textSettings = () => loadSettings().then(s => (last = { private: s.privateNotifications === '1', detailed: s.detailedNotifications === '1' }), () => last)
+// What is shown, and the title the log gets: never the detailed one, which quotes messages.
+async function shown(p: PushPayload): Promise<{ payload: PushPayload, logged: string }> {
+  const on = await textSettings()
+  if (on.private) return { payload: privatePayload(p), logged: PRIVATE_PUSH.title }
+  const { detailed, ...plain } = p
+  return { payload: on.detailed && detailed ? { ...plain, titleFr: undefined, bodyFr: undefined, ...detailed } : plain, logged: p.title }
+}
 
 // An example of a type: marked as one, under a tag of its own (it replaces no real
 // notification), with no badge, and a tap opens the notification settings.
-export async function pushSendExample(type: NotificationEvent, copy: { title: string, body: string }) {
-  const { title, body } = await privateOn() ? PRIVATE_PUSH : copy
-  return deliver({ title, body: `Example: ${body}`, tag: `example-${type}`, url: `/${settingsLink('notifications')}` }, undefined, true)
+export async function pushSendExample(type: NotificationEvent, text: Pick<PushPayload, 'title' | 'titleFr' | 'body' | 'detailed'>) {
+  const place = { tag: `example-${type}`, url: `/${settingsLink('notifications')}` }
+  const { payload, logged } = await shown({ ...text, ...place })
+  return deliver({ ...payload, ...place, body: `Example: ${payload.body}` }, logged, undefined, true)
 }
 
 // `force`: the test notification goes through despite quiet mode (explicit gesture).
 export async function pushSend(payload: PushPayload, audience?: PushAudience, force = false): Promise<number> {
-  return deliver(await privateOn() ? privatePayload(payload) : payload, audience, force)
+  const { payload: sent, logged } = await shown(payload)
+  return deliver(sent, logged, audience, force)
 }
 
-async function deliver(payload: PushPayload, audience: PushAudience | undefined, force: boolean): Promise<number> {
+async function deliver(payload: PushPayload, logged: string, audience: PushAudience | undefined, force: boolean): Promise<number> {
   if (!pushReady()) return 0
-  // As sent: in private mode, no title of a task or conversation in the log either.
-  const { tag, title } = payload
   const generation = auth.generation()
   const all = await readSubs()
   // Subscribed before a Lock all devices (saved in the meantime by a request
@@ -211,7 +226,7 @@ async function deliver(payload: PushPayload, audience: PushAudience | undefined,
   // Re-read before writing: sending took time, and a subscription or
   // quiet setting saved in the meantime must not be overwritten by the old list.
   if (results.size) await updateSubs(list => recordDeliveries(list, results))
-  log(`push ${tag} "${title}" -> ${ok} device(s)`)
+  log(`push ${payload.tag} "${logged}" -> ${ok} device(s)`)
   return ok
 }
 

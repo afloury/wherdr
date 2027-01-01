@@ -26,7 +26,7 @@ export interface Decision {
   task?: string
   title: string // the task's title, or the project's name
   text: string // what is asked
-  need?: string // the same in a notification's title, when it is not text
+  need?: string // the same in a detailed notification's title, when it is not text
   why?: string // under that title, instead of the task's title
   kind?: WaitKind
   terminal?: string // the agent to answer in
@@ -117,16 +117,21 @@ export function decisionsOf({ cards, tasks, coordinators, wakes, asks = [], now 
 }
 
 // One push for what is new since the last one; null when nothing is new.
-// The same tag replaces the previous push on the phone. A single new one is the title itself.
-export function decisionsPush(ds: Decision[], told: Set<string>): { title: string, titleFr?: string, body: string } | null {
+// The same tag replaces the previous push on the phone.
+// detailed: the same with Detailed titles on, a single new one being the title itself.
+export interface DecisionsPush { title: string, titleFr: string, body: string, detailed: { title: string, titleFr?: string, body: string } }
+export function decisionsPush(ds: Decision[], told: Set<string>): DecisionsPush | null {
   const fresh = ds.filter(d => !told.has(d.id))
   if (!fresh.length) return null
   const n = ds.length
   const copies = fresh.slice(0, 3).map(d => notificationCopy(d.task ?? d.title, d.need ?? d.text, d.why ?? (d.task ? d.title : d.text)))
-  if (fresh.length === 1) return { title: copies[0]!.title, body: [copies[0]!.body, ...(n > 1 ? [`+${n - 1} more waiting`] : [])].join('\n') }
+  const count = n === 1 ? { title: '1 decision waits for you', titleFr: '1 décision t’attend' } : { title: `${n} decisions wait for you`, titleFr: `${n} décisions t’attendent` }
+  const list = (lines: string[]) => [...lines, ...(fresh.length > 3 ? [`+${fresh.length - 3} more`] : [])].join('\n')
   return {
-    title: `${n} decisions wait for you`,
-    titleFr: `${n} décisions t’attendent`,
-    body: [...copies.map(c => c.title), ...(fresh.length > 3 ? [`+${fresh.length - 3} more`] : [])].join('\n'),
+    ...count,
+    body: list(fresh.slice(0, 3).map(d => `${d.task ?? d.project}: ${d.text.slice(0, 80)}`)),
+    detailed: fresh.length > 1
+      ? { ...count, body: list(copies.map(c => c.title)) }
+      : { title: copies[0]!.title, body: [copies[0]!.body, ...(n > 1 ? [`+${n - 1} more waiting`] : [])].join('\n') },
   }
 }

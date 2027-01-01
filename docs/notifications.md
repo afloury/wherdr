@@ -14,14 +14,6 @@ its wait for less than the settle and comes back is the same request, unless her
 another permission: a second question asked that fast after the first is not told apart. Details in
 [herdr-core › Notifications](core.md#notifications).
 
-The title says **who it is about, then what is needed**: `DEMO-43: Which port should it use?`,
-``DEMO-43: Allow `npm test`?``, `DEMO-43: Worker finished`. Who is the task, the coordinator or the
-conversation's title; the line below is the task's title, a reason, or the agent, machine and space.
-Several new decisions at once read *3 decisions wait for you*, each on its own line. Links, paths
-and text that looks like a credential read `[link]`, `[path]` and `[credential]`, and most commands
-to allow show without their arguments. That is a best effort: to keep everything off a lock screen,
-use **Private notifications**.
-
 **Do not disturb** (top of Settings → Notifications) stops every push, for this device or for all
 devices, for 1 hour, until 8 am or until turned back on. The server applies it before sending and
 keeps it across restarts (`data/quiet.json` for all devices). While it is on, the agent list
@@ -33,6 +25,16 @@ under the counters when the list is collapsed).
 name, so nothing private shows on a lock screen. A tap opens the app. It applies to every
 device (`privateNotifications` in `settings.json`), the test notification and the examples included.
 
+**Detailed titles** (Settings → Notifications, off by default, `detailedNotifications`) makes the
+title say **who it is about, then what is needed**, instead of *1 decision waits for you* or *Claude
+needs your input*: `DEMO-43: Which port should it use?`, ``DEMO-43: Allow `npm test`?``,
+`DEMO-43: Worker finished`. Who is the task, the coordinator or the conversation's title; the line
+below is the task's title, a reason, or the agent, machine and space. Several new decisions at once
+still read *3 decisions wait for you*, each on its own line. Links, paths and text that looks like a
+credential read `[link]`, `[path]` and `[credential]`, and most commands to allow show without their
+arguments. That is a best effort: **Private notifications**, which wins over it, keeps everything off
+a lock screen.
+
 On Android, the status bar shows wherdr's mark in one colour (`/icons/badge-96.png`), and the
 notification itself keeps the app icon. Android draws only that image's transparency, so a
 replacement in `BRANDING_DIR` (`icons/badge-96.png`) must be white on transparent. A device that
@@ -40,9 +42,9 @@ already gets notifications takes a new image with the app's next update, without
 
 **A notification closes by itself** on a device whose app is open, once what it tells is read or
 over. An agent's: when you read its conversation on that device, when it no longer waits for you,
-or when its finished turn was marked read elsewhere. The grouped one of what waits in Tasks to review: when none
-of the decisions it counts waits any more, also when its title names a single one (opening one of them changes nothing). The app looks when
-it opens or comes back, then every 10 seconds; while it is closed, notifications stay. An agent's
+or when its finished turn was marked read elsewhere. The grouped *decisions wait for you*,
+also when its title names a single one: when none of the decisions it counts waits any more
+(opening one of them changes nothing). The app looks when it opens or comes back, then every 10 seconds; while it is closed, notifications stay. An agent's
 stays too while its state is not sure: its machine offline or reconnecting, or its wait gone for
 less than the settle. So do these, until you swipe them away: those shown before this version; the other kinds (*needs you now*, a
 stalled task, a coordinator not answering); a grouped one of more than 100 decisions; those of an
@@ -54,7 +56,7 @@ about the same thing (they share a tag), but iOS does not do it reliably
 ([WebKit bug 258922](https://bugs.webkit.org/show_bug.cgi?id=258922)): both may stay in the
 notification centre. One may also stay there once it is read or over: swipe it away.
 
-Every push goes through the same rules: the grouped push of what waits in Tasks to review leaves out
+Every push goes through the same rules: the grouped *decisions wait for you* push leaves out
 the types switched off and the projects whose coordinator is muted, and *the coordinator is not
 answering* follows that coordinator's exception, like an agent's push.
 
@@ -69,7 +71,7 @@ switched off or reached no device, and not for a turn that began after it. A fin
 when the server restarts is lost.
 
 The server's log has a line for each push, with its tag, title (the generic one under Private
-notifications) and number of devices.
+notifications, never the detailed one) and number of devices.
 
 ## A default and exceptions
 
@@ -104,7 +106,8 @@ The screen reads top to bottom:
    now, and the switches while it is Custom. **Send example** under a switch sends one made-up
    notification of that type to every registered device, also with that type off or Do not disturb
    on. Its second line starts with *Example*, a tap opens these settings, and it touches no task,
-   count or real notification. The same one can be sent again after 30 seconds.
+   count or real notification. The same one can be sent again after 30 seconds. Only a
+   signed-in device can send one, so not with the app lock off.
 3. **Exceptions**: **Add an exception** picks an agent conversation, with its own None, All or
    Custom (an agent's has one switch for its finish, whatever it works for);
    removing one goes back to the default. Right-click → **Notifications** on an agent sets its

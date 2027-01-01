@@ -7,6 +7,10 @@ it('finds the question a message asks, not an earlier one, its context or its op
   expect(askedQuestion(`Which port?\n\nChoose below.\n\n${card}`)).toBe('Which port?')
   expect(askedQuestion('```wherdr\nquestions\n1 "Which \\"demo\\" port?" | "A?" | "B"\n```')).toBe('Which "demo" port?')
   expect(askedQuestion('Did it pass? Yes.\n- **Which port?**')).toBe('Which port?')
+  for (const address of ['https://example.com/demo?ref=faq', 'example.com/demo?ref=faq']) {
+    expect(askedQuestion(`Which port should it use?\n\nReference: ${address}`)).toBe('Which port should it use?')
+    expect(askedQuestion(`Is it ${address}? See ${address}`)).toMatch(/^Is it .+\?$/)
+  }
   expect(askedQuestion('```sh\necho "Which port?"\n```\nDone.')).toBe('')
 })
 
@@ -29,6 +33,7 @@ it.each([
   ['Open https://example.com/demo?code=1 or example.com/demo', 'Open [link] or [path]'],
   ['password: example1 token=example', '[credential] [credential]'],
   ['DEMO_API_KEY: "exampleExampleExample"', '[credential]'],
+  ['Use {"token": "example"}?', 'Use {"[credential]}?'],
   ['Authorization: Bearer example', 'Authorization: [credential]'],
 ])('masks links, paths and credentials: %s', (text, shown) => expect(notificationCopy('Demo', text, text)).toEqual({ title: `Demo: ${shown}`, body: shown }))
 

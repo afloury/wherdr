@@ -24,7 +24,7 @@ export type StallNotify = (task: Task, s: Stall, shown: string) => Promise<numbe
 
 const pushNotify: StallNotify = async (task, s, shown) =>
   await notificationAllowed('stuck', { workspaces: [] }, undefined, { machine: task.machine ?? '', project: task.project, board: true })
-    ? pushSend({ ...notificationCopy(shown, `Stuck, ${s.reason}`, task.title), tag: `pm-stall-${task.id}`, url: `/#/board?task=${encodeURIComponent(task.id)}` })
+    ? pushSend({ title: `${shown} needs you`, body: `${task.title}: stalled, ${s.reason}`, detailed: notificationCopy(shown, `Stuck, ${s.reason}`, task.title), tag: `pm-stall-${task.id}`, url: `/#/board?task=${encodeURIComponent(task.id)}` })
     : 0
 
 // The agent the stall waits on: the step's holder (idle), else the worker (red CI).

@@ -83,7 +83,8 @@ describe('envoi Web Push', () => {
     const got: Record<string, { title: string, body: string, titleFr?: string }> = {}
     sendNotification.mockReset()
     sendNotification.mockImplementation(async (s: { endpoint: string }, body: string) => { got[s.endpoint.split('/').pop()!] = JSON.parse(body) })
-    expect(await push.pushSend({ title: 'Claude needs your input', titleFr: 'Claude attend ta réponse', body: 'Run it?', tag: 'x', url: '/' })).toBe(3)
+    const { title, titleFr } = push.agentNotificationTitle('blocked', 'Claude')
+    expect(await push.pushSend({ title, titleFr, body: 'Run it?', tag: 'x', url: '/' })).toBe(3)
     expect(got.fr!.title).toBe('Claude attend ta réponse')
     expect(got.en!.title).toBe('Claude needs your input')
     expect(got.old!.title).toBe('Claude needs your input')
@@ -118,6 +119,26 @@ describe('envoi Web Push', () => {
     fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify({ v: 1, settings: {} }))
     await push.pushSend(secret)
     expect(JSON.parse(sent[1]!).body).toBe(secret.bodyFr)
+  })
+
+  it('Detailed titles: off by default, hidden by Private notifications, never in the log', async () => {
+    await push.writeSubs([sub('https://push.example/a')]) // a French device
+    sendNotification.mockReset().mockResolvedValue(undefined)
+    const logged = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const count = { title: '1 decision waits for you', titleFr: '1 décision t’attend', body: 'DEMO-43: Which port?' }
+    const where = { tag: 'pm-decisions', url: '/#/board' }
+    const send = async (settings: Record<string, string>) => {
+      fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify({ v: 1, settings }))
+      await push.pushSend({ ...count, ...where, detailed: { title: 'DEMO-43: Which port?', body: 'Update the dashboard' } })
+      return JSON.parse(sendNotification.mock.lastCall![1])
+    }
+    expect(await send({})).toEqual({ title: count.titleFr, body: count.body, ...where })
+    expect(await send({ detailedNotifications: '1' })).toEqual({ title: 'DEMO-43: Which port?', body: 'Update the dashboard', ...where })
+    expect(await send({ detailedNotifications: '1', privateNotifications: '1' })).toEqual({ title: 'wherdr', body: 'An agent needs you', tag: 'pm-decisions', url: '/' })
+    const lines = logged.mock.calls.flat().join('\n')
+    logged.mockRestore()
+    expect(lines).toContain(count.title)
+    expect(lines).not.toContain('Which port')
   })
 })
 

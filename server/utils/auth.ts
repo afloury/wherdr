@@ -336,7 +336,7 @@ export function createAuth({ dataDir, log = () => {}, passkeyUser = 'herdr' }: {
   }
 
   return {
-    isUnlocked, status, renew,
+    isUnlocked, session, status, renew,
     // Current generation: stored with a push subscription, which stops when it changes.
     generation: () => db.generation,
     // A passkey is registered (the lock is on).
