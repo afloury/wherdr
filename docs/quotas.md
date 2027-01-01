@@ -101,8 +101,10 @@ locally every ten minutes, not on connected machines. Turning **Show quotas** of
 stops the checks. A failed check leaves the last good reading at its original age.
 
 Home shows Claude and Z.AI/GLM (5 hours and week) and Codex (week). For a verified
-account match, Home uses the newer reading as a whole. Otherwise the omp reading
-gets a separate row. These readings never affect Pace or reviewer fallback.
+account match, Home uses the newer reading as a whole, except that it keeps the
+entire Codex reading while a limit or 5-hour window is still active, even if omp’s
+weekly reading is newer. Without a verified match, omp gets a separate row.
+These readings never affect Pace or reviewer fallback.
 
 ## An agent at its usage limit
 
