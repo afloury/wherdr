@@ -510,7 +510,7 @@ field, so nothing moves when it comes or goes.
 - **Display** (`#/settings?section=conversation&tab=display`, the default): default pane view,
   **Copy on select** (selecting text with the mouse, in a conversation or the terminal, copies it at
   once and shows *Copied*; never in a text field; on by default on a computer, off on a phone),
-  typewriter, reply style, quoted replies and **Notices**. The typewriter's sample reply sits under **Show me**
+  typewriter, reply style, quoted replies, **Tool actions** and **Notices**. The typewriter's sample reply sits under **Show me**
   (closed by default; it plays once on opening, ↻ replays it, **Hide** folds it).
 - **Dictation** (`#/settings?section=conversation&tab=dictation`): off, on this device (its
   models), online, and the rewrite pass ([Dictation design](dictation.md)). A dictation error's
@@ -520,6 +520,11 @@ field, so nothing moves when it comes or goes.
   The voice list and Test.
 
 Each setting says whether it is saved on this device or follows you on every device.
+
+**Tool actions** follows you across devices. **Full** (default) keeps the usual tool groups
+and details. **Compact** shows one line per action. **None** hides routine actions but keeps
+questions, permission requests, errors and images. Searching shows the usual tool groups
+again. This setting does not change the terminal or the saved conversation.
 
 **Notices** follows you across devices. It covers what omp shows outside its replies (PR monitor
 reports, agent messages, processes, diagnostics) and, with every agent, the messages other agents

@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mountSuspended, registerEndpoint } from '@nuxt/test-utils/runtime'
 import ChatView from '~/components/ChatView.vue'
 import { lightboxSet, lightboxSrc } from '~/composables/useUi'
-import { conversationNotices, herdrState } from '~/composables/useHerdr'
+import { conversationNotices, conversationToolActions, herdrState } from '~/composables/useHerdr'
 import type { ChatItem, Pane } from '#shared/types'
 import { parseLines } from '../../server/utils/transcripts'
 import ompErrors from '../fixtures/omp-errors.jsonl?raw'
@@ -18,7 +18,7 @@ let items: ChatItem[] = []
 registerEndpoint('/api/chat', () => ({ available: true, token: 'rendering', file: '/tmp/demo/transcript.jsonl', items }))
 
 describe('conversation rendering', () => {
-  afterEach(() => { conversationNotices.value = 'compact'; lightboxSrc.value = null; lightboxSet.value = []; herdrState.value = { ok: false, workspaces: [], panes: [] } })
+  afterEach(() => { conversationNotices.value = 'compact'; conversationToolActions.value = 'full'; lightboxSrc.value = null; lightboxSet.value = []; herdrState.value = { ok: false, workspaces: [], panes: [] } })
 
   it('renders the saved Devin checkpoint while the process works on its next turn', async () => {
     const working = { ...pane, agent: 'devin', status: 'working' as const }
@@ -248,6 +248,7 @@ describe('conversation rendering', () => {
     items = [
       { role: 'user', text: 'Clean the build folder.', ts: '2026-01-01T00:00:00Z' },
       // Pending omp calls already carry their console view before any tool result.
+      { role: 'tool', text: 'dist', name: 'Read', ts: '2026-01-01T00:00:00Z', omp: { title: 'Read', target: 'dist', out: 'ok' }, toolPending: false },
       { role: 'tool', text: 'rm -rf build', name: 'Bash', ts: '2026-01-01T00:00:01Z', omp: { title: 'Bash', target: 'rm -rf build', intent: 'Removing the build folder' } },
     ]
     const w = await mountSuspended(ChatView, { props: { pane, localQueued: [] } })
@@ -259,8 +260,85 @@ describe('conversation rendering', () => {
       expect(w.find('.tools.omp-console.live').isVisible()).toBe(true)
       expect(w.find('.tools.omp-console').attributes('data-agent')).toBe('omp')
       expect(w.find('.tools.omp-console .omp-console-title').text()).toBe('omp')
-      expect(w.find('.omp-console .omp-tool-cmd').text()).toBe('rm -rf build')
+      expect(w.findAll('.omp-console .omp-tool-cmd').at(-1)!.text()).toBe('rm -rf build')
       expect(w.findAll('.turn-end')).toHaveLength(0)
+      // None hides what is done, never the call waiting for permission.
+      conversationToolActions.value = 'none'
+      await nextTick()
+      expect(w.find('.chat').text()).toContain('rm -rf build')
+      expect(w.find('.chat').text()).not.toContain('dist')
+    } finally { w.unmount() }
+  })
+
+  it('keeps calls that may await permission earlier in a blocked turn in None', async () => {
+    herdrState.value = { ok: true, workspaces: [], panes: [pane] }
+    const call = (target: string, i: number, toolPending?: boolean): ChatItem => ({
+      role: 'tool', name: 'Bash', text: target, ts: `2026-01-01T00:00:0${i}Z`, omp: { title: 'Bash', target }, toolPending,
+    })
+    items = [
+      { role: 'user', text: 'Release it.', ts: '2026-01-01T00:00:00Z' },
+      call('rm -rf build', 1, true),
+      // Some transcripts cannot say whether a call has finished.
+      call('git push', 2),
+      { role: 'assistant', text: 'Reading the notes meanwhile.', ts: '2026-01-01T00:00:03Z' },
+      call('CHANGELOG.md', 4, false),
+    ]
+    const w = await mountSuspended(ChatView, { props: { pane, localQueued: [] } })
+    try {
+      await expect.poll(() => w.find('.chat').text()).toContain('CHANGELOG.md')
+      conversationToolActions.value = 'none'
+      await nextTick()
+      const text = w.find('.chat').text()
+      expect(text).toContain('rm -rf build')
+      expect(text).toContain('git push')
+      expect(text).not.toContain('CHANGELOG.md')
+    } finally { w.unmount() }
+  })
+
+  it.each(['omp', 'claude'] as const)('%s: shows tool actions in Full, one line each in Compact, only what matters in None', async (agent) => {
+    const idle: Pane = { ...pane, agent, status: 'idle' }
+    herdrState.value = { ok: true, workspaces: [], panes: [idle] }
+    const call = (target: string, i: number, more: Partial<ChatItem> = {}): ChatItem => ({
+      role: 'tool', name: 'Bash', text: target, ts: `2026-01-01T00:00:0${i}Z`,
+      ...(agent === 'omp' ? { omp: { title: 'Bash', target, out: 'ok' } } : {}), ...more,
+    })
+    items = [
+      ...['ls -a', 'git status', 'npm test'].map((target, i) => call(target, i)),
+      call('shot.png', 3, { ref: 'image-line', images: 1 }),
+      call('npm run lint', 4, { error: true }),
+      call('Which region?', 5, agent === 'omp' ? { name: 'ask', omp: { title: 'Ask', target: 'Which region?' } } : { name: 'AskUserQuestion' }),
+      { role: 'assistant', text: 'Should I ship it?', ts: '2026-01-01T00:00:06Z' },
+    ]
+    const w = await mountSuspended(ChatView, { props: { pane: idle, localQueued: [] } })
+    try {
+      await expect.poll(() => w.find('.chat').text()).toContain('Should I ship it?')
+      const full = w.find('.tools').text()
+      expect(w.find('.compact-tool').exists()).toBe(false)
+
+      conversationToolActions.value = 'compact'
+      await nextTick()
+      const rows = w.findAll('.compact-tool').map(r => r.text())
+      // One row per action, the failure and the question included.
+      expect(rows).toHaveLength(6)
+      for (const [i, target] of ['ls -a', 'git status', 'npm test', 'shot.png', 'npm run lint', 'Which region?'].entries()) expect(rows[i]).toContain(target)
+      expect(rows[4]).toContain('Error')
+      expect(w.findAll('.compact-tool.err, .compact-tool .err')).toHaveLength(1)
+      const whole = () => w.findAll('.tools .tool, .tools .omp-tool').map(x => x.text()).join('\n')
+
+      conversationToolActions.value = 'none'
+      await nextTick()
+      const text = w.find('.chat').text()
+      for (const hidden of ['ls -a', 'git status', 'npm test']) expect(text).not.toContain(hidden)
+      expect(whole()).toContain('npm run lint')
+      expect(whole()).toContain('Which region?')
+      expect(w.findAll('.tools .err')).toHaveLength(1)
+      expect(text).toContain('Should I ship it?')
+      expect(w.findAll('.tool-thumbs .msg-img')).toHaveLength(1)
+
+      conversationToolActions.value = 'full'
+      await nextTick()
+      expect(w.find('.compact-tool').exists()).toBe(false)
+      expect(w.find('.tools').text()).toBe(full)
     } finally { w.unmount() }
   })
 

@@ -1379,11 +1379,11 @@ body.kb #termWrap { overflow: hidden; }
    vocabulary of omp's activity line — braille spinner, │ rules, mono, omp's
    color. Header "OMP · N ACTIONS · Σ time", then "❯ command  0.11s" and
    "# intent → counts" per call; the output unfolds in a │ gutter. */
+.tools { --omp-color: var(--omp, var(--accent)); }
+.tools[data-agent="pi"] { --omp-color: var(--pi, var(--accent)); }
 .tools.omp-console {
-  --omp-color: var(--omp, var(--accent));
   margin: 2px 0 4px; padding: 0 0 5px; gap: 0; border: 1px solid var(--line); background: var(--code-bg);
 }
-.tools.omp-console[data-agent="pi"] { --omp-color: var(--pi, var(--accent)); }
 .tools.omp-console.live { border-color: color-mix(in srgb, var(--omp-color) 55%, var(--line)); }
 .omp-console-head {
   display: flex; gap: 12px; align-items: baseline; padding: 4px 10px; border-bottom: 1px solid var(--line-soft);
@@ -1430,6 +1430,7 @@ button.omp-tool-head:hover .omp-tool-chev { color: var(--text-strong); }
 .omp-tool-out .add { color: var(--green); }
 .omp-tool-out .del { color: var(--rose); }
 .omp-tool.err .omp-tool-out pre { color: var(--danger); }
+@media (pointer: coarse) { .tools:not(.omp-console, .omp-run) button.omp-tool-head { min-height: 44px; } }
 @media (pointer: coarse) { button.omp-tool-head { min-height: 32px; } }
 
 /* Nuxt UI reasoning sits on the conversation surface, with its native shimmer and collapse. */

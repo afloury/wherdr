@@ -790,7 +790,7 @@ const toolIcon = (tool: ChatItem) => (tool.error ? 'i-lucide-circle-x' : isOther
 // Collapsed action block: its last action.
 const groupSuffix = (tool: ChatItem) => `${toolLabel(tool)} · ${tool.text}`
 // omp's calls: a console of the last ones, the earlier ones unfolded on demand.
-const ompRows = (b: { key: string, list: ChatItem[] }) => ompConsoleRows(b.list, isOpen(b.key))
+const ompRows = (b: { key: string, list: ChatItem[] }) => ompConsoleRows(b.list, searching.value || isOpen(b.key))
 // omp and pi notes (custom_message, compaction, branch summary): [label, icon] per kind.
 const NOTICE: Record<string, [string, string]> = {
   'advisor': ['Advisor', 'i-lucide-lightbulb'],
@@ -872,6 +872,7 @@ const TOOL_THUMB_MAX = 6
 // Images of actions whose row is not on screen (collapsed block): kept
 // visible under the block.
 function hiddenToolImages(b: Block & { k: 'tools' }): string[][] {
+  if (toolMode.value !== 'full' || searching.value) return []
   const shown: readonly ChatItem[] = isOmpGroup(b.list) ? ompRows(b).rows : b.list.length <= 3 || isOpen(b.key) ? b.list : []
   return b.list.filter(x => x.images && !shown.includes(x)).map(itemImageSrcs).filter(s => s.length)
 }
@@ -1154,7 +1155,48 @@ const blockByKey = computed(() => new Map(blocks.value.map(b => [b.key, b])))
 // Blocks inside a closed fold (a wake's turn, a run of routine wakes) stay
 // hidden, except while searching: search reads the text on screen.
 const searching = computed(() => searchOpen.value && search.q.trim().length >= 2)
-const shownBlocks = computed(() => (searching.value ? visibleBlocks.value : visibleBlocks.value.filter(b => !b.in || b.in.every(isOpen))))
+// A search reads the rendered rows, including the earlier calls in a long group.
+const toolMode = computed(() => searching.value ? 'full' : conversationToolActions.value)
+type ToolBlock = Block & { k: 'tools' }
+const promptTool = /^(?:ask(?:_?user)?(?:_?question)?|question|request_user_input(?:_async)?|request_permissions?|request_approval|ExitPlanMode)$/i
+// Some transcripts cannot pair a permission request with its result, and the agent
+// can write more after the call: while it waits for input, every call since the
+// last user message that is not known to be finished may be the one asking.
+const waitingTools = computed(() => {
+  const keys = new Set<string>()
+  if (!blocked.value && !pendingPrompt.value) return keys
+  const since = blocks.value.findLastIndex(b => fromUser(b) && !(b.k === 'user' && b.pending))
+  for (const b of blocks.value.slice(since + 1)) if (b.k === 'tools') keys.add(b.key)
+  return keys
+})
+const toolFailed = (tool: ChatItem) => Boolean(tool.error || tool.omp?.exit || tool.omp?.cancelled)
+function keepTool(b: ToolBlock, tool: ChatItem) {
+  // omp has no toolPending: a wall time or a background job id means the call returned.
+  return toolFailed(tool) || promptTool.test(tool.name || tool.omp?.title || '')
+    || (waitingTools.value.has(b.key) && tool.toolPending !== false && tool.omp?.ms === undefined && !tool.omp?.job)
+}
+// None keeps a successful background job's output folded away.
+const canOpenJob = (b: Block & { k: 'job' }) => Boolean(b.out) && (toolMode.value !== 'none' || b.error)
+const shownBlocks = computed(() => {
+  if (searching.value) return visibleBlocks.value
+  if (toolMode.value !== 'none') return visibleBlocks.value.filter(b => !b.in || b.in.every(isOpen))
+  // Defer the agent heading until there is something to put under it. Keep the
+  // original blocks for wake folding, which needs to know what the tools changed.
+  const shown: Block[] = []
+  let who: Block | undefined
+  for (const b of visibleBlocks.value) {
+    if (b.in && !b.in.every(isOpen)) continue
+    if (b.k === 'who') { who = b; continue }
+    if (b.k === 'tools' && !b.list.some(tool => tool.images || keepTool(b, tool))) continue
+    if (who && (b.k === 'tools' || b.k === 'assistant' || b.k === 'thinking')) {
+      shown.push(who)
+      who = undefined
+    }
+    if (fromUser(b) || b.k === 'turn') who = undefined
+    shown.push(b)
+  }
+  return shown
+})
 // Opens the folds around a block (a reply to show, a search result).
 async function openFolds(key: string) {
   const b = blockByKey.value.get(key)
@@ -1953,7 +1995,8 @@ function statusNow() {
   // from the screen; braille spinner animated on the app side (OmpSpinner).
   if (p.status === 'working' && p.agent === 'omp' && p.ompActivity) {
     const a = p.ompActivity
-    return { typing: true, omp: true, since: a.since, text: a.step || `${kindLabel(p.agent)} ${tl('is working…', 'travaille…')}` }
+    const step = conversationToolActions.value === 'full' && a.step
+    return { typing: true, omp: true, since: a.since, text: step || `${kindLabel(p.agent)} ${tl('is working…', 'travaille…')}` }
   }
   if (p.status === 'working') return { typing: true, text: `${kindLabel(p.agent)} ${tl('is working…', 'travaille…')}` }
   // Claude's turn is over, only its background jobs run ("1 shell"): a calm line, the composer at rest.
@@ -2391,14 +2434,14 @@ defineExpose({ scrollToEnd, reload: () => setTimeout(loadChat, 400), focusSearch
               </UChatReasoning>
 
               <div v-else-if="b.k === 'job'" class="omp-job" :class="{ err: b.error, open: isOpen(b.key) }">
-                <button type="button" class="omp-job-head" :disabled="!b.out" :aria-expanded="b.out ? isOpen(b.key) : undefined" @click="setOpen(b.key, !isOpen(b.key))">
+                <button type="button" class="omp-job-head" :disabled="!canOpenJob(b)" :aria-expanded="canOpenJob(b) ? isOpen(b.key) : undefined" @click="setOpen(b.key, !isOpen(b.key))">
                   <span class="omp-job-glyph">{{ b.error ? '✗' : '✓' }}</span>
                   <span class="omp-job-label">{{ tl('Background job completed', 'Tâche de fond terminée') }}</span>
                   <code>[{{ b.tool }}] {{ b.id }}</code>
                   <span v-if="b.ms !== undefined" class="omp-job-wall">{{ ompWall(b.ms) }}</span>
-                  <UIcon v-if="b.out" :name="isOpen(b.key) ? 'i-lucide-chevron-up' : 'i-lucide-chevron-down'" />
+                  <UIcon v-if="canOpenJob(b)" :name="isOpen(b.key) ? 'i-lucide-chevron-up' : 'i-lucide-chevron-down'" />
                 </button>
-                <div v-if="b.out && isOpen(b.key)" class="omp-tool-out">
+                <div v-if="canOpenJob(b) && isOpen(b.key)" class="omp-tool-out">
                   <div class="omp-tool-out-head"><span class="omp-tool-out-label">{{ b.error ? tl('Error', 'Erreur') : tl('Output', 'Sortie') }}</span><span v-if="b.ms !== undefined" class="omp-tool-out-right">wall {{ ompWall(b.ms) }}</span></div>
                   <pre>{{ b.out }}</pre>
                 </div>
@@ -2463,7 +2506,7 @@ defineExpose({ scrollToEnd, reload: () => setTimeout(loadChat, 400), focusSearch
               </div>
 
               <!-- omp / pi: a console, "OMP · N ACTIONS · Σ time" (or "PI" for pi), one line per call. -->
-              <div v-else-if="b.k === 'tools' && isOmpGroup(b.list)" class="tools omp-console" :class="{ live: b.live }" :data-agent="agent || undefined">
+              <div v-else-if="b.k === 'tools' && toolMode === 'full' && isOmpGroup(b.list)" class="tools omp-console" :class="{ live: b.live }" :data-agent="agent || undefined">
                 <span class="fx-ring omp-ring" aria-hidden="true"><span class="fx-spin" /></span>
                 <div class="omp-console-head">
                   <span class="omp-console-title">{{ agent === 'pi' ? 'pi' : 'omp' }}</span>
@@ -2471,7 +2514,7 @@ defineExpose({ scrollToEnd, reload: () => setTimeout(loadChat, 400), focusSearch
                   <span v-if="ompTotalMs(b.list)" class="omp-console-total">Σ {{ ompWall(ompTotalMs(b.list)) }}</span>
                 </div>
                 <button
-                  v-if="ompRows(b).hidden || (b.list.length > OMP_CONSOLE_SHOWN && isOpen(b.key))" type="button" class="omp-console-more"
+                  v-if="!searching && b.list.length > OMP_CONSOLE_SHOWN" type="button" class="omp-console-more"
                   :aria-expanded="isOpen(b.key)" @click="setOpen(b.key, !isOpen(b.key))"
                 >
                   <template v-if="ompRows(b).hidden">⋯ {{ tl(`${ompRows(b).hidden} earlier actions`, `${ompRows(b).hidden} actions avant`) }}</template>
@@ -2483,15 +2526,20 @@ defineExpose({ scrollToEnd, reload: () => setTimeout(loadChat, 400), focusSearch
                   <MsgThumbs v-if="tool.images" class="tool-thumbs" :srcs="itemImageSrcs(tool)" :max="TOOL_THUMB_MAX" :offline="readOnly" :dupes="dupeSrcs" />
                 </template>
               </div>
-              <div v-else-if="b.k === 'tools'" class="tools" :class="{ live: b.live }">
-                <template v-if="b.list.length <= 3">
+              <div v-else-if="b.k === 'tools'" class="tools" :class="{ live: b.live }" :data-agent="agent || undefined">
+                <template v-if="toolMode !== 'full' || searching || b.list.length <= 3">
                   <template v-for="(tool, j) in b.list" :key="j">
-                    <UChatTool
-                      :text="toolLabel(tool)" :suffix="toolText(tool)" :icon="toolIcon(tool)"
-                      :loading="b.live && j === b.list.length - 1" :streaming="b.live && j === b.list.length - 1"
-                      :ui="TOOL_UI"
-                      :class="{ err: tool.error }"
-                    />
+                    <CompactTool v-if="toolMode === 'compact'" :label="toolLabel(tool) || tool.omp?.title || t('Tool')" :summary="tool.omp?.target || toolText(tool)" :failed="toolFailed(tool)" />
+                    <template v-else-if="toolMode !== 'none' || keepTool(b, tool)">
+                      <!-- Never live in None: a running call would unfold output that may be a success. -->
+                      <OmpTool v-if="tool.omp && toolMode === 'none'" :tool="tool as OmpToolItem" />
+                      <UChatTool
+                        v-else :text="toolLabel(tool)" :suffix="toolText(tool)" :icon="toolIcon(tool)"
+                        :loading="b.live && j === b.list.length - 1" :streaming="b.live && j === b.list.length - 1"
+                        :ui="TOOL_UI"
+                        :class="{ err: tool.error }"
+                      />
+                    </template>
                     <MsgThumbs v-if="tool.images" class="tool-thumbs" :srcs="itemImageSrcs(tool)" :max="TOOL_THUMB_MAX" :offline="readOnly" :dupes="dupeSrcs" />
                   </template>
                 </template>
