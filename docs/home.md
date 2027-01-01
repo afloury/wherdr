@@ -179,17 +179,20 @@ several open *Tasks to review* filtered to the project. It reads the same live l
 a task you merge, approve or send back leaves both at once, and a new one waiting joins both at once. A parked task (it waits for another task, no
 agent works on it) never counts as *working* on a coordinator's, a workspace's or a member's row.
 
-*Show memory usage on coordinators* (Settings › Appearance › Home screen, off by default, on every
+*Show memory and CPU usage on coordinators* (Settings › Appearance › Home screen, off by default, on every
 device) adds the memory each coordinator and its tasks use after its name (*2.5 GB*), a workspace's
-with its members' tasks. It counts the coordinator, each running worker and reviewer with all they
-started, and what a task left running in its worktree, each process once, read every minute. What
+with its members' tasks, and under it the processor cores they use (*0.4 cores*), averaged over the
+last 5 minutes, what an agent that ended since used included: they come a minute after the memory, and
+a very narrow list leaves them out. It counts the coordinator, each running worker and reviewer with all
+they started, and what a task left running in its worktree, each process once, read every minute. What
 you start by hand never counts, in a task's worktree either: a leftover is known by what it
 inherited from its agent ([Processes an agent leaves behind](project-management.md#processes-an-agent-leaves-behind)). An
-offline machine is left out: *offline* stands under the figure, or alone, its name in the figure's
+offline machine is left out: *offline* takes the cores' place, or stands alone, its name in the figure's
 tooltip. *–*: the figure could not be read for 3 minutes. Tap the figure for one line per agent: the
 coordinator, then each task's worker, reviewer and what it left running, with its machine. What an
 agent started that now runs on its own elsewhere (a shared build daemon) is listed apart, outside
-the total.
+the total. On a Mac, the CPU of short commands that ended between two reads is missed: macOS does not
+tell it.
 
 A [workspace](workspaces.md)'s coordinator is its **workspace row**, in the same list (its
 members have none of their own): its key badge and name, its coordinator's state, then its

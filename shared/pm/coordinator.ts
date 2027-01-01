@@ -153,7 +153,7 @@ export interface CoordinatorView {
   workspace?: WorkspaceView
   // Any other project's coordinator: its tasks at work or waiting for the user, when any.
   work?: WorkCounts
-  // The memory it and its tasks' agents take: none with the setting off, before the first look, or with nothing running.
+  // The memory and processor cores it and its tasks' agents take: none with the setting off, before the first look, or with nothing running.
   usage?: UsageTotal
 }
 // Tasks at work (stalled ones too), and the ids of those waiting for the user; needsPerson: those of them

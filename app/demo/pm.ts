@@ -13,12 +13,13 @@ import { allowedMachines } from '../../shared/pm/project'
 import { dismiss, hideOf, show, snooze, snoozeEnd, type Hidden } from '../../shared/pm/reviewHide'
 import * as P from './projects'
 
-// Made-up memory figures (Settings › Appearance › Home screen turns them on); acme-docs's machine is offline.
+// Made-up memory and CPU figures (Settings › Appearance › Home screen turns them on); acme-docs's machine is offline.
 const USAGE: Record<string, UsageLine[]> = {
-  API: [{ machine: 'studio', mb: 540 }, { machine: 'studio', mb: 180, task: 'API-9' }, { machine: 'studio', mb: 890, task: 'API-12', role: 'worker' }, { machine: 'studio', mb: 760, task: 'API-13', role: 'worker' }],
-  WEB: [{ machine: 'studio', mb: 610 }, { machine: 'studio', mb: 1180, task: 'WEB-7', role: 'worker' }, { machine: 'studio', mb: 420, task: 'WEB-7', role: 'reviewer' }],
+  API: [{ machine: 'studio', mb: 540, cores: 0.1 }, { machine: 'studio', mb: 180, cores: 0, task: 'API-9' }, { machine: 'studio', mb: 890, cores: 1.4, task: 'API-12', role: 'worker' }, { machine: 'studio', mb: 760, cores: 0.2, task: 'API-13', role: 'worker' }],
+  WEB: [{ machine: 'studio', mb: 610, cores: 0 }, { machine: 'studio', mb: 1180, cores: 0.9, task: 'WEB-7', role: 'worker' }, { machine: 'studio', mb: 420, cores: 0.3, task: 'WEB-7', role: 'reviewer' }],
   DOCS: [{ machine: 'mac-mini', offline: true }, { machine: 'mac-mini', offline: true, task: 'DOCS-4', role: 'worker' }],
 }
+const total = (lines: UsageLine[]) => usageTotal(lines, lines[0]?.offline ? undefined : lines.reduce((s, l) => s + (l.cores ?? 0), 0))
 const COORD_AT: Record<string, string> = { API: P.API_COORD_AT, WEB: P.WEB_COORD_AT, DOCS: P.DOCS_COORD_AT }
 
 type Reply = { status: number, body: unknown }
@@ -59,13 +60,13 @@ export class DemoPm {
     const work = (key: string) => { const w = workCounts(this.tasks.filter(t => t.project === key), cards); return w.working || w.waiting.length ? { work: w } : {} }
     return [
       { project: MAIN, main: true, name: 'Alfred', agent, ran: agent, terminal: P.ALFRED_AT },
-      ...this.projects.map(p => ({ project: p.key, name: p.name, ...(p.coordinatorName ? { coordinatorName: p.coordinatorName } : {}), machines: allowedMachines(p), ...(p.color ? { color: p.color } : {}), template: 'standard', agent, ran: agent, terminal: COORD_AT[p.key]!, ...work(p.key), usage: usageTotal(USAGE[p.key]!) })),
+      ...this.projects.map(p => ({ project: p.key, name: p.name, ...(p.coordinatorName ? { coordinatorName: p.coordinatorName } : {}), machines: allowedMachines(p), ...(p.color ? { color: p.color } : {}), template: 'standard', agent, ran: agent, terminal: COORD_AT[p.key]!, ...work(p.key), usage: total(USAGE[p.key]!) })),
     ]
   }
 
   private usage(key: string): UsageDetail {
     const lines = (USAGE[key] ?? []).map(l => (l.task ? { ...l, title: this.tasks.find(t => t.id === l.task)?.title } : l))
-    return { total: usageTotal(lines), lines, apart: key === 'WEB' ? [{ name: 'vite', machine: 'studio', mb: 240 }] : [] }
+    return { total: total(lines), lines, apart: key === 'WEB' ? [{ name: 'vite', machine: 'studio', mb: 240 }] : [] }
   }
 
   get(path: string, q: URLSearchParams): Reply | null {

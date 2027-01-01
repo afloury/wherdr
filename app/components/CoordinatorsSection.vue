@@ -15,9 +15,9 @@
 // That link leads to the waiting task (openWaiting).
 // Each row is one line (#1174): its state square, key badge and name, then a
 // play icon while stopped or not started (no chevron: the whole card opens it,
-// WHR-755); its agent and state are in its tooltip. With Show memory usage on
-// coordinators on, the memory it and its tasks use stands after it; a tap lists
-// it agent by agent (CoordinatorUsageSheet.vue).
+// WHR-755); its agent and state are in its tooltip. With Show memory and
+// CPU usage on coordinators on, what it and its tasks use stands after it; a tap
+// lists it agent by agent (CoordinatorUsageSheet.vue).
 // Their order is the user's (drag a row by its handle, or long press it on a
 // phone). Show, on the header (this device), keeps all of them, the running ones, or
 // those working or waiting for the user (coordinatorActivity.ts), and in a workspace such
@@ -310,8 +310,8 @@ onUnmounted(() => clearInterval(timer))
         </UContextMenu>
         <button
           v-if="usageOf(c) && renaming !== c.project" type="button" class="coord-usage" data-testid="coordinator-usage"
-          :title="usageText(usageOf(c)!)" :aria-label="tl(`Memory of ${coordinatorName(c)}: ${usageText(usageOf(c)!)}`)" @click="openUsage(c)"
-        ><span v-for="l in usageLines(usageOf(c)!)" :key="l">{{ l }}</span></button>
+          :title="usageText(usageOf(c)!)" :aria-label="tl(`Memory and CPU of ${coordinatorName(c)}: ${usageText(usageOf(c)!)}`)" @click="openUsage(c)"
+        ><span v-for="l in usageLines(usageOf(c)!)" :key="l.is" :class="l.is">{{ l.text }}</span></button>
         <WorkspaceCounts v-if="countsOf(c) && renaming !== c.project" :counts="countsOf(c)!" only="waiting" class="coord-needs" @open="ids => openWaiting(ids, c.project, !c.workspace)" />
         </div>
         <template v-if="c.workspace && hasStrip(c)">
@@ -412,7 +412,7 @@ onUnmounted(() => clearInterval(timer))
 @media (pointer: coarse) { .coord-row { min-height: 44px; } }
 .coord-row:focus-visible { outline: none; }
 /* Beside the row's button, which cannot hold the link. */
-.coord-line { display: flex; align-items: center; }
+.coord-line { display: flex; align-items: center; container-type: inline-size; }
 .coord-line > .coord-row { flex: 1; min-width: 0; }
 /* As tall as the row, and clipping: "n need you"'s hit area stays in its own box, never over the
    row's button beside it nor above the card. */
@@ -429,8 +429,9 @@ onUnmounted(() => clearInterval(timer))
 }
 .coord-row:disabled { cursor: progress; }
 .coord-name { flex: 1; min-width: 0; overflow: hidden; font: 600 13.5px/1.25 var(--display); text-overflow: ellipsis; white-space: nowrap; }
-/* As tall as the row, beside its button. A second line (offline) goes under the figure: the name keeps its room. */
+/* As tall as the row, beside its button. The second line (cores, offline) goes under the figure: the name keeps its room, and the cores go on a very narrow list. */
 .coord-usage { display: grid; flex: none; align-self: stretch; align-content: center; justify-items: end; min-width: 44px; padding: 0 10px 0 6px; border: 0; background: none; color: var(--muted); font: 12px/1.3 var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; text-decoration: underline dotted; text-underline-offset: 3px; cursor: pointer; }
+@container (max-width: 299px) { .coord-usage .cores { display: none; } }
 .coord-usage:hover { color: var(--text); }
 .coord-usage:focus-visible { outline: 1px solid var(--accent); outline-offset: -2px; }
 .coord-go { flex: none; width: 14px; height: 14px; color: var(--text-2); }

@@ -12,7 +12,7 @@
 // one grouped push for what newly waits for the user (pmDecisions.ts), and the projects'
 // automations fire (pmAutomations.ts). Every minute, one task's TL;DR is
 // written again after a significant change (pmSummary.ts), and one look per machine
-// measures the memory its agents take (pmUsage.ts). At start and every
+// measures the memory and processor time its agents take (pmUsage.ts). At start and every
 // 5 minutes, the processes left in the worktrees of tasks with no live agent
 // are killed (pmProcs.ts). A merge cut by the last restart goes on
 // (resumeMerges), coordinators' first messages cut by it are typed (resumeFirst),

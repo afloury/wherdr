@@ -360,7 +360,7 @@ it('Appearance: a long custom theme name sits beside its Edit button, ellipsized
   finally { w.unmount(); customThemes.value = [] }
 })
 
-it('Appearance: Show memory usage on coordinators is off by default and syncs on', async () => {
+it('Appearance: Show memory and CPU usage on coordinators is off by default and syncs on', async () => {
   settingsSync.receive({ coordinatorUsage: null })
   const posts: { settings: SettingsPatch }[] = []
   const unregister = registerEndpoint('/api/settings', {
@@ -372,7 +372,7 @@ it('Appearance: Show memory usage on coordinators is off by default and syncs on
   })
   const w = await mountSuspended(SettingsView, { route: '/settings?section=appearance', global })
   try {
-    const toggle = w.findAll('.settings-toggle').find(r => r.find('b').text() === 'Show memory usage on coordinators')!.get('[role="switch"]')
+    const toggle = w.findAll('.settings-toggle').find(r => r.find('b').text() === 'Show memory and CPU usage on coordinators')!.get('[role="switch"]')
     expect(toggle.attributes('aria-checked')).toBe('false')
     await toggle.trigger('click')
     expect(await settingsSync.flush()).toBe(true)

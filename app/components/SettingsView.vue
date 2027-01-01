@@ -485,7 +485,7 @@ onMounted(() => {
               <USwitch v-model="quotasOn" size="xl" />
             </label>
             <label class="settings-toggle">
-              <span><b>{{ t('Show memory usage on coordinators') }}</b><small>{{ t('Show the memory each coordinator and its tasks use, read every minute.') }}</small></span>
+              <span><b>{{ t('Show memory and CPU usage on coordinators') }}</b><small>{{ t('Show the memory and processor cores each coordinator and its tasks use, read every minute.') }}</small></span>
               <USwitch v-model="usageOn" size="xl" />
             </label>
             <MachineBarSettings data-ui-target="appearance.machine-tabs" />

@@ -27,13 +27,17 @@ export const coordinatorsShow = ref<CoordinatorShow>(import.meta.client ? readCo
 watch(coordinatorsShow, (v) => { if (v === 'all') safeStorage.remove('coordinatorsShow'); else safeStorage.set('coordinatorsShow', v) })
 // A wake starts a stopped coordinator, which stops again after it (Settings › Projects); a project may choose otherwise (stopsWoken).
 export const stopWokenCoordinators = syncedRef('stopWokenCoordinators', flag.read(false), flag.write)
-// Each row shows the memory it and its tasks use; off, the server does not read it either.
+// Each row shows the memory and CPU it and its tasks use; off, the server does not read it either.
 export const coordinatorUsage = syncedRef('coordinatorUsage', flag.read(false), flag.write)
-// Its figure, a dash when nothing can be read, and the machines left out of it: "1.6 GB, laptop offline".
+// Its figure, a dash when nothing can be read, and the machines left out of it: "1.6 GB, 0.4 cores, laptop offline".
 const usageFigure = (u: UsageTotal) => (u.mb !== undefined ? gb(u.mb) : u.offline ? '' : '–')
-export const usageText = (u: UsageTotal) => [usageFigure(u), u.offline ? tl(`${u.offline.join(', ')} offline`) : ''].filter(Boolean).join(', ')
-// The same in short lines, for its row.
-export const usageLines = (u: UsageTotal) => [usageFigure(u), u.offline ? tl('offline') : ''].filter(Boolean)
+export const coresText = (cores: number) => tl(`${cores.toFixed(1)} cores`)
+export const usageText = (u: UsageTotal) => [usageFigure(u), u.cores === undefined ? '' : coresText(u.cores), u.offline ? tl(`${u.offline.join(', ')} offline`) : ''].filter(Boolean).join(', ')
+// The same in two short lines at most, for its row: offline takes the cores' place.
+export const usageLines = (u: UsageTotal) => [
+  { is: 'memory', text: usageFigure(u) },
+  u.offline ? { is: 'offline', text: tl('offline') } : { is: 'cores', text: u.cores === undefined ? '' : coresText(u.cores) },
+].filter(l => l.text)
 // The removed ACT · IDL · HID toggles kept their state here: forgotten.
 if (import.meta.client) { try { localStorage.removeItem('coordinatorGroups') } catch { /* storage unavailable */ } }
 let loading: Promise<void> | null = null

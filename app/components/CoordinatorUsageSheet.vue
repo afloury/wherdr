@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// The memory behind a coordinator's figure on Home (shared/pm/usage.ts): the coordinator, then each
+// The memory and CPU behind a coordinator's figure on Home (shared/pm/usage.ts): the coordinator, then each
 // of its tasks' agents, one line each; what runs on its own is listed apart, outside the total.
 // Read on open and every 30 s while it shows on a visible page.
 import type { UsageDetail, UsageLine, UsageTotal } from '#shared/pm/usage'
@@ -56,11 +56,12 @@ const seenAt = (at: number) => new Date(at).toDateString() === new Date().toDate
   ? new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
   : new Date(at).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
 const offline = (l: UsageLine) => (l.seen ? tl(`Offline, last seen ${seenAt(l.seen)}`) : tl('Offline'))
-const figure = (u: UsageLine | UsageTotal) => (u.mb !== undefined ? gb(u.mb) : u.offline ? '' : '–')
+// The two columns: a dash for what is not known, nothing when only offline machines hold it.
+const figures = (u: UsageLine | UsageTotal) => (u.mb === undefined && u.offline ? ['', ''] : [u.mb === undefined ? '–' : gb(u.mb), u.cores === undefined ? '–' : coresText(u.cores)])
 </script>
 
 <template>
-  <AppSheet v-model:open="open" :title="tl(`${name} · Memory`)">
+  <AppSheet v-model:open="open" :title="tl(`${name} · Usage`)">
     <div class="usage" data-testid="usage-sheet">
       <template v-if="!detail && !error">
         <USkeleton v-for="i in 3" :key="i" class="usage-skel" />
@@ -68,9 +69,10 @@ const figure = (u: UsageLine | UsageTotal) => (u.mb !== undefined ? gb(u.mb) : u
       <p v-else-if="!detail" class="usage-note">{{ error }} <UButton color="neutral" variant="link" @click="retry">{{ t('Try again') }}</UButton></p>
       <p v-else-if="!detail.lines.length && !detail.apart.length" class="usage-note">{{ tl('Nothing is running.') }}</p>
       <template v-else>
+        <p class="usage-row usage-head"><span /><span>{{ tl('Memory') }}</span><span>{{ tl('CPU') }}</span></p>
         <p v-if="detail.total" class="usage-row usage-total" data-testid="usage-total">
           <span>{{ tl('Total') }} <small v-if="detail.total.offline?.length">{{ tl(`${detail.total.offline.join(', ')} offline`) }}</small></span>
-          <b>{{ figure(detail.total) }}</b>
+          <b v-for="(f, i) in figures(detail.total)" :key="i">{{ f }}</b>
         </p>
         <div v-for="[task, lines] in groups" :key="task" class="usage-group">
           <button v-if="task" type="button" class="usage-task" data-testid="usage-task" @click="openTaskSheet(task)">
@@ -78,9 +80,10 @@ const figure = (u: UsageLine | UsageTotal) => (u.mb !== undefined ? gb(u.mb) : u
           </button>
           <p v-for="(l, i) in lines" :key="i" class="usage-row" :class="{ own: !task }" data-testid="usage-line">
             <span>{{ who(l) }} <small>{{ l.machine }}<template v-if="l.offline"> · {{ offline(l) }}</template></small></span>
-            <b>{{ figure(l) }}</b>
+            <b v-for="(f, j) in figures(l)" :key="j">{{ f }}</b>
           </p>
         </div>
+        <p class="usage-note usage-average">{{ tl('CPU is the average of the last 5 minutes.') }}</p>
         <section v-if="detail.apart.length" class="usage-apart" data-testid="usage-apart">
           <h3>{{ tl('Running on its own') }}</h3>
           <p class="usage-note">{{ tl('Started by one of these agents, not in the total.') }}</p>
@@ -97,9 +100,11 @@ const figure = (u: UsageLine | UsageTotal) => (u.mb !== undefined ? gb(u.mb) : u
 <style scoped>
 .usage { display: grid; grid-template-columns: minmax(0, 1fr); }
 .usage-skel { height: 40px; margin-bottom: 8px; }
-.usage-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 10px; margin: 0; padding: 6px 0; font-size: 14px; overflow-wrap: anywhere; }
+.usage-row { display: grid; grid-template-columns: minmax(0, 1fr) 56px 76px; align-items: baseline; gap: 10px; margin: 0; padding: 6px 0; font-size: 14px; overflow-wrap: anywhere; }
 .usage-row small { margin-left: 6px; color: var(--muted); font: 12px/1.4 var(--mono); }
 .usage-row b { font: 600 13px/1.4 var(--mono); font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+.usage-head { padding: 0 0 4px; color: var(--muted); font: 600 11px/1.6 var(--mono); letter-spacing: .08em; text-transform: uppercase; }
+.usage-head span { text-align: right; }
 .usage-total { padding: 2px 0 10px; font-weight: 600; }
 .usage-group { border-top: 1px solid var(--line); padding: 4px 0; }
 .usage-task { display: flex; align-items: center; gap: var(--badge-gap); width: 100%; min-height: 44px; padding: 4px 0; border: 0; background: none; color: var(--text); font-size: 14px; text-align: left; cursor: pointer; }
@@ -109,4 +114,5 @@ const figure = (u: UsageLine | UsageTotal) => (u.mb !== undefined ? gb(u.mb) : u
 .usage-apart { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 10px; }
 .usage-apart h3 { margin: 0; color: var(--muted); font: 600 11px/1.6 var(--mono); letter-spacing: .08em; text-transform: uppercase; }
 .usage-note { margin: 2px 0 6px; color: var(--text-2); font-size: 14px; }
+.usage-average { margin-top: 8px; color: var(--muted); font-size: 12px; }
 </style>
