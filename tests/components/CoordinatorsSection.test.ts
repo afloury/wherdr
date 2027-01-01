@@ -29,6 +29,7 @@ let held: Promise<void> | null = null
 registerEndpoint('/api/pm/coordinators', async () => { const v = views, h = held; held = null; await h; return v })
 // Tasks to review's live list: unread (the server's counts) unless a test sets it.
 let handle: ToHandle[] | null = null
+registerEndpoint('/api/pm/usage', () => ({ total: { mb: 2560, offline: ['laptop'] }, lines: [{ machine: 'host', mb: 512 }, { task: 'CO-1', title: 'Add a page', role: 'worker', machine: 'host', mb: 2048 }, { task: 'CO-1', title: 'Add a page', role: 'reviewer', machine: 'laptop', offline: true }], apart: [{ name: 'builder', machine: 'host', mb: 100 }] }))
 registerEndpoint('/api/pm/handle', () => { if (!handle) throw createError({ statusCode: 503 }); return handle })
 registerEndpoint('/api/pm/coordinator-start', { method: 'POST', handler: async (e) => { posts.push(await readBody(e)); return { terminal: 'host/t9' } } })
 registerEndpoint('/api/pm/project-update', { method: 'POST', handler: async (e) => { posts.push({ update: await readBody(e) }); return {} } })
@@ -602,12 +603,18 @@ it('shows the memory of each coordinator and its tasks only with the setting on'
   w = await mountSuspended(CoordinatorsSection)
   await vi.waitFor(() => expect(w!.findAll('[data-testid="coordinator-row"]')).toHaveLength(5))
   expect(w.find('[data-testid="coordinator-usage"]').exists()).toBe(false)
-  expect(label(w.find('[data-testid="coordinator-row"]'))).not.toContain('Memory')
   try {
     coordinatorUsage.value = true
     await nextTick()
-    const rows = w.findAll('[data-testid="coordinator-row"]')
-    expect(rows.map(r => r.findAll('[data-testid="coordinator-usage"] > span').map(s => s.text()))).toEqual([['2.5 GB'], ['1.6 GB', 'offline'], ['offline'], ['–'], []])
-    expect(label(rows[1]!)).toMatch(/Memory: 1\.6 GB, laptop offline$/)
+    const figures = w.findAll('[data-testid="coordinator-usage"]')
+    expect(figures.map(f => f.findAll('span').map(s => s.text()))).toEqual([['2.5 GB'], ['1.6 GB', 'offline'], ['offline'], ['–']])
+    expect(label(figures[1]!)).toMatch(/: 1\.6 GB, laptop offline$/)
+    // A tap lists the agents, and opens no conversation.
+    await figures[0]!.trigger('click')
+    await vi.waitFor(() => expect(document.querySelectorAll('[data-testid="usage-line"]')).toHaveLength(3))
+    const lines = [...document.querySelectorAll('[data-testid="usage-line"]')].map(l => l.textContent!.replace(/\s+/g, ' ').trim())
+    expect(lines).toEqual(['Coordinator host0.5 GB', 'Worker host2.0 GB', 'Reviewer laptop · Offline'])
+    expect(document.querySelector('[data-testid="usage-apart"]')!.textContent).toContain('builder')
+    expect(navigate).not.toHaveBeenCalled()
   } finally { coordinatorUsage.value = false }
 })
