@@ -20,7 +20,7 @@ import { addAnswer, addQuote, answerEnd, answerOf, forgetReply, isQuoted, replyT
 import { applyToolUpdates, chatReadTimeoutMs, createFlipGuard, createTailLoader, itemKeys, mergeToolUpdates, nextTail, restartsTail, retainToolUpdates, swapTail, tailQuery } from '~/utils/chatTail'
 import { missedReply, replyId, sortNewReplies } from '~/utils/typewriter'
 import { newestThought } from '~/utils/reasoningReveal'
-import { restoredScrollTop, saveReadingPosition } from '~/utils/readingPosition'
+import { keptPosition, saveReadingPosition, type PlacedMessage, type ReadingPosition } from '~/utils/readingPosition'
 import { isStale, noMisses, onError, onUnavailable, type ChatMisses } from '~/utils/chatMiss'
 import { findReplyOrigin, parseReply, type ReplyTarget } from '#shared/replyQuote'
 import { messageId, messageOf, messageRef, pointRef, quoteForNewAgent, refLine, refSource, type Reference } from '#shared/reference'
@@ -136,7 +136,7 @@ function resetChat(reason: ChatResponse['reason'] | null = null) {
   clearMarks()
   synced = false
   // The scroll state was the old conversation's: the new one opens at its
-  // saved place (restoring re-arms the one-time restore) or at the bottom —
+  // saved place (see goToPlace) or at the bottom —
   // never held mid-scroll by the previous one.
   stick = true
   held = false
@@ -145,7 +145,7 @@ function resetChat(reason: ChatResponse['reason'] | null = null) {
   lastTop = 0
   anchor = null
   shown.value = Infinity
-  restoring = typeof route.query.hit !== 'string'
+  place = placeToOpen()
 }
 // Commands in the agent's replies can be run in its shell mode (Run buttons,
 // utils/shellCommand.ts); the replies carry `can-run` then.
@@ -188,6 +188,7 @@ const pin = (b: HTMLElement) => { b.scrollTop = b.scrollHeight; lastTop = b.scro
 function scrollToEnd(force: boolean) {
   const b = box.value
   if (!b) return
+  if (force) place = null
   if (force || (!held && stick)) {
     stick = true
     held = false
@@ -212,25 +213,85 @@ async function apply(update: () => void, keepScroll = false) {
   if (staleGen(gen)) return
   rendered.value = true
   if (blocksToSettle()) revealLater()
-  // Back to a conversation already read: same position (see readingPosition.ts),
-  // once its session is known; further up than what is shown: everything first.
-  let restoreTop: number | null = null
-  if (restoring && chat.value.file && box.value) {
-    restoring = false
-    if (hiddenBlocks.value && restoredScrollTop(props.pane.id, chat.value.file, box.value.scrollHeight) === 0) await revealAll()
-    // The reveal may have crossed a reset: the new conversation positions itself.
-    if (staleGen(gen) || !box.value) return
-    restoreTop = restoredScrollTop(props.pane.id, chat.value.file, box.value.scrollHeight)
-  }
+  // Another session than the one left: nothing to go back to, its end shows.
+  const replaced = !keepScroll && !chat.value.held && !!place && place.file !== chat.value.file
+  if (replaced) place = null
   if (!jumping && searchOpen.value && search.q.length >= 2) applySearchMarks(false)
-  else if (restoreTop !== null && !jumping && box.value) {
-    stick = false
-    box.value.scrollTop = restoreTop
-  }
-  else if (!keepScroll && (wasNear || first)) scrollToEnd(true)
+  else if (!keepScroll && !jumping && place && place.file === chat.value.file) await goToPlace(place, first)
+  else if (!keepScroll && (wasNear || first || replaced)) scrollToEnd(true)
 }
+// Back to a conversation already read: the message it was left at (see
+// readingPosition.ts). The place waits for the server's list, then for the older
+// pages up to that message; the reader scrolling, a jump or a search drops it.
 // Opened on a search result: that is what we show.
-let restoring = typeof route.query.hit !== 'string'
+const placeToOpen = () => (typeof route.query.hit === 'string' ? null : keptPosition(props.pane.id))
+let place = placeToOpen()
+async function goToPlace(p: ReadingPosition, first: boolean) {
+  const b = box.value
+  if (!b) return
+  const gen = resetGen
+  const dropped = () => staleGen(gen) || place !== p
+  // The end kept on this device is not the last word: the server's may hold more.
+  const live = !chat.value.held
+  const at = p.message ? blocks.value.findIndex(x => x.key === p.message!.key) : -1
+  stick = false
+  if (p.message && at >= 0) {
+    if (at < hiddenBlocks.value) await revealMore(hiddenBlocks.value - at + MORE_BLOCKS)
+    if (dropped()) return
+    await openFolds(p.message.key)
+    if (dropped()) return
+    const el = msgEl(p.message.key)
+    if (el) {
+      b.scrollTop += el.getBoundingClientRect().top - b.getBoundingClientRect().top - p.message.top
+      lastTop = b.scrollTop
+      if (live) place = null
+      return
+    }
+  }
+  const further = live && placeIsOlder(p)
+  // Meanwhile, or without that message: the same distance from the bottom, as far up as there is.
+  if (first || (live && !further)) {
+    if (b.scrollHeight <= p.fromBottom) await revealAll()
+    if (dropped()) return
+    b.scrollTop = Math.max(0, b.scrollHeight - p.fromBottom)
+    lastTop = b.scrollTop
+  }
+  if (further) void loadUpToPlace(p)
+  else if (live) place = null
+}
+// The message left at is above the oldest one loaded.
+function placeIsOlder(p: ReadingPosition) {
+  if (!p.message || !(chat.value.olderCursor > 0) || blocks.value.some(b => b.key === p.message!.key)) return false
+  const oldest = items.value.find(i => i.ts)?.ts
+  return !oldest || Date.parse(oldest) >= Date.parse(p.message.ts)
+}
+// A page that fails leaves the place waiting for the next read.
+async function loadUpToPlace(p: ReadingPosition) {
+  const gen = resetGen
+  while (placeIsOlder(p)) {
+    const before = chat.value.olderCursor
+    await loadOlder()
+    if (staleGen(gen) || place !== p || chat.value.olderCursor === before) return
+  }
+  await goToPlace(p, false)
+}
+// The first message in view, as the place to come back to.
+function messageInView(b: HTMLElement): PlacedMessage | null {
+  const keys = itemKeys(items.value)
+  const times = new Map(items.value.map((it, i) => [keys[i]!, it.ts]))
+  const top = b.getBoundingClientRect().top
+  for (const el of b.querySelectorAll<HTMLElement>('[data-hit-key]')) {
+    const r = el.getBoundingClientRect()
+    const key = el.dataset.hitKey!
+    const ts = r.bottom > top ? times.get(key) : null
+    if (ts) return { key, ts, top: r.top - top }
+  }
+  return null
+}
+// Left before it was back at its place: that place stays the one kept.
+function savePlace(paneId: string) {
+  if (box.value && rendered.value && !place) saveReadingPosition(paneId, chat.value.file, box.value, messageInView(box.value))
+}
 // Following the end: the conversation stays at the bottom when the area shrinks
 // (agent question, keyboard, attached photos) or when content arrives or grows
 // (typewriter). On only from the bottom; the reader scrolling up turns it off at
@@ -252,7 +313,10 @@ let gestureUntil = 0
 let pointerHeld = false
 const GESTURE_MS = 400
 const SCROLL_KEYS = new Set(['PageUp', 'PageDown', 'ArrowUp', 'ArrowDown', 'Home', 'End', ' '])
-function onGesture() { gestureUntil = Date.now() + GESTURE_MS }
+function onGesture() {
+  gestureUntil = Date.now() + GESTURE_MS
+  place = null
+}
 function hasGesture(now = Date.now()) { return pointerHeld || now <= gestureUntil }
 function onPointerDown() {
   pointerHeld = true
@@ -280,6 +344,7 @@ const JUMP_MS = 1000
 // A jump leaves the end, and its scroll belongs to it.
 function leaveEnd() {
   stick = false
+  place = null
   jumpedAt = Date.now()
 }
 function onUserScroll(e: Event) {
@@ -308,7 +373,7 @@ onMounted(() => {
   window.addEventListener('blur', onPointerEnd)
 })
 onBeforeUnmount(() => {
-  if (box.value && rendered.value) saveReadingPosition(props.pane.id, chat.value.file, box.value)
+  savePlace(props.pane.id)
   // Leaving the pane stops the reply it was reading aloud.
   stopSpeaking(`${props.pane.id}:`)
 })
@@ -336,6 +401,7 @@ function onScroll() {
   }
   lastTop = b.scrollTop
   if (!stick) findAnchor()
+  if (place) return // on its way back there: goToPlace reads what it needs
   // Infinite scrolling upwards: the blocks not shown yet, then the older pages.
   if (hiddenBlocks.value) { if (b.scrollTop < 1500) revealMore(MORE_BLOCKS * 2); if (!stick) revealLater() }
   else if (b.scrollTop < 400 && rendered.value) loadOlder()
@@ -662,7 +728,7 @@ const loadChat = tailLoader.load
 // only invalidated before (a state push itself lands here, as a pane object).
 let openPaneId = props.pane.id
 watch(() => identityOf(props.pane), () => {
-  if (box.value && rendered.value) saveReadingPosition(openPaneId, chat.value.file, box.value)
+  savePlace(openPaneId)
   openPaneId = props.pane.id
   resetChat()
   tailLoader.invalidate()
@@ -2080,6 +2146,7 @@ async function jumpToResult() {
   search.q = q
   search.loading = true
   jumping = true
+  place = null
   try {
     // Each load goes up one slice until the one of the target message.
     while (!staleGen(gen) && chat.value.olderCursor > offset && !readOnly.value) {
@@ -2115,8 +2182,10 @@ function closeSearch() {
   searchOpen.value = false
 }
 watch(searchOpen, (open) => {
-  if (open) nextTick(() => searchInput.value?.inputRef?.focus())
-  else {
+  if (open) {
+    place = null
+    nextTick(() => searchInput.value?.inputRef?.focus())
+  } else {
     search.q = ''
     search.hits = []
     search.cur = -1
@@ -2216,8 +2285,10 @@ defineExpose({ scrollToEnd, reload: () => setTimeout(loadChat, 400), focusSearch
     <!-- The end kept on this device while the network is slow to answer: said, over the list (nothing moves). -->
     <span v-if="cachedTag && savedAt" class="cached-tag chat-cached" role="status">{{ tl(`Read at ${fmtTime(savedAt)}`, `Lu à ${fmtTime(savedAt)}`) }}</span>
     <div ref="box" class="chat" @scroll.passive="onScroll" @wheel.passive="onUserScroll" @touchmove.passive="onUserScroll" @pointerdown="onPointerDown" @click.capture="onJump">
+      <!-- apply() opens it at its end or its saved place: the component's own scroll to the
+           bottom, 100 ms after mounting, lost that place. -->
       <UChatMessages
-        :status="working ? 'streaming' : 'ready'" :should-auto-scroll="false"
+        :status="working ? 'streaming' : 'ready'" :should-auto-scroll="false" :should-scroll-to-bottom="false"
         :auto-scroll="{ color: 'neutral', variant: 'outline' }"
         auto-scroll-icon="i-lucide-arrow-down"
         :ui="MSGS_UI"

@@ -12,7 +12,7 @@ import type { ChatItem, ChatResponse, Pane } from '#shared/types'
 
 vi.mock('~/utils/readingPosition', () => ({
   saveReadingPosition: vi.fn(),
-  restoredScrollTop: vi.fn(() => null),
+  keptPosition: vi.fn(() => null),
 }))
 vi.mock('~/utils/offlineCache', () => ({
   readChat: vi.fn(async () => null),
