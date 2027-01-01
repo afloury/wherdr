@@ -31,7 +31,7 @@ under the counters when the list is collapsed).
 **Private notifications** (Settings → Notifications, off by default) makes every push say only
 “wherdr · An agent needs you”: no message, question, task or terminal title, link or project
 name, so nothing private shows on a lock screen. A tap opens the app. It applies to every
-device (`privateNotifications` in `settings.json`), the test notification included.
+device (`privateNotifications` in `settings.json`), the test notification and the examples included.
 
 On Android, the status bar shows wherdr's mark in one colour (`/icons/badge-96.png`), and the
 notification itself keeps the app icon. Android draws only that image's transparency, so a
@@ -101,7 +101,10 @@ The screen reads top to bottom:
 1. **Do not disturb** turns off every notification, no exceptions: the default and
    the exceptions are ignored while it is on.
 2. **Default (applies to everything)**: None, All or Custom, one line that says what it does
-   now, and the switches while it is Custom.
+   now, and the switches while it is Custom. **Send example** under a switch sends one made-up
+   notification of that type to every registered device, also with that type off or Do not disturb
+   on. Its second line starts with *Example*, a tap opens these settings, and it touches no task,
+   count or real notification. The same one can be sent again after 30 seconds.
 3. **Exceptions**: **Add an exception** picks an agent conversation, with its own None, All or
    Custom (an agent's has one switch for its finish, whatever it works for);
    removing one goes back to the default. Right-click → **Notifications** on an agent sets its

@@ -2,6 +2,7 @@
 import { type Quiet, type QuietScope, quietActive } from '../../shared/quiet'
 import type { PushDeviceView } from '../../shared/pushDelivery'
 import type { ShownAlert } from '../../shared/alertAbout'
+import type { NotificationEvent } from '../../shared/notificationRules'
 import { askInBatches, closeOpenAlerts } from '../utils/openAlerts'
 import { onceEvery } from '../utils/onceEvery'
 
@@ -78,6 +79,17 @@ export async function testPush() {
     const r = await api<{ sent: number }>('/api/push/test', {})
     toast(t(r.sent ? 'Notification sent' : 'No device accepted the notification'), !r.sent)
   } catch (err) { toast((err as Error).message, true) }
+  await refreshPushDevices()
+}
+
+// One example of a type, to every device (Settings › Notifications).
+export async function sendExample(type: NotificationEvent) {
+  try {
+    const { sent, devices } = await api<{ sent: number, devices: number }>('/api/push/example', { type })
+    toast(!devices ? t('No device gets notifications yet')
+      : sent === devices ? tl(sent === 1 ? 'Example sent to 1 device' : `Example sent to ${sent} devices`)
+        : tl(`Example sent to ${sent} of ${devices} devices`), sent < devices || !devices)
+  } catch (err) { toast(t((err as Error).message), true) }
   await refreshPushDevices()
 }
 

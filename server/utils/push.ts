@@ -11,6 +11,8 @@ import { readJsonOrMissing, writeJsonAtomic, writeJsonAtomicSync } from './atomi
 import { pushConfig } from './pushConfig'
 import { loadSettings } from './settings'
 import type { AlertAbout } from '../../shared/alertAbout'
+import { settingsLink } from '../../shared/appLinks'
+import type { NotificationEvent } from '../../shared/notificationRules'
 import { type Quiet, quietActive, silenced } from '../../shared/quiet'
 import { type PushDelivery, type PushDeviceView, classifyPushError, expiredLongAgo, pushProvider } from '../../shared/pushDelivery'
 
@@ -160,10 +162,20 @@ export const privatePayload = (p: PushPayload): PushPayload =>
 let lastPrivate = false
 const privateOn = () => loadSettings().then(s => (lastPrivate = s.privateNotifications === '1'), () => lastPrivate)
 
+// An example of a type: marked as one, under a tag of its own (it replaces no real
+// notification), with no badge, and a tap opens the notification settings.
+export async function pushSendExample(type: NotificationEvent, copy: { title: string, body: string }) {
+  const { title, body } = await privateOn() ? PRIVATE_PUSH : copy
+  return deliver({ title, body: `Example: ${body}`, tag: `example-${type}`, url: `/${settingsLink('notifications')}` }, undefined, true)
+}
+
 // `force`: the test notification goes through despite quiet mode (explicit gesture).
 export async function pushSend(payload: PushPayload, audience?: PushAudience, force = false): Promise<number> {
+  return deliver(await privateOn() ? privatePayload(payload) : payload, audience, force)
+}
+
+async function deliver(payload: PushPayload, audience: PushAudience | undefined, force: boolean): Promise<number> {
   if (!pushReady()) return 0
-  if (await privateOn()) payload = privatePayload(payload)
   // As sent: in private mode, no title of a task or conversation in the log either.
   const { tag, title } = payload
   const generation = auth.generation()
