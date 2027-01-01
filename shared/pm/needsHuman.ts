@@ -3,9 +3,9 @@
 // `needs-human: <kind> <url>`. The user gets a push straight away, again at 5
 // and 15 minutes while it stays unanswered, and the task shows in its own
 // *Needs you now* list (Home, Tasks to review). `needs-human: clear` ends it,
-// as does the task being done or stopped, its worker's done being handled, or its step
-// changing (it never outlives the step it was said in). Pure: server/utils/pmNeedsHuman.ts
-// carries it out.
+// as does the task being done or stopped, its worker's done being handled, its worker
+// waiting for another task (park.ts parkOf), or its step changing (it never outlives the
+// step it was said in). Pure: server/utils/pmNeedsHuman.ts carries it out.
 import { LABEL } from './run'
 
 // kind: what is needed (login, passkey, 2fa, payment, approval…); url: where; at: since when; pushed: pushes due so far; told: one went; step: the step it was said in.
