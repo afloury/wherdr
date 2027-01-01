@@ -396,7 +396,7 @@ async function alfredCommand(deps: Deps, argv: unknown, input: unknown, card?: s
           ? [`resume the last conversation of the coordinator of ${p.key} with ${agent.program} on ${machineName(p.machine)}`, ...(running ? ['its running terminal is stopped and replaced'] : [])]
           : [`start the coordinator of ${p.key} with ${agent.program} on ${machineName(p.machine)}`, ...(running ? ['its running conversation is stopped and replaced by a new one'] : [])],
         remote: remoteOf(p.machine),
-      }, () => startCoordinator(deps, p.key, cmd.resume ? { resume: true } : agent, deps.urls))
+      }, () => startCoordinator(deps, p.key, cmd.resume ? { resume: true, ...(running ? {} : { stopped: rec!.terminal }) } : agent, deps.urls))
     }
   }
 }

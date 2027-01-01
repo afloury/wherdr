@@ -1,8 +1,8 @@
 // After herdr-core restarts (a reboot, an update), each coordinator it ended takes its last
-// conversation up again, Alfred first: wherdr's setting `resumeCoordinators`, off by default. Only
-// what herdr-core says ended in a restart counts, so one the user or wherdr stopped stays stopped.
-// Once per ended terminal (`restarted` on its record). While the setting is off an ended one is
-// marked too: turning it on acts on the next restart, never on all those stopped before.
+// conversation up again, Alfred first: wherdr's setting `resumeCoordinators`, off by default.
+// Only a terminal seen running while the setting is on (`resumes` on its record) that herdr-core then
+// says a restart ended counts, and once: one stopped on purpose, or ended before the setting was
+// turned on, stays stopped, whatever a pass missed.
 // One start per machine and pass, and none while the machine is under the memory it keeps free
 // (Settings › Machines): each reading counts the agent started before.
 import { MAIN, canResume } from '../../shared/pm/coordinator'
@@ -11,7 +11,7 @@ import { DEFAULT_MEMORY, gb, memoryStrain, reserveOf, roomWord } from '../../sha
 import { KEPT_WAIT_MS } from '../../shared/pm/programResume'
 import { coordinatorKey } from '../../shared/pm/workspace'
 import type { CoreAdminDeps } from './coreCreate'
-import type { CoordinatorRecord, PmStore } from './pmStore'
+import type { PmStore } from './pmStore'
 import { coordinatorLock, coordinatorUrls, isStarting, serverPort, startCoordinatorHeld } from './pmCoordinator'
 import { TRANSIENT, keepStopped, stillWoken } from './pmCoordinatorRest'
 import { forgetMemory, machineCapacity, readMemorySettings } from './pmMemory'
@@ -39,28 +39,57 @@ async function noRoom(deps: Deps, machine: string) {
   return mem.available < reserve ? `${gb(mem.available)} ${roomWord(mem)}, under ${gb(reserve)}` : memoryStrain(mem, false)
 }
 
-// Is one of its sessions running, in another terminal than its record's (a start whose answer was lost)? No answer: taken as yes.
-async function runsElsewhere({ call, store }: Deps, key: string) {
+// Its sessions herdr-core lists; null: no answer.
+async function sessions({ call, store }: Deps, key: string) {
   const labels = { 'wherdr.install': await store.install(), 'wherdr.coordinator': key }
   const r = await call<{ terminals: CoreTerminal[] }>('terminal.list', { labels }, 8000).catch(() => null)
-  return !r || r.terminals.some(t => programRuns(t) && Object.entries(labels).every(([k, v]) => t.labels?.[k] === v))
+  return r?.terminals.filter(t => Object.entries(labels).every(([k, v]) => t.labels?.[k] === v)) ?? null
+}
+
+// Its lock held. A resume whose answer was lost did start: its terminal becomes the record's.
+export async function adoptLost(deps: Deps, key: string) {
+  const id = (await deps.store.coordinator(key))?.lostStart
+  const t = id && (await sessions(deps, key))?.find(x => x.labels?.['wherdr.start'] === id)
+  if (!t) return null
+  const cur = await deps.store.updateCoordinator(key, ({ lostStart, ...f }) => lostStart !== id ? null
+    : { ...f, terminal: t.address, ...(f.wokenBy && f.wokenBy.terminal === f.terminal ? { wokenBy: { ...f.wokenBy, terminal: t.address } } : {}) })
+  if (cur) await log(deps.store, key, 'resumed the last conversation after herdr-core restarted (confirmed late)')
+  return cur
+}
+
+// Coordinators being resumed here. A Resume asked meanwhile, or from a page that still shows the
+// `stopped` terminal, gets the conversation already taken up again, not a second start.
+const resuming = new Set<string>()
+export const isResuming = (key: string) => resuming.has(key)
+export async function alreadyResumed(deps: Deps, key: string, behind: boolean, stopped: unknown) {
+  const adopted = await adoptLost(deps, key), terminal = (adopted ?? await deps.store.coordinator(key))?.terminal
+  if (!terminal || !(adopted || behind || (typeof stopped === 'string' && stopped !== terminal))) return
+  return programRuns(await deps.call<CoreTerminal>('terminal.get', { terminal }, 3000).catch(() => null)) ? terminal : undefined
 }
 
 export async function resumeAfterRestart(deps: Deps, now = Date.now()): Promise<string[]> {
-  const { store } = deps, on = (await readSettings()).resumeCoordinators === '1'
-  const [enabled, projects, all] = await Promise.all([store.enabled(), store.projects(), store.coordinators()])
-  const live = new Set(deps.panes().filter(p => !p.lostToRestart).map(p => p.coreAddress))
-  const stopped = all.filter(c => c.terminal && c.restarted !== c.terminal && !live.has(c.terminal) && !isStarting(c.project)
+  const { store } = deps
+  if ((await readSettings()).resumeCoordinators !== '1') {
+    for (const c of await store.coordinators()) if (c.resumes) await store.updateCoordinator(c.project, ({ resumes: _, ...f }) => f).catch(() => {})
+    return []
+  }
+  const [enabled, projects] = await Promise.all([store.enabled(), store.projects()])
+  const mine = (await store.coordinators()).filter(c => !isStarting(c.project)
     && (c.project === MAIN || (enabled && projects.some(p => p.key === c.project) && coordinatorKey(c.project, projects) === c.project)))
-  const ended = (await Promise.all(stopped.map(async (c) => {
-    const t = await deps.call<CoreTerminal | null>('terminal.get', { terminal: c.terminal }, 3000).catch(() => null)
-    return t?.reason && RESTART_REASONS.includes(t.reason) ? [{ c, kept: lostToRestart(t) }] : []
+  for (const c of mine) if (c.lostStart) await coordinatorLock(c.project, () => adoptLost(deps, c.project))
+  const live = new Set(deps.panes().filter(p => !p.lostToRestart).map(p => p.coreAddress))
+  const ended = (await Promise.all(mine.map(async (c) => {
+    const terminal = c.terminal, runs = !!terminal && live.has(terminal)
+    if (runs) keptSince.delete(terminal)
+    if (!terminal || runs === (c.resumes === terminal)) return []
+    const t = await deps.call<CoreTerminal | null>('terminal.get', { terminal }, 3000).catch(() => null)
+    if (runs && programRuns(t)) await store.updateCoordinator(c.project, f => (f?.terminal === terminal ? { ...f, resumes: terminal } : null))
+    return !runs && t?.reason && RESTART_REASONS.includes(t.reason) ? [{ c, terminal, kept: lostToRestart(t) }] : []
   }))).flat().sort((a, b) => Number(b.c.project === MAIN) - Number(a.c.project === MAIN))
   const resumed: string[] = [], busy = new Set<string>()
-  for (const { c, kept } of ended) {
-    const key = c.project, terminal = c.terminal!
-    const mark = () => store.updateCoordinator(key, f => (f?.terminal === terminal && f.restarted !== terminal ? { ...f, restarted: terminal } : null))
-    if (!on || !c.ran || !canResume(c.ran.program)) { await mark(); continue }
+  for (const { c, terminal, kept } of ended) {
+    const key = c.project
+    if (!c.ran || !canResume(c.ran.program)) continue
     if (kept) {
       if (!keptSince.has(terminal)) keptSince.set(terminal, now)
       if (now - keptSince.get(terminal)! < KEPT_WAIT_MS) continue
@@ -73,31 +102,47 @@ export async function resumeAfterRestart(deps: Deps, now = Date.now()): Promise<
       waitSaid.add(terminal)
       continue
     }
-    busy.add(machine)
-    if (await coordinatorLock(key, () => resume(deps, key, mark))) resumed.push(key)
-    forgetMemory(machine)
+    resuming.add(key)
+    const r = await coordinatorLock(key, () => resume(deps, key, terminal)).finally(() => resuming.delete(key))
+    if (r === 'resumed') resumed.push(key)
+    // Only a launch takes the machine's turn.
+    if (r !== 'skipped') { busy.add(machine); forgetMemory(machine) }
   }
   return resumed
 }
 
-// Its lock held. mark: null once the user, a wake or a message started it meanwhile.
-async function resume(deps: Deps, key: string, mark: () => Promise<CoordinatorRecord | null>) {
-  const { store } = deps
-  if (await runsElsewhere(deps, key)) return false
-  // Before the start: one that fails is the user's to try again, never looped.
-  const cur = await mark()
-  if (!cur) return false
+// What herdr-core answers when it started nothing. Any other failure of a launch may hide one that runs.
+const REFUSED = ['not_found', 'finished', 'spawn_failed', 'name_taken', 'blocked', 'busy', 'offline', 'machine_unknown', 'rpc']
+
+// Its lock held.
+async function resume(deps: Deps, key: string, terminal: string): Promise<'resumed' | 'failed' | 'skipped'> {
+  const { store } = deps, others = await sessions(deps, key)
+  if (!others || others.some(programRuns)) return 'skipped'
+  // Before the start: one that fails is the user's to try again, never looped. Null once the user, a wake or a message started it meanwhile.
+  const cur = await store.updateCoordinator(key, ({ resumes, ...f }) => (f.terminal === terminal && resumes === terminal ? f : null))
+  if (!cur) return 'skipped'
+  let launched = false, lostStart: string | undefined
+  const call = (async (method: string, p: { labels?: Record<string, string> }, ms: number) => {
+    if (method !== 'terminal.run') return deps.call(method, p, ms)
+    launched = true
+    return deps.call(method, p, ms).catch((e) => {
+      if (!REFUSED.includes(e?.kind ?? e?.code)) lostStart = p.labels?.['wherdr.start']
+      throw e
+    })
+  }) as Deps['call']
   // Started by a wake before the restart: it still stops again after it.
   const { terminal: _, userAt: _u, ...woken } = cur.wokenBy ?? { what: '', at: 0 }
   try {
-    await startCoordinatorHeld(deps, key, { resume: true }, coordinatorUrls(new URL(`http://127.0.0.1:${serverPort()}`)), [], stillWoken(cur) ? woken : undefined)
+    await startCoordinatorHeld({ ...deps, call }, key, { resume: true, only: true }, coordinatorUrls(new URL(`http://127.0.0.1:${serverPort()}`)), [], stillWoken(cur) ? woken : undefined)
     await log(store, key, 'resumed the last conversation after herdr-core restarted')
-    return true
+    return 'resumed'
   } catch (e) {
     await keepStopped(store, cur)
+    // Maybe started: looked for at each pass (adoptLost), never started again here.
+    if (lostStart) await store.updateCoordinator(key, f => ({ ...f, lostStart }))
     // Its machine cannot run it now: tried again at a later pass.
-    if (e instanceof HerdrError && TRANSIENT.includes(e.code)) await store.updateCoordinator(key, ({ restarted: _r, ...f }) => f)
-    else await log(store, key, `could not resume the last conversation after herdr-core restarted: ${(e as Error).message}`)
-    return false
+    else if (e instanceof HerdrError && TRANSIENT.includes(e.code)) { await store.updateCoordinator(key, f => ({ ...f, resumes: terminal })); return launched ? 'failed' : 'skipped' }
+    await log(store, key, `${lostStart ? 'herdr-core did not confirm that it resumed' : 'could not resume'} the last conversation after herdr-core restarted: ${(e as Error).message}`)
+    return launched ? 'failed' : 'skipped'
   }
 }

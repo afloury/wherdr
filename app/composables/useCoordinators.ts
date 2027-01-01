@@ -175,7 +175,7 @@ export const coordinatorMismatch = (c: CoordinatorView) => !!coordinatorPane(c) 
 // unless one is given), or its last one resumed, then its pane once herdr-core shows it.
 export async function launchCoordinator(project: string, agent?: CoordinatorAgent | 'resume') {
   const c = coordinators.value.find(x => x.project === project)
-  const how = agent === 'resume' ? { resume: true } : agent ?? (c ? coordinatorAgent(c) : undefined)
+  const how = agent === 'resume' ? { resume: true, ...(c?.terminal && !coordinatorPane(c) ? { stopped: c.terminal } : {}) } : agent ?? (c ? coordinatorAgent(c) : undefined)
   const { [project]: _before, ...others } = coordinatorStartErrors.value
   coordinatorStartErrors.value = others
   let terminal: string

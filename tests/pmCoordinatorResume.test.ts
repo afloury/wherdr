@@ -17,15 +17,16 @@ vi.mock('../server/utils/settings', async orig => ({ ...(await orig<object>()), 
 interface Term { state: string, reason?: string | null, labels?: Record<string, string> }
 const restarted: Term = { state: 'finished', reason: 'stopped_by_restart' }
 let dir = '', store: ReturnType<typeof createPmStore>, terminals: Record<string, Term> = {}
-let runs: string[] = [], freeMb = 8000, runError: Error | null = null, lostAnswer = false
-// Run while herdr-core answers the list of a coordinator's terminals.
+let runs: string[] = [], lines: string[] = [], freeMb = 8000, runError: Error | null = null, lostAnswer = false, offline = false, session = ''
+// Run while herdr-core answers the list of a coordinator's terminals,.
 let onList: (() => Promise<unknown>) | null = null
 const deps = () => ({
   store, pollMs: 1, readyWatchMs: 5, launchWatchMs: 1, queueWatchMs: 5, startGapMs: 1, alfredHome: path.join(dir, 'alfred'),
   call: async (method: string, p: Record<string, unknown>) => {
     if (method === 'machine.exec') {
+      if (offline) throw new HerdrError('unreachable', 'gone')
       const script = String((p.argv as string[])[2])
-      const out = script.includes('/proc/meminfo') ? `MemTotal: ${16000 * 1024} kB\nMemAvailable: ${freeMb * 1024} kB\n` : script.includes('$HOME"') ? '/h' : ''
+      const out = script.includes('/proc/meminfo') ? `MemTotal: ${16000 * 1024} kB\nMemAvailable: ${freeMb * 1024} kB\n` : script.includes('/.omp/') ? session : script.includes('$HOME"') ? '/h' : ''
       return { code: 0, stdout: Buffer.from(out).toString('base64') }
     }
     if (method === 'terminal.get') return terminals[p.terminal as string] ?? Promise.reject(new HerdrError('not_found', 'not found'))
@@ -34,7 +35,7 @@ const deps = () => ({
     if (method === 'terminal.run') {
       if (runError && !lostAnswer) throw runError
       const labels = p.labels as Record<string, string>, address = `host/n${runs.push(labels['wherdr.coordinator']!)}`
-      expect(p.line).toContain('--continue')
+      lines.push(String(p.line))
       terminals[address] = { state: 'live', reason: null, labels }
       if (runError) throw runError
       return { address }
@@ -45,6 +46,10 @@ const deps = () => ({
   panes: () => Object.entries(terminals).filter(([, t]) => t.state === 'live').map(([coreAddress, t]) => ({ id: coreAddress, coreAddress, status: 'idle', agent: 'claude', ...(t.reason ? { lostToRestart: true } : {}) })),
 }) as never
 const pass = (now?: number) => { forgetMemory(''); return resumeAfterRestart(deps(), now) }
+const resumeByHand = (stopped?: string) => startCoordinator(deps(), 'WEB', { resume: true, ...(stopped ? { stopped } : {}) }, { local: 'http://127.0.0.1:7690' })
+const coordinator = (project: string, terminal: string) => { terminals[terminal] = { state: 'live', reason: null }; return store.saveCoordinator({ project, tokenHash: 'x', terminal, ran: { program: 'claude' } }) }
+// Seen running with the setting on, then all ended by a restart.
+const restart = async () => { await pass(); for (const k in terminals) terminals[k] = { ...terminals[k], ...restarted } }
 const log = async (key = 'WEB') => (await store.projectLog(key)).map(e => e.text)
 
 beforeEach(async () => {
@@ -52,9 +57,9 @@ beforeEach(async () => {
   store = createPmStore(dir)
   await store.setEnabled(true)
   await fs.writeFile(store.files.projects, JSON.stringify({ v: 1, projects: ['API', 'WEB'].map(key => ({ key, name: key, machine: '', path: `/src/${key}`, git: false, addedAt: 1 })) }))
-  await store.saveCoordinator({ project: 'WEB', tokenHash: 'x', terminal: 'host/web', ran: { program: 'claude' } })
-  terminals = { 'host/web': { ...restarted } }
-  runs = []; freeMb = 8000; runError = null; lostAnswer = false; onList = null
+  terminals = {}
+  await coordinator('WEB', 'host/web')
+  runs = []; lines = []; freeMb = 8000; runError = null; lostAnswer = false; offline = false; session = ''; onList = null
   settings.value = { resumeCoordinators: '1' }
   vi.spyOn(console, 'info').mockImplementation(() => {})
 })
@@ -65,50 +70,62 @@ afterEach(async () => {
 
 describe('a coordinator herdr-core ended in a restart', () => {
   it('takes its last conversation up again, once', async () => {
+    await restart()
     expect(await pass()).toEqual(['WEB'])
     expect(await store.coordinator('WEB')).toMatchObject({ terminal: 'host/n1', ran: { program: 'claude' } })
-    expect(await pass()).toEqual([])
-    expect(runs).toEqual(['WEB'])
-    expect(await log()).toEqual(['resumed the last conversation after herdr-core restarted'])
-    // The next restart ends another terminal: again.
-    terminals['host/n1'] = { ...restarted }
+    expect(lines[0]).toContain('--continue')
+    await restart()
     expect(await pass()).toEqual(['WEB'])
+    expect(await pass()).toEqual([])
+    expect(runs).toEqual(['WEB', 'WEB'])
+    expect((await log())[0]).toBe('resumed the last conversation after herdr-core restarted')
   })
 
-  it('off (the default): stays stopped, and turning the setting on later does not start it', async () => {
+  it('off (the default), or ended before the setting was turned on, even unseen: stays stopped', async () => {
     settings.value = {}
-    expect(await pass()).toEqual([])
+    await restart()
     settings.value = { resumeCoordinators: '1' }
     expect(await pass()).toEqual([])
+    // On, off during the restart, then on again.
+    await coordinator('WEB', 'host/web')
+    await pass()
+    settings.value = {}
+    await restart()
+    settings.value = { resumeCoordinators: '1' }
+    await pass()
     expect(runs).toEqual([])
   })
 
   it.each([['killed'], ['exited'], [null]])('stays stopped when its terminal ended otherwise (%s), or is unknown', async (reason) => {
+    await pass()
     terminals['host/web'] = { state: 'finished', reason }
     expect(await pass()).toEqual([])
     terminals = {}
     expect(await pass()).toEqual([])
   })
 
-  it('Alfred first, then one at a time on a machine', async () => {
-    await store.saveCoordinator({ project: 'API', tokenHash: 'x', terminal: 'host/api', ran: { program: 'claude' } })
-    await store.saveCoordinator({ project: MAIN, tokenHash: 'x', terminal: 'host/alfred', ran: { program: 'claude' } })
-    Object.assign(terminals, { 'host/api': { ...restarted }, 'host/alfred': { ...restarted } })
-    for (let i = 1; i <= 3; i++) { await pass(); expect(runs).toHaveLength(i) }
-    expect(runs[0]).toBe(MAIN)
+  it('Alfred first, then one at a time on a machine; with projects off, Alfred alone', async () => {
+    await coordinator('API', 'host/api')
+    await coordinator(MAIN, 'host/alfred')
+    await restart()
+    await store.setEnabled(false)
+    for (let i = 0; i < 2; i++) await pass()
+    expect(runs).toEqual([MAIN])
+    await store.setEnabled(true)
+    for (let i = 2; i <= 3; i++) { await pass(); expect(runs).toHaveLength(i) }
     expect(runs.slice(1).sort()).toEqual(['API', 'WEB'])
   })
 
-  it('with projects off, Alfred alone', async () => {
-    await store.saveCoordinator({ project: MAIN, tokenHash: 'x', terminal: 'host/alfred', ran: { program: 'claude' } })
-    terminals['host/alfred'] = { ...restarted }
-    await store.setEnabled(false)
-    await pass()
-    await pass()
-    expect(runs).toEqual([MAIN])
+  it('one that already runs elsewhere is left alone, and does not take its machine\'s turn', async () => {
+    await coordinator('API', 'host/api')
+    await restart()
+    terminals['host/other'] = { state: 'live', reason: null, labels: { 'wherdr.install': await store.install(), 'wherdr.coordinator': 'API' } }
+    expect(await pass()).toEqual(['WEB'])
+    expect(runs).toEqual(['WEB'])
   })
 
   it('waits for its machine to have the memory it keeps free, said once', async () => {
+    await restart()
     freeMb = 500
     await pass()
     await pass()
@@ -118,38 +135,79 @@ describe('a coordinator herdr-core ended in a restart', () => {
     expect(await pass()).toEqual(['WEB'])
   })
 
-  it('never beside one the user started meanwhile', async () => {
-    onList = async () => { onList = null; await store.updateCoordinator('WEB', f => ({ ...f, terminal: 'host/user' })) }
-    expect(await pass()).toEqual([])
-    terminals = { 'host/web': { ...restarted } }
-    await store.updateCoordinator('WEB', f => ({ ...f, terminal: 'host/web' }))
-    await Promise.all([pass(), startCoordinator(deps(), 'WEB', { resume: true }, { local: 'http://127.0.0.1:7690' })])
+  it('a Resume by hand at the same moment makes one start, whichever comes first', async () => {
+    await restart()
+    let byHand: Promise<unknown> | undefined
+    onList = async () => { onList = null; byHand = resumeByHand() }
+    await pass()
+    expect(await byHand).toEqual({ terminal: 'host/n1' })
+    // From a page that still shows the old one.
+    expect(await resumeByHand('host/web')).toEqual({ terminal: 'host/n1' })
     expect(runs).toEqual(['WEB'])
+    await restart()
+    await Promise.all([resumeByHand(), pass()])
+    expect(runs).toEqual(['WEB', 'WEB'])
+    // Asked for while it runs, a restart still is one.
+    await resumeByHand()
+    expect(runs).toHaveLength(3)
   })
 
-  it('its machine out of reach: tried again, but not beside a start whose answer was lost', async () => {
-    runError = new HerdrError('unreachable', 'gone')
+  it('its machine out of reach: tried again', async () => {
+    await restart()
+    offline = true
     await pass()
     expect(await store.coordinator('WEB')).toMatchObject({ terminal: 'host/web', ran: { program: 'claude' } })
-    lostAnswer = true
+    offline = false
+    expect(await pass()).toEqual(['WEB'])
+  })
+
+  it.each([['a pass'], ['a Resume by hand']])('a start whose answer was lost is taken by %s, never doubled, and stopping it is final', async (by) => {
+    await restart()
+    runError = new HerdrError('unreachable', 'gone'); lostAnswer = true
     await pass()
     runError = null
+    if (by === 'a pass') await pass()
+    else expect(await resumeByHand()).toEqual({ terminal: 'host/n1' })
+    expect((await store.coordinator('WEB'))!.terminal).toBe('host/n1')
+    await pass()
+    terminals['host/n1'] = { ...terminals['host/n1'], state: 'finished', reason: 'killed' }
+    await pass()
     await pass()
     expect(runs).toEqual(['WEB'])
   })
 
-  it('a start refused is logged and not tried again', async () => {
-    runError = new HerdrError('spawn_failed', 'no such program')
-    await pass()
-    runError = null
-    await pass()
+  it('a start refused, or not confirmed and never seen, is logged and not tried again', async () => {
+    for (const code of ['spawn_failed', 'unreachable']) {
+      await coordinator('WEB', 'host/web')
+      await restart()
+      runError = new HerdrError(code, 'no')
+      await pass()
+      runError = null
+      await pass()
+      expect(await store.coordinator('WEB')).toMatchObject({ terminal: 'host/web' })
+    }
     expect(runs).toEqual([])
-    expect(await log()).toEqual([expect.stringContaining('could not resume')])
-    expect(await store.coordinator('WEB')).toMatchObject({ terminal: 'host/web' })
+    expect(await log()).toEqual([expect.stringContaining('could not resume'), expect.stringContaining('did not confirm')])
+  })
+
+  it('omp with no session file stays stopped, never a new conversation', async () => {
+    await store.updateCoordinator('WEB', f => ({ ...f, ran: { program: 'omp' } }))
+    await restart()
+    expect(await pass()).toEqual([])
+    expect(runs).toEqual([])
+    expect(await log()).toEqual([expect.stringContaining('no conversation to resume')])
+    expect(await store.coordinator('WEB')).toMatchObject({ terminal: 'host/web', ran: { program: 'omp' } })
+    session = '/h/s.jsonl'
+    await coordinator('WEB', 'host/web')
+    await store.updateCoordinator('WEB', f => ({ ...f, ran: { program: 'omp' } }))
+    await restart()
+    expect(await pass()).toEqual(['WEB'])
+    expect(lines[0]).toContain('/h/s.jsonl')
   })
 
   it('kept as a shell: left to herdr-core first, then resumed and the shell ended', async () => {
     const now = Date.now()
+    await pass(now)
     terminals['host/web'] = { state: 'live', reason: 'stopped_by_restart' }
     await pass(now)
     await pass(now + KEPT_WAIT_MS - 1)
@@ -159,7 +217,8 @@ describe('a coordinator herdr-core ended in a restart', () => {
   })
 
   it('started by a wake before: still marked to stop again after it', async () => {
-    await store.saveCoordinator({ ...(await store.coordinator('WEB'))!, wokenBy: { what: 'wake w1', at: 5, terminal: 'host/web' } })
+    await store.updateCoordinator('WEB', f => ({ ...f, wokenBy: { what: 'wake w1', at: 5, terminal: 'host/web' } }))
+    await restart()
     await pass()
     expect((await store.coordinator('WEB'))!.wokenBy).toMatchObject({ what: 'wake w1', at: 5, terminal: 'host/n1' })
   })

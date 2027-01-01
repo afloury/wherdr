@@ -152,7 +152,7 @@ it('shows a coordinator whose terminal ended as stopped, and resumes its convers
   await row.trigger('click')
   await vi.waitFor(() => expect(document.querySelector('[data-testid="coordinator-stopped-new"]')).not.toBeNull())
   ;(document.querySelector('[data-testid="coordinator-stopped-resume"]') as HTMLElement).click()
-  await vi.waitFor(() => expect(posts).toEqual([{ project: 'CO', resume: true }]))
+  await vi.waitFor(() => expect(posts).toEqual([{ project: 'CO', resume: true, stopped: 'host/t1' }]))
 })
 
 it('shows the coordinator whose conversation is open as selected on its card box, one at a time, following navigation (WHR-755)', async () => {
