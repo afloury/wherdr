@@ -2,7 +2,7 @@
 // its filter, kept on the server like the Board's project picker: Follow tab,
 // All, a project (`p:KEY`) or a machine group (its id); null until the user
 // picks (then Follow tab).
-import { unseenMerge, waitsOnYou, type Card } from '#shared/pm/board'
+import { unseenMerge } from '#shared/pm/board'
 import { endsItself } from '#shared/pm/run'
 import type { SummaryCard } from '#shared/pm/boardSummary'
 import { syncedRef } from './useSyncedSettings'
@@ -17,9 +17,7 @@ export const reviewFocused = ref(false)
 export const showReview = (v = true, focused = false) => { reviewOpen.value = v; reviewFocused.value = v && focused }
 // A card the sheet lists (before what it handled itself): the board's To review counts the same, as
 // Home's card and the coordinators' rows do (waitsOnYou): not what the user snoozed or dismissed, nor
-// a task whose agent works.
-export const reviewWaits = (c: Card) => waitsOnYou(c, taskAgentWorking)
-// The same rule on the board's summary card, which says needsPerson itself.
+// a task whose agent works. On the board's summary card, which says needsPerson itself.
 export const reviewWaitsSummary = (c: SummaryCard) => ((!!c.yourTurn && !c.state?.done) || unseenMerge(c)) && !c.hidden && !endsItself(c.asks) && (!taskAgentWorking(c.id) || !!c.needsPerson)
 export const reviewFilter = syncedRef<string | null>('reviewFilter', raw => raw || null, v => v || null)
 
@@ -44,7 +42,7 @@ export function reviewShows(pick: string, project: string) {
 // What happened to a task that left the open list elsewhere (`was` as last shown,
 // `now` as the board reads it, undefined once off the board): the muted
 // *Handled elsewhere* line that keeps it on screen.
-export function handledElsewhere(was: Card, now: Card | undefined) {
+export function handledElsewhere(was: SummaryCard, now: SummaryCard | undefined) {
   if (!now) return 'removed from the board'
   if (unseenMerge(was) && !unseenMerge(now)) return 'seen'
   if (now.state?.done) return 'done'

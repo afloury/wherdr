@@ -16,7 +16,8 @@ import { reviewFilter, reviewOpen, showReview } from '~/composables/useReview'
 import { lightboxSrc, menuState } from '~/composables/useUi'
 import { taskSheetTick } from '~/composables/useTaskSheet'
 import { setToaster } from '~/composables/useHerdr'
-import { toHandle, type Card } from '#shared/pm/board'
+import { toHandle, type Board, type Card } from '#shared/pm/board'
+import { summaryOf } from '#shared/pm/boardSummary'
 
 // Home's card, and the sheet as app.vue shows it.
 const Home = defineComponent({ setup: () => () => [h(ReviewCard), reviewOpen.value ? h(ReviewSheet, { onClosed: () => showReview(false) }) : null] })
@@ -30,7 +31,21 @@ const card = (id: string, project: string, over: Partial<Card> = {}): Card => ({
 })
 let cards: Card[] = []
 const accepted: string[] = []
-registerEndpoint('/api/pm/board', () => ({ projects: [{ key: 'home', name: 'Home', columns: [], types: [] }, { key: 'work', name: 'Work', columns: [], types: [] }], cards }))
+// The list reads the summary only; the task on screen reads its whole card on its own.
+const boardAsked: string[] = [], cardAsked: string[] = []
+// Answers one card read in its place (a slow or failed one).
+let cardReply: (() => unknown) | undefined
+registerEndpoint('/api/pm/board', (e) => {
+  boardAsked.push(e.path.split('?')[1] ?? '')
+  return summaryOf({ projects: [{ key: 'home', name: 'Home', columns: [], types: [] }, { key: 'work', name: 'Work', columns: [], types: [] }], cards } as unknown as Board, Date.now())
+})
+registerEndpoint('/api/pm/archived', (e) => {
+  const id = new URL(e.path, 'http://test').searchParams.get('id')!
+  cardAsked.push(id)
+  const reply = cardReply
+  cardReply = undefined
+  return reply ? reply() : { card: cards.find(c => c.id === id) ?? null }
+})
 registerEndpoint('/api/pm/handle', () => toHandle(cards))
 registerEndpoint('/api/pm/step-user', { method: 'POST', handler: async (e) => {
   const { id } = await readBody(e) as { id: string }
@@ -60,11 +75,12 @@ registerEndpoint('/api/pm/seen', { method: 'POST', handler: async (e) => {
 } })
 let sentBack: unknown
 registerEndpoint('/api/pm/step-back', { method: 'POST', handler: async (e) => { sentBack = await readBody(e); return { task: {} } } })
-afterEach(() => { menuState.open = false; hid.length = 0; reviewOpen.value = false; reviewFilter.value = null; accepted.length = 0 })
+afterEach(() => { menuState.open = false; hid.length = 0; boardAsked.length = 0; cardAsked.length = 0; cardReply = undefined; reviewOpen.value = false; reviewFilter.value = null; accepted.length = 0 })
 
 const sheet = () => document.querySelector('[data-testid="review-sheet"]')
 const q = (id: string) => document.querySelector<HTMLElement>(`[data-testid="${id}"]`)
-const shown = () => sheet()?.querySelector('[data-testid="review-item"]')?.getAttribute('data-task') ?? (q('review-done') ? 'done' : null)
+// The task on screen, once its whole card is read (data-kind).
+const shown = () => sheet()?.querySelector('[data-testid="review-item"][data-kind]')?.getAttribute('data-task') ?? (q('review-done') ? 'done' : null)
 const progress = () => q('review-progress')?.textContent
 
 it('counts what waits on Home and reviews it one by one: Approve, Reject, the others\' own answers, previous, next and the keys', async () => {
@@ -806,5 +822,82 @@ it('keeps the Reject note typed while Mark done asks, and after its Cancel', asy
   await expect.poll(() => q('task-done-confirm')).toBeNull()
   q('review-reject-open')!.click()
   await expect.poll(() => (q('review-reject-note')?.querySelector('textarea') ?? q('review-reject-note') as HTMLTextAreaElement | null)?.value).toBe('The toggle is cut off')
+  w.unmount()
+})
+
+it('lists from the board\'s summary and reads one whole card, the one on screen', async () => {
+  cards = [card('HO-1', 'home'), card('HO-2', 'home'), card('HO-3', 'home')]
+  reviewOpen.value = true
+  const w = await mountSuspended(Home)
+  await expect.poll(shown).toBe('HO-1')
+  expect(cardAsked).toEqual(['HO-1'])
+  expect(boardAsked).toContain('view=summary')
+  cardAsked.length = 0
+  taskSheetTick.value++
+  await expect.poll(() => cardAsked).toEqual(['HO-1'])
+  cardAsked.length = 0
+  q('review-next')!.click()
+  await expect.poll(shown).toBe('HO-2')
+  expect(cardAsked).toEqual(['HO-2'])
+  w.unmount()
+})
+
+it('never puts a late card reply over a newer one', async () => {
+  cards = [card('HO-1', 'home')]
+  let release = () => {}
+  cardReply = () => new Promise((resolve) => { release = () => resolve({ card: card('HO-1', 'home', { tldr: 'The old words' }) }) })
+  reviewOpen.value = true
+  const w = await mountSuspended(Home)
+  await expect.poll(() => cardAsked.length).toBe(1)
+  // Its header shows while it is read, with no action on it.
+  expect([sheet()!.querySelector('.review-head h3')?.textContent, q('review-approve')]).toEqual(['Task HO-1', null])
+  taskSheetTick.value++
+  await expect.poll(() => q('todo-tldr')?.textContent).toContain('What HO-1 changes.')
+  release()
+  await new Promise(r => setTimeout(r, 50))
+  expect(q('todo-tldr')!.textContent).toContain('What HO-1 changes.')
+  w.unmount()
+})
+
+it('says a task could not be read, with no action on it, and reads it again on Try again', async () => {
+  cards = [card('HO-1', 'home')]
+  cardReply = () => { throw createError({ statusCode: 500 }) }
+  reviewOpen.value = true
+  const w = await mountSuspended(Home)
+  await expect.poll(() => q('review-unread')?.textContent).toContain('This task could not be read.')
+  expect([q('review-approve'), q('review-reject-open'), q('review-answer')?.textContent]).toEqual([null, null, 'Open the task'])
+  q('review-reread')!.click()
+  await expect.poll(shown).toBe('HO-1')
+  expect([q('review-unread'), !!q('review-approve')]).toEqual([null, true])
+  w.unmount()
+})
+
+it('keeps a stopped agent\'s question whole through a list refresh, and takes no answer once it resumes', async () => {
+  const asked = question('HO-Q')
+  cards = [{ ...asked, terminal: 'host-a:p1', asks: { ...asked.asks!, full: 'Which port?\nThe dev server already holds 3000.' } }]
+  reviewOpen.value = true
+  const w = await mountSuspended(Home)
+  await expect.poll(shown).toBe('HO-Q')
+  cardAsked.length = 0
+  taskSheetTick.value++
+  await expect.poll(() => cardAsked).toEqual(['HO-Q'])
+  await new Promise(r => setTimeout(r, 50))
+  expect(q('review-question')!.textContent).toContain('The dev server already holds 3000.')
+  typeIn('review-other-text', '3001')
+  await expect.poll(() => q('review-other-send')?.hasAttribute('disabled')).toBe(false)
+  // Its terminal goes and the card read fails: the typed answer stays, unsendable, until Try again.
+  cards = [{ ...cards[0]!, terminal: undefined }]
+  cardReply = () => { throw createError({ statusCode: 500 }) }
+  taskSheetTick.value++
+  await expect.poll(() => !!q('review-unread')).toBe(true)
+  expect([q('review-other')!.querySelector('textarea')!.value, q('review-other-send')!.hasAttribute('disabled')]).toEqual(['3001', true])
+  q('review-reread')!.click()
+  await expect.poll(() => q('review-other-send')!.hasAttribute('disabled')).toBe(false)
+  expect([q('review-other')!.querySelector('textarea')!.value, q('review-unread')]).toEqual(['3001', null])
+  cards = [{ ...asked, yourTurn: undefined, asks: undefined }]
+  taskSheetTick.value++
+  await expect.poll(() => q('review-gone')?.textContent).toBe('Handled elsewhere: question answered')
+  expect(q('review-question')!.textContent).toContain('The dev server already holds 3000.')
+  expect(q('review-other-send')!.hasAttribute('disabled')).toBe(true)
   w.unmount()
 })
