@@ -80,13 +80,22 @@ const dnd = useDragOrder(list, (slots) => {
   coordinatorOrder.value = placeShown(orderKeys([...new Set([...saved, ...keys])], saved), slots)
 })
 
-async function run(c: CoordinatorView, fn: () => Promise<unknown>) {
+const checking = ref(false)
+async function run(c: CoordinatorView, fn: () => Promise<unknown>, check = false) {
   busy.value = c.project
+  checking.value = check
   error.value = ''
   try { await fn() }
   catch (e) { showError(c, e) }
   finally { busy.value = '' }
 }
+// Only reads its conversation (its own route): a menu left open never sends anything.
+const checkDelivery = (c: CoordinatorView) => run(c, async () => {
+  try {
+    const { confirmed } = await api<{ confirmed: boolean }>('/api/pm/coordinator-check', { project: c.project })
+    if (!confirmed) error.value = tl('Still not confirmed, and nothing was sent: read its conversation before you send it again.')
+  } finally { await loadCoordinators() }
+}, true)
 // A failed start is said on its row, not a second time under the list.
 const showError = (c: CoordinatorView, e: unknown) => {
   const message = (e as Error).message
@@ -134,13 +143,13 @@ const sub = (c: CoordinatorView) => {
   const program = kindLabel((c.ran ?? coordinatorAgent(c))?.program)
   if (!p && startError(c)) return `${tl('Did not start')}: ${startError(c)}`
   if (p && paneOfflineLabel(p)) return paneOfflineLabel(p)
-  if (c.undelivered) return tl('First message not delivered: Send again in its menu')
+  if (c.undelivered) return c.undelivered.unsure ? tl('First message not confirmed: Check delivery in its menu') : tl('First message not delivered: Send again in its menu')
   if (p) return `${program} · ${statusLabel(p)}`
   if (coordinatorStopped(c)) return `${program} · ${tl('Stopped')}`
   return `${program} · ${tl('Not started')}`
 }
 const startError = (c: CoordinatorView) => coordinatorStartErrors.value[c.project]
-const state = (c: CoordinatorView) => (busy.value === c.project ? tl('Starting…', 'Lancement…') : sub(c))
+const state = (c: CoordinatorView) => (busy.value !== c.project ? sub(c) : checking.value ? tl('Checking delivery…') : tl('Starting…', 'Lancement…'))
 // Its state square, as on agent cards: hollow grey while stopped or not started.
 const tone = (c: CoordinatorView) => {
   const p = coordinatorPane(c)
@@ -189,7 +198,8 @@ const menu = (c: CoordinatorView) => (): MenuItem[] => {
   const p = coordinatorPane(c)
   return [
     // Its first message never reached its session (coordinatorFirst.ts): typed again once it is
-    // ready; its session ended: a new conversation that gets it.
+    // ready; its session ended: a new conversation that gets it. It may have: looked for first.
+    ...(c.undelivered?.unsure ? [{ label: tl('Check delivery'), icon: 'i-lucide-search-check', run: () => checkDelivery(c) }] : []),
     ...(c.undelivered ? [{ label: tl('Send again'), icon: 'i-lucide-send', run: () => run(c, async () => { await api('/api/pm/coordinator-start', { project: c.project, resend: true }); await loadCoordinators() }) }, { kind: 'separator' as const }] : []),
     ...coordinatorPlaceItems(c),
     { kind: 'separator' },

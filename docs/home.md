@@ -160,7 +160,9 @@ start failed, say) shows *Not started* in its tooltip and a play icon: a tap lau
 after a failed start a line under its row says *Did not start* and herdr-core's reason in full, and a
 tap starts it again. One whose first message never reached its session
 (running or stopped) says *First message not delivered* under its row, and its menu starts with *Send again*
-(a new conversation when its session ended). Its menu (right click on a computer, long press on a
+(a new conversation when its session ended). When it may have arrived, the row says *First message
+not confirmed* and *Check delivery* comes first: it looks for the message in the conversation and
+sends nothing. Its menu (right click on a computer, long press on a
 phone, where it opens as a sheet) offers, in order: *Open the board* (filtered on its project),
 *Project settings* (its General tab), *Autopilot* (its tab, with a check while autopilot is on),
 *Rename…* (an inline field; empty gives it its project's name back), *Mute notifications* /

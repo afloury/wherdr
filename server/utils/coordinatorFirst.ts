@@ -2,7 +2,8 @@
 // card notes): typed one after another once its session is ready, however long it takes
 // to start (bounded by queueWatchMs), never dropped silently. Each outcome goes to the
 // project's log; one not delivered stays on its record (undelivered) so that the
-// coordinator row and Alfred say so, with Send again (resendFirst). Typed ones wait on
+// coordinator row and Alfred say so, with Send again (resendFirst). One that may have
+// arrived is looked for in its conversation first (checkFirst). Typed ones wait on
 // the record (undelivered, queued) until each is sent, so that a wherdr restart during
 // the watch delivers what is left (resumeFirst) instead of losing them.
 // Coordinators start one after another: each start waits until the one before is up
@@ -15,9 +16,13 @@ import { asksTrust } from './coreScreen'
 import { userWroteTo } from './pmFinish'
 import type { PmStore } from './pmStore'
 import { firstTurnKind, noteTurn } from './coordinatorTurn'
+import type { ChatItem } from '../../shared/types'
 
 export type FirstDeps = CoreAdminDeps & { store: FirstStore, startGapMs?: number, dialogWatchMs?: number }
-export interface Undelivered { texts: string[], why: string, at: number, queued?: true, user?: true }
+// queued: still being typed. user: the user's own among them. unsure: the first `count` of
+// `texts` may have arrived, as the one message `text`, given at each time of `at`.
+export interface Undelivered { texts: string[], why: string, at: number, queued?: true, user?: true, unsure?: Unsure }
+export interface Unsure { text: string, count: number, at: number[] }
 export type FirstStore = Pick<PmStore, 'coordinator' | 'coordinators' | 'saveCoordinator' | 'updateCoordinator' | 'logProject'>
 
 const BY = 'wherdr'
@@ -35,13 +40,16 @@ async function mark(deps: FirstDeps, key: string, address: string, undelivered?:
 // Still queued: what is left to type, kept on its record (a restart delivers it).
 async function left(deps: FirstDeps, key: string, address: string, texts: string[]) {
   const rec = await deps.store.coordinator(key)
-  if (rec?.terminal === address && rec.undelivered?.queued) await deps.store.saveCoordinator({ ...rec, undelivered: { ...rec.undelivered, texts } })
+  if (rec?.terminal !== address || !rec.undelivered?.queued) return
+  const { unsure: _arrived, ...rest } = rec.undelivered
+  await deps.store.saveCoordinator({ ...rec, undelivered: { ...rest, texts } })
 }
 
 // What a record's start would still type: queued, not given up.
 export const queuedFirst = (texts: string[], user = false, at = Date.now()): Undelivered => ({ texts, why: 'not typed yet', at, queued: true, ...(user ? { user } : {}) })
 
 const UNSURE = 'herdr-core did not confirm it was typed: check the conversation before sending it again'
+const ENDED = 'its session ended before it was ready'
 const WHY = { dialog: 'a dialog waits for an answer', installing: 'it is installing an update', skipped: 'not ready yet', unreachable: 'its machine does not answer' }
 const statusOf = (t: { status?: string | { state?: string } | null }) => (typeof t.status === 'string' ? t.status : t.status?.state)
 
@@ -59,22 +67,24 @@ export async function deliverFirst(deps: FirstDeps, key: string, address: string
   const start = Date.now(), cap = start + (deps.dialogWatchMs ?? 30 * 60_000)
   let end = start + limit
   let i = 0, why = '', queued = false, toldDialog = false
+  const typed: { text: string, at: number }[] = []
   while (inArgv || i < texts.length) {
     let r: keyof typeof WHY | 'sent' = 'unreachable'
     const t = await deps.call<CoreTerminal>('terminal.get', { terminal: address }, 3000).catch(() => undefined)
     if (t !== undefined) {
       // Ended, or herdr-core restarted and kept only a shell: nothing is typed into it.
-      if (!programRuns(t)) { why = 'its session ended before it was ready'; break }
+      if (!programRuns(t)) { why = ENDED; break }
       if (inArgv) {
         const s = statusOf(t)
         if (s === 'idle' || s === 'working') break
         const screen = s === 'blocked' ? '' : String((await deps.call<{ text?: string }>('terminal.read', { terminal: address, lines: 40 }, 3000).catch(() => null))?.text || '')
         r = s === 'blocked' || asksTrust(screen) ? 'dialog' : 'skipped'
       } else {
-        const seen: { held?: boolean } = {}
+        const seen: { held?: boolean, sentAt?: number } = {}
         const sent = await sendFirstMessage(deps, address, texts[i]!, seen).catch(() => 'skipped' as const)
+        if (sent === 'sent' || sent === 'uncertain') typed.push({ text: texts[i]!, at: seen.sentAt! })
         if (sent === 'sent') { i++; up(); if (i < texts.length) await left(deps, key, address, texts.slice(i)); continue }
-        // Maybe typed (core did not answer in time): never typed again here, left to Send again.
+        // Maybe typed (core did not answer in time): never typed again here, left to Check delivery or Send again.
         if (sent === 'uncertain') { why = UNSURE; break }
         r = sent === 'dialog' && !seen.held ? 'skipped' : sent
       }
@@ -98,8 +108,51 @@ export async function deliverFirst(deps: FirstDeps, key: string, address: string
   }
   if (!texts.length) return 'failed'
   await log(deps, key, `first message not delivered: ${why}`)
-  await mark(deps, key, address, { texts: inArgv ? texts : texts.slice(i), why, at: Date.now(), ...(user ? { user } : {}) })
+  // What an earlier send left unsure stays so: `left` dropped it once it got there.
+  let unsure = (await deps.store.coordinator(key))?.undelivered?.unsure
+  // On a command line that started: the program may still take it (its dialog answered later, say).
+  if (inArgv) unsure = why === ENDED ? undefined : { text: texts.join('\n\n'), count: texts.length, at: [start] }
+  else if (why === UNSURE) {
+    const text = texts[i]!
+    unsure = { text, count: 1, at: [...(unsure?.text === text ? unsure.at : []), ...typed.filter(x => x.text === text).map(x => x.at)] }
+  }
+  await mark(deps, key, address, { texts: inArgv ? texts : texts.slice(i), why, at: Date.now(), ...(user ? { user } : {}), ...(unsure ? { unsure } : {}) })
   return 'failed'
+}
+
+// Its conversation shows a line for each time it was given: the same words, no earlier than
+// that time. Fewer lines than times prove nothing, as a late line may be any of them.
+function arrived(items: ChatItem[], { text, at }: Unsure) {
+  const lines = new Set<number>()
+  for (const i of items) {
+    const ts = Date.parse(i.ts ?? '')
+    if (i.role === 'user' && ts >= at[0]! && i.text.trim() === text.trim()) lines.add(ts)
+  }
+  let n = 0
+  for (const line of [...lines].sort((a, b) => a - b)) if (n < at.length && line >= at[n]!) n++
+  return n === at.length
+}
+
+// Check delivery: looks in its conversation for a first message that may have arrived, and
+// drops it from the record when found. Never types, queues or starts anything.
+export async function checkFirst(deps: FirstDeps, key: string): Promise<{ confirmed: boolean }> {
+  const rec = await deps.store.coordinator(key), was = rec?.undelivered
+  if (!rec || !was?.unsure || was.queued) throw new HerdrError('not_found', 'No first message waits to be checked')
+  const { unsure, ...rest } = was
+  const pane = deps.panes().find(p => p.coreAddress && p.coreAddress === rec.terminal)
+  // A conversation that cannot be read proves nothing.
+  const items = pane && await deps.chat?.(pane, unsure.at[0]).catch(() => null)
+  if (!items || !arrived(items, unsure)) return { confirmed: false }
+  const texts = was.texts.slice(unsure.count)
+  // Sent again, or started anew, while it was read: that record is another message's.
+  const done = await deps.store.updateCoordinator(key, (c) => {
+    if (c.terminal !== rec.terminal || c.undelivered?.at !== was.at || c.undelivered.queued) return null
+    const { undelivered: _found, ...kept } = c
+    return { ...kept, ...(texts.length ? { undelivered: { ...rest, texts, why: 'not typed yet' } } : {}) }
+  })
+  if (!done) throw new HerdrError('not_found', 'No first message waits to be checked')
+  await log(deps, key, 'first message found in its conversation')
+  return { confirmed: true }
 }
 
 // One start at a time: resolves once the start before is up (or after startGapMs);
@@ -124,7 +177,7 @@ export async function resendFirst(deps: FirstDeps, key: string, restart: () => P
   const t = !rec.terminal ? null : await deps.call<CoreTerminal>('terminal.get', { terminal: rec.terminal }, 3000).catch(() => null)
   if (!rec.terminal || !programRuns(t)) return restart().then(() => ({ restarted: true, queued: rec.undelivered!.texts.length }))
   const { undelivered, ...rest } = rec
-  await deps.store.saveCoordinator({ ...rest, undelivered: queuedFirst(undelivered.texts, undelivered.user) })
+  await deps.store.saveCoordinator({ ...rest, undelivered: { ...queuedFirst(undelivered.texts, undelivered.user), ...(undelivered.unsure ? { unsure: undelivered.unsure } : {}) } })
   // Sent again as at a start (startCoordinatorHeld): its first reply's workflow proposal follows the user's turn.
   await noteTurn(deps.store, key, firstTurnKind(undelivered.texts), undelivered.texts.join('\n\n'))
   void deliverFirst(deps, key, rec.terminal!, undelivered.texts, undefined, false, undelivered.user)

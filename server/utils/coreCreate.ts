@@ -177,7 +177,8 @@ const READ_MISSES = 5
 // A send that timed out or lost core may have been typed: 'uncertain', never sent again.
 // `seen.held`, on 'dialog': a real question waits for the user (core says blocked, or
 // Claude's live trust box), not just a screen that looks like a dialog.
-export async function sendFirstMessage(deps: CoreAdminDeps, address: string, text: string, seen?: { held?: boolean }): Promise<'sent' | 'skipped' | 'dialog' | 'installing' | 'uncertain'> {
+// `seen.sentAt`: when it was given to core, just before.
+export async function sendFirstMessage(deps: CoreAdminDeps, address: string, text: string, seen?: { held?: boolean, sentAt?: number }): Promise<'sent' | 'skipped' | 'dialog' | 'installing' | 'uncertain'> {
   const step = deps.pollMs ?? 500
   const end = Date.now() + (deps.readyWatchMs ?? 15000)
   let last = '', stable = 0, sawStatus = false, misses = 0
@@ -196,6 +197,7 @@ export async function sendFirstMessage(deps: CoreAdminDeps, address: string, tex
     stable = screen.trim() && screen === last ? stable + 1 : 0
     last = screen
     if (state === 'idle' ? stable >= 2 : !sawStatus && stable >= STILL_POLLS) {
+      if (seen) seen.sentAt = Date.now()
       try { await deps.call('terminal.send', { terminal: address, text }, 30000); return 'sent' } catch (e) { return mayHaveBeenSent(e) ? 'uncertain' : 'skipped' }
     }
     await new Promise(r => setTimeout(r, step))

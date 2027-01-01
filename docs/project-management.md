@@ -140,8 +140,13 @@ conversation when its session ended; either way it counts as your request, so
 the first reply may still propose the workflow), and Alfred tells you
 (`wherdr alfred coordinator resend <KEY>`). Its next start, whichever, gives
 it the message again. When herdr-core does not confirm the message was typed
-(it did not answer in time), it is never typed a second time on its own: it
-shows as not delivered, so check the conversation before *Send again*.
+(it did not answer in time), or a program started with it was never seen ready,
+the message may have arrived: the row says *First message not confirmed*, and
+the menu offers *Check delivery* above *Send again*. It only reads the
+conversation: it never sends the message or starts a session. The message is
+confirmed by the same words in the conversation, no earlier than it was sent,
+once for each time it was sent. Without that it stays not confirmed: read the
+conversation before *Send again*, which may give it twice.
 
 Along the way, the coordinator (and Alfred) may suggest a setting you may like,
 or one that solves a problem you mention: once, highlighted with
