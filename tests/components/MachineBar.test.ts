@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { flushPromises } from '@vue/test-utils'
+import { flushPromises, type VueWrapper } from '@vue/test-utils'
 import { mockNuxtImport, mountSuspended, registerEndpoint } from '@nuxt/test-utils/runtime'
 import { UApp } from '#components'
 import HomeView from '~/components/HomeView.vue'
@@ -13,7 +13,8 @@ import { taskAgents } from '~/composables/useTaskAgents'
 import { homeListReady } from '~/composables/useHomeLoad'
 
 import { menuState } from '~/composables/useUi'
-import { coordinators } from '~/composables/useCoordinators'
+import { alfred, coordinators } from '~/composables/useCoordinators'
+import { settingsSync } from '~/composables/useSyncedSettings'
 import { projectBarHidden, projectBarSaved } from '~/composables/useProjectBar'
 import type { CoordinatorView } from '#shared/pm/coordinator'
 import { pick, select, selectLabels } from '../helpers/select'
@@ -39,7 +40,8 @@ const panes = [
   pane('laptop/w1:p1', 'laptop', 'working'),
   pane('devbox/w1:p1', 'devbox'),
 ]
-const workspaces = panes.map((p, i) => ({ id: p.workspace, number: i + 1, label: `space ${i + 1}`, focused: false, machine: p.machine }))
+const workspaceFor = (p: Pane, i: number) => ({ id: p.workspace, number: i + 1, label: `space ${i + 1}`, focused: false, machine: p.machine })
+const workspaces = panes.map(workspaceFor)
 
 function setState() {
   herdrState.value = { ok: true, workspaces, panes, machines } as never
@@ -535,8 +537,75 @@ describe('a tab showing one machine', () => {
   })
 })
 
+const view = (project: string, machines: string[], more: Partial<CoordinatorView> = {}): CoordinatorView => ({ project, name: `${project} app`, agent: { program: 'claude' }, machines, color: 'blue', ...more })
+const tabs = (w: VueWrapper, row: string) => w.findAll(`.${row}-row .machine-bar-item`).map(b => `${b.text()}${b.classes('none') ? '·' : ''}`)
+
+describe('Count coordinators in machine tabs', () => {
+  const saved = (raw: string | null) => settingsSync.receive({ machineBarCoordinators: raw })
+  beforeEach(() => {
+    reset(); setState()
+    saved(null)
+    alfred.value = { name: 'Alfred', terminal: 'alfred' }
+    views = [view('ABC', [''], { terminal: 'abc' }), view('TV', ['laptop'], { terminal: 'tv' }), view('OLD', ['laptop'])]
+    coordinators.value = views
+    const running = (id: string, key: string, coreAddress: string) => ({ ...pane(id, key, 'working'), coreAddress })
+    const all = [...panes, running('w8:p1', '', 'alfred'), running('w9:p1', '', 'abc'), running('laptop/w9:p1', 'laptop', 'tv')]
+    herdrState.value = { ok: true, machines, panes: all, workspaces: all.map(workspaceFor) }
+    machineGroups.value = [{ id: '*group:home', name: 'Home', machines: ['laptop'] }]
+  })
+  afterEach(() => {
+    reset(); views = []; coordinators.value = []; alfred.value = null; projectBarSaved.value = null
+    saved(null)
+  })
+
+  it('by default counts Alfred everywhere and running coordinators where shown, never the stopped one', async () => {
+    const w = await mountHome()
+    expect(tabs(w, 'machine-bar')).toEqual(['All6', 'Home3', 'Server4', 'Laptop3', 'Devbox1'])
+  })
+
+  it('a saved off changes only machine, group and All badges, not rows, counters or project totals', async () => {
+    saved('0')
+    const w = await mountHome()
+    expect(tabs(w, 'machine-bar')).toEqual(['All3', 'Home1', 'Server2', 'Laptop1', 'Devbox0'])
+    expect(tabs(w, 'project-bar')).toEqual(['All6', 'ABC app1', 'TV app1', 'OLD app0·'])
+    expect(w.findAll('.stats .stat b').map(b => b.text())).toEqual(['1', '5', '0'])
+    expect(w.find('[data-testid="alfred"]').exists()).toBe(true)
+    expect(w.findAll('[data-testid="coordinator-name"]').map(n => n.text())).toEqual(['ABC app', 'TV app', 'OLD app'])
+    expect(w.findAll('.state-group .card')).toHaveLength(3)
+    await w.get('.machine-bar-row [data-bar-id="*group:home"]').trigger('click')
+    expect(w.findAll('.state-group .card').map(c => c.attributes('data-pane'))).toEqual(['laptop/w1:p1'])
+    expect(w.findAll('.stats .stat b').map(b => b.text())).toEqual(['0', '3', '0'])
+    saved('1')
+    await nextTick()
+    expect(w.get('.machine-bar-row [data-bar-id="*group:home"]').text()).toBe('Home3')
+  })
+
+  it('keeps a focused project’s coordinator-only machine available even with a zero badge', async () => {
+    saved('0')
+    const w = await mountHome()
+    await w.get('.project-bar-row [data-bar-id="ABC"]').trigger('click')
+    expect(tabs(w, 'machine-bar')).toEqual(['All0', 'Home0·', 'Server0', 'Laptop0·', 'Devbox0·'])
+  })
+
+  it('shows the switch only for enabled machine tabs and stores both choices', async () => {
+    const w = track(await mountSuspended(MachineBarSettings))
+    const row = '[data-testid="machine-bar-coordinators"]'
+    const sw = w.get(`${row} [role="switch"]`)
+    expect(sw.attributes('aria-checked')).toBe('true')
+    expect(localStorage.getItem('machineBarCoordinators')).toBeNull()
+    await sw.trigger('click')
+    expect(localStorage.getItem('machineBarCoordinators')).toBe('0')
+    await sw.trigger('click')
+    expect(localStorage.getItem('machineBarCoordinators')).toBe('1')
+    machineBarOn.value = false
+    await nextTick()
+    expect(w.find(row).exists()).toBe(false)
+    const projects = track(await mountSuspended(MachineBarSettings, { props: { projects: true } }))
+    expect(projects.find(row).exists()).toBe(false)
+  })
+})
+
 describe('project tabs (#1174)', () => {
-  const view = (project: string, machines: string[], more: Partial<CoordinatorView> = {}): CoordinatorView => ({ project, name: `${project} app`, agent: { program: 'claude' }, machines, color: 'blue', ...more })
   beforeEach(() => {
     reset(); setState()
     views = [view('ABC', ['']), view('TV', ['laptop']), view('APPS', ['', 'laptop'], { workspace: { members: [{ key: 'MOB', name: 'Mobile', working: 0, waiting: [] }], working: 0, waiting: [] } as never })]
@@ -547,8 +616,7 @@ describe('project tabs (#1174)', () => {
     herdrState.value = { ok: true, workspaces, machines, panes: panes.map(p => ({ ...p, coreAddress: { 'w1:p1': 'a1', 'laptop/w1:p1': 'a2', 'w2:p1': 'a3' }[p.id] })) } as never
   })
   afterEach(() => { reset(); views = []; coordinators.value = []; projectBarHidden.value = []; projectBarSaved.value = null })
-  const tabs = (w: Awaited<ReturnType<typeof mountHome>>, row: string) => w.findAll(`.${row}-row .machine-bar-item`).map(b => `${b.text()}${b.classes('none') ? '·' : ''}`)
-  const cards = (w: Awaited<ReturnType<typeof mountHome>>) => w.findAll('.state-group .card').map(c => c.attributes('data-pane'))
+  const cards = (w: VueWrapper) => w.findAll('.state-group .card').map(c => c.attributes('data-pane'))
 
   it('focuses the whole list on a project or a workspace; a machine tab without it falls back to All', async () => {
     const w = await mountHome()

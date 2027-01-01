@@ -13,6 +13,8 @@ import { safeStorage } from '~/utils/safeStorage'
 export const machineBarOn = syncedRef('machineBar', flag.read(true), flag.write)
 // Auto (default: tabs while they fit, else the picker), Tabs or Picker.
 export const machineBarStyle = syncedRef('machineBarStyle', readBarStyle, v => v)
+// Whether a machine tab's count includes the coordinators it shows (default), or its agents only.
+export const machineBarCoordinators = syncedRef('machineBarCoordinators', flag.read(true), flag.write)
 export const machineBarOrder = syncedRef<string[]>('machineBarOrder', readBarList, v => JSON.stringify(v), { deep: true })
 export const machineBarHidden = syncedRef<string[]>('machineBarHidden', readBarList, v => JSON.stringify(v), { deep: true })
 // The item last tapped (BAR_ALL, a group's ID, or a machine's base key).

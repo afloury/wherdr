@@ -13,6 +13,7 @@ import { BAR_ALL, moveBarItem, newGroupId, setBarItemShown } from '~/utils/machi
 const props = defineProps<{ projects?: boolean }>()
 const bar = props.projects ? projectBarModel : machineBarModel
 const { on: barOn, style: barStyle, order: barOrder, hidden: barHidden, groups } = bar
+const countCoordinators = machineBarCoordinators
 const TEXT = props.projects
   ? { title: tl('Project tabs'), show: tl('Show the project tabs'), hint: tl('Above the coordinators: “All”, then one tab per project. A tap focuses the whole list on that project. A project unchecked below has no tab of its own: it still shows under All and in its groups.'), style: tl('Project tabs style'), id: 'project-bar', members: tl('Check the projects to include. Drag the handles to set their order.'), none: tl('No projects'), reset: tl('Reset: All + every project') }
   : { title: tl('Machine tabs'), show: tl('Show the machine tabs'), hint: tl('At the top of the home screen: “All”, then one tab per machine. A tap shows that machine only.'), style: tl('Machine tabs style'), id: 'machine-bar', members: tl('Check the machines to include. Drag the handles to set their order.', 'Cochez les machines à inclure. Glissez les poignées pour définir leur ordre.'), none: tl('No machines', 'Aucune machine'), reset: tl('Reset: All + every machine', 'Rétablir : Toutes + toutes les machines') }
@@ -173,6 +174,10 @@ function onGrab(id: string, e: PointerEvent) {
     <label v-if="!editing" class="settings-toggle">
       <span><b>{{ TEXT.show }}</b><small>{{ TEXT.hint }}</small></span>
       <USwitch v-model="barOn" size="xl" />
+    </label>
+    <label v-if="barOn && !editing && !projects" class="settings-toggle" data-testid="machine-bar-coordinators">
+      <span><b>{{ tl('Count coordinators') }}</b><small>{{ tl('Each tab counts its agents, plus Alfred and the running coordinators it shows. Off: its agents only.') }}</small></span>
+      <USwitch v-model="countCoordinators" size="xl" />
     </label>
     <template v-if="barOn">
       <template v-if="!editing">
