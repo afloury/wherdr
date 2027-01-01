@@ -9,6 +9,10 @@ export default defineNuxtPlugin((app) => {
   function onPop(event: PopStateEvent) {
     // A new native hash link has no router state. Entries already visited by
     // this app do: leave their back/forward metadata alone on history pops.
+    // Vue Router normalizes a new entry by replacing it, inheriting the previous
+    // position: advance it first.
+    const state = router.options.history.state
+    if (event.state === null && typeof state.position === 'number') state.position++
     hashEntry = !desk.value && event.state === null ? {
       from: router.currentRoute.value.fullPath,
       to: router.resolve(location.hash.slice(1) || '/').fullPath,

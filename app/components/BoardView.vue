@@ -56,8 +56,11 @@ const tag = ref(queried(route.query.tag)) // '' = every tag
 watch(() => queried(route.query.tag), (g) => { tag.value = g })
 // The task to show, also from a link (/board?task=CO-1).
 const open = ref<string | null>(typeof route.query.task === 'string' ? route.query.task : null)
-// Also when the board is already open (the sidebar's Tasks to handle).
-watch(() => route.query.task, (id) => { if (typeof id === 'string') open.value = id })
+// Also when the board is already open (the sidebar's Tasks to handle); Back removes it and closes the sheet.
+watch(() => route.query.task, (id) => {
+  if (typeof id === 'string') open.value = id
+  else { open.value = null; stopping.value = false; checking.value = false; reporting.value = false }
+})
 
 let reading = 0 // board reads in flight
 let latest = 0 // the newest read: an older one answering late (a poll's, before a delete) is dropped
@@ -157,7 +160,7 @@ const tap = (c: SummaryCard) => { if (cardMenu.swallowClick()) return; const p =
 // its To do tab when it waits for the user. The sheet stays in the menu.
 const askingPane = (c: SummaryCard) => (c.yourTurn && (asker(c) || waitsForYou(c)) ? paneOf(c) : undefined)
 const reporting = ref(false)
-const show = (id: string, stop = false, check = false, report = false) => { stopping.value = stop; checking.value = check; reporting.value = report; open.value = id }
+const show = (id: string, stop = false, check = false, report = false) => { stopping.value = stop; checking.value = check; reporting.value = report; openTaskSheet(id) }
 const act = (fn: () => Promise<unknown>) => fn().then(load, (e: Error) => { error.value = e.message })
 const menuOf = (c: SummaryCard): MenuItem[] => (c.kind === 'feature' ? [] : [
   ...(askingPane(c) ? [{ label: c.holder === 'reviewer' ? tl('Open the reviewer', 'Ouvrir le relecteur') : tl('Open the agent', 'Ouvrir l’agent'), icon: 'i-lucide-terminal', run: () => navigateTo(panePath(askingPane(c)!.id)) }] : []),
@@ -182,7 +185,12 @@ const waiting = (c: Pick<Card, 'phase' | 'after'>) => (c.phase === 'todo' ? wait
 // once; a refused Start now is said on the board, the task stays added.
 // ?add=1 (the ⌘K palette's New task): the Add a task sheet opens.
 const adding = ref(false)
-watch(() => route.query.add, (a) => { if (a === '1') { adding.value = true; router.replace({ query: { ...route.query, add: undefined } }) } }, { immediate: true })
+// ?add leaves the URL first: the sheet's back entry, and the one under it, would else keep it and open the form again.
+watch(() => route.query.add, async (a) => {
+  if (a !== '1') return
+  await router.replace({ query: { ...route.query, add: undefined } })
+  adding.value = true
+}, { immediate: true })
 function added(task: Task, refused?: string) {
   load().then(() => { if (refused) error.value = `${shownTaskId(data.value?.projects ?? [], task.id)}: ${refused}` })
 }

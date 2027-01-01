@@ -47,6 +47,7 @@ const task = () => startCore(() => undefined, async (data) => {
     step: { at: 4, started: true, proofs: {}, rounds: { review: 1 }, yourTurn: { reason: 'user', badge: 'Look at the screenshots, then merge' },
       shots: { work: [{ file: '0123456789a1.png', phase: 'after', at: 1 }] } },
   })
+  await json('runs/r1.json', { id: 'r1', task: 'WH-3', role: 'worker', program: 'claude', model: 'm', machine: '', worktree: '/workspace/demo', branch: 'task/WH-3', instructions: '/i', terminal: fixture.inventory.terminals[0]!.address, attempt: 1, state: 'running', startedAt: 1 })
 })
 // The message the service worker sends on a notification tap (app.vue).
 const notify = (page: Page, url: string) => page.evaluate((url) => {
@@ -124,6 +125,57 @@ test('a screenshot over a task: Back closes it, then the task, also after a relo
     await page.goBack()
     await expect(home(page)).toBeVisible()
     await expect(sheet).toHaveCount(0)
+  } finally {
+    await core.stop()
+  }
+})
+
+test('Back from a conversation restores the task opened from a card, then the Board', async ({ page }) => {
+  const core = await task()
+  try {
+    await core.open(page)
+    await page.getByTestId('home-board').tap()
+    const card = page.locator('#board [data-task="WH-3"]')
+    const sheet = page.getByTestId('task-sheet')
+    await card.tap()
+    await sheet.getByTestId('agent-open').tap()
+    await expect(back(page)).toBeVisible()
+    await page.reload()
+    await back(page).tap()
+    await expect(sheet).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Demo task' })).toBeVisible()
+    await page.goBack()
+    await expect(sheet).toHaveCount(0)
+    await expect(card).toBeVisible()
+    await page.goBack()
+    await expect(home(page)).toBeVisible()
+  } finally {
+    await core.stop()
+  }
+})
+
+test('a native Add a task link on the Board: Back closes the form only once', async ({ page }) => {
+  const core = await task()
+  try {
+    await core.open(page)
+    await page.getByTestId('home-board').tap()
+    await expect(page.locator('#board [data-task="WH-3"]')).toBeVisible()
+    const from = await page.evaluate(() => history.state.position)
+    await page.evaluate(() => { location.hash = '#/board?add=1' })
+    const add = page.getByTestId('add-task')
+    await expect(add).toBeVisible()
+    await expect(page).toHaveURL(/#\/board$/)
+    await windowEntry(page, 1)
+    expect(await page.evaluate(() => history.state.position)).toBe(from + 1)
+    await page.goBack()
+    await expect(add).toBeHidden()
+    await expect(page.getByTestId('board')).toBeVisible()
+    await expect(page).toHaveURL(/#\/board$/)
+    // The Board before the link is a separate entry with the same URL.
+    await page.goBack()
+    await expect.poll(() => page.evaluate(() => history.state.position)).toBe(from)
+    await page.goBack()
+    await expect(home(page)).toBeVisible()
   } finally {
     await core.stop()
   }
