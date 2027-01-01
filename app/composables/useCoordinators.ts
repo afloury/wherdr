@@ -7,6 +7,8 @@ import { projectCoordinatorName } from '#shared/pm/project'
 import type { CoordinatorShow } from '#shared/pm/coordinatorActivity'
 import type { Pane } from '#shared/types'
 import { readKeys } from '#shared/pm/coordinatorOrder'
+import { gb } from '#shared/pm/memory'
+import type { UsageTotal } from '#shared/pm/usage'
 import { saveHomeSection } from '~/utils/offlineCache'
 import { safeStorage } from '~/utils/safeStorage'
 import { flag, syncedRef } from './useSyncedSettings'
@@ -25,6 +27,13 @@ export const coordinatorsShow = ref<CoordinatorShow>(import.meta.client ? readCo
 watch(coordinatorsShow, (v) => { if (v === 'all') safeStorage.remove('coordinatorsShow'); else safeStorage.set('coordinatorsShow', v) })
 // A wake starts a stopped coordinator, which stops again after it (Settings › Projects); a project may choose otherwise (stopsWoken).
 export const stopWokenCoordinators = syncedRef('stopWokenCoordinators', flag.read(false), flag.write)
+// Each row shows the memory it and its tasks use; off, the server does not read it either.
+export const coordinatorUsage = syncedRef('coordinatorUsage', flag.read(false), flag.write)
+// Its figure, a dash when nothing can be read, and the machines left out of it: "1.6 GB, laptop offline".
+const usageFigure = (u: UsageTotal) => (u.mb !== undefined ? gb(u.mb) : u.offline ? '' : '–')
+export const usageText = (u: UsageTotal) => [usageFigure(u), u.offline ? tl(`${u.offline.join(', ')} offline`) : ''].filter(Boolean).join(', ')
+// The same in short lines, for its row.
+export const usageLines = (u: UsageTotal) => [usageFigure(u), u.offline ? tl('offline') : ''].filter(Boolean)
 // The removed ACT · IDL · HID toggles kept their state here: forgotten.
 if (import.meta.client) { try { localStorage.removeItem('coordinatorGroups') } catch { /* storage unavailable */ } }
 let loading: Promise<void> | null = null

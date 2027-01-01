@@ -7,7 +7,7 @@ import { createError, readBody } from 'h3'
 import CoordinatorsSection from '~/components/CoordinatorsSection.vue'
 import { nextTick } from 'vue'
 import { appConfig, coarse, curPane, desk, herdrState } from '~/composables/useHerdr'
-import { alfred, coordinatorOrder, coordinators, coordinatorsShow, loadCoordinators, paneCoordinatorName, readCoordinatorsShow, stopWokenCoordinators } from '~/composables/useCoordinators'
+import { alfred, coordinatorOrder, coordinatorUsage, coordinators, coordinatorsShow, loadCoordinators, paneCoordinatorName, readCoordinatorsShow, stopWokenCoordinators } from '~/composables/useCoordinators'
 import { answerConfirm, confirmState, menuState } from '~/composables/useUi'
 import { reviewFilter, reviewOpen } from '~/composables/useReview'
 import { handleLoaded, handleTasks } from '~/composables/useHandle'
@@ -594,4 +594,20 @@ it('Show: All, Active (running ones) or Working, coordinators and members, count
     expect(names()).toEqual(['co app'])
     expect(readCoordinatorsShow()).toBe('all')
   } finally { coordinatorsShow.value = 'all' }
+})
+
+it('shows the memory of each coordinator and its tasks only with the setting on', async () => {
+  herdrState.value = { ok: true, workspaces: [], panes: [pane('w:p1', 'host/t1')] }
+  views = [view('CO', { terminal: 'host/t1', usage: { mb: 2560 } }), view('OFF', { usage: { mb: 1638, offline: ['laptop'] } }), view('GONE', { usage: { offline: ['laptop'] } }), view('DASH', { usage: {} }), view('NONE')]
+  w = await mountSuspended(CoordinatorsSection)
+  await vi.waitFor(() => expect(w!.findAll('[data-testid="coordinator-row"]')).toHaveLength(5))
+  expect(w.find('[data-testid="coordinator-usage"]').exists()).toBe(false)
+  expect(label(w.find('[data-testid="coordinator-row"]'))).not.toContain('Memory')
+  try {
+    coordinatorUsage.value = true
+    await nextTick()
+    const rows = w.findAll('[data-testid="coordinator-row"]')
+    expect(rows.map(r => r.findAll('[data-testid="coordinator-usage"] > span').map(s => s.text()))).toEqual([['2.5 GB'], ['1.6 GB', 'offline'], ['offline'], ['–'], []])
+    expect(label(rows[1]!)).toMatch(/Memory: 1\.6 GB, laptop offline$/)
+  } finally { coordinatorUsage.value = false }
 })
