@@ -45,7 +45,7 @@ export async function startCore(answer: Answer = () => undefined, seed?: (data: 
   await seed?.(data)
   const port = await freePort()
   const server = spawn(process.execPath, ['.output/server/index.mjs'], {
-    env: { ...process.env, PORT: String(port), HOST: '127.0.0.1', DATA_DIR: data, HC_SOCKET: socketPath, HERDR_WEB_MACHINES: 'off' },
+    env: { ...process.env, PORT: String(port), HOST: '127.0.0.1', DATA_DIR: data, HC_SOCKET: socketPath, HERDR_WEB_MACHINES: 'off', HOST_LABEL: 'host-a' },
     stdio: 'ignore',
   })
   // One-shot JSON-RPC calls, then the calls of the framed (event and terminal) connection.
