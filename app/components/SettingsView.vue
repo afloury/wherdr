@@ -159,6 +159,7 @@ onMounted(async () => {
   await router.push(here)
 })
 // Global refs bound in the template: local (assignable) aliases.
+const homeBackOn = homeBack
 const countersOn = showCounters
 const quotasOn = showQuotas
 const autoReorderOn = autoReorderReady
@@ -648,6 +649,13 @@ onMounted(() => {
             <h3>{{ t('App start') }}</h3>
             <SettingsChoice v-model="appStart" :items="appStartItems" :label="t('App start')" />
             <p class="muted settings-hint">{{ t('On this device only.') }}</p>
+          </div>
+          <div data-ui-target="phone.back" class="settings-group">
+            <h3>{{ t('Back button') }}</h3>
+            <label class="settings-toggle">
+              <span><b>{{ t('Back goes to Home') }}</b><small>{{ t('On a phone, going back from a conversation or the Board opens the home screen instead of the previous page. Anything open on top closes first. Off by default. Follows you on every device.') }}</small></span>
+              <USwitch v-model="homeBackOn" size="xl" />
+            </label>
           </div>
         </div>
 

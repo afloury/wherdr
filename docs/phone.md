@@ -25,6 +25,17 @@ in its own window, without the browser's bars.
 
 Then Settings → Security → **Enable passkey lock** on each device.
 
+## Back button
+
+By default, Back (the header arrow or the phone’s gesture) returns to the previous page.
+Settings › Phone › **Back goes to Home** makes it go to the home screen from a conversation
+or the Board, however you got there. Off by default; it follows you on every device and only
+acts on a phone.
+
+- Anything open on top closes first: a menu, a screenshot, a task’s sheet.
+- From Home, going back again leaves the app.
+- Settings, a tab’s overview and the other pages still return to the previous page.
+
 ## App start
 
 Settings › Phone › **App start** sets how this device opens the app:

@@ -34,7 +34,7 @@
 - [Set up your v2 projects with Alfred](docs/migrate-from-v2.md#set-up-your-v2-projects-with-alfred): Alfred's first message offers to bring v2 projects over, reading the herdr-projects board then: one card lists them all (a checkbox each, a folder not found says why, Start their coordinators, and Turn on project management while it is off), and one Apply adds the checked ones and starts their coordinators, no workflow needed (each coordinator's first reply proposes a workflow); then per project its open tasks (under-way ones continue from their branch and PR); an optional handover note from the v2 coordinator and its autopilot goal go into the new coordinator's memory.md.
 - [Auto-deploy from a build machine](docs/migrate-from-v2.md#auto-deploy-from-a-build-machine): build elsewhere and deploy to the server.
 - [Fall back to v2](docs/migrate-from-v2.md#fall-back-to-v2): go back to v2, and [uninstall v3](docs/migrate-from-v2.md#uninstall-v3) (with an install's own pm folders); on v3, `herdr plugin install|update` and the `curl … | sh` installer change nothing and say how to install v3.
-- [Install as an app](docs/phone.md#install-it-as-an-app): add wherdr to a phone's home screen or a desktop browser.
+- [Install as an app](docs/phone.md#install-it-as-an-app): add wherdr to a phone's home screen or a desktop browser; [Back button](docs/phone.md#back-button): Settings › Phone › Back goes to Home, off by default.
 - [App start](docs/phone.md#app-start): Settings › Phone › App start, network first or saved copy first; after an update, a Reload banner and no reload by itself.
 
 ## Network and security

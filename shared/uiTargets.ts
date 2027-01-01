@@ -24,6 +24,7 @@ export const UI_TARGETS = {
   'notifications.do-not-disturb': { link: '#/settings?section=notifications', label: 'Notifications › Do not disturb' },
   'notifications.device': { link: '#/settings?section=notifications', label: 'Notifications › This device' },
   'phone.app-start': { link: '#/settings?section=phone', label: 'Phone › App start' },
+  'phone.back': { link: '#/settings?section=phone', label: 'Phone › Back button' },
   'security.passkey': { link: '#/settings?section=security', label: 'Security › Passkey' },
   'machines.add': { link: '#/settings?section=machines', label: 'Machines › Add machine' },
   'phone.setup': { link: '#/settings?section=phone', label: 'Phone › Use it on your phone' },

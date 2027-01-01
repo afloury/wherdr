@@ -56,8 +56,9 @@ const tag = ref(queried(route.query.tag)) // '' = every tag
 watch(() => queried(route.query.tag), (g) => { tag.value = g })
 // The task to show, also from a link (/board?task=CO-1).
 const open = ref<string | null>(typeof route.query.task === 'string' ? route.query.task : null)
-// Also when the board is already open (the sidebar's Tasks to handle).
-watch(() => route.query.task, (id) => { if (typeof id === 'string') open.value = id })
+// Also when the board is already open (the sidebar's Tasks to handle); a Back that stays on the
+// Board (utils/homeBack.ts) takes the parameter away, and the sheet with it.
+watch(() => route.query.task, (id, before) => { if (typeof id === 'string') open.value = id; else if (before) open.value = null })
 
 let reading = 0 // board reads in flight
 let latest = 0 // the newest read: an older one answering late (a poll's, before a delete) is dropped

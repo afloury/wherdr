@@ -38,6 +38,8 @@ import { nextRecheck } from '#shared/pm/steps'
 const props = defineProps<{ card: Card, loading?: boolean, pane?: Pane, stopping?: boolean, reporting?: boolean, checking?: boolean, waitsFor?: string[], projectBase?: string, cards?: Waiter[] }>() // cards: the board's, whole or summary
 const emit = defineEmits<{ closed: [], changed: [] }>()
 const open = ref(true)
+// Opened by ?task, the route holds its back entry; by a card of the board, the sheet does.
+const routed = useRoute().query.task !== undefined
 const { busy, error, pressing, refused, run, press, start, resume, decide, sendBack, restartReview, startWorker, askCoordinator, askFix, continueModel, permit, humanDone, stop, markDone } = useTaskActions(() => props.card, () => emit('changed'))
 
 const at = computed(() => (props.card.state?.started ? props.card.state.at : -1))
@@ -149,7 +151,7 @@ const remove = () => run(async () => { const yes = await removeTaskApi(props.car
 </script>
 
 <template>
-  <AppSheet v-model:open="open" :title="card.title" tall clamp routed @closed="emit('closed')">
+  <AppSheet v-model:open="open" :title="card.title" tall clamp :routed="routed" @closed="emit('closed')">
     <template #lead>
       <span class="task-sheet-lead">
         <ProjectBadge :text="card.shown" :color="card.color" copy />

@@ -29,6 +29,8 @@ export const SYNCED_SETTINGS = [
   'coordinatorOrder',
   // '1': a wake starts a stopped coordinator, which stops again after it (stopsWoken in shared/pm/autopilot.ts), read by the server
   'stopWokenCoordinators',
+  // Phone: '1', Back from a conversation or the Board goes to Home (app/utils/homeBack.ts)
+  'homeBack',
   // Conversation
   'typewriterSpeed', 'encryptedText', 'defaultViewMode', 'copyOnSelect', 'conversationNotices',
   // Board

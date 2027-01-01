@@ -108,7 +108,7 @@ export function switchSpaceTab(tabId: string) {
 export function backToTab(tabId: string) {
   haptic()
   const back = (history.state as { back?: string } | null)?.back
-  if (back === tabPath(tabId)) return useRouter().back()
+  if (back === tabPath(tabId)) return stepBackTo(useRouter(), back)
   return navigateTo(tabPath(tabId))
 }
 
@@ -130,7 +130,7 @@ function land(l: Landing) {
   if (!l) return
   const path = l === 'home' ? '/' : 'tab' in l ? tabPath(l.tab) : panePath(l.pane)
   const back = (history.state as { back?: string } | null)?.back
-  if (back === path) return useRouter().back()
+  if (back === path) return stepBackTo(useRouter(), back)
   return navigateTo(path, { replace: true })
 }
 // Close confirmed, before the call to Herdr: destination decided on the known

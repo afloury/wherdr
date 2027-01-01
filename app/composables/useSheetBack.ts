@@ -34,6 +34,13 @@ function settle() {
   s?.done()
 }
 
+// Asked as a pop arrives, before onPop: it takes back a window's entry on the
+// page it sits on, even if the page's address changed while it was open.
+export function isWindowPop() {
+  const pos = posOf(history.state), depth = depthOf(history.state)
+  return backing || wins.some(w => w.pos === pos && w.depth! > depth)
+}
+
 // The windows opened on this router entry take the depths just above those
 // still held here (a window opened before a navigation keeps its own entry).
 function reconcile() {

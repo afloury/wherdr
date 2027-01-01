@@ -55,6 +55,9 @@
   when it stops or deletes), in blocks under their small group labels. The cross closes it; there
   is no Cancel row. Every sheet, with a title or not, has that cross at the same place: top right,
   beside the title's first line.
+- **Back** closes the top window first, then returns to the previous page in the app.
+  *Back goes to Home* makes it go to Home from a conversation or the Board
+  ([Back button](phone.md#back-button)).
 - **Compact agent header**: a 44 px bar holds Back, one two-line identity, Terminal and Options.
   The identity shows the pane name, then its square state indicator, state label and agent kind.
   Tap it (always available, even for a lone pane) for the machine/space context and everything
