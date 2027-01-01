@@ -11,7 +11,7 @@ import { isReadHold } from '../../shared/pm/sentinel'
 import { AGENTLESS_WHY, agentlessText, agentNeeded, reviewRestartRefusal, reviewRestarted, watchAgent, watchFailed, type AgentWatch } from '../../shared/pm/watchdog'
 import { isPaused, type Project } from '../../shared/pm/project'
 import { showIds } from '../../shared/pm/projectKey'
-import { reviveWorker } from './pmRelease'
+import { queueStart, reviveWorker, throttleOn } from './pmRelease'
 import { HerdrError } from './herdr'
 import { killTerminal } from './pmProcs'
 import { askRun } from './pmIncidents'
@@ -31,12 +31,15 @@ export async function restartReview(deps: PmLaunchDeps, id: string, by: string, 
   const plan = taskPlan(t, task, p)
   const why = reviewRestartRefusal(task, plan)
   if (why) throw new HerdrError('refused', why)
-  const run = taskRun(await store.runs(), task, 'reviewer')
+  const runs = await store.runs(), run = taskRun(runs, task, 'reviewer')
   if (run && run.state !== 'ended') {
     if (run.terminal) await killTerminal(deps, run.terminal).catch(() => {})
     await store.saveRun({ ...run, state: 'ended', endedBy: 'stopped' })
   }
-  return store.logTask(reviewRestarted((await store.task(id))!, plan, Date.now()), by, text)
+  const restarted = await store.logTask(reviewRestarted((await store.task(id))!, plan, Date.now()), by, text)
+  const machine = taskWorker(runs, task)?.machine
+  const hold = machine === undefined ? undefined : await throttleOn(deps, p.throttlePercent, machine)
+  return hold ? queueStart(store, restarted, by, hold, { kind: 'reviewer' }) : restarted
 }
 
 // Why its machine takes no agent now: offline, or paused for the project.

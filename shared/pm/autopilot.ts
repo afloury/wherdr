@@ -140,7 +140,7 @@ export const keepsBusy = (ap: Autopilot | undefined) => !!ap?.on && ap.keepBusy 
 // its 'after'), a start held for room startHeld's.
 // A task behind another one's files starts from startFileWaits (pmFiles.ts).
 export const busyQueue = (tasks: Task[]) =>
-  tasks.filter(t => t.kind !== 'feature' && t.state === 'todo' && !t.after && !t.held && !t.sameFiles && !t.step?.started).sort(byBoardOrder)
+  tasks.filter(t => t.kind !== 'feature' && t.state === 'todo' && !t.after && (!t.held || t.startWait?.kind === 'busy') && !t.sameFiles && !t.step?.started).sort(byBoardOrder)
 
 // The goal as a sentence in a wake's text: one final period, never two.
 export const sentence = (s: string) => (/[.!?…]$/.test(s.trim()) ? s.trim() : `${s.trim()}.`)

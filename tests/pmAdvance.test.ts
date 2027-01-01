@@ -299,11 +299,17 @@ describe('advanceTick (store and a fake herdr-core)', () => {
         if (method === 'terminal.list') return { terminals: [] }
         if (method === 'terminal.run') return { address: 'h/t2' }
         if (method === 'terminal.get') return { state: 'running' }
+        if (method === 'machine.exec' && (p.argv as string[])[2]?.includes('meminfo'))
+          return { code: 0, stdout: Buffer.from('MemTotal: 16000000 kB\nMemAvailable: 1000000 kB').toString('base64') }
         return method === 'machine.exec' ? { code: 0, stdout: '' } : {}
       }
       const deps = { store, call, machines: () => [{ key: '', local: true, label: 'host' }], launchWatchMs: 0 } as unknown as Parameters<typeof advanceTick>[0]
       expect(await startTask(deps, t.id)).toMatchObject({ state: 'working', step: { at } })
+      await store.updateProject('CO', { throttlePercent: 85 })
+      await advanceTick(deps)
+      expect(await store.task(t.id)).toMatchObject({ state: 'todo', held: expect.stringContaining('memory') })
       expect(calls.some(([m]) => m === 'terminal.run')).toBe(false)
+      await store.updateProject('CO', { throttlePercent: null })
       await advanceTick(deps)
       const runs = calls.filter(([m]) => m === 'terminal.run')
       expect(runs).toHaveLength(1)

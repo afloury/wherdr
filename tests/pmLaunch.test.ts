@@ -14,6 +14,8 @@ import { planSteps } from '../shared/pm/steps'
 import { dueText } from '../shared/pm/advance'
 import { startFileWaits } from '../server/utils/pmFiles'
 import { startHeld } from '../server/utils/pmMechanic'
+import { forgetMemory } from '../server/utils/pmMemory'
+import { CAPACITY_SCRIPT } from '../shared/pm/capacity'
 import { interruptTask, resumeInterrupted } from '../server/utils/pmRecovery'
 import { KEPT_WAIT_MS } from '../shared/pm/programResume'
 import { loginRestartText } from '../shared/pm/recovery'
@@ -614,6 +616,23 @@ describe('startTask', () => {
     expect((await store.task('WEB-1'))!.recovery).toBeUndefined()
   })
 
+  it('holds an explicit start even without autopilot, then starts it exactly once when load falls', async () => {
+    let load = 3
+    const { store, deps, runs, machine } = await setup({ exec: script => script === CAPACITY_SCRIPT
+      ? `cores: 4\nloadavg: ${load}\nMemTotal: 16000000 kB\nMemAvailable: 12000000 kB` : undefined })
+    await store.updateProject('WEB', { throttlePercent: 75 })
+    const queued = await startTask(deps, 'WEB-1', { by: 'user', on: machine, anyway: true })
+    expect(queued).toMatchObject({ state: 'todo', held: expect.stringMatching(/75/) })
+    expect(publicTask(queued)).not.toHaveProperty('startWait')
+    expect(await startHeld(deps)).toEqual([])
+    expect(runs).toHaveLength(0)
+    load = 1
+    forgetMemory(machine)
+    expect(await startHeld(deps)).toEqual(['WEB-1'])
+    expect(await startHeld(deps)).toEqual([])
+    expect(await store.task('WEB-1')).toMatchObject({ state: 'working', machine })
+    expect(runs).toHaveLength(1)
+  })
   it('a start once its files are free, its machine out of reach midway (herdr-core answers unreachable): held, started by the next tick once it is back', async () => {
     const { store, deps, runs } = await setup()
     const first = await store.saveTask({ ...(await store.task('WEB-1'))!, state: 'working', step: { at: 1, started: true, since: 1, proofs: {}, rounds: {} }, changed: ['app/x.vue'] })

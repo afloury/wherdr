@@ -55,7 +55,7 @@ export async function blockedOn(deps: PmLaunchDeps, run: Run, label: string, now
 export async function resumeParked(deps: PmLaunchDeps, now = Date.now()) {
   const { store } = deps, projects = await store.projects(), tasks = await store.tasks()
   // A task stopped meanwhile waits for the user's Continue: never started here.
-  const going = (t: typeof tasks[number]) => !!t.parked && !t.step?.done && !t.stopped && t.state === 'working'
+  const going = (t: Task) => !!t.parked && !t.step?.done && !t.stopped && (t.state === 'working' || (t.state === 'todo' && t.startWait?.kind === 'revive'))
   // Paused for room: in board order, each once its machine has room (placeFor keeps the cap). One that
   // still waits keeps the machine for itself: neither a later paused task nor a new one starts there.
   const waits = new Map<string, string>()
@@ -72,7 +72,7 @@ export async function resumeParked(deps: PmLaunchDeps, now = Date.now()) {
     if (t === 'threw') { waits.set(p.on, wait); continue }
     if (t?.state === 'working') { roomFailed.delete(task.id); await store.saveTask({ ...(await store.task(task.id))!, parked: undefined }); continue }
     // No room yet (no task back): it keeps the machine for itself.
-    if (!t) { waits.set(p.on, wait); continue }
+    if (!t || t.state === 'todo') { waits.set(p.on, wait); continue }
     // Its start failed for another reason (startTask left it waiting with it): still paused, never
     // the user's turn, tried again later; past ROOM_TRIES the pause ends and the real reason shows.
     const tries = (failed?.tries ?? 0) + 1

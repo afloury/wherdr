@@ -8,7 +8,7 @@ import { LABEL, type LabelledTerminal, type Run, type Task } from '../../shared/
 import { taskWorker } from '../../shared/pm/attempts'
 import { CODEX_SESSION_SCRIPT, PUSH_LEFT_SCRIPT, idleSince, releaseDue, roomWanted, waitsForUser, waitsInQueue, wasReleased } from '../../shared/pm/release'
 import { DEFAULT_RELEASE_IDLE_MIN, releaseIdleMs, releaseIdleText, releasedWhy } from '../../shared/pm/releaseIdle'
-import { roomShort } from '../../shared/pm/placement'
+import { isThrottleHold, roomShort, throttleReason } from '../../shared/pm/placement'
 import { HerdrError } from './herdr'
 import { talkOf } from './pmTalk'
 import { errorText } from '../../shared/pm/actions'
@@ -17,11 +17,13 @@ import { movingNow, movingText } from '../../shared/pm/move'
 import { runOn, startTask, type PmLaunchDeps } from './pmLaunch'
 import { actionShell } from './pmActions'
 import { endAgents, load } from './pmStop'
-import { forgetMemory } from './pmMemory'
+import { forgetMemory, machineCapacity } from './pmMemory'
+import type { PmStore } from './pmStore'
 import { keptSession, lostNote } from './pmSession'
 import { placeFor } from './pmPlace'
 import { reviveWeight, weightOf } from '../../shared/pm/weight'
 
+type StartWait = NonNullable<Task['startWait']>
 type StatusTerminal = LabelledTerminal & { status?: string | { state?: string } | null }
 const busyNow = (t?: StatusTerminal) => {
   const s = typeof t?.status === 'string' ? t.status : t?.status?.state
@@ -88,11 +90,44 @@ export async function codexSession(deps: PmLaunchDeps, run: Run): Promise<string
   return id && /^[0-9a-f-]{36}$/.test(id) ? id : undefined
 }
 
+// Why the project's throttle holds an agent start on this machine now.
+export const throttleOn = async (deps: PmLaunchDeps, percent: number | undefined, machine: string) =>
+  percent === undefined ? undefined : throttleReason(await machineCapacity(deps, machine), percent)
+
+// A restart queued again adds to the queued one: no sender's message is lost,
+// and the engine's retry of the same request repeats nothing.
+function addTo(was: StartWait | undefined, next: StartWait | undefined): StartWait | undefined {
+  if (was?.kind === 'reviewer' && next?.kind === 'reviewer') return next.out ? next : was
+  if (was?.kind !== 'revive' || next?.kind !== 'revive') return next ?? was
+  const join = (a: string | undefined, b: string | undefined, sep: string) => !a ? b : !b || a === b || a.split(sep).includes(b) ? a : `${a}${sep}${b}`
+  const message = join(was.message, next.message, '\n\n'), resume = join(was.resume, next.resume, '\n\n') ?? was.resume
+  return { kind: 'revive', why: join(was.why, next.why, '; ')!, message, stopped: was.stopped ?? next.stopped, resume }
+}
+
+// A start the throttle holds: the task goes to To do with the request, unless
+// it moved on since it was read (stopped, another run or step).
+export async function queueStart(store: PmStore, read: Task, by: string, hold: string, startWait?: StartWait, patch: Partial<Task> = {}): Promise<Task> {
+  // Logged once: the hold's numbers change at every retry.
+  const log = read.state === 'todo' && isThrottleHold(read.held) ? undefined : { by, text: hold }
+  const saved = await store.updateTask(read.id, x => (x.run !== read.run || x.stopped?.at !== read.stopped?.at || x.step?.at !== read.step?.at || x.step?.done !== read.step?.done
+    ? null
+    : { ...x, ...patch, state: 'todo', held: hold, waiting: undefined, waitKind: undefined, startWait: addTo(x.state === 'todo' ? x.startWait : undefined, startWait) }), log)
+  return saved ?? await store.task(read.id) ?? read
+}
+
+// The worker restart queued on a task, tried now; undefined: none queued.
+export async function startQueuedRevive(deps: PmLaunchDeps, task: Task): Promise<Task | undefined> {
+  const w = task.state === 'todo' && !task.stopped ? task.startWait : undefined
+  if (w?.kind !== 'revive') return
+  const t = await reviveWorker(deps, task.id, w.why, w.message, undefined, w.stopped, w.resume) ?? await deps.store.task(task.id) ?? task
+  return t.state === 'working' && t.parked ? deps.store.saveTask({ ...t, parked: undefined }) : t
+}
+
 const heldLogged = new Set<string>()
 // The released worker again, in its worktree, with a handover note; `now`:
 // what it is to do first (red CI, a conflict), when the step itself does not
 // say it. No room on its machine: not now, tried again on a later pass (undefined;
-// onHold gets why). stopped: why its handover says it was stopped. resume: the
+// onHold gets why). Throttled: queued in To do with the request (queueStart). stopped: why its handover says it was stopped. resume: the
 // worker's conversation is taken up again (keptSession; Codex's when found), with
 // that first message ('': none). Not given: an omp worker's still is, told to read
 // its handover (revivedText). An omp worker that stalled (Run.stalled): a new agent.
@@ -104,15 +139,24 @@ export async function reviveWorker(deps: PmLaunchDeps, id: string, why: string, 
   const worker = taskWorker(await store.runs(), task)
   if (!worker) return
   const t = await store.workflow(task.project).catch(() => null)
-  stopped ??= releasedWhy(worker.idleLimit)
+  const was = task.state === 'todo' && task.startWait?.kind === 'revive' ? task.startWait : undefined
+  const request = { kind: 'revive' as const, why, message: now, stopped, resume }
   const weight = reviveWeight(weightOf(t, task).weight, task.step && plan[task.step.at], task.step?.shots)
   const placed = await placeFor(deps, task, { weight })
   if ('hold' in placed) {
     onHold?.(placed.hold)
+    if (was || isThrottleHold(placed.hold)) return queueStart(store, task, 'engine', placed.hold, request, { stopped: undefined })
     if (!heldLogged.has(id)) await store.logTask(task, 'engine', `the worker starts again once there is room (${why}): ${placed.hold}`)
     return void heldLogged.add(id)
   }
   heldLogged.delete(id)
+  const asked = was && addTo(was, request)
+  if (asked?.kind === 'revive') {
+    ({ why, message: now, resume, stopped } = asked)
+    // Keep the original resume text separate until delivery, even across repeated retries.
+    if (resume !== undefined && now && resume !== now) resume = [resume, now].filter(Boolean).join('\n\n')
+  }
+  stopped ??= releasedWhy(worker.idleLimit)
   forgetMemory(worker.machine)
   const omp = worker.program === 'omp'
   // An omp start may still turn out a new agent (its session refused, its model changed): its note has the message too.
@@ -127,6 +171,8 @@ export async function reviveWorker(deps: PmLaunchDeps, id: string, why: string, 
   if (started.state !== 'working') return store.logTask(started, 'engine', `could not start the worker again (${why}): ${started.waiting ?? ''}`)
   // The handover gives the step's text: not sent again.
   const step = started.step && { ...started.step, told: started.step.since }
+  // Handed work that waited in To do reached its worker only now.
+  if (was && step?.agent) step.agent = { ...step.agent, waits: undefined, revived: Date.now() }
   return store.logTask({ ...started, step }, 'engine', `started the worker again in its worktree: ${why}${lostNote(kept.lost)}`)
 }
 
@@ -140,6 +186,7 @@ export async function wakeReleased(deps: PmLaunchDeps, id: string): Promise<Task
   if (!task || !wasReleased(taskWorker(await deps.store.runs(), task))) throw new HerdrError('refused', 'Its worker was not released')
   let hold = ''
   const t = await reviveWorker(deps, id, 'the user opened its conversation', undefined, (h) => { hold = h }, undefined, '')
+  if (t?.state === 'todo' && t.startWait?.kind === 'revive') return t
   if (t?.state !== 'working') throw new HerdrError('refused', hold ? `Not enough room to start it again now: ${roomShort(hold) ?? hold}` : `It could not start again: ${t?.waiting ?? 'try again later'}`)
   return t
 }

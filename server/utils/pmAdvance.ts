@@ -34,7 +34,8 @@ import { readLeakCheck } from './pmVisibility'
 import { isPublic, leakText, scanDiff } from '../../shared/pm/visibility'
 import type { Project } from '../../shared/pm/project'
 import { agentBack, retriesAction, wasReleased } from '../../shared/pm/release'
-import { reviveWorker } from './pmRelease'
+import { queueStart, reviveWorker, throttleOn } from './pmRelease'
+import { forgetMemory } from './pmMemory'
 import { heldRuns, noteReach, readAccounts, readPower, recordGone, type CoreList } from './pmIncidents'
 import type { Incident } from '../../shared/pm/incident'
 import { foundAgain, interruptTask } from './pmRecovery'
@@ -223,7 +224,7 @@ async function signal(deps: PmLaunchDeps, run: Run, now: number, noChange?: stri
     if (!sameTurn(x, c.task)) return null
     // Nothing to change: its PR is no longer read, so what kept the engine from reading it no longer holds.
     const unread = res.state.noChange && isReadHold(x.held)
-    return { ...x, ...(unread ? { held: undefined } : {}), step: res.state, needsHuman: undefined, ...signalKept(x, step!.id, ev, read) }
+    return { ...x, ...(queued(x) ? { state: 'working' as const, held: undefined } : {}), ...(unread ? { held: undefined } : {}), step: res.state, needsHuman: undefined, ...signalKept(x, step!.id, ev, read) }
   }, { by: `${run.role} ${run.program} ${run.model}`, text: `${step!.id}: ${what}` }))
 }
 
@@ -307,6 +308,9 @@ async function advance(deps: PmLaunchDeps, id: string, alive: (r?: Run) => Label
     if (task.refs?.length && landed(s) && !task.planTick) void tickPlanFile(deps, id).catch(() => {})
     return
   }
+  // A start queued in To do is retried by its own pass; a queued review by this one.
+  const queued = task.startWait?.kind === 'reviewer' ? task.startWait : undefined
+  if (task.state === 'todo' && !queued) return
   // Stopped on a failure: it waits for the user, nothing is tried again alone.
   if (task.state === 'waiting' && !task.waitKind) return
   // Started, never waited for: one slow action holds no other task (pmBoard.ts startAction).
@@ -333,13 +337,13 @@ async function advance(deps: PmLaunchDeps, id: string, alive: (r?: Run) => Label
     const named = await namedAgents(), fb = workerFallback(c.t, task, named), cur = workerPlan(c.t, task, named)
     if (fb && 'program' in fb && 'program' in cur && sameAgent(cur, wk) && !sameAgent(fb, wk)) return void await fallBack(deps, c, wk, !!alive(wk))
   }
-  const due = dueText(plan, s)
+  const due = dueText(plan, queued ? { ...s, told: undefined } : s)
   if (!due) return
   const worker = taskWorker(runs, task)
   // Its agent held this tick (terminal not listed, the agent still there): neither told, ended nor started again.
   if (held.has((due.holder === 'reviewer' ? rv : worker)?.id ?? '')) return
   const told = { ...s, told: s.since }
-  if (due.holder === 'reviewer') return oneStart(id, 'reviewer', () => reviewer(deps, c, due.text, alive(rv) && rv)).catch(busy)
+  if (due.holder === 'reviewer') return oneStart(id, 'reviewer', () => reviewer(deps, c, due.text, alive(rv) && rv, queued?.out)).catch(busy)
   // The report file is kept, a copy of it too, before the worker is told or revived:
   // this round's section, added at its end, alone gives this step's proofs (parseRead).
   const files = runFiles(worker?.instructions ?? '')
@@ -369,7 +373,7 @@ async function advance(deps: PmLaunchDeps, id: string, alive: (r?: Run) => Label
 // The worker on its usage limit ends; its fallback starts in the same worktree,
 // told the earlier agent's work is there (pmLaunch.ts picks it by task.fellBack).
 // Held against the user's Continue with… (pmSwitch.ts): theirs, running, wins.
-async function fallBack(deps: PmLaunchDeps, { task, plan }: Ctx, wk: Run, live: boolean) {
+async function fallBack(deps: PmLaunchDeps, { task, plan, p }: Ctx, wk: Run, live: boolean) {
   const release = holdSwitch(task.id, 'the engine starts the fallback worker')
   if (!release) return
   try {
@@ -389,6 +393,8 @@ async function fallBack(deps: PmLaunchDeps, { task, plan }: Ctx, wk: Run, live: 
     await deps.store.saveRun({ ...wk, state: 'ended', endedBy: 'stopped' })
     const noted = await deps.store.updateTask(task.id, x => (still(x) ? { ...x, fellBack: s.since } : null), { by: 'engine', text: `${step}: ${why} (${wk.program} ${wk.model}): the fallback worker takes the step over in the same worktree` })
     if (!noted) return
+    const hold = await throttleOn(deps, p.throttlePercent, wk.machine)
+    if (hold) return void await queueStart(deps.store, noted, 'engine', hold, { kind: 'revive', why, stopped: why })
     const handover = handoverText({ ...noted, stopped: { by: 'the engine', why, at: Date.now() } }, plan, wk.branch, wk)
     const started = await startTask(deps, task.id, { handover, revive: true }).catch((e: Error) => e)
     // The handover gives the step's text: not sent again.
@@ -397,6 +403,8 @@ async function fallBack(deps: PmLaunchDeps, { task, plan }: Ctx, wk: Run, live: 
     await deps.store.updateTask(task.id, x => ({ ...x, fellBack: undefined, ...(started instanceof Error && !x.stopped ? { state: 'waiting' as const, waitKind: undefined, waiting: `could not start the fallback worker: ${started.message}` } : {}) }))
   } finally { release() }
 }
+
+const queued = (t: Task) => t.state === 'todo' && t.startWait?.kind === 'reviewer'
 
 // The reviewer's turn: its file written, then the running reviewer told, or a
 // new one started in the worker's worktree (another model, pinned).
@@ -413,15 +421,20 @@ async function reviewer(deps: PmLaunchDeps, { task, p, t, on }: Ctx, text: strin
   const isMain = (r: Run) => 'program' in main && r.program === main.program && r.model === main.model
   // A new reviewer or round, a fallback set: the review agent's account read first.
   if (!out && fallback && (!live || isMain(live))) out = busy()
+  const replaceMain = !!(out && live && isMain(live))
+  const replaceFallback = !!(live && worker && 'program' in main && !isMain(live) && fallback && !busy())
+  const hold = worker && (!live || replaceMain || replaceFallback) ? await throttleOn(deps, p.throttlePercent, worker.machine) : undefined
+  // Only a hand-over's `out` is kept: a new review reads its account again at its start.
+  if (hold) return void await queueStart(store, task, 'engine', hold, { kind: 'reviewer', out: handover ? out : undefined })
   // The live review agent's account is out: it ends, the fallback takes this round.
-  if (out && live && isMain(live)) {
+  if (replaceMain && live) {
     await killTerminal(deps, live.terminal!).catch(() => {})
     await store.saveRun({ ...live, state: 'ended', endedBy: 'stopped' })
     live = false
     handover = true
   }
   // A live fallback reviewer: once the review agent has room again, it ends and the review agent takes this round.
-  if (live && worker && 'program' in main && !isMain(live) && fallback && !busy()) {
+  if (replaceFallback && live && 'program' in main) {
     await killTerminal(deps, live.terminal!).catch(() => {})
     await store.saveRun({ ...live, state: 'ended', endedBy: 'stopped' })
     task = await store.logTask(task, 'engine', `review: ${programName(main.program)} has quota again, the fallback reviewer (${live.program} ${live.model}) ends`)
@@ -443,7 +456,7 @@ async function reviewer(deps: PmLaunchDeps, { task, p, t, on }: Ctx, text: strin
       return
     }
   }
-  task = { ...task, held: undefined, reviewWait: undefined }
+  task = { ...task, ...(queued(task) ? { state: 'working' as const, startWait: undefined } : {}), held: undefined, reviewWait: undefined }
   const ws = await workspaceFiles(deps, task, p)
   task = ws.task
   // A new reviewer reads the commits its worker read; a running one keeps its own (its folders were allowed at its start).
@@ -468,6 +481,7 @@ async function reviewer(deps: PmLaunchDeps, { task, p, t, on }: Ctx, text: strin
   let run: Run = { id: randomUUID().replace(/-/g, '').slice(0, 12), task: task.id, role: 'reviewer', ...who, machine: worker.machine, worktree: worker.worktree, branch: worker.branch, instructions: files.review, attempt: 1, state: 'starting', startedAt: Date.now(), ...(ctx.folders.length ? { context: ctx.folders } : {}) }
   // The receipt first: an unconfirmed start is found again by its labels, never started twice.
   await store.saveRun(run)
+  if (p.throttlePercent !== undefined) forgetMemory(worker.machine)
   const again = wasReleased(taskRun(await store.runs(), task, 'reviewer')) ? ' again in its worktree' : ''
   // Restarted after a login incident: told once to go on, in its first message.
   const said = task.recovery?.say ? loginRestartText('reviewer') : undefined

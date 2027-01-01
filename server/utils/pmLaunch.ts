@@ -6,6 +6,9 @@
 // finds it again by its labels (reconcileRuns).
 import { opencodeLike } from '../../shared/agentKind'
 import { Holds } from './pmHold'
+import { placeFor } from './pmPlace'
+import { isThrottleHold } from '../../shared/pm/placement'
+import { queueStart, throttleOn } from './pmRelease'
 import { projectPlace } from '../../shared/pm/places'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { CoreError } from './core'
@@ -523,6 +526,19 @@ async function startOnce(deps: PmLaunchDeps, id: unknown, { handover, revive, mo
   if (same) {
     if (task.state === 'todo' && task.sameFiles === same.task) return task
     return store.logTask({ ...task, state: 'todo', waiting: undefined, waitKind: undefined, sameFiles: same.task }, 'engine', `waits for ${same.task}: same files (${same.files.join(', ')})`)
+  }
+  // Starts without placement (files just freed, feature split, login back) and
+  // explicit starts with no eligible machine must respect the same limit.
+  if (!revive && !moving && !handover) {
+    if (task.startWait?.kind === 'reviewer' || task.startWait?.kind === 'revive') return task
+    if (found.throttlePercent !== undefined) {
+      const choice = asked === undefined ? await placeFor(deps, task) : undefined
+      if (choice && 'machine' in choice) placed.machine = choice.machine
+      else {
+        const held = choice && isThrottleHold(choice.hold) ? choice.hold : await throttleOn(deps, found.throttlePercent, placed.machine)
+        if (held) return queueStart(store, task, by, held, by === 'engine' && task.startWait ? task.startWait : { kind: 'manual', on: asked, anyway }, { sameFiles: undefined })
+      }
+    }
   }
   const { project: current, error: unchecked } = found.git === false ? await refreshGit(deps, found) : { project: found, error: undefined }
   if (current.git === false) {

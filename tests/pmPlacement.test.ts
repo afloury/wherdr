@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { machineLine, machineNow, placeTask, type Candidate, type Strategy } from '../shared/pm/placement'
+import { isRoomHold, isThrottleHold, machineLine, machineNow, placeTask, type Candidate, type Strategy } from '../shared/pm/placement'
 import { WEIGHT_DEFAULTS, weightsLine, type Weight } from '../shared/pm/weight'
 import type { MemorySettings } from '../shared/pm/memory'
 
@@ -14,6 +14,30 @@ const machine = (key: string, totalGb: number, freeGb: number, cores: number, ru
 const place = (weight: Weight, candidates: Candidate[], pinned?: string) => placeTask({ weight, home: 'machine-a', pinned, candidates })
 
 describe('placing a task', () => {
+  it('skips throttled machines, but waits for an explicit or pinned one even for light work', () => {
+    const a = machine('machine-a', 20, 4, 4), b = machine('machine-b', 16, 8, 4)
+    const args = { weight: 'light' as const, home: a.key, candidates: [a, b], throttlePercent: 80 }
+    expect(place('light', [a, b])).toEqual({ machine: a.key })
+    expect(placeTask(args)).toEqual({ machine: b.key })
+    for (const target of [{ pinned: a.key }, { prefer: a.key }]) {
+      const result = placeTask({ ...args, ...target })
+      expect(result).toEqual({ hold: expect.stringMatching(/memory 80%.*cap 80%.*automatically/) })
+      if ('hold' in result) {
+        expect(isThrottleHold(result.hold)).toBe(true)
+        expect(isRoomHold(result.hold)).toBe(false)
+      }
+    }
+  })
+
+  it('never forces an oversized task onto a machine at the load limit', () => {
+    const a = machine('machine-a', 2, 2, 1)
+    a.capacity!.load1 = 0.57
+    const args = { weight: 'heavy' as const, home: a.key, candidates: [a], throttlePercent: 57 }
+    expect(placeTask(args)).toEqual({ hold: expect.stringContaining('load 57% per core') })
+    a.capacity!.load1 = 0.569
+    expect(placeTask(args)).toMatchObject({ machine: a.key, anyway: expect.any(String) })
+  })
+
   it('sends heavy work to the strongest machine, keeps light work home when it fits', () => {
     const a = machine('machine-a', 16, 8, 4), b = machine('machine-b', 64, 40, 16)
     expect(place('heavy', [a, b])).toEqual({ machine: 'machine-b' })
