@@ -23,7 +23,7 @@ it('keeps one line of plain text, and cuts a long one between characters', () =>
 
 it.each([
   'Should the import be and/or export?', 'Keep old/new or v1/v2?', 'What about km/h and 12/31?', 'Is 5€/month or (client)/server fine?',
-  'Which token: the API one or the sync one?', 'Which password: "old" or "new"?', 'Use basic authentication or bearer tokens?', 'Add a basic 10-minute timer?',
+  'Which token: the API one or the sync one?', 'Which password: "old" or "new"?', 'Which access key: the old one?', 'Use basic authentication or bearer tokens?', 'Add a basic 10-minute timer?',
 ])('keeps ordinary words: %s', text => expect(notificationCopy('DEMO-43', text).title).toBe(`DEMO-43: ${text}`))
 
 it.each([
@@ -34,6 +34,8 @@ it.each([
   ['password: example1 token=example', '[credential] [credential]'],
   ['DEMO_API_KEY: "exampleExampleExample"', '[credential]'],
   ['Use {"token": "example"}?', 'Use {"[credential]}?'],
+  ...['accessToken', 'access_token', 'access token', 'refreshToken', 'clientSecret', 'dbPassword', 'apiKey', 'secretKey', 'AWS_SECRET_ACCESS_KEY']
+    .map(key => [`Use {"${key}": "example"}?`, 'Use {"[credential]}?']),
   ['Authorization: Bearer example', 'Authorization: [credential]'],
 ])('masks links, paths and credentials: %s', (text, shown) => expect(notificationCopy('Demo', text, text)).toEqual({ title: `Demo: ${shown}`, body: shown }))
 

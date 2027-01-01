@@ -88,6 +88,7 @@ it('a detailed push titles one new decision with who it is about and what is nee
     decisionsPush(decisionsOf({ cards: [card('CO-5', {})], tasks: [{ id: 'CO-5', state: 'waiting', ...task }], coordinators: [], wakes: [] }), new Set())!.detailed
   const question = 'Is the scope right?\n\nWhich port should it use?\n\n```wherdr\nchoices "80" | "81"\n```'
   expect(push({ waitKind: 'question', waiting: 'Is the scope right?', question })).toEqual({ title: 'CO-5: Which port should it use?', body: 'Task CO-5' })
+  expect(push({ waitKind: 'question', question: 'Use {"accessToken": "example"}?' }).title).toBe('CO-5: Use {"[credential]}?')
   expect(push({ waitKind: 'permission', waiting: 'approve Bash: npm test' }).title).toBe('CO-5: Allow `npm test`?')
   expect(push({ waitKind: 'permission', waiting: 'approve Bash: old', perm: { prompt: { tool: 'Bash', command: 'rm -rf build' } } }).title).toBe('CO-5: Allow `rm …`?')
   expect(push({ waitKind: 'auth' }).title).toBe('CO-5: Log in again')

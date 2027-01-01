@@ -24,7 +24,7 @@ const masked = (text: string) => text
   .replace(/(?<![\p{L}\p{M}\p{N}\p{Sc}_%*)\]/])(?:[a-z]:\\|\\\\|(?:~|\.{1,2})?\/)[^\s<>"'`()[\]]*[^\s<>"'`()[\].?!,:;]/giu, '[path]')
   .replace(/(?<![\p{L}\p{M}\p{N}_.@%+~/-])[\p{L}\p{M}\p{N}_.@%+~-]+(?:\/[\p{L}\p{M}\p{N}_.@%+~-]+)+(?<!\.)/gu, words => /\.\p{L}/u.test(words) ? '[path]' : words)
   .replace(/\b(authorization["']?\s*[:=]\s*["']?)?(?:bearer|basic)\s+([\w.~+/=-]+)/gi, (all, header: string | undefined, value: string) => header || secretLike(value) ? `${header ?? ''}[credential]` : all)
-  .replace(/\b(?:[\w-]*[_-])?(?:api[_ -]?key|token|password|passwd|secret)(\s*=\s*|["']?\s*:\s*)("[^"]*"|'[^']*'|[^\s,;?!]+)/gi, (all, sign: string, value: string) => sign.trim() !== ':' || secretLike(value.replace(/^(["'])(.*)\1$/, '$2')) ? '[credential]' : all)
+  .replace(/\b[\w-]*(?:(?:api|access|secret|private)[_ -]?key|access[_ -]?token|token|password|passwd|secret)(\s*=\s*|["']?\s*:\s*)("[^"]*"|'[^']*'|[^\s,;?!]+)/gi, (all, sign: string, value: string) => sign.trim() !== ':' || secretLike(value.replace(/^(["'])(.*)\1$/, '$2')) ? '[credential]' : all)
   .replace(/\b(?:sk[-_][\w-]{12,}|gh[pousr]_[A-Za-z0-9]{12,}|github_pat_\w+|AKIA[A-Z0-9]{16})\b/g, '[credential]')
 
 // Said as is by the real notifications and by the examples of Settings.
