@@ -1,6 +1,6 @@
 // Coming back to a conversation left further up than the server's last page: the
-// older pages are read up to the message it was left at, and no further; the reader
-// scrolling meanwhile, or another session in the same pane, drops that place.
+// older pages are read up to the message it was left at, and no further; a page that
+// fails is asked again at the next read, changed or not; the reader scrolling meanwhile, or another session in the same pane, drops that place.
 // (Where the message then sits on screen: tests/e2e/chat-reading-place.spec.ts.)
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { mountSuspended } from '@nuxt/test-utils/runtime'
@@ -20,17 +20,25 @@ const message = (i: number): ChatItem => ({ role: 'user', text: `Message ${i}.`,
 const page = (start: number) => Array.from({ length: 10 }, (_, i) => message(start + i))
 
 let older: number[]
+let reads: number
+let failing: number // older pages still to fail
 let olderGate: Promise<void>
 beforeEach(() => {
   older = []
+  reads = 0
+  failing = 0
   olderGate = Promise.resolve()
   herdrState.value = { ok: true, workspaces: [], panes: [pane] }
   vi.stubGlobal('fetch', vi.fn(async (path: string) => {
     if (!path.startsWith('/api/chat?')) return Response.json({})
-    const before = Number(new URLSearchParams(path.split('?')[1]).get('before'))
+    const q = new URLSearchParams(path.split('?')[1])
+    const before = Number(q.get('before'))
+    if (!before) reads++
+    if (!before && q.get('since') === 't') return Response.json({ available: true, unchanged: true })
     if (!before) return Response.json({ available: true, file: FILE, token: 't', start: 40, items: page(40) })
     older.push(before)
     await olderGate
+    if (failing-- > 0) throw new TypeError('Failed to fetch')
     return Response.json({ available: true, file: FILE, start: before - 10, items: page(before - 10) })
   }))
 })
@@ -54,6 +62,60 @@ it('reads the older pages up to the message it was left at, and no further', asy
     await expect.poll(() => w.text()).toContain('Message 25.')
     await flushPromises()
     expect(older).toEqual([40, 30])
+  } finally { w.unmount() }
+})
+
+// The next read of the conversation, which answers that nothing changed.
+async function readAgain(w: Awaited<ReturnType<typeof mount>>) {
+  const before = reads
+  await w.setProps({ pane: { ...pane, preview: `read ${before}` } })
+  await expect.poll(() => reads).toBeGreaterThan(before)
+  await flushPromises()
+}
+
+it('asks a page that failed again at the next read, though nothing changed', async () => {
+  leftAt(25)
+  failing = 2
+  const w = await mount()
+  try {
+    await expect.poll(() => older).toEqual([40])
+    await flushPromises()
+    await readAgain(w)
+    await expect.poll(() => older).toEqual([40, 40])
+    await flushPromises()
+    await readAgain(w)
+    await expect.poll(() => w.text()).toContain('Message 25.')
+    expect(older).toEqual([40, 40, 40, 30])
+    await readAgain(w)
+    expect(older).toHaveLength(4)
+  } finally { w.unmount() }
+})
+
+it('never asks for a page twice at once', async () => {
+  leftAt(25)
+  let release!: () => void
+  olderGate = new Promise((resolve) => { release = resolve })
+  const w = await mount()
+  try {
+    await expect.poll(() => older).toEqual([40])
+    await readAgain(w)
+    expect(older).toEqual([40])
+    release()
+    await expect.poll(() => w.text()).toContain('Message 25.')
+    expect(older).toEqual([40, 30])
+  } finally { w.unmount() }
+})
+
+it('does not ask again once the reader has scrolled', async () => {
+  leftAt(25)
+  failing = 1
+  const w = await mount()
+  try {
+    await expect.poll(() => older).toEqual([40])
+    await flushPromises()
+    await w.find('.chat').trigger('wheel', { deltaY: 40 })
+    await readAgain(w)
+    expect(older).toEqual([40])
   } finally { w.unmount() }
 })
 

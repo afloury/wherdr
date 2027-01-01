@@ -265,12 +265,13 @@ function placeIsOlder(p: ReadingPosition) {
   const oldest = items.value.find(i => i.ts)?.ts
   return !oldest || Date.parse(oldest) >= Date.parse(p.message.ts)
 }
-// A page that fails leaves the place waiting for the next read.
+// A page that fails leaves the place waiting for the next read, changed or not (no
+// toast: nobody asked for it, and each read tries again).
 async function loadUpToPlace(p: ReadingPosition) {
   const gen = resetGen
   while (placeIsOlder(p)) {
     const before = chat.value.olderCursor
-    await loadOlder()
+    await loadOlder(true)
     if (staleGen(gen) || place !== p || chat.value.olderCursor === before) return
   }
   await goToPlace(p, false)
@@ -665,7 +666,11 @@ async function loadStep(current: () => boolean): Promise<boolean> {
     // The transcript as it was at `startedAt`: sent messages it lacks may go (see utils/outbox.ts).
     if (!ready) outboxRead(pane, startedAt)
     if (misses.value.misses || misses.value.errors) misses.value = noMisses()
-    if (r.unchanged) return false
+    if (r.unchanged) {
+      // An older page failed on the way back to the place left: tried again, never two at a time.
+      if (place && !chat.value.held && !olderBusy.value) void goToPlace(place, false)
+      return false
+    }
     savedAt.value = null
     // New session (/clear, new agent), or a bottom read from another byte:
     // we start again from the bottom (utils/chatTail.ts), keeping what is
@@ -744,7 +749,7 @@ watch(copyAllowed, (ok, was) => {
 })
 
 // Older slice, keeping on screen what we were reading.
-async function loadOlder() {
+async function loadOlder(quiet = false) {
   if (olderBusy.value || !(chat.value.olderCursor > 0)) return
   olderBusy.value = true
   const gen = resetGen
@@ -802,7 +807,7 @@ async function loadOlder() {
     outboxLanded(pane, items.value)
     if (b) b.scrollTop = b.scrollHeight - fromBottom
   } catch (err) {
-    if (staleGen(gen)) return
+    if (staleGen(gen) || quiet) return
     toast((err as Error).message, true)
   } finally {
     if (!staleGen(gen)) olderBusy.value = false
@@ -2335,7 +2340,7 @@ defineExpose({ scrollToEnd, reload: () => setTimeout(loadChat, 400), focusSearch
             <!-- Blocks above not shown yet: no "Load earlier" before them. -->
             <template v-else-if="hiddenBlocks" />
             <div v-else-if="chat.olderCursor > 0" class="chat-more">
-              <UButton size="xs" color="neutral" variant="outline" class="mono-btn" :loading="olderBusy" icon="i-lucide-arrow-up" @click="loadOlder">
+              <UButton size="xs" color="neutral" variant="outline" class="mono-btn" :loading="olderBusy" icon="i-lucide-arrow-up" @click="loadOlder()">
                 {{ t('Load earlier messages') }}
               </UButton>
             </div>
