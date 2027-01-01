@@ -444,6 +444,8 @@ async function reviewer(deps: PmLaunchDeps, { task, p, t, on }: Ctx, text: strin
   if (!worker || 'reason' in plan) return void (task.state !== 'waiting' && await waitFor(deps, task.id, worker ? (plan as { reason: string }).reason : 'No worktree: the task never started'))
   const lacking = plan.agent ? agentsMissing([plan.agent], named, worker.machine) : undefined
   if (lacking) return void (task.state !== 'waiting' && await waitFor(deps, task.id, `The reviewer cannot start on the worker's machine: ${lacking}`))
+  // Past the throttle, a review held in To do is working again, also while it waits in its account's queue.
+  const resumed = queued(task) ? { state: 'working' as const, startWait: undefined } : undefined
   // A new review (not a hand-over) waits its turn in its account's queue, oldest first.
   if (!live && !handover) {
     const acc = reviewAccount(q, plan.program, worker.machine), tasks = await store.tasks()
@@ -451,12 +453,12 @@ async function reviewer(deps: PmLaunchDeps, { task, p, t, on }: Ctx, text: strin
     const turn = reviewTurn(task, acc.key, tasks, running, reviewCap(acc.quota, now))
     if ('ahead' in turn) {
       const held = `Review waits: ${turn.ahead} ahead on ${acc.name}`
-      if (task.reviewWait !== acc.key) await store.logTask({ ...task, held, reviewWait: acc.key }, 'engine', `review: waits, ${turn.ahead} ahead on ${acc.name}`)
-      else if (task.held !== held) await store.saveTask({ ...task, held })
+      if (task.reviewWait !== acc.key) await store.logTask({ ...task, ...resumed, held, reviewWait: acc.key }, 'engine', `review: waits, ${turn.ahead} ahead on ${acc.name}`)
+      else if (resumed || task.held !== held) await store.saveTask({ ...task, ...resumed, held })
       return
     }
   }
-  task = { ...task, ...(queued(task) ? { state: 'working' as const, startWait: undefined } : {}), held: undefined, reviewWait: undefined }
+  task = { ...task, ...resumed, held: undefined, reviewWait: undefined }
   const ws = await workspaceFiles(deps, task, p)
   task = ws.task
   // A new reviewer reads the commits its worker read; a running one keeps its own (its folders were allowed at its start).

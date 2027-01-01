@@ -3,6 +3,10 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPmStore } from '../server/utils/pmStore'
+import { startTask, type PmLaunchDeps } from '../server/utils/pmLaunch'
+import { startHeld } from '../server/utils/pmMechanic'
+import { CAPACITY_SCRIPT } from '../shared/pm/capacity'
+import { wherdr } from '../shared/pm/examples'
 import { cleanProjectInput } from '../shared/pm/project'
 import { defaultWorkflow } from '../shared/pm/workflow'
 import { initialState, onEvent, planSteps } from '../shared/pm/steps'
@@ -131,6 +135,35 @@ describe('removing a project (WHR-513)', () => {
 })
 
 describe('renaming a machine (WHR-821)', () => {
+  it('starts a load-held manual request once on the renamed machine', async () => {
+    const store = createPmStore(dir)
+    await store.setEnabled(true)
+    await store.saveTemplate(wherdr)
+    let machine = 'm1', load = 3, launches = 0
+    await store.addProject({ ...input, machine, template: 'wherdr' }, okFolder)
+    await store.updateProject('WEB', { throttlePercent: 75 })
+    const task = await store.addTask({ project: 'WEB', title: 'Fix it', type: 'simple' })
+    const call = async (method: string, p: Record<string, unknown>) => {
+      if (method === 'machine.exec') {
+        const script = (p.argv as string[])[2]!
+        const text = script === CAPACITY_SCRIPT ? `cores: 4\nloadavg: ${load}\nMemTotal: 16000000 kB\nMemAvailable: 12000000 kB`
+          : script.includes('command -v') ? 'claude' : script.includes('printf %s "$HOME"') ? '/home/u' : ''
+        return { code: 0, stdout: Buffer.from(text).toString('base64') }
+      }
+      if (method === 'terminal.run') return { address: `${machine}/t${++launches}` }
+      if (method === 'terminal.get') return { state: 'running' }
+      throw new Error(`unexpected ${method}`)
+    }
+    const deps = { call, store, machines: () => [{ key: machine, label: machine, local: false, status: 'online' }], launchWatchMs: 0 } as unknown as PmLaunchDeps
+    expect(await startTask(deps, task.id, { by: 'user', on: machine })).toMatchObject({ state: 'todo', startWait: { kind: 'manual', on: 'm1' } })
+    await store.renameMachine('m1', 'm2')
+    machine = 'm2'
+    load = 1
+    expect(await startHeld(deps)).toEqual([task.id])
+    expect(await startHeld(deps)).toEqual([])
+    expect(await store.task(task.id)).toMatchObject({ state: 'working', machine: 'm2' })
+    expect(launches).toBe(1)
+  })
   it('moves its key in the projects, the open tasks and the live runs, and leaves the rest alone', async () => {
     const store = createPmStore(dir)
     await store.setEnabled(true)

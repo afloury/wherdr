@@ -287,7 +287,7 @@ async function command(deps: Deps, token: unknown, body: CliBody, visit: { on?: 
       const split = await splitFeature(deps, p, await taskOf(cmd.task), body.input, { by, origin: wake ? 'coordinator' : 'user', ...(self ? { actor: self } : {}), ...(cmd.from ? { from: cmd.from } : {}) }, async (t) => {
         const refused = wake ? coordinatorStartRefusal(pilot, t, await mineOf(), await store.runs(), Date.now(), true, { holds: await slotsOf(store, held), every: await store.tasks() }) : undefined
         if (refused) throw new Error(refused)
-        const started = await startTask(deps, t.id, { by })
+        const started = await startTask(deps, t.id, { by, ...(wake ? { auto: 'held' as const } : {}) })
         if (started.held) throw new Error(started.held)
         await store.logTask(started, by, 'started the task')
       })
@@ -552,7 +552,7 @@ async function command(deps: Deps, token: unknown, body: CliBody, visit: { on?: 
         return { task: resumed, ...(resumed.held ? { held: resumed.held } : said) }
       }
       if (on !== undefined) forgetMemory(on)
-      const started = await startTask(deps, task.id, { by, on: on ?? placed?.machine })
+      const started = await startTask(deps, task.id, { by, on: on ?? placed?.machine, ...(wake ? { auto: 'held' as const } : {}) })
       if (started.held) return { task: started, held: started.held }
       if (started.sameFiles) return { task: started, held: `${sameFilesText(started.sameFiles)}: it starts by itself once that task no longer touches them` }
       return { task: await store.logTask(started, by, started.state === 'working' ? (!wake ? 'started the task' : await launched(store, started) ? AUTOPILOT_STARTED.wake : UNCONFIRMED) : `could not start the task: ${started.waiting ?? ''}`), ...said }
