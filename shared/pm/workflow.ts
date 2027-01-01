@@ -65,7 +65,22 @@ export interface Step {
   sendBack?: string // ends: verdict, an earlier step
   allowNoChange?: boolean // a worker's report step: it may end the task with nothing to change (noChange.ts); left out, its task type's
   rounds?: number // ends: verdict, send-backs before the after-N rule
+  retryWith?: RetryWith // ends: verdict, another model for the worker once this step keeps sending back (retryWith.ts)
   action?: StepAction
+}
+
+// The worker goes on with `model` from this step's send-back number `from` (RETRY_FROM when
+// left out), in the same conversation; from number `fresh` in a new one (left out: never).
+export interface RetryWith { model: string, from?: number, fresh?: number }
+export const DEFAULT_ROUNDS = 2
+export const RETRY_FROM = 3
+export const retryText = (r: RetryWith) => `${r.model} from send-back ${r.from ?? RETRY_FROM}${r.fresh ? `, in a new conversation from send-back ${r.fresh}` : ''}`
+// Why this worker cannot go on with `model`, or undefined. reviewModel: the reviewer's, or "same".
+export function retryMisfit(worker: { program: string, model: string }, reviewModel: string, model: string): string | undefined {
+  if (!validModel(worker.program, model)) return `Invalid model "${model}"`
+  if (model === worker.model) return `retryWith must use another model than the worker (${model})`
+  if (model === reviewModel) return `retryWith must use another model than the reviewer (${model})`
+  return modelMisfit(worker.program, model, 'retryWith.model')
 }
 
 // contributorPrs (the project's guards only; off when absent): the coordinator
@@ -297,7 +312,7 @@ export function checkPrefs(p: unknown, path: string, errs: WorkflowError[], name
 }
 const AGENT_PREFS = ['agent', 'reviewAgent', 'fallbackAgent', 'reviewFallbackAgent']
 
-const STEP_KEYS = ['id', 'column', 'holder', 'instructions', 'ends', 'userLabel', 'badge', 'evidence', 'screenshots', 'recheck', 'timeout', 'sendBack', 'rounds', 'allowNoChange', 'action']
+const STEP_KEYS = ['id', 'column', 'holder', 'instructions', 'ends', 'userLabel', 'badge', 'evidence', 'screenshots', 'recheck', 'timeout', 'sendBack', 'rounds', 'retryWith', 'allowNoChange', 'action']
 
 function checkStep(s: unknown, path: string, earlier: string[], errs: WorkflowError[]) {
   const err = (field: string, message: string) => errs.push({ path: field ? `${path}.${field}` : path, message })
@@ -321,8 +336,9 @@ function checkStep(s: unknown, path: string, earlier: string[], errs: WorkflowEr
   if (s.ends === 'verdict') {
     if (!earlier.includes(s.sendBack as string)) err('sendBack', 'must name an earlier step')
     if (s.rounds !== undefined && !(Number.isInteger(s.rounds) && (s.rounds as number) > 0)) err('rounds', 'must be a whole number above 0')
+    if (s.retryWith !== undefined) checkRetry(s.retryWith, (s.rounds as number | undefined) ?? DEFAULT_ROUNDS, path, errs)
   }
-  else for (const k of ['sendBack', 'rounds']) if (s[k] !== undefined) err(k, 'only for a step that ends with verdict')
+  else for (const k of ['sendBack', 'rounds', 'retryWith']) if (s[k] !== undefined) err(k, 'only for a step that ends with verdict')
   if (s.allowNoChange !== undefined) {
     if (typeof s.allowNoChange !== 'boolean') err('allowNoChange', 'must be true or false')
     else if (s.holder !== 'worker' || s.ends !== 'report') err('allowNoChange', 'only for a worker step that ends with report')
@@ -338,6 +354,20 @@ function checkStep(s: unknown, path: string, earlier: string[], errs: WorkflowEr
   const field = actionField(s.action.kind as ActionKind)
   if (field && s.action[field] !== undefined && !isStr(s.action[field])) err(`action.${field}`, 'must be a branch name')
   if (s.ends !== 'action' && s.ends !== 'user') err('action', 'only for a step that ends with action or user')
+}
+
+function checkRetry(r: unknown, rounds: number, path: string, errs: WorkflowError[]) {
+  const err = (field: string, message: string) => errs.push({ path: `${path}.retryWith${field}`, message })
+  if (!isObj(r)) return err('', 'must be an object: { "model": "<model>" }')
+  checkKeys(r, ['model', 'from', 'fresh'], `${path}.retryWith`, errs)
+  if (!isStr(r.model)) err('.model', 'is required')
+  const whole = (v: unknown): v is number => Number.isInteger(v) && (v as number) > 0
+  const from = r.from ?? RETRY_FROM
+  if (!whole(from)) return err('.from', 'must be a whole number above 0')
+  if (from > rounds) err('.from', `starts at send-back ${from}, but the step sends back ${rounds} times at most: raise rounds`)
+  if (r.fresh === undefined) return
+  if (!whole(r.fresh) || r.fresh < from) err('.fresh', `must be a whole number, ${from} or more`)
+  else if (r.fresh > rounds) err('.fresh', `starts at send-back ${r.fresh}, but the step sends back ${rounds} times at most: raise rounds`)
 }
 
 const WATCH_KEYS = ['source', 'branch', 'workflow', 'command', 'every', 'timeout', 'onFail']
@@ -426,6 +456,7 @@ export function validateTemplate(t: unknown, named?: readonly NamedAgent[]): Wor
 
 // A task type's fallbacks (its worker's, its reviewer's), as its levels set
 // them: both prefs of a pair or none, and the reviewer's rules against the worker of that type.
+// Its verdict steps' retryWith models too, against that worker and its reviewer.
 const FALLBACKS = [['worker', 'fallbackAgent', 'fallbackModel'], ['reviewer', 'reviewFallbackAgent', 'reviewFallbackModel']] as const
 function checkFallback(t: Template, name: string, shared: Record<string, unknown>, errs: WorkflowError[], named?: readonly NamedAgent[]) {
   const tt = t.taskTypes[name]!
@@ -434,13 +465,20 @@ function checkFallback(t: Template, name: string, shared: Record<string, unknown
   const pick = (k: TextPref) => own(k) || (isObj(t.prefs) && isStr(t.prefs[k]) ? t.prefs[k] as string : '')
   const at = (k: TextPref) => (own(k) ? `taskTypes.${name}.prefs.${k}` : `prefs.${k}`)
   const add = (path: string, message: string) => { if (!errs.some(e => e.path === path && e.message === message)) errs.push({ path, message }) }
+  const ref = resolveAgent(pick('agent'), named)
+  const worker = { program: 'program' in ref ? ref.program : '', model: pick('model'), ...('agent' in ref && ref.agent ? { agent: ref.agent } : {}) }
+  steps.forEach((s, i) => {
+    if (!isObj(s) || s.ends !== 'verdict' || !isObj(s.retryWith) || !isStr(s.retryWith.model)) return
+    const path = `${typeof tt.steps[i] === 'string' ? `steps.${s.id}` : `taskTypes.${name}.steps[${i}]`}.retryWith`
+    if (!steps.some(x => isObj(x) && x.id === s.sendBack && x.holder === 'worker')) add(path, `sendBack must name a step the worker holds (task type ${name})`)
+    const why = worker.program && worker.model ? retryMisfit(worker, pick('reviewModel'), s.retryWith.model as string) : undefined
+    if (why) add(`${path}.model`, `${why} (task type ${name})`)
+  })
   for (const [holder, a, m] of FALLBACKS) {
     if (!steps.some(s => isObj(s) && s.holder === holder)) continue
     const agent = pick(a), model = pick(m)
     if (!agent && !model) continue
     if (!agent || !model) { add(at(agent ? a : m), `${a} and ${m} go together`); continue }
-    const ref = resolveAgent(pick('agent'), named)
-    const worker = { program: 'program' in ref ? ref.program : '', model: pick('model'), ...('agent' in ref && ref.agent ? { agent: ref.agent } : {}) }
     if (!worker.program || !worker.model) continue
     const r = reviewerCheck(worker, agent, model, m, named)
     if ('reason' in r) add(at(/^The (engine|fallback worker must use another account)/.test(r.reason) ? a : m), `${r.reason} (task type ${name})`)

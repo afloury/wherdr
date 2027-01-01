@@ -23,6 +23,7 @@ import { uiGuide } from './uiGuide'
 import type { StateEvent } from './onState'
 import type { RepliedMark } from './elsewhere'
 import type { ReleaseIdle } from './releaseIdle'
+import type { Retry } from './retryWith'
 import type { PromptDetail } from '../types'
 
 // Who made a task: the user (the board, their turn), the coordinator in a
@@ -179,6 +180,7 @@ export interface Run {
   attempt: number // 1, or 2 after an agent that exited at once
   state: 'starting' | 'running' | 'ended'
   endedBy?: 'exit' | 'lost' | 'stopped' | 'released' // released: idle while its task waited for the user (release.ts)
+  retry?: Retry // a worker started on a review's retryWith model (retryWith.ts)
   spare?: true // ended while another of its role was the task's: that one is taken up again, never this one (attempts.ts)
   startedAt: number
   endedAt?: number // when the engine released it (release.ts)

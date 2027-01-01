@@ -4,7 +4,7 @@
 import { isGitBranch, type Project } from './project'
 import { resolveAgent } from './namedAgents'
 import { reachLines } from './reach'
-import { EFFORTS, WEIGHTS, isDefaultWorkflow, isWeight, isContextError, parseContext, validModel, type ContextSpec, type Effort, type Holder, type Prefs, type Template, type Weight } from './workflow'
+import { EFFORTS, WEIGHTS, isDefaultWorkflow, isWeight, isContextError, parseContext, retryText, validModel, type ContextSpec, type Effort, type Holder, type Prefs, type Template, type Weight } from './workflow'
 import { COPILOT_ENV, QWEN_ENV, SPEC_RULE, type Run, type Task } from './run'
 import { taskRun } from './attempts'
 import { wasReleased } from './release'
@@ -838,7 +838,7 @@ export function coordinatorWake(plan: PlannedStep[], state: StepState, now: numb
 const stepLine = (s: PlannedStep) => `- ${s.id} (${s.column ?? s.id}): ${[
   `holder ${s.holder ?? 'none'}`, s.ends && `ends ${s.ends}`, s.userLabel && `button "${s.userLabel}"`, s.evidence?.length && `needs ${s.evidence.join(', ')}`,
   s.action && `action ${s.action.kind} ${s.action.target ?? s.action.base ?? ''}`.trim(), s.guarded && 'guarded: only the user merges', s.allowNoChange && 'may end with nothing to change',
-  s.sendBack && `sends back to ${s.sendBack} (${s.rounds ?? 2} rounds)`, s.recheck && `recheck ${s.recheck}`, s.timeout && `timeout ${s.timeout}`,
+  s.sendBack && `sends back to ${s.sendBack} (${s.rounds ?? 2} rounds)`, s.retryWith && `worker on ${retryText(s.retryWith)}`, s.recheck && `recheck ${s.recheck}`, s.timeout && `timeout ${s.timeout}`,
 ].filter(Boolean).join(', ')}`
 
 export const commandList = (t?: Template | null) => [...COMMANDS.filter(c => !c.usage.startsWith(GUARDED_COMMAND) || t?.guards?.contributorPrs).map(c => `- \`wherdr pm ${c.usage}\`: ${c.does}`),
@@ -925,6 +925,7 @@ export function roleFiles(p: Project, t: Template | null, examples: Template[], 
     `The project's working branch (set by the user in ${projectPlace(p.key, 'general', true)}) is where tasks start; a \`github.pr\`, \`git.land\` or \`git.verify-merged\` step without its own branch uses it, and \`{base}\` in any instructions becomes its name. Prefer these to a branch written in the workflow.`,
     'When the user says "after each task, create the PR with my Bitbucket tool, then wait until I say it is merged", write a worker step with that instruction and `evidence: ["link"]`, then a step `{ holder: "none", ends: "user", action: { kind: "git.verify-merged", target } }` (its badge and button say the user merges on their Git host, then presses "I merged it"). To have wherdr merge it on Bitbucket Cloud instead, the step is `{ holder: "none", ends: "action", action: { kind: "bitbucket.merge" } }` (a merge commit, once the builds of the PR are green; a protected base waits for the user; the machine needs BITBUCKET_TOKEN, or BITBUCKET_USERNAME and BITBUCKET_APP_PASSWORD). "Watch the deploy": when the pipeline can be polled, use the engine\'s `pipeline.watch` action (GitHub, or `source: "command"` for any CI with a CLI); it costs no model turn. Keep a step you hold (`holder: "coordinator", ends: "report", recheck: "5m"`) only for what needs judgment.',
     'Tasks that sometimes find nothing to do (issues picked up by an automation, already fixed ones): `"allowNoChange": true` on the task type, or on one worker step, lets the worker end the task with "nothing to change" and its reason. The later steps that work on the branch or PR (git.push, github.pr, github.merge, bitbucket.merge, git.land, git.verify-merged, pipeline.watch) are then skipped; the others (reviews, a QA by the user, coordinator or worker steps) still run, and the task goes to Done without a PR or a merge; refused when its branch has commits.',
+    'When a review keeps sending work back, its verdict step may set `"retryWith": { "model": "<model>", "from": 3, "fresh": 5 }`: from that step\'s 3rd send-back (`from`, 3 when left out) the worker goes on with that model in the same conversation, from the 5th (`fresh`, optional) in a new one. It needs `rounds` at least as high. Off by default: propose it only when the user asks, with the model they name.',
     'Read the project\'s workflow (`template show`), write the new one and run `template edit`: wherdr shows the user its diff as a card at the end of your reply, to accept or refuse there; `template show` tells you which. That card is enough: never open the Workflow tab (`ui open`) after a `template edit`, only when the user asks to see the current workflow. Examples to copy from:', '',
     ...examples.map(e => `\`\`\`json\n${JSON.stringify(e)}\n\`\`\``), '',
     '## A problem the user reports', '',

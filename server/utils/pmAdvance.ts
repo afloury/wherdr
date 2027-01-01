@@ -11,8 +11,10 @@ import { randomUUID } from 'node:crypto'
 import { DONE_CMD, READ_SEP, appendLine, dueText, parseRead, reviewFile, runFiles, runsNow, signalEvent, signalKept, type SignalRead } from '../../shared/pm/advance'
 import { landed, onEvent, type PlannedStep } from '../../shared/pm/steps'
 import { followedBranch } from '../../shared/pm/branchName'
-import { LABEL, agentEnv, agentLine, outsideDirs, duplicateAgents, prefOf, programName, quotaOut, reviewerPlan, sameAgent, userPicked, workerFallback, workerPlan, runLabels, startBase, taskPlan, tmpDirs, type LabelledTerminal, type Run, type Task } from '../../shared/pm/run'
+import { LABEL, agentEnv, agentLine, outsideDirs, duplicateAgents, prefOf, programName, quotaOut, reviewerPlan, sameAgent, userPicked, workerFallback, runLabels, startBase, taskPlan, tmpDirs, type LabelledTerminal, type Run, type Task } from '../../shared/pm/run'
 import { taskRun, taskWorker } from '../../shared/pm/attempts'
+import { retryPlan, startsFresh, takesOver } from '../../shared/pm/retryWith'
+import { noteSession } from './pmSession'
 import { accountOut } from '../../shared/pm/pace'
 import { codexError } from '../../shared/codexError'
 import { codexLimitReset } from './quotas'
@@ -330,7 +332,7 @@ async function advance(deps: PmLaunchDeps, id: string, alive: (r?: Run) => Label
   const wk = taskWorker(runs, task)
   if (plan[s.at]?.holder === 'worker' && wk && wk.state !== 'ended' && task.fellBack !== s.since && !userPicked(task) && !task.stopped && !held.has(wk.id)
     && (!!deps.panes?.().find(x => x.coreAddress === wk.terminal)?.usageLimit || (!alive(wk) && why.get(wk.id)?.cause === 'limit'))) {
-    const named = await namedAgents(), fb = workerFallback(c.t, task, named), cur = workerPlan(c.t, task, named)
+    const named = await namedAgents(), fb = workerFallback(c.t, task, named), cur = retryPlan(c.t, task, wk, named)
     if (fb && 'program' in fb && 'program' in cur && sameAgent(cur, wk) && !sameAgent(fb, wk)) return void await fallBack(deps, c, wk, !!alive(wk))
   }
   const due = dueText(plan, s)
@@ -344,11 +346,19 @@ async function advance(deps: PmLaunchDeps, id: string, alive: (r?: Run) => Label
   // this round's section, added at its end, alone gives this step's proofs (parseRead).
   const files = runFiles(worker?.instructions ?? '')
   if (worker) await exec(deps, c.on, 'if [ -s "$1" ]; then cp -f "$1" "$2"; else rm -f "$2"; fi', [files.note, files.before])
+  // Sent back often enough by this review (its retryWith), or by another one since: the
+  // worker goes on with that model, or with its own again, told this step as it starts.
+  const next = worker && retryPlan(c.t, task, worker, await namedAgents())
+  const over = worker && next && 'program' in next && takesOver(next, worker)
+    ? { why: `${plan[s.at]!.id}: ${next.model} takes over from ${worker.model}${s.backFrom ? `, ${s.backFrom} sent it back ${s.rounds[s.backFrom]} times` : ''}`,
+        text: startsFresh(next, worker) ? undefined : showIds([c.p], `${due.text}\n\n${appendLine(files.note)}`) }
+    : undefined
+  if (over && alive(worker)) return void await takeOver(deps, c, worker!, over)
   // Released while the task waited for the user, or ended earlier (on its own, or
   // by a stop the task went on from) with no incident: a step due for it (a
   // send-back, the user's or the engine's) starts it again, the handover gives the step.
   if (!alive(worker) && (wasReleased(worker) || (worker?.state === 'ended' && !task.stopped && task.state !== 'waiting' && !why.has(worker.id))))
-    return void await reviveWorker(deps, id, `${plan[s.at]!.id} needs it`)
+    return void await reviveWorker(deps, id, over?.why ?? `${plan[s.at]!.id} needs it`, undefined, undefined, over?.why, over?.text)
   if (!alive(worker)) {
     if (task.state === 'waiting') return
     const i = why.get(worker?.id ?? '')
@@ -364,6 +374,29 @@ async function advance(deps: PmLaunchDeps, id: string, alive: (r?: Run) => Label
   const again = ws.changed ? ['', '', 'The workspace\'s instructions files changed: follow them from now on.', '', ...ws.lines].join('\n') : ''
   await deps.call('terminal.send', { terminal: worker!.terminal, text: showIds([c.p], `${due.text}\n\n${appendLine(files.note)}${again}`) }, 30000)
   await deps.store.logTask({ ...ws.task, step: told, run: worker!.id }, 'engine', `${plan[s.at]!.id}: sent to the worker`)
+}
+
+// The worker ends and starts again on another model (retryWith.ts), in its worktree: with `text`,
+// in its conversation; without, in a new one. Without room or its start failing, a later pass or
+// start does the same: the model is read from the step, never from here.
+async function takeOver(deps: PmLaunchDeps, { task }: Ctx, worker: Run, { why, text }: { why: string, text?: string }) {
+  const release = holdSwitch(task.id, 'the engine changes the worker\'s model')
+  if (!release) return
+  try {
+    const moved = async () => { const now = await deps.store.task(task.id); return !now || !sameTurn(now, task) }
+    if (await moved()) return
+    const run = await noteSession(deps, worker)
+    // Never a second worker beside one whose terminal is not confirmed ended: tried again next tick.
+    const err = await killTerminal(deps, run.terminal!).then(() => '', (e: Error) => e.message || 'no answer')
+    if (err) {
+      const line = `${why}: waits, the worker's terminal could not be ended (${err})`
+      await deps.store.updateTask(task.id, x => (x.log?.at(-1)?.text !== line ? x : null), { by: 'engine', text: line })
+      return
+    }
+    await deps.store.saveRun({ ...run, state: 'ended', endedBy: 'stopped' })
+    if (await moved()) return
+    await reviveWorker(deps, task.id, why, undefined, undefined, why, text)
+  } finally { release() }
 }
 
 // The worker on its usage limit ends; its fallback starts in the same worktree,

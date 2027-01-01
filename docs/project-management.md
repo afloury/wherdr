@@ -976,6 +976,36 @@ With no worker fallback set, nothing changes: the worker waits for its reset
 (and *Resume at reset*). omp has no quota reading, so no fallback ever starts
 because of omp's quota.
 
+<a id="stronger-model-after-send-backs"></a>**Another model after repeated
+send-backs.** By default the same worker, on the same model, gets every round of
+a review. `retryWith` on a verdict step changes the worker's model once that
+step keeps sending the work back. It is off until you set it, and wherdr
+suggests no model. Ask the coordinator to add it:
+
+```json
+{ "id": "review", "holder": "reviewer", "ends": "verdict", "sendBack": "work", "rounds": 6,
+  "retryWith": { "model": "<a stronger model>", "from": 3, "fresh": 5 } }
+```
+
+- **`from`** (3 when left out): from that send-back of the step on, the worker
+  ends and starts again on `model`, in the same worktree and the same
+  conversation, with the findings. The task's log says so (*work: … takes over
+  from …, review sent it back 3 times*).
+- **`fresh`** (left out: never): from that send-back on, a new conversation with
+  `model` takes over once, in the same worktree, with a handover note.
+- **What counts** is that step's own send-backs, for the whole task: not red CI,
+  a restart, or another review's. Another review's send-back below its own
+  `from` gives the work back to the task's own model; later steps and your own
+  send-backs keep the last one.
+- **What stays**: the reviewer and its model, the number of `rounds`, and the
+  decision that comes to you past them.
+- **Checked at save**: `rounds` at least as high as `from` and `fresh`, a model
+  the worker's agent can run, other than the worker's and the reviewer's. A task
+  whose own agent or model does not fit keeps its worker as it is.
+- **With a fallback**: a fallback worker at work keeps the following rounds. After
+  your own pick of the worker's agent, the model does not change for the rest of
+  that step.
+
 #### Review queue and re-reviews
 
 One reviewer account runs a few reviews at once: 3 while its 5-hour window is

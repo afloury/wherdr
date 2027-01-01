@@ -2,9 +2,9 @@
 // for each holder and end, and one sentence saying what happens at a step.
 // The one place for these texts, shared by the template editor and the board.
 // Pure: the caller passes its own tl(en, fr) for the language.
-import { WATCH, actionField, type End, type Holder, type Step, type StepAction } from './workflow'
+import { DEFAULT_ROUNDS, WATCH, actionField, retryText, type End, type Holder, type Step, type StepAction } from './workflow'
 import { shotMode } from './shots'
-import { DEFAULT_ROUNDS, stepLabels } from './steps'
+import { stepLabels } from './steps'
 
 export type Tl = (en: string, fr?: string) => string
 const english: Tl = en => en
@@ -108,7 +108,8 @@ export function describeStep(s: Step & { guarded?: boolean }, tl: Tl = english, 
     case 'verdict': {
       const n = s.rounds ?? DEFAULT_ROUNDS
       return tl(`${who(s.holder, tl)} checks the work: a major finding sends it back to ${s.sendBack || '…'}, up to ${n} times, then you decide.`,
-        `${who(s.holder, tl)} vérifie le travail : un problème majeur le renvoie à ${s.sendBack || '…'}, jusqu’à ${n} fois, puis tu décides.`) + after(s, tl)
+        `${who(s.holder, tl)} vérifie le travail : un problème majeur le renvoie à ${s.sendBack || '…'}, jusqu’à ${n} fois, puis tu décides.`)
+        + (s.retryWith ? tl(` After repeated send-backs, the worker goes on with ${retryText(s.retryWith)}.`) : '') + after(s, tl)
     }
     case 'user': {
       const label = stepLabels(s).button

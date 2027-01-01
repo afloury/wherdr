@@ -3,7 +3,7 @@
 // the effects for the server to carry out (send a step's instructions to its
 // holder, run an engine action). It knows no tool and no workflow: only who
 // holds a step, how it ends, the proofs it needs and its deadline.
-import { WATCH, actionField, type Evidence, type Holder, type MergeBy, type Step, type StepAction, type Template, type TaskInput } from './workflow'
+import { DEFAULT_ROUNDS, WATCH, actionField, type Evidence, type Holder, type MergeBy, type Step, type StepAction, type Template, type TaskInput } from './workflow'
 import { mayMerge } from './guards'
 import { taskGuards, type Unapproved } from './actions'
 import { noChangeRefusal, noChangeText, skippedByNoChange, type NoChange, type NoChangeClaim } from './noChange'
@@ -230,7 +230,6 @@ const PROOF: Record<Exclude<Evidence, 'screenshots'>, string> = { link: 'a link'
 const SHOT_HOW = 'Upload each screenshot with the command under "Screenshots" in your instructions file.'
 const proofOf = (s: Step) => (e: Evidence) =>
   e === 'screenshots' ? shotsText(shotMode(s) === 'before-after' ? ['before', 'after'] : ['after']) : PROOF[e]
-export const DEFAULT_ROUNDS = 2
 
 // The project's working branch (Project.base) fills the branch an action
 // leaves out: the PR's base, the branch to land on or to check. A step that

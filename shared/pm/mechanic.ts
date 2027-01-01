@@ -9,7 +9,8 @@
 import { isTransient, prReady, type PrInfo } from './actions'
 import { isProtected, type ResolvedGuards } from './guards'
 import { NOT_PUSHED, mergeGoesOn } from './mergeQueue'
-import { DEFAULT_ROUNDS, WORKERS_ERROR, sendBackTo, waitsToMerge, type PlannedStep } from './steps'
+import { WORKERS_ERROR, sendBackTo, waitsToMerge, type PlannedStep } from './steps'
+import { DEFAULT_ROUNDS } from './workflow'
 import { linkedMerge, type Task } from './run'
 import { blockOf } from './selfFix'
 
