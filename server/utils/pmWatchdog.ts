@@ -8,6 +8,7 @@ import { LABEL, staleStarts, taskPlan, type LabelledTerminal, type Task } from '
 import { ownLast, taskRun, taskWorker } from '../../shared/pm/attempts'
 import { MACHINE_OFFLINE, MACHINE_PAUSED } from '../../shared/pm/release'
 import { isReadHold } from '../../shared/pm/sentinel'
+import { isModelHold } from '../../shared/pm/retryWith'
 import { AGENTLESS_WHY, agentlessText, agentNeeded, reviewRestartRefusal, reviewRestarted, watchAgent, watchFailed, type AgentWatch } from '../../shared/pm/watchdog'
 import { isPaused, type Project } from '../../shared/pm/project'
 import { showIds } from '../../shared/pm/projectKey'
@@ -69,12 +70,14 @@ export async function watchAgents(deps: PmLaunchDeps, wake: (task: Task, why: st
     // A run still starting has no terminal yet: there (for STARTING_MS, staleStarts above).
     const there = !!run && run.state !== 'ended' && (!run.terminal || terminals.some(x => x.address === run.terminal && x.state !== 'finished'))
     const worker = taskWorker(runs, task)
-    const { watch, due } = watchAgent(watches.get(task.id), !!role && !there && !!worker, now)
+    // Its model change waits (pmAdvance.ts): started there, on that model.
+    const changing = role === 'worker' && isModelHold(task.held)
+    const { watch, due } = watchAgent(watches.get(task.id), !!role && !there && !!worker && !changing, now)
     if (!watch) {
       watches.delete(task.id)
       // Its agent is back (or not needed): the watchdog's status goes.
       // A hold the mechanic set (it cannot follow the task) is the mechanic's to clear.
-      if (task.held && task.state === 'working' && !task.reviewWait && !isReadHold(task.held)) await store.saveTask({ ...task, held: undefined })
+      if (task.held && !changing && task.state === 'working' && !task.reviewWait && !isReadHold(task.held)) await store.saveTask({ ...task, held: undefined })
       continue
     }
     watches.set(task.id, watch)

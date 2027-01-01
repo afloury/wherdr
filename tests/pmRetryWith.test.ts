@@ -3,17 +3,23 @@
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { CoreError } from '../server/utils/core'
 import { createPmStore } from '../server/utils/pmStore'
 import { startTask, type PmLaunchDeps } from '../server/utils/pmLaunch'
 import { advanceTick } from '../server/utils/pmAdvance'
 import { reviveWorker } from '../server/utils/pmRelease'
+import { resumeTask, stopTask } from '../server/utils/pmStop'
+import { watchAgents } from '../server/utils/pmWatchdog'
 import { onEvent } from '../shared/pm/steps'
 import { reviewerPlan, taskPlan, type Run, type Task } from '../shared/pm/run'
 import { retryPlan, sameTalk } from '../shared/pm/retryWith'
 import { describeStep } from '../shared/pm/describe'
 import { changeSummary, workflowChanges } from '../shared/pm/workflowChanges'
 import { validateTemplate, type Prefs, type RetryWith, type Step, type Template } from '../shared/pm/workflow'
+
+const quotas = vi.hoisted(() => ({ q: null as unknown }))
+vi.mock('../server/utils/quotas', async orig => ({ ...(await orig<object>()), readQuotas: async () => quotas.q ?? { claude: null, codex: null } }))
 
 const STRONG = 'claude-strong-1', retryWith: RetryWith = { model: STRONG, fresh: 5 }
 const review = (id: string, more: Partial<Step> = {}): Step => ({ id, holder: 'reviewer', ends: 'verdict', sendBack: 'work', rounds: 6, ...more })
@@ -32,13 +38,14 @@ describe('retryWith in a workflow', () => {
     expect(errors({ retryWith: { model: STRONG, fresh: 7 } })).toEqual([['retryWith.fresh', 'starts at send-back 7, but the step sends back 6 times at most: raise rounds']])
     expect(errors({ retryWith: { model: 'claude-base-1' } })).toEqual([['retryWith.model', 'retryWith must use another model than the worker (claude-base-1) (task type task)']])
     expect(errors({ retryWith: { model: 'claude-review-1' } })).toEqual([['retryWith.model', 'retryWith must use another model than the reviewer (claude-review-1) (task type task)']])
+    expect(errors({ retryWith }, { reviewFallbackAgent: 'claude', reviewFallbackModel: STRONG })).toEqual([['retryWith.model', `retryWith must use another model than the fallback reviewer (${STRONG}) (task type task)`]])
     expect(errors({ retryWith: { model: 'gpt-x' } })[0]![1]).toContain('model gpt-x is a Codex model; claude needs a Claude model')
     expect(errors({ ends: 'report', sendBack: undefined, rounds: undefined, retryWith })).toEqual([['retryWith', 'only for a step that ends with verdict']])
   })
 
   it('reads in the step\'s sentence and in a proposal', () => {
-    expect(describeStep(review('review', { retryWith }))).toContain('After repeated send-backs, the worker goes on with claude-strong-1 from send-back 3, in a new conversation from send-back 5.')
-    expect(changeSummary(workflowChanges(flow({}), flow()))).toEqual(['task: review retryWith: none → claude-strong-1 from send-back 3, in a new conversation from send-back 5'])
+    expect(describeStep(review('review', { retryWith }))).toContain('After repeated send-backs, the worker goes on with claude-strong-1 from send-back 3, in a new conversation each time from send-back 5.')
+    expect(changeSummary(workflowChanges(flow({}), flow()))).toEqual(['task: review retryWith: none → claude-strong-1 from send-back 3, in a new conversation each time from send-back 5'])
   })
 
   it('never changes the reviewer, nor the worker of a task it does not fit or the user picked', () => {
@@ -48,43 +55,52 @@ describe('retryWith in a workflow', () => {
     expect(reviewerPlan(flow({ retryWith }, { reviewModel: 'same' }), task())).toMatchObject({ model: 'claude-base-1' })
     expect(retryPlan(flow(), task({ picked: 5 }))).toMatchObject({ model: 'claude-base-1' })
     expect(retryPlan(flow(), task({ prefs: { agent: 'codex', model: 'gpt-x' } }))).toEqual({ program: 'codex', model: 'gpt-x' })
-    expect(retryPlan(flow(), task({ prefs: { reviewModel: STRONG } }))).toMatchObject({ model: 'claude-base-1' })
+    for (const k of ['reviewModel', 'reviewFallbackModel']) expect(retryPlan(flow(), task({ prefs: { [k]: STRONG } }))).toMatchObject({ model: 'claude-base-1' })
   })
 
-  it('goes on in the same conversation to its model and back to the task\'s own, never to one the user set since', () => {
+  it('goes on in the same conversation to its model and back to the task\'s own, never to one the user picked', () => {
     const own = { program: 'omp', model: 'demo/base' }, strong = { program: 'omp', model: 'demo/strong', retry: { step: 'review', own: 'demo/base' } }
     expect([sameTalk(strong, own), sameTalk(own, strong), sameTalk({ program: 'omp', model: 'demo/picked' }, strong)]).toEqual([true, true, false])
+    expect(sameTalk(own, strong, true)).toBe(false)
   })
 })
 
 describe('retryWith on the server', () => {
   let dir = '', n = 0
   beforeEach(async () => { dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pm-retry-')) })
-  afterEach(() => fs.rm(dir, { recursive: true, force: true }))
+  afterEach(() => { quotas.q = null; return fs.rm(dir, { recursive: true, force: true }) })
 
-  async function setup(t: Template, opts: { kill?: () => Promise<unknown>, run?: (n: number) => void } = {}) {
+  async function setup(t: Template, opts: { kill?: () => Promise<unknown>, run?: (n: number) => unknown, list?: () => unknown, send?: () => void, exit?: (n: number) => boolean, script?: (s: string) => number | undefined } = {}) {
     const store = createPmStore(path.join(dir, String(++n)))
     await store.setEnabled(true)
     await store.saveTemplate(t)
     await store.addProject({ key: 'DM', machine: 'm1', path: '/home/u/dm', template: 'demo' }, async (_m, p) => p)
     await store.addTask({ project: 'DM', title: 'Fix it', type: 'task' })
-    const sent: string[] = [], lines: string[] = [], files: Record<string, string> = {}, limited = new Set<string>()
+    const sent: string[] = [], lines: string[] = [], killed: string[] = [], status: Record<string, string> = {}, done = new Set<string>(), files: Record<string, string> = {}, limited = new Set<string>()
     const install = await store.install()
     const call = async (method: string, p: Record<string, unknown>) => {
       if (method === 'machine.exec') {
         const [, , script, , ...args] = p.argv as string[]
         const out = script!.includes('command -v') ? 'claude\ncodex\nomp' : script!.includes('$HOME') && !script!.includes('.omp') ? '/home/u' : ''
         if (p.input) files[args[0]!] = Buffer.from(p.input as string, 'base64').toString()
-        return { code: 0, stdout: Buffer.from(out).toString('base64') }
+        return { code: opts.script?.(script!) ?? 0, stdout: Buffer.from(out).toString('base64') }
       }
       if (method === 'terminal.run') {
         lines.push(String(p.line))
-        opts.run?.(lines.length)
+        await opts.run?.(lines.length)
         return { address: `m1/t${lines.length}` }
       }
-      if (method === 'terminal.list') return { terminals: (await store.runs()).filter(r => r.state !== 'ended').map(r => ({ address: r.terminal, labels: { 'wherdr.install': install, 'wherdr.task': r.task, 'wherdr.run': r.id, 'wherdr.role': r.role }, state: 'running' })) }
-      if (method === 'terminal.send') sent.push(`${p.terminal}: ${p.text}`)
-      if (method === 'terminal.kill' && opts.kill) return opts.kill()
+      if (method === 'terminal.list') return { terminals: (await store.runs()).filter(r => r.state !== 'ended').map(r => ({ address: r.terminal, labels: { 'wherdr.install': install, 'wherdr.task': r.task, 'wherdr.run': r.id, 'wherdr.role': r.role, ...(done.has(r.terminal!) ? { 'wherdr.report': 'done' } : {}) }, state: 'running', status: status[r.terminal!] })) }
+      if (method === 'machine.list' && opts.list) return opts.list()
+      if (method === 'terminal.send') {
+        sent.push(`${p.terminal}: ${p.text}`)
+        opts.send?.()
+      }
+      if (method === 'terminal.kill') {
+        await opts.kill?.()
+        killed.push(String(p.terminal))
+      }
+      if (method === 'terminal.get' && opts.exit?.(lines.length)) return { state: 'finished', exit_code: 1 }
       if (['terminal.get', 'terminal.kill', 'terminal.label', 'terminal.send', 'terminal.read'].includes(method)) return { state: 'running' }
       throw new Error(`unexpected ${method}`)
     }
@@ -108,7 +124,7 @@ describe('retryWith on the server', () => {
     const workers = async () => (await store.runs()).filter(r => r.role === 'worker').sort((a, b) => a.startedAt - b.startedAt)
     const live = async () => { const l = (await workers()).filter(r => r.state !== 'ended'); expect(l).toHaveLength(1); return l[0]! }
     await startTask(deps, 'DM-1')
-    return { store, deps, task, event, sendBack, workers, live, sent, lines, files, limited, log: async () => (await task()).log!.map(e => e.text) }
+    return { store, deps, task, event, sendBack, workers, live, sent, lines, files, limited, killed, status, done, log: async () => (await task()).log!.map(e => e.text) }
   }
 
   it('not set: the same worker on the same model gets every round', async () => {
@@ -118,7 +134,7 @@ describe('retryWith on the server', () => {
     expect(s.sent).toHaveLength(6)
   })
 
-  it('two rounds as today, then the model in the same conversation, a new one from the fifth, then the user decides', async () => {
+  it('two rounds as today, then the model in the same conversation, a new one for each from the fifth, then the user decides', async () => {
     const s = await setup(flow())
     const first = await s.live()
     await s.sendBack()
@@ -134,14 +150,19 @@ describe('retryWith on the server', () => {
     expect([s.lines.length, s.sent.length]).toEqual([2, 3])
     await s.sendBack()
     const fifth = await s.live()
-    expect(fifth).toMatchObject({ model: STRONG, worktree: first.worktree, retry: { step: 'review', fresh: true } })
+    expect(fifth).toMatchObject({ model: STRONG, worktree: first.worktree, retry: { step: 'review', fresh: 5 } })
     expect(fifth.session).not.toBe(first.session)
     expect(s.files[fifth.instructions]).toMatch(/## Handover[\s\S]*no-test \[major\] No test/)
+    await advanceTick(s.deps)
+    expect(await s.live()).toMatchObject({ id: fifth.id })
     await s.sendBack()
-    expect([s.lines.length, s.sent.length]).toEqual([3, 4])
+    const sixth = await s.live()
+    expect(sixth).toMatchObject({ model: STRONG, retry: { step: 'review', fresh: 6 } })
+    expect(new Set([first.session, fifth.session, sixth.session]).size).toBe(3)
+    expect([s.lines.length, s.sent.length]).toEqual([4, 3])
     await s.sendBack()
     expect((await s.task()).step!.yourTurn).toMatchObject({ reason: 'rounds' })
-    expect(s.lines).toHaveLength(3)
+    expect(s.lines).toHaveLength(4)
   })
 
   it('another review\'s send-back, or the setting removed, gives the work back to the task\'s own model', async () => {
@@ -179,6 +200,7 @@ describe('retryWith on the server', () => {
     await advanceTick(s.deps)
     expect(s.lines).toHaveLength(1)
     expect((await s.log()).filter(l => l.includes('could not be ended (no answer from m1)'))).toHaveLength(1)
+    expect((await s.task()).held).toContain('could not be ended')
     stuck = false
     await advanceTick(s.deps)
     expect(await s.live()).toMatchObject({ model: STRONG })
@@ -188,8 +210,10 @@ describe('retryWith on the server', () => {
     const s = await setup(flow(), { run: (i) => { if (i === 2) throw new Error('m1 is busy') } })
     for (let i = 0; i < 3; i++) await s.sendBack()
     expect(await s.task()).toMatchObject({ state: 'waiting', waiting: 'herdr-core refused to start claude: m1 is busy' })
+    const was = (await s.workers())[0]!
     await startTask(s.deps, 'DM-1', { by: 'user' })
-    expect(await s.live()).toMatchObject({ model: STRONG })
+    expect(await s.live()).toMatchObject({ model: STRONG, session: was.session })
+    expect(s.lines[2]).toContain(`'--resume' '${was.session}'`)
   })
 
   it('a stop saved while the worker ends wins: no other starts', async () => {
@@ -217,5 +241,123 @@ describe('retryWith on the server', () => {
     await s.sendBack()
     expect(s.lines).toHaveLength(3)
     expect(s.sent.at(-1)).toMatch(/^m1\/t3: /)
+  })
+
+  const thrice = async (s: Awaited<ReturnType<typeof setup>>) => { for (let i = 0; i < 3; i++) await s.sendBack() }
+  const user = { who: 'user' } as const
+
+  it('a stop saved while its machine is read or while it launches wins, and a skip then goes to the review', async () => {
+    for (const at of ['list', 'run'] as const) {
+      let act = async () => {}
+      const s = await setup(flow(), { [at]: async () => { await act(); return at === 'list' ? { machines: [{ name: 'm1', state: 'connected' }] } : undefined } })
+      act = async () => { act = async () => {}; await stopTask(s.deps, 'DM-1', user, 'wait', 'user') }
+      await thrice(s)
+      expect((await s.task()).stopped).toMatchObject({ why: 'wait' })
+      expect((await s.workers()).filter(r => r.state !== 'ended')).toEqual([])
+      expect(s.lines).toHaveLength(at === 'list' ? 1 : 2)
+      if (at === 'run') expect(s.killed).toContain('m1/t2')
+      await resumeTask(s.deps, 'DM-1', 'as-is', user, 'user')
+      await advanceTick(s.deps)
+      expect((await s.store.runs()).filter(r => r.role === 'reviewer' && r.state !== 'ended')).toHaveLength(1)
+    }
+  })
+
+  it('a worker at work or blocked is never ended: the change waits on the card, past the watchdog', async () => {
+    const s = await setup(flow())
+    for (const st of ['working', 'blocked']) {
+      s.status['m1/t1'] = st
+      if (st === 'working') await thrice(s)
+      else await advanceTick(s.deps)
+      await watchAgents(s.deps, async () => [])
+      expect([s.killed, s.lines.length]).toEqual([[], 1])
+      expect((await s.task()).held).toContain('the worker is still at work, or waits for an answer')
+    }
+    s.status['m1/t1'] = 'idle'
+    await advanceTick(s.deps)
+    expect(await s.live()).toMatchObject({ model: STRONG })
+    expect((await s.task()).held).toBeUndefined()
+  })
+
+  it('an account at its limit or a machine away holds the change with the worker kept, until it can start', async () => {
+    let away = false
+    const s = await setup(flow(), { list: () => ({ machines: away ? [] : [{ name: 'm1', state: 'connected' }] }) })
+    const now = Date.now(), five = { used: 100, resetsAt: now + 3_600_000 }
+    quotas.q = { claude: { at: now, five, week: { used: 50, resetsAt: now + 86_400_000 }, limited: { resetsAt: five.resetsAt } }, codex: null, accounts: [{ key: 'claude:a', program: 'claude', name: 'A', machines: ['m1'] }] }
+    await thrice(s)
+    expect((await s.task()).held).toContain('paced: the account hit its limit')
+    quotas.q = null
+    away = true
+    await advanceTick(s.deps)
+    expect(await s.task()).toMatchObject({ state: 'working', held: expect.stringContaining('Waits for m1 (offline)') })
+    expect([s.killed, s.lines.length]).toEqual([[], 1])
+    away = false
+    await advanceTick(s.deps)
+    expect(await s.live()).toMatchObject({ model: STRONG })
+  })
+
+  it('with no conversation to take up, the worker is kept and the task says why; Continue then starts a new one', async () => {
+    const s = await setup(flow({ retryWith: { model: 'demo/strong' } }, { agent: 'omp', model: 'demo/base', reviewModel: 'demo/review' }))
+    await thrice(s)
+    expect(await s.task()).toMatchObject({ state: 'waiting', waiting: expect.stringContaining('no omp session of it is known') })
+    expect([s.killed, s.lines.length]).toEqual([[], 1])
+    await stopTask(s.deps, 'DM-1', user, 'go on', 'user')
+    await resumeTask(s.deps, 'DM-1', 'continue', user, 'user')
+    expect(await s.live()).toMatchObject({ model: 'demo/strong' })
+    expect(s.lines[1]).not.toContain('--resume')
+  })
+
+  it('a resume the program refuses waits with its reason: no new conversation', async () => {
+    const s = await setup(flow(), { exit: n => n === 2 })
+    await thrice(s)
+    expect(await s.task()).toMatchObject({ state: 'waiting', waiting: expect.stringContaining('claude stopped right after starting (exit code 1)') })
+    expect(s.lines).toHaveLength(2)
+  })
+
+  it('the model the user picks after the change starts in a new conversation', async () => {
+    const s = await setup(flow({ retryWith: { model: 'demo/strong' } }, { agent: 'omp', model: 'demo/base', reviewModel: 'demo/review' }))
+    await s.store.saveRun({ ...(await s.live()), session: '/home/u/.omp/agent/sessions/dm/a.jsonl' } as Run)
+    await thrice(s)
+    await stopTask(s.deps, 'DM-1', user, 'switch', 'user')
+    await s.store.updateTask('DM-1', x => ({ ...x, prefs: { model: 'demo/base' }, picked: x.step!.since }))
+    await resumeTask(s.deps, 'DM-1', 'continue', user, 'user')
+    expect(await s.live()).toMatchObject({ model: 'demo/base' })
+    expect(s.lines.at(-1)).not.toContain('--resume')
+  })
+
+  it('a send-back whose answer is lost is never sent twice; the worker\'s report moves the task on', async () => {
+    let lose = false
+    const s = await setup(flow(), { send: () => { if (lose) throw new CoreError('timeout', 'no answer') } })
+    await thrice(s)
+    lose = true
+    await s.sendBack()
+    await advanceTick(s.deps)
+    expect(s.sent).toHaveLength(3)
+    expect(await s.task()).toMatchObject({ state: 'waiting', waiting: expect.stringContaining('may not have reached the worker (no answer)') })
+    // A restart between the claim and the send reads the same.
+    await s.store.updateTask('DM-1', x => ({ ...x, state: 'working', waiting: undefined }))
+    await advanceTick(s.deps)
+    expect(s.sent).toHaveLength(3)
+    expect(await s.task()).toMatchObject({ state: 'waiting', waiting: expect.stringContaining('wherdr restarted') })
+    s.done.add('m1/t2')
+    await advanceTick(s.deps)
+    const t = await s.task()
+    expect(t).toMatchObject({ state: 'working', step: { at: 2 } })
+    expect([t.waiting, t.handoff]).toEqual([undefined, undefined])
+  })
+
+  it('the worker reads its own step and the task as it is now', async () => {
+    const t = flow()
+    t.taskTypes.task!.steps = [{ id: 'todo' }, { id: 'draft', holder: 'worker', ends: 'report', instructions: 'Only draft a plan' }, { id: 'work', holder: 'worker', ends: 'report', instructions: 'Build the widget' }, ...t.taskTypes.task!.steps.slice(2)]
+    const s = await setup(t)
+    const file = (await s.live()).instructions
+    expect(s.files[file]).toContain('Only draft a plan')
+    await s.event({ kind: 'report', from: 'worker' })
+    await s.sendBack()
+    await s.sendBack()
+    await s.store.updateTask('DM-1', x => ({ ...x, description: 'Blue, not red' }))
+    await s.sendBack()
+    expect(s.lines[1]).toContain(`Read ${file} again first`)
+    expect(s.files[file]).toMatch(/Blue, not red[\s\S]*Build the widget/)
+    expect(s.files[file]).not.toContain('Only draft a plan')
   })
 })

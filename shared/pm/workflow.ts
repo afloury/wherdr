@@ -70,16 +70,17 @@ export interface Step {
 }
 
 // The worker goes on with `model` from this step's send-back number `from` (RETRY_FROM when
-// left out), in the same conversation; from number `fresh` in a new one (left out: never).
+// left out), in the same conversation; from number `fresh` on in a new one each time (left out: never).
 export interface RetryWith { model: string, from?: number, fresh?: number }
 export const DEFAULT_ROUNDS = 2
 export const RETRY_FROM = 3
-export const retryText = (r: RetryWith) => `${r.model} from send-back ${r.from ?? RETRY_FROM}${r.fresh ? `, in a new conversation from send-back ${r.fresh}` : ''}`
-// Why this worker cannot go on with `model`, or undefined. reviewModel: the reviewer's, or "same".
-export function retryMisfit(worker: { program: string, model: string }, reviewModel: string, model: string): string | undefined {
+export const retryText = (r: RetryWith) => `${r.model} from send-back ${r.from ?? RETRY_FROM}${r.fresh ? `, in a new conversation each time from send-back ${r.fresh}` : ''}`
+// Why this worker cannot go on with `model`, or undefined. pref: the task's reviewer models ("same": the worker's own).
+export function retryMisfit(worker: { program: string, model: string }, pref: (k: 'reviewModel' | 'reviewFallbackModel') => string, model: string): string | undefined {
   if (!validModel(worker.program, model)) return `Invalid model "${model}"`
   if (model === worker.model) return `retryWith must use another model than the worker (${model})`
-  if (model === reviewModel) return `retryWith must use another model than the reviewer (${model})`
+  if (model === pref('reviewModel')) return `retryWith must use another model than the reviewer (${model})`
+  if (model === pref('reviewFallbackModel')) return `retryWith must use another model than the fallback reviewer (${model})`
   return modelMisfit(worker.program, model, 'retryWith.model')
 }
 
@@ -471,7 +472,7 @@ function checkFallback(t: Template, name: string, shared: Record<string, unknown
     if (!isObj(s) || s.ends !== 'verdict' || !isObj(s.retryWith) || !isStr(s.retryWith.model)) return
     const path = `${typeof tt.steps[i] === 'string' ? `steps.${s.id}` : `taskTypes.${name}.steps[${i}]`}.retryWith`
     if (!steps.some(x => isObj(x) && x.id === s.sendBack && x.holder === 'worker')) add(path, `sendBack must name a step the worker holds (task type ${name})`)
-    const why = worker.program && worker.model ? retryMisfit(worker, pick('reviewModel'), s.retryWith.model as string) : undefined
+    const why = worker.program && worker.model ? retryMisfit(worker, pick, s.retryWith.model as string) : undefined
     if (why) add(`${path}.model`, `${why} (task type ${name})`)
   })
   for (const [holder, a, m] of FALLBACKS) {

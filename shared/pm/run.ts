@@ -101,6 +101,7 @@ export interface Task {
   sentinel?: Sentinel // the liveness sentinel's tries at its current step (sentinel.ts)
   ownInstall?: string // its worktree setup could not share the clone's install: why (sharedInstall.ts installReason), for its card's badge
   fellBack?: number // the step (its since) at which its worker hit its usage limit and the fallback worker took over: once per step
+  handoff?: number // the step (its since) whose send-back may have reached its worker: never sent again, the worker's report settles it
   picked?: number // the step (its since) at which the user picked its worker's agent (Continue with…, task edit --agent): no fallback for the rest of it
   reviewWait?: string // the reviewer account its review waits on, in that account's queue (reviewQueue.ts)
   files?: string[] // the files or folders it plans to change (files.ts)
@@ -647,7 +648,8 @@ export function checksSection(plan: PlannedStep[]): string[] {
 // feature's plan file, when the task names lines of it (refs).
 export function instructionsText(p: Project, t: Template, task: Task, run: Pick<Run, 'worktree' | 'branch'>, shots?: { base: string, token: string }, leakCheck?: string, ws: string[] = [], plan?: string) {
   const steps = typeSteps(t, task.type)
-  const step = steps.find(s => s.holder === 'worker')
+  const now = task.step?.started ? steps[task.step.at] : undefined
+  const step = now?.holder === 'worker' ? now : steps.find(s => s.holder === 'worker')
   const parts = [t.instructions, t.taskTypes[task.type]?.instructions, step?.instructions].map(s => s?.trim()).filter(Boolean).map(s => fillBase(s!, taskBase(task, p)))
   const visual = shotStep(t, task.type)
   return [

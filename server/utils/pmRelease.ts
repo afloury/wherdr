@@ -22,8 +22,8 @@ import { keptSession, lostNote } from './pmSession'
 import { placeFor } from './pmPlace'
 import { reviveWeight, weightOf } from '../../shared/pm/weight'
 
-type StatusTerminal = LabelledTerminal & { status?: string | { state?: string } | null }
-const busyNow = (t?: StatusTerminal) => {
+export type StatusTerminal = LabelledTerminal & { status?: string | { state?: string } | null }
+export const busyNow = (t?: StatusTerminal) => {
   const s = typeof t?.status === 'string' ? t.status : t?.status?.state
   return !t || (t.state !== 'finished' && (s === 'working' || s === 'blocked'))
 }
@@ -86,6 +86,13 @@ export async function codexSession(deps: PmLaunchDeps, run: Run): Promise<string
   const r = await Promise.resolve().then(() => actionShell(deps, runOn(deps, run))(CODEX_SESSION_SCRIPT, [run.instructions, mins])).catch(() => ({ code: 1, out: '' }))
   const id = r.code === 0 ? r.out.trim().split('\n').pop()?.trim() : undefined
   return id && /^[0-9a-f-]{36}$/.test(id) ? id : undefined
+}
+
+// The conversation a worker was in, or why it cannot be taken up again.
+export async function lastTalk(deps: PmLaunchDeps, worker: Run): Promise<{ session: string } | { lost: string }> {
+  const kept = await keptSession(deps, worker)
+  const session = kept.session ?? (worker.program === 'codex' ? await codexSession(deps, worker) : undefined)
+  return session ? { session } : { lost: kept.lost ?? 'none of it is known' }
 }
 
 const heldLogged = new Set<string>()

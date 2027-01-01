@@ -991,8 +991,15 @@ suggests no model. Ask the coordinator to add it:
   ends and starts again on `model`, in the same worktree and the same
   conversation, with the findings. The task's log says so (*work: … takes over
   from …, review sent it back 3 times*).
-- **`fresh`** (left out: never): from that send-back on, a new conversation with
-  `model` takes over once, in the same worktree, with a handover note.
+- **`fresh`** (left out: never): from that send-back on, each one starts a new
+  conversation with `model`, in the same worktree, with a handover note.
+- **Before it starts**: the worker is never ended while it works or waits for an
+  answer, nor while its account is at its limit or its machine is away; the card
+  says what the change waits for. Before `fresh`, a conversation that cannot be
+  taken up again makes the task wait with the reason: stop it, then *Continue*,
+  to go on in a new one.
+- **Never sent twice**: when wherdr cannot tell whether a send-back reached that
+  worker, the task waits and says so. The worker's report moves it on.
 - **What counts** is that step's own send-backs, for the whole task: not red CI,
   a restart, or another review's. Another review's send-back below its own
   `from` gives the work back to the task's own model; later steps and your own
@@ -1000,7 +1007,7 @@ suggests no model. Ask the coordinator to add it:
 - **What stays**: the reviewer and its model, the number of `rounds`, and the
   decision that comes to you past them.
 - **Checked at save**: `rounds` at least as high as `from` and `fresh`, a model
-  the worker's agent can run, other than the worker's and the reviewer's. A task
+  the worker's agent can run, other than the worker's and both reviewers' (the fallback one too). A task
   whose own agent or model does not fit keeps its worker as it is.
 - **With a fallback**: a fallback worker at work keeps the following rounds. After
   your own pick of the worker's agent, the model does not change for the rest of

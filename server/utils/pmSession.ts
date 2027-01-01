@@ -3,7 +3,7 @@
 // written it from what omp records for its terminal (transcripts.ts, ompSession): every
 // minute, and right before its agent is ended. The folder's newest file is
 // only a guess (its reviewer works in the same folder), so it is never kept.
-import type { Run } from '../../shared/pm/run'
+import { userPicked, type Run } from '../../shared/pm/run'
 import { retryPlan, sameTalk, startsFresh } from '../../shared/pm/retryWith'
 import type { CoreAdminDeps } from './coreCreate'
 import { AGENT_CHANGED, exec, runOn, sessionNow, type PmLaunchDeps } from './pmLaunch'
@@ -46,7 +46,7 @@ export async function keptSession(deps: PmLaunchDeps, worker: Run): Promise<{ se
   // A new conversation its workflow asks for: none to take up, none lost.
   if (next && 'program' in next && startsFresh(next, worker)) return {}
   if (worker.program !== 'omp') return { session: await sessionNow(deps, worker) }
-  if (next && 'program' in next && !sameTalk(next, worker)) return { lost: AGENT_CHANGED }
+  if (next && 'program' in next && !sameTalk(next, worker, userPicked(task!))) return { lost: AGENT_CHANGED }
   if (!worker.session) return { lost: 'no omp session of it is known' }
   const seen = await Promise.resolve().then(() => exec(deps, runOn(deps, worker), SESSION_CHECK, [worker.session!])).catch(() => null)
   if (seen?.code === 3) return { lost: 'its omp session file is gone' }

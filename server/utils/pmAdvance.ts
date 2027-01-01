@@ -13,7 +13,12 @@ import { landed, onEvent, type PlannedStep } from '../../shared/pm/steps'
 import { followedBranch } from '../../shared/pm/branchName'
 import { LABEL, agentEnv, agentLine, outsideDirs, duplicateAgents, prefOf, programName, quotaOut, reviewerPlan, sameAgent, userPicked, workerFallback, runLabels, startBase, taskPlan, tmpDirs, type LabelledTerminal, type Run, type Task } from '../../shared/pm/run'
 import { taskRun, taskWorker } from '../../shared/pm/attempts'
-import { retryPlan, startsFresh, takesOver } from '../../shared/pm/retryWith'
+import { MODEL_HOLD, isModelHold, needsTalk, retryPlan, startsFresh, takesOver } from '../../shared/pm/retryWith'
+import { reviveWeight, weightOf } from '../../shared/pm/weight'
+import { TurnMoved, holdTurn, sameTurn } from './pmTurn'
+import { paceOf, placeFor } from './pmPlace'
+import { forgetMemory } from './pmMemory'
+import { CoreError } from './core'
 import { noteSession } from './pmSession'
 import { accountOut } from '../../shared/pm/pace'
 import { codexError } from '../../shared/codexError'
@@ -23,7 +28,7 @@ import { reviewAccount, reviewCap, reviewTurn, reviewerOut, runningReviews } fro
 import { policyIn, readPolicies } from './pacingPolicies'
 import { showIds } from '../../shared/pm/projectKey'
 import { PATH_SETUP, launchFailure, runTerminal } from './coreCreate'
-import { WRITE_SCRIPT, contextFolders, exec, linkSkills, oneStart, prepareGemini, prepareTmp, runOn, saveSession, startTask, unconfirmed, workspaceFiles, type PmLaunchDeps } from './pmLaunch'
+import { WRITE_SCRIPT, contextFolders, exec, linkSkills, noTalk, oneStart, prepareGemini, prepareTmp, runOn, saveSession, startTask, unconfirmed, workspaceFiles, type PmLaunchDeps } from './pmLaunch'
 import { handoverText } from '../../shared/pm/stop'
 import { holdSwitch } from './pmSwitch'
 import { bindOpencodeTerminal, newOpencodeAccess, trackOpencodeSession } from './opencodeApi'
@@ -36,7 +41,7 @@ import { readLeakCheck } from './pmVisibility'
 import { isPublic, leakText, scanDiff } from '../../shared/pm/visibility'
 import type { Project } from '../../shared/pm/project'
 import { agentBack, retriesAction, wasReleased } from '../../shared/pm/release'
-import { reviveWorker } from './pmRelease'
+import { busyNow, lastTalk, reviveWorker, type StatusTerminal } from './pmRelease'
 import { heldRuns, noteReach, readAccounts, readPower, recordGone, type CoreList } from './pmIncidents'
 import type { Incident } from '../../shared/pm/incident'
 import { foundAgain, interruptTask } from './pmRecovery'
@@ -225,7 +230,9 @@ async function signal(deps: PmLaunchDeps, run: Run, now: number, noChange?: stri
     if (!sameTurn(x, c.task)) return null
     // Nothing to change: its PR is no longer read, so what kept the engine from reading it no longer holds.
     const unread = res.state.noChange && isReadHold(x.held)
-    return { ...x, ...(unread ? { held: undefined } : {}), step: res.state, needsHuman: undefined, ...signalKept(x, step!.id, ev, read) }
+    // It had the send-back wherdr was not sure it got.
+    const unsure = x.handoff !== undefined && x.handoff === x.step?.since && x.state === 'waiting' && !x.waitKind
+    return { ...x, ...(unread ? { held: undefined } : {}), ...(unsure ? { state: 'working' as const, waiting: undefined } : {}), handoff: undefined, step: res.state, needsHuman: undefined, ...signalKept(x, step!.id, ev, read) }
   }, { by: `${run.role} ${run.program} ${run.model}`, text: `${step!.id}: ${what}` }))
 }
 
@@ -245,9 +252,6 @@ async function noChangeClaim(deps: PmLaunchDeps, c: Ctx, run: Run, read: SignalR
   return { reason, ...(ahead !== undefined ? { ahead } : {}) }
 }
 
-// The task's step, state, stop and run are still those a copy read before its awaits; not on the move since.
-const sameTurn = (fresh: Task, read: Task) => !movingNow(fresh) && JSON.stringify(fresh.step) === JSON.stringify(read.step)
-  && fresh.state === read.state && fresh.stopped?.at === read.stopped?.at && fresh.run === read.run
 // Not written (the task moved meanwhile): the signal stays for the next pass, which reads the task again.
 const unmoved = (saved: Task | null) => { if (!saved) throw new Error('the task changed while its signal was read') }
 
@@ -337,6 +341,8 @@ async function advance(deps: PmLaunchDeps, id: string, alive: (r?: Run) => Label
   }
   const due = dueText(plan, s)
   if (!due) return
+  // Its send was claimed and never confirmed (wherdr ended meanwhile).
+  if (task.handoff !== undefined && task.handoff === s.since) return void (task.state === 'working' && await waitFor(deps, id, unsureText(plan[s.at]!.id, 'wherdr restarted')))
   const worker = taskWorker(runs, task)
   // Its agent held this tick (terminal not listed, the agent still there): neither told, ended nor started again.
   if (held.has((due.holder === 'reviewer' ? rv : worker)?.id ?? '')) return
@@ -346,19 +352,19 @@ async function advance(deps: PmLaunchDeps, id: string, alive: (r?: Run) => Label
   // this round's section, added at its end, alone gives this step's proofs (parseRead).
   const files = runFiles(worker?.instructions ?? '')
   if (worker) await exec(deps, c.on, 'if [ -s "$1" ]; then cp -f "$1" "$2"; else rm -f "$2"; fi', [files.note, files.before])
+  const next = worker && retryPlan(c.t, task, worker, await namedAgents())
+  const retry = next && 'program' in next ? next : undefined
   // Sent back often enough by this review (its retryWith), or by another one since: the
   // worker goes on with that model, or with its own again, told this step as it starts.
-  const next = worker && retryPlan(c.t, task, worker, await namedAgents())
-  const over = worker && next && 'program' in next && takesOver(next, worker)
-    ? { why: `${plan[s.at]!.id}: ${next.model} takes over from ${worker.model}${s.backFrom ? `, ${s.backFrom} sent it back ${s.rounds[s.backFrom]} times` : ''}`,
-        text: startsFresh(next, worker) ? undefined : showIds([c.p], `${due.text}\n\n${appendLine(files.note)}`) }
-    : undefined
-  if (over && alive(worker)) return void await takeOver(deps, c, worker!, over)
+  if (retry && alive(worker) && takesOver(retry, worker!)) {
+    if (task.state === 'working' && !task.parked) await takeOver(deps, c, worker!, retry, due.text, alive(worker))
+    return
+  }
   // Released while the task waited for the user, or ended earlier (on its own, or
   // by a stop the task went on from) with no incident: a step due for it (a
   // send-back, the user's or the engine's) starts it again, the handover gives the step.
   if (!alive(worker) && (wasReleased(worker) || (worker?.state === 'ended' && !task.stopped && task.state !== 'waiting' && !why.has(worker.id))))
-    return void await reviveWorker(deps, id, over?.why ?? `${plan[s.at]!.id} needs it`, undefined, undefined, over?.why, over?.text)
+    return void await (retry && (retry.retry || takesOver(retry, worker!)) ? takeOver(deps, c, worker!, retry, due.text) : reviveWorker(deps, id, `${plan[s.at]!.id} needs it`))
   if (!alive(worker)) {
     if (task.state === 'waiting') return
     const i = why.get(worker?.id ?? '')
@@ -372,30 +378,65 @@ async function advance(deps: PmLaunchDeps, id: string, alive: (r?: Run) => Label
   // The workspace's instructions files changed since the worker read them: the step gives them again.
   const ws = await workspaceFiles(deps, task, c.p, true)
   const again = ws.changed ? ['', '', 'The workspace\'s instructions files changed: follow them from now on.', '', ...ws.lines].join('\n') : ''
-  await deps.call('terminal.send', { terminal: worker!.terminal, text: showIds([c.p], `${due.text}\n\n${appendLine(files.note)}${again}`) }, 30000)
-  await deps.store.logTask({ ...ws.task, step: told, run: worker!.id }, 'engine', `${plan[s.at]!.id}: sent to the worker`)
+  const say = () => deps.call('terminal.send', { terminal: worker!.terminal, text: showIds([c.p], `${due.text}\n\n${appendLine(files.note)}${again}`) }, 30000)
+  const after = { ...ws.task, step: told, run: worker!.id, ...(isModelHold(ws.task.held) ? { held: undefined } : {}) }, line = `${plan[s.at]!.id}: sent to the worker`
+  if (!retry?.retry) {
+    await say()
+    return void await deps.store.logTask(after, 'engine', line)
+  }
+  // A send-back on the retryWith model: claimed before it is sent, so that a lost answer or a restart never sends it twice.
+  const turn = holdTurn(deps.store, task)
+  await unlessMoved(async () => {
+    await turn.store.saveTask({ ...ws.task, handoff: s.since })
+    const err = await say().then(() => undefined, (e: Error) => e)
+    if (err && refusedSend(err)) { await turn.store.saveTask({ ...ws.task, handoff: undefined }); throw err }
+    if (err) return void await turn.store.logTask({ ...ws.task, handoff: s.since, state: 'waiting', waitKind: undefined, waiting: unsureText(plan[s.at]!.id, err.message) }, 'engine', unsureText(plan[s.at]!.id, err.message))
+    await turn.store.logTask({ ...after, handoff: undefined }, 'engine', line)
+  })
 }
 
-// The worker ends and starts again on another model (retryWith.ts), in its worktree: with `text`,
-// in its conversation; without, in a new one. Without room or its start failing, a later pass or
-// start does the same: the model is read from the step, never from here.
-async function takeOver(deps: PmLaunchDeps, { task }: Ctx, worker: Run, { why, text }: { why: string, text?: string }) {
+const unlessMoved = (fn: () => Promise<void>) => fn().catch((e) => { if (!(e instanceof TurnMoved)) throw e })
+// herdr-core answered no: the text was not typed. Any other failure may have come after it was.
+const refusedSend = (e: unknown) => e instanceof HerdrError || (e instanceof CoreError && !['timeout', 'disconnected', 'protocol', 'unavailable'].includes((e as { kind?: string }).kind ?? ''))
+const unsureText = (step: string, why: string) => `${step}: the send-back may not have reached the worker (${why}). It is not sent again: the worker's report moves the task on. If it did not get it, stop the task, then Continue`
+
+// The worker goes on with another model (retryWith.ts), or starts again on it, in its worktree: in its
+// conversation, told `text`; in a new one, which reads the handover. Nothing of it ends before the new one
+// can start: it waits, said on the card, for the worker to be idle, its account's pace, its machine, its conversation.
+async function takeOver(deps: PmLaunchDeps, { task, plan, p, t }: Ctx, worker: Run, next: Parameters<typeof takesOver>[0], text: string, live?: StatusTerminal) {
   const release = holdSwitch(task.id, 'the engine changes the worker\'s model')
   if (!release) return
+  const s = task.step!, step = plan[s.at]!, turn = holdTurn(deps.store, task)
+  const why = `${step.id}: ${next.model === worker.model ? `${next.model} goes on` : `${next.model} takes over from ${worker.model}`}${s.backFrom ? `, ${s.backFrom} sent it back ${s.rounds[s.backFrom]} times` : ''}`
+  const hold = async (reason: string) => {
+    const held = `${MODEL_HOLD}${reason}`
+    if (held !== task.held) await deps.store.updateTask(task.id, x => (sameTurn(x, task) ? { ...x, held } : null), isModelHold(task.held) ? undefined : { by: 'engine', text: held })
+  }
+  const BUSY = 'the worker is still at work, or waits for an answer'
   try {
-    const moved = async () => { const now = await deps.store.task(task.id); return !now || !sameTurn(now, task) }
-    if (await moved()) return
-    const run = await noteSession(deps, worker)
-    // Never a second worker beside one whose terminal is not confirmed ended: tried again next tick.
-    const err = await killTerminal(deps, run.terminal!).then(() => '', (e: Error) => e.message || 'no answer')
-    if (err) {
-      const line = `${why}: waits, the worker's terminal could not be ended (${err})`
-      await deps.store.updateTask(task.id, x => (x.log?.at(-1)?.text !== line ? x : null), { by: 'engine', text: line })
-      return
-    }
-    await deps.store.saveRun({ ...run, state: 'ended', endedBy: 'stopped' })
-    if (await moved()) return
-    await reviveWorker(deps, task.id, why, undefined, undefined, why, text)
+    await unlessMoved(async () => {
+      if (live && busyNow(live)) return hold(BUSY)
+      const waits = (await paceOf(deps.store, p, task)).waits
+      const placed = await placeFor(deps, task, { waits, weight: reviveWeight(weightOf(t, task).weight, step, s.shots), replaces: !!live })
+      if ('hold' in placed) return hold(placed.hold)
+      const run = await noteSession(deps, worker)
+      const talk = startsFresh(next, run) || run.stalled ? undefined : await lastTalk(deps, run)
+      if (talk && 'lost' in talk && needsTalk(next, run))
+        return void await turn.store.logTask({ ...task, held: undefined, handoff: s.since, state: 'waiting', waitKind: undefined, waiting: noTalk(next.model, talk.lost) }, 'engine', `${why}: ${noTalk(next.model, talk.lost)}`)
+      if (!(await turn.holds())) return
+      if (live) {
+        // Never a second worker beside one whose terminal is not confirmed ended, and never in the middle of its work.
+        const err = await killTerminal(deps, run.terminal!, (x: StatusTerminal) => (busyNow(x) ? BUSY : undefined)).then(() => '', (e: Error) => e.message || 'no answer')
+        if (err) return hold(err === BUSY ? err : `the worker's terminal could not be ended (${err})`)
+        await deps.store.saveRun({ ...run, state: 'ended', endedBy: 'stopped' })
+      }
+      forgetMemory(run.machine)
+      const handover = handoverText({ ...task, stopped: { by: 'the engine', why, at: Date.now() } }, plan, run.branch)
+      const again = `Read ${run.instructions} again first: it holds the task and its instructions as they are now.\n\n${text}\n\n${appendLine(runFiles(run.instructions).note)}`
+      const started = await startTask(deps, task.id, { turn, handover, revive: true,
+        ...(talk && 'session' in talk ? { resume: { session: talk.session, text: showIds([p], again), program: run.program, agent: run.agent, model: run.model } } : {}) })
+      if (await turn.holds()) await turn.store.logTask(started, 'engine', started.state === 'working' ? `started the worker again in its worktree: ${why}` : `could not start the worker again (${why}): ${started.waiting ?? ''}`)
+    })
   } finally { release() }
 }
 
