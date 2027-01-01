@@ -29,6 +29,8 @@ export const SYNCED_SETTINGS = [
   'coordinatorOrder',
   // '1': a wake starts a stopped coordinator, which stops again after it (stopsWoken in shared/pm/autopilot.ts), read by the server
   'stopWokenCoordinators',
+  // '1': the coordinators a herdr-core restart ended resume by themselves (server/utils/pmCoordinatorResume.ts), read by the server
+  'resumeCoordinators',
   // Conversation
   'typewriterSpeed', 'encryptedText', 'defaultViewMode', 'copyOnSelect', 'conversationNotices',
   // Board

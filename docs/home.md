@@ -153,7 +153,7 @@ menu, the same as on its name (a chip keeps its own tap, long press and no brows
 across its restart with *Keep after restart* (a bare shell, its program gone), stays, marked
 *Stopped*; wherdr never types a message into such a shell, and a message for that coordinator
 starts it again (the shell ended): a tap offers *Resume the conversation* (its last one, with the agent that ran it and
-the same options) or *New conversation*. One whose machine is offline keeps its place with a grey square and
+the same options) or *New conversation*. With [*Resume coordinators after a restart*](project-management.md#resume-coordinators-after-a-restart) on, those a herdr-core restart ended resume by themselves. One whose machine is offline keeps its place with a grey square and
 *Offline · mac-mini* (*Reconnecting… · mac-mini* while core reconnects) in place of its last
 state in its tooltip, the conversation header's words, back to normal by itself once the machine is online. One that never started (a workspace just added whose
 start failed, say) shows *Not started* in its tooltip and a play icon: a tap launches it with its saved agent; right
