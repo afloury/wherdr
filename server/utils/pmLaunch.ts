@@ -729,8 +729,11 @@ export async function reconcileRuns(deps: PmLaunchDeps) {
   const { store } = deps
   if (!(await store.enabled())) return []
   const install = await store.install()
+  // Chosen before the terminals are listed, without the agents being started now: the list may be
+  // older than their terminal, and their own launch settles them. Read again after it, as they are then.
+  const known = new Set((await store.runs()).filter(r => r.state !== 'ended' && !starting.has(`${r.task} ${r.role}`)).map(r => r.id))
   const list = await deps.call<CoreList>('terminal.list', { all: true, labels: { [LABEL.install]: install } }, 8000)
-  const live = (await store.runs()).filter(r => r.state !== 'ended')
+  const live = (await store.runs()).filter(r => r.state !== 'ended' && known.has(r.id))
   const found = reconcile(ownLast(live, await store.tasks()), list.terminals, install)
   noteReach(list, Date.now())
   // Not listed but still there (WHR-863): left as it is, the next ticks read it again.
