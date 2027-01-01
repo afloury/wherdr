@@ -182,6 +182,7 @@ export interface Run {
   state: 'starting' | 'running' | 'ended'
   endedBy?: 'exit' | 'lost' | 'stopped' | 'released' // released: idle while its task waited for the user (release.ts)
   retry?: Retry // a worker started on a review's retryWith model (retryWith.ts)
+  pending?: number // started for a turn of its task (its step's since, pmTurn.ts), herdr-core not having confirmed it yet: kept until its terminal shows or is known not to be there
   spare?: true // ended while another of its role was the task's: that one is taken up again, never this one (attempts.ts)
   startedAt: number
   endedAt?: number // when the engine released it (release.ts)

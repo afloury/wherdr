@@ -497,7 +497,8 @@ async function machineHold(deps: PmLaunchDeps, task: Task, machine: string, now 
 // only: that conversation or nothing: when it cannot be taken up, the task waits, no new one starts.
 // moving: the move's own start (pmMove.ts); any other is refused while a task moves.
 // turn: the engine's turn it is for (pmTurn.ts): once that is another's, nothing starts and the task is
-// returned as it is. The worker is told its step as it starts, by the handover or resume's text.
+// returned as it is. The worker is told its step as it starts, by the handover or resume's text: marked told,
+// and its hold cleared, once herdr-core confirmed the start (here, or pmAdvance.ts settleStarts).
 type StartOpts = { turn?: Turn, handover?: string, revive?: true, moving?: true, on?: string, by?: string, anyway?: true, resume?: { session: string, text?: string, program?: string, agent?: string, model?: string, only?: true } }
 export const AGENT_CHANGED = 'the task\'s agent or model was changed'
 export async function startTask(deps: PmLaunchDeps, id: unknown, opts: StartOpts = {}): Promise<Task> {
@@ -561,6 +562,7 @@ async function startOnce(deps: PmLaunchDeps, id: unknown, { turn, handover, revi
     return noteBack(store, saved, taskPlan(t, saved, p), by, `started again by the ${by}`)
   }
   // Only where a worker is launched: a running one would share its worktree.
+  if ((await store.runs()).some(r => r.task === task.id && r.role === 'worker' && r.state !== 'ended' && r.pending !== undefined)) throw new HerdrError('busy', `The last start of this task's worker is not confirmed yet: try again in a minute`)
   const live = await liveWorker(deps, task.id)
   if (live) throw new HerdrError('busy', `This task's worker is still running (${live.program} ${live.model}): stop the task first`)
   const { machine } = placed
@@ -641,11 +643,11 @@ async function startOnce(deps: PmLaunchDeps, id: unknown, { turn, handover, revi
   task = ws.task
   // A send-back before its review's `fresh`, not handed over yet (or to a worker that never ran): that conversation or none.
   // Only the user's Continue after a stop starts it in a new one.
-  const must = !!last && 'retry' in plan && needsTalk(plan, last) && s?.backFrom === plan.retry!.step && (s.told !== s.since || !last.terminal) && (!handover || !!revive)
-  if (must && !resume) {
+  const must = !!last && 'retry' in plan && needsTalk(plan, last) && s?.backFrom === plan.retry!.step && s.told !== s.since && (!handover || !!revive)
+  if (must && !turn && !resume?.only) {
     const talk = await (await import('./pmRelease')).lastTalk(deps, last)
     if ('lost' in talk) return wait(store, task, noTalk(plan.model, talk.lost))
-    resume = { session: talk.session, ...(handover ? { text: revivedText(`${held!.id} needs it`, last.instructions) } : {}), program: last.program, agent: last.agent, model: last.model }
+    resume = { session: talk.session, ...(resume?.text || handover ? { text: resume?.text || revivedText(`${held!.id} needs it`, last.instructions) } : {}), program: last.program, agent: last.agent, model: last.model }
   }
   const only = resume?.only || must
   // A later start keeps the commits of the first one.
@@ -677,7 +679,7 @@ async function startOnce(deps: PmLaunchDeps, id: unknown, { turn, handover, revi
   const taken = !changed && !fresh && (!out || (!!resume && sameAgent(resume, plan))) && (resume?.program ?? 'claude') === plan.program && ['claude', 'codex', 'opencode', 'kilo', 'omp', 'gemini', 'qwen', 'copilot'].includes(plan.program) ? resume : undefined
   const session = () => (plan.program === 'claude' || plan.program === 'gemini' || plan.program === 'qwen' || plan.program === 'copilot' ? { session: randomUUID() } : {})
   const { command: _command, ...who } = plan
-  let run: Run = { id: randomUUID().replace(/-/g, '').slice(0, 12), task: task.id, role: 'worker', ...who, machine, ...paths, attempt: 1, state: 'starting', startedAt: Date.now(), ...(taken ? { session: taken.session } : session()), ...(ctx.folders.length ? { context: ctx.folders } : {}) }
+  let run: Run = { id: randomUUID().replace(/-/g, '').slice(0, 12), task: task.id, role: 'worker', ...who, machine, ...paths, attempt: 1, state: 'starting', startedAt: Date.now(), ...(turn ? { pending: step.since } : {}), ...(taken ? { session: taken.session } : session()), ...(ctx.folders.length ? { context: ctx.folders } : {}) }
   // herdr-core resumes the worker's conversation itself after a reboot or a crash (OSC 7577, programResume.ts):
   // only a core that says so; older ones get the line as before, and the engine resumes the task.
   const program = plan.program
@@ -693,7 +695,7 @@ async function startOnce(deps: PmLaunchDeps, id: unknown, { turn, handover, revi
     await store.saveRun(run) // the receipt, before the terminal exists
     // The turn moved on: this start is none of the task's.
     const drop = async (terminal?: string) => { await store.saveRun({ ...run, terminal, state: 'ended', endedBy: 'stopped', spare: true }) }
-    await store.saveTask({ ...task, handoff: undefined, state: 'working', waiting: undefined, waitKind: undefined, stopped: undefined, held: undefined, sameFiles: undefined, machineWait: undefined, run: run.id, step: turn ? { ...step, told: step.since } : step, base, branch: paths.branch, branchStart: task.branchStart ?? paths.branch, ...(shotToken ? { shotToken } : {}) })
+    await store.saveTask({ ...task, handoff: undefined, state: 'working', waiting: undefined, waitKind: undefined, stopped: undefined, held: turn ? task.held : undefined, sameFiles: undefined, machineWait: undefined, run: run.id, step, base, branch: paths.branch, branchStart: task.branchStart ?? paths.branch, ...(shotToken ? { shotToken } : {}) })
       .catch(async (e) => { if (e instanceof TurnMoved) await drop(); throw e })
     // OpenCode: its local API on a port of its own, with a password of its own (opencodeApi.ts).
     const oc = opencodeLike(program) ? newOpencodeAccess(run.id) : undefined
@@ -719,12 +721,18 @@ async function startOnce(deps: PmLaunchDeps, id: unknown, { turn, handover, revi
       return wait(store, task, `herdr-core refused to start ${plan.program}: ${(e as Error).message}`)
     }
     if (turn && !(await turn.holds())) {
-      await killTerminal(deps, address).catch(() => {})
-      await drop(address)
+      // Not ended: its receipt stays pending, ended on a later pass.
+      await killTerminal(deps, address).then(() => drop(address), () => store.saveRun({ ...run, terminal: address, state: 'running' }))
       throw new TurnMoved()
     }
     run = { ...run, terminal: address, state: 'running', startedAt: Date.now() }
     await store.saveRun(run)
+    if (turn) {
+      // Confirmed: told its step, and no longer held.
+      await store.saveTask({ ...(await store.task(task.id))!, held: undefined, step: { ...step, told: step.since } })
+      run = { ...run, pending: undefined }
+      await store.saveRun(run)
+    }
     if (oc) bindOpencodeTerminal(run.id, address, (script, args, input) => exec(deps, on, script, args, input)) // its cards answer through the API
     const failed = await launchFailure(deps, address, deps.launchWatchMs ?? 5000)
     if (!failed) {
@@ -744,7 +752,7 @@ async function startOnce(deps: PmLaunchDeps, id: unknown, { turn, handover, revi
         : `omp could not take its conversation up again (exit code ${failed.code}): a new agent reads a handover note`)
       task = { ...task, log: said.log }
     }
-    run = { ...run, id: randomUUID().replace(/-/g, '').slice(0, 12), terminal: undefined, attempt: 2, state: 'starting', startedAt: Date.now(), session: undefined, ...(again ?? session()) }
+    run = { ...run, id: randomUUID().replace(/-/g, '').slice(0, 12), terminal: undefined, attempt: 2, state: 'starting', startedAt: Date.now(), ...(turn ? { pending: step.since } : {}), session: undefined, ...(again ?? session()) }
   }
 }
 

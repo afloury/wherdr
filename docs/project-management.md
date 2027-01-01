@@ -995,7 +995,9 @@ suggests no model. Ask the coordinator to add it:
   conversation with `model`, in the same worktree, with a handover note.
 - **Before it starts**: the worker is never ended while it works or waits for an
   answer, nor while its account is at its limit or its machine is away; the card
-  says what the change waits for. Before `fresh`, a conversation that cannot be
+  says what the change waits for. Nor while its machine is out of memory. A start
+  herdr-core does not confirm holds the task, its review included, until that
+  worker shows or is known not to be there. Before `fresh`, a conversation that cannot be
   taken up again makes the task wait with the reason: stop it, then *Continue*,
   to go on in a new one.
 - **Never sent twice**: when wherdr cannot tell whether a send-back reached that

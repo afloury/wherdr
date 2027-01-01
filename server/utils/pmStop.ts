@@ -60,6 +60,8 @@ export async function endAgents(deps: Pick<PmLaunchDeps, 'store' | 'call'> & Par
   // An omp worker's session is only readable while it runs: noted on each before the worker is picked.
   const live = await Promise.all((await store.runs()).filter(x => x.task === task.id && x.state !== 'ended').map(x => noteSession(deps, x)))
   for (const r of ownLast(live, [task])) {
+    // Its start not confirmed: its receipt stays, and the engine ends it once it shows (pmAdvance.ts settleStarts).
+    if (r.pending !== undefined && !r.terminal) { saved = await store.logTask(saved, 'engine', `the ${r.role}'s start is not confirmed yet: it is ended if it shows up`); continue }
     const err = r.terminal ? await killTerminal(deps, r.terminal).then(() => '', (e: Error) => e.message) : ''
     await store.saveRun({ ...r, state: 'ended', endedBy, ...(endedBy === 'released' ? { endedAt: Date.now() } : {}), ...extra })
     saved = await store.logTask(saved, 'engine', err ? `could not end the ${r.role} (${err}): close its terminal by hand` : `ended the ${r.role} (${r.program} ${r.model})${why}; its worktree stays`)

@@ -2,9 +2,12 @@
 // review keeps sending the work back; not set, the same worker gets every round.
 import fs from 'node:fs/promises'
 import os from 'node:os'
+import { execFile, spawn } from 'node:child_process'
+import { promisify } from 'node:util'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CoreError } from '../server/utils/core'
+import { forgetMemory } from '../server/utils/pmMemory'
 import { createPmStore } from '../server/utils/pmStore'
 import { startTask, type PmLaunchDeps } from '../server/utils/pmLaunch'
 import { advanceTick } from '../server/utils/pmAdvance'
@@ -12,6 +15,8 @@ import { reviveWorker } from '../server/utils/pmRelease'
 import { resumeTask, stopTask } from '../server/utils/pmStop'
 import { watchAgents } from '../server/utils/pmWatchdog'
 import { onEvent } from '../shared/pm/steps'
+import { CODEX_OPEN_SCRIPT } from '../shared/pm/release'
+import { PROCS_SCRIPT } from '../shared/pm/procs'
 import { reviewerPlan, taskPlan, type Run, type Task } from '../shared/pm/run'
 import { retryPlan, sameTalk } from '../shared/pm/retryWith'
 import { describeStep } from '../shared/pm/describe'
@@ -70,27 +75,27 @@ describe('retryWith on the server', () => {
   beforeEach(async () => { dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pm-retry-')) })
   afterEach(() => { quotas.q = null; return fs.rm(dir, { recursive: true, force: true }) })
 
-  async function setup(t: Template, opts: { kill?: () => Promise<unknown>, run?: (n: number) => unknown, list?: () => unknown, send?: () => void, exit?: (n: number) => boolean, script?: (s: string) => number | undefined } = {}) {
+  async function setup(t: Template, opts: { kill?: () => Promise<unknown>, run?: (n: number) => unknown, list?: () => unknown, send?: () => void, exit?: (n: number) => boolean, out?: (s: string) => string | undefined } = {}) {
     const store = createPmStore(path.join(dir, String(++n)))
     await store.setEnabled(true)
     await store.saveTemplate(t)
     await store.addProject({ key: 'DM', machine: 'm1', path: '/home/u/dm', template: 'demo' }, async (_m, p) => p)
     await store.addTask({ project: 'DM', title: 'Fix it', type: 'task' })
-    const sent: string[] = [], lines: string[] = [], killed: string[] = [], status: Record<string, string> = {}, done = new Set<string>(), files: Record<string, string> = {}, limited = new Set<string>()
+    const sent: string[] = [], lines: string[] = [], killed: string[] = [], status: Record<string, string> = {}, done = new Set<string>(), extra: Record<string, unknown>[] = [], files: Record<string, string> = {}, limited = new Set<string>()
     const install = await store.install()
     const call = async (method: string, p: Record<string, unknown>) => {
       if (method === 'machine.exec') {
         const [, , script, , ...args] = p.argv as string[]
         const out = script!.includes('command -v') ? 'claude\ncodex\nomp' : script!.includes('$HOME') && !script!.includes('.omp') ? '/home/u' : ''
         if (p.input) files[args[0]!] = Buffer.from(p.input as string, 'base64').toString()
-        return { code: opts.script?.(script!) ?? 0, stdout: Buffer.from(out).toString('base64') }
+        return { code: 0, stdout: Buffer.from(opts.out?.(script!) ?? out).toString('base64') }
       }
       if (method === 'terminal.run') {
         lines.push(String(p.line))
         await opts.run?.(lines.length)
         return { address: `m1/t${lines.length}` }
       }
-      if (method === 'terminal.list') return { terminals: (await store.runs()).filter(r => r.state !== 'ended').map(r => ({ address: r.terminal, labels: { 'wherdr.install': install, 'wherdr.task': r.task, 'wherdr.run': r.id, 'wherdr.role': r.role, ...(done.has(r.terminal!) ? { 'wherdr.report': 'done' } : {}) }, state: 'running', status: status[r.terminal!] })) }
+      if (method === 'terminal.list') return { terminals: [...extra, ...(await store.runs()).filter(r => r.state !== 'ended' && r.terminal).map(r => ({ address: r.terminal, labels: { 'wherdr.install': install, 'wherdr.task': r.task, 'wherdr.run': r.id, 'wherdr.role': r.role, ...(done.has(r.terminal!) ? { 'wherdr.report': 'done' } : {}) }, state: 'running', status: status[r.terminal!] }))] }
       if (method === 'machine.list' && opts.list) return opts.list()
       if (method === 'terminal.send') {
         sent.push(`${p.terminal}: ${p.text}`)
@@ -100,6 +105,7 @@ describe('retryWith on the server', () => {
         await opts.kill?.()
         killed.push(String(p.terminal))
       }
+      if (method === 'terminal.get' && opts.out) return { state: 'running', pid: 41 }
       if (method === 'terminal.get' && opts.exit?.(lines.length)) return { state: 'finished', exit_code: 1 }
       if (['terminal.get', 'terminal.kill', 'terminal.label', 'terminal.send', 'terminal.read'].includes(method)) return { state: 'running' }
       throw new Error(`unexpected ${method}`)
@@ -124,7 +130,7 @@ describe('retryWith on the server', () => {
     const workers = async () => (await store.runs()).filter(r => r.role === 'worker').sort((a, b) => a.startedAt - b.startedAt)
     const live = async () => { const l = (await workers()).filter(r => r.state !== 'ended'); expect(l).toHaveLength(1); return l[0]! }
     await startTask(deps, 'DM-1')
-    return { store, deps, task, event, sendBack, workers, live, sent, lines, files, limited, killed, status, done, log: async () => (await task()).log!.map(e => e.text) }
+    return { store, deps, task, event, sendBack, workers, live, sent, lines, files, limited, killed, status, done, extra, log: async () => (await task()).log!.map(e => e.text) }
   }
 
   it('not set: the same worker on the same model gets every round', async () => {
@@ -359,5 +365,123 @@ describe('retryWith on the server', () => {
     expect(s.lines[1]).toContain(`Read ${file} again first`)
     expect(s.files[file]).toMatch(/Blue, not red[\s\S]*Build the widget/)
     expect(s.files[file]).not.toContain('Only draft a plan')
+  })
+
+  // herdr-core ran the third round's worker, its answer lost: it shows once `show` lists it.
+  const lostStart = async (kill?: () => Promise<unknown>) => {
+    const s = await setup(flow(), {
+      kill,
+      run: (i) => { if (i === 2) throw new CoreError('timeout', 'no answer') },
+      list: () => ({ machines: [{ name: 'm1', id: 'core1', session: null, state: 'connected' }] }),
+      // The machine's own list, without it.
+      out: t => (t.includes('connect "$@"') ? '{"result":{"core":{"id":"core1"}}}\n{"result":{"terminals":[]}}' : undefined),
+    })
+    s.status['m1/t1'] = 'working'
+    await thrice(s)
+    s.status['m1/t1'] = 'idle'
+    await advanceTick(s.deps)
+    const late = (await s.workers()).at(-1)!
+    return { ...s, late, show: (more = {}) => { s.extra.splice(0, 1, { address: 'm1/late', labels: { 'wherdr.install': '', 'wherdr.task': 'DM-1', 'wherdr.run': late.id, 'wherdr.role': 'worker' }, state: 'running', ...more }) } }
+  }
+  const reviewers = async (s: Awaited<ReturnType<typeof setup>>) => (await s.store.runs()).filter(r => r.role === 'reviewer' && r.state !== 'ended')
+
+  it('a start herdr-core did not confirm keeps its hold and no told step until it shows', async () => {
+    const s = await lostStart()
+    await watchAgents(s.deps, async () => [])
+    await advanceTick(s.deps)
+    const t = await s.task()
+    expect(t).toMatchObject({ state: 'working', held: expect.stringContaining('has not confirmed that claude-strong-1 started') })
+    expect(t.step!.told).not.toBe(t.step!.since)
+    expect((await s.log()).join()).not.toContain('started the worker again')
+    s.show()
+    await advanceTick(s.deps)
+    expect(await s.live()).toMatchObject({ id: s.late.id, terminal: 'm1/late', model: STRONG })
+    const now = await s.task()
+    expect([now.held, now.step!.told]).toEqual([undefined, now.step!.since])
+    expect([s.lines.length, s.sent.length]).toEqual([2, 2])
+  })
+
+  it('one that shows already ended waits with its reason; one that never shows is started again in the conversation', async () => {
+    const s = await lostStart()
+    s.show({ state: 'finished', exit_code: 1 })
+    await advanceTick(s.deps)
+    expect(await s.task()).toMatchObject({ state: 'waiting', waiting: 'claude stopped right after starting (exit code 1)' })
+    const x = await lostStart()
+    await watchAgents(x.deps, async () => [], Date.now() + 61_000)
+    await advanceTick(x.deps)
+    expect(await x.live()).toMatchObject({ model: STRONG, session: x.late.session })
+    expect(x.lines).toHaveLength(3)
+  })
+
+  it('stopped and skipped while its start is not confirmed: no review beside it, before it is ended or known not to be there', async () => {
+    for (const shows of [true, false]) {
+      const s = await lostStart()
+      await stopTask(s.deps, 'DM-1', user, 'wait', 'user')
+      await expect(resumeTask(s.deps, 'DM-1', 'continue', user, 'user')).rejects.toThrow('not confirmed yet')
+      await resumeTask(s.deps, 'DM-1', 'as-is', user, 'user')
+      await advanceTick(s.deps)
+      expect(await reviewers(s)).toEqual([])
+      if (shows) s.show()
+      else await watchAgents(s.deps, async () => [], Date.now() + 61_000)
+      await advanceTick(s.deps)
+      expect(s.killed.includes('m1/late')).toBe(shows)
+      expect((await s.workers()).filter(r => r.state !== 'ended')).toEqual([])
+      expect(await reviewers(s)).toHaveLength(1)
+    }
+  })
+
+  it('a late one that could not be ended, holds the review and is ended on the next pass', async () => {
+    let refuse = false
+    const s = await lostStart(async () => { if (refuse) throw new Error('no answer') })
+    await stopTask(s.deps, 'DM-1', user, 'wait', 'user')
+    await resumeTask(s.deps, 'DM-1', 'as-is', user, 'user')
+    refuse = true
+    s.show()
+    await advanceTick(s.deps)
+    expect(await reviewers(s)).toEqual([])
+    refuse = false
+    await advanceTick(s.deps)
+    expect([s.killed.at(-1), (await reviewers(s)).length]).toEqual(['m1/late', 1])
+  })
+
+  it('a machine under critical memory pressure keeps the worker, whose own slot does not count', async () => {
+    let strained = true
+    const s = await setup(flow(), { out: t => (t.includes('/proc/meminfo') ? `cores: 8\nmemsize: 17179869184\nloadavg: { 0.10 0.10 0.10 }\nmemfree: 90\npressure: ${strained ? 4 : 1}\nMach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free: 900000.` : undefined) })
+    forgetMemory('m1')
+    await thrice(s)
+    expect((await s.task()).held).toContain('memory pressure critical')
+    expect([s.killed, s.lines.length]).toEqual([[], 1])
+    strained = false
+    forgetMemory('m1')
+    await advanceTick(s.deps)
+    expect(await s.live()).toMatchObject({ model: STRONG })
+    forgetMemory('m1')
+  })
+
+  it('a Codex worker goes on in the one conversation its own process has open, else it is kept and the task waits', async () => {
+    const a = '0a000000-0000-4000-8000-000000000001', b = '0a000000-0000-4000-8000-000000000002'
+    for (const open of [a, '', `${a}\n${b}`]) {
+      // The newest conversation that read the same instructions file is another's.
+      const out = (t: string) => (t === CODEX_OPEN_SCRIPT ? open : t === PROCS_SCRIPT ? 'p41\nP1\ng41\nccodex' : t.includes('-mmin') ? b : undefined)
+      const s = await setup(flow({ retryWith: { model: 'gpt-strong' } }, { agent: 'codex', model: 'gpt-base', reviewModel: 'gpt-review' }), { out })
+      await thrice(s)
+      if (open === a) {
+        expect(await s.live()).toMatchObject({ model: 'gpt-strong', session: a })
+        expect(s.lines[1]).toContain(a)
+        continue
+      }
+      expect(await s.task()).toMatchObject({ state: 'waiting', waiting: expect.stringContaining('its exact Codex conversation is not known') })
+      expect([s.killed, s.lines.length]).toEqual([[], 1])
+    }
+  })
+
+  it('reads the conversations open in a process, and no other', async () => {
+    const id = '0a000000-0000-4000-8000-000000000003', f = path.join(dir, `rollout-2026-01-01T00-00-00-${id}.jsonl`)
+    await fs.writeFile(f, '{}')
+    const p = spawn('sh', ['-c', 'exec 3<"$1"; echo up; read x', 'sh', f], { stdio: ['pipe', 'pipe', 'ignore'] })
+    await new Promise(ok => p.stdout.once('data', ok))
+    const read = async (...pids: number[]) => (await promisify(execFile)('sh', ['-c', CODEX_OPEN_SCRIPT, 'sh', ...pids.map(String)])).stdout.trim()
+    expect([await read(p.pid!), await read(process.pid)]).toEqual([id, ''])
+    p.kill()
   })
 })

@@ -68,6 +68,10 @@ find "$d" -name 'rollout-*.jsonl' -mmin "-$2" 2>/dev/null | LC_ALL=C sort -r | w
   basename "$f" .jsonl | sed -n 's/.*\\([0-9a-f]\\{8\\}-[0-9a-f]\\{4\\}-[0-9a-f]\\{4\\}-[0-9a-f]\\{4\\}-[0-9a-f]\\{12\\}\\)$/\\1/p'; break
 done`
 
+// The Codex conversations open now in these processes (a Codex keeps its rollout file open): their ids, one per line.
+export const CODEX_OPEN_SCRIPT = `for p in "$@"; do if [ -d "/proc/$p/fd" ]; then ls -l "/proc/$p/fd" 2>/dev/null; elif [ ! -d /proc/self ]; then lsof -p "$p" -Fn 2>/dev/null; fi; done |
+  sed -n 's/.*rollout-.*\\([0-9a-f]\\{8\\}-[0-9a-f]\\{4\\}-[0-9a-f]\\{4\\}-[0-9a-f]\\{4\\}-[0-9a-f]\\{12\\}\\)\\.jsonl$/\\1/p' | LC_ALL=C sort -u`
+
 // The worker the engine released: started again when the task needs it.
 export const wasReleased = (r?: Pick<Run, 'state' | 'endedBy'>) => r?.state === 'ended' && r.endedBy === 'released'
 

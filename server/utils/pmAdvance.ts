@@ -13,7 +13,7 @@ import { landed, onEvent, type PlannedStep } from '../../shared/pm/steps'
 import { followedBranch } from '../../shared/pm/branchName'
 import { LABEL, agentEnv, agentLine, outsideDirs, duplicateAgents, prefOf, programName, quotaOut, reviewerPlan, sameAgent, userPicked, workerFallback, runLabels, startBase, taskPlan, tmpDirs, type LabelledTerminal, type Run, type Task } from '../../shared/pm/run'
 import { taskRun, taskWorker } from '../../shared/pm/attempts'
-import { MODEL_HOLD, isModelHold, needsTalk, retryPlan, startsFresh, takesOver } from '../../shared/pm/retryWith'
+import { MODEL_HOLD, isModelHold, needsTalk, retryPlan, takesOver } from '../../shared/pm/retryWith'
 import { reviveWeight, weightOf } from '../../shared/pm/weight'
 import { TurnMoved, holdTurn, sameTurn } from './pmTurn'
 import { paceOf, placeFor } from './pmPlace'
@@ -28,7 +28,7 @@ import { reviewAccount, reviewCap, reviewTurn, reviewerOut, runningReviews } fro
 import { policyIn, readPolicies } from './pacingPolicies'
 import { showIds } from '../../shared/pm/projectKey'
 import { PATH_SETUP, launchFailure, runTerminal } from './coreCreate'
-import { WRITE_SCRIPT, contextFolders, exec, linkSkills, noTalk, oneStart, prepareGemini, prepareTmp, runOn, saveSession, startTask, unconfirmed, workspaceFiles, type PmLaunchDeps } from './pmLaunch'
+import { WRITE_SCRIPT, contextFolders, exec, launched, linkSkills, noTalk, oneStart, prepareGemini, prepareTmp, runOn, saveSession, startTask, unconfirmed, workspaceFiles, type PmLaunchDeps } from './pmLaunch'
 import { handoverText } from '../../shared/pm/stop'
 import { holdSwitch } from './pmSwitch'
 import { bindOpencodeTerminal, newOpencodeAccess, trackOpencodeSession } from './opencodeApi'
@@ -155,6 +155,7 @@ export async function advanceTick(deps: PmLaunchDeps, now = Date.now()) {
   // Machines out of reach and back (WHR-863): a DarkWake in a Mac's power log keeps it away.
   noteReach(list, now)
   await readPower(deps, now).catch(() => {})
+  await settleStarts(deps, list).catch(() => {})
   await endDuplicates(deps, terminals).catch(() => {})
   await foundAgain(deps, terminals, now).catch(() => {})
   // An agent killed, crashed or gone with its machine while wherdr runs: an incident (an agent that exited with 0 ended on its own).
@@ -264,6 +265,36 @@ async function follow(deps: PmLaunchDeps, c: Ctx, run: Run, branch: string) {
   run.branch = branch
 }
 
+// The starts made for a turn and never confirmed (Run.pending), once their terminal shows by its run label: theirs,
+// told its step as it started; ended when the task stopped or moved on meanwhile. One that never shows
+// ends with the watchdog (staleStarts). Until then the task's next agent waits (advance).
+async function settleStarts(deps: PmLaunchDeps, list: CoreList) {
+  const { store } = deps, { terminals } = list
+  for (const r of (await store.runs()).filter(x => x.pending !== undefined && x.state !== 'ended')) {
+    const t = terminals.find(x => x.labels?.[LABEL.run] === r.id)
+    if (!t) {
+      // Seen before and gone since; one whose machine is out of reach is left alone.
+      if (r.terminal && !(await heldRuns(deps, [r], list)).has(r.id)) await store.saveRun({ ...r, state: 'ended', endedBy: 'lost' })
+      continue
+    }
+    const ours = (x?: Task | null) => !!x && x.run === r.id && x.step?.since === r.pending && !x.step?.done && x.state === 'working' && !x.stopped && !x.parked
+    const run: Run = { ...r, terminal: t.address, state: 'running' }
+    if (t.state === 'finished') {
+      await store.saveRun({ ...run, state: 'ended', endedBy: 'exit', ...(ours(await store.task(r.task)) ? {} : { spare: true }) })
+      const waiting = `${r.program} stopped right after starting (exit code ${t.exit_code ?? 'unknown'})`
+      await store.updateTask(r.task, x => (ours(x) ? { ...x, state: 'waiting', waitKind: undefined, waiting, held: undefined } : null), { by: 'engine', text: waiting })
+      continue
+    }
+    const told = await store.updateTask(r.task, x => (ours(x) ? { ...x, held: undefined, step: { ...x.step!, told: x.step!.since } } : null), { by: 'engine', text: `the worker's start is confirmed (${r.program} ${r.model})` })
+    if (told) { await store.saveRun({ ...run, pending: undefined }); continue }
+    if (!await killTerminal(deps, t.address).then(() => true, () => false)) continue // tried again next pass
+    t.state = 'finished'
+    await store.saveRun({ ...run, state: 'ended', endedBy: 'stopped', spare: true })
+    const task = await store.task(r.task)
+    if (task) await store.logTask(task, 'engine', `ended a worker that started late (${r.program} ${r.model}): the task had moved on`)
+  }
+}
+
 // Two live agents of one role on a task: the tracked one stays, the others
 // end (terminal killed, run ended), each with a line in the task's log.
 async function endDuplicates(deps: PmLaunchDeps, terminals: LabelledTerminal[]) {
@@ -300,6 +331,8 @@ async function advance(deps: PmLaunchDeps, id: string, alive: (r?: Run) => Label
   if (!c || movingNow(c.task)) return // its workflow waits for the move to end
   const { task, plan } = c, s = task.step!
   const runs = await deps.store.runs()
+  // A worker that may still start, or not ended yet: no other agent, and no clean-up, beside it (settleStarts).
+  if (runs.some(r => r.task === id && r.pending !== undefined && r.state !== 'ended')) return
   if (s.done) {
     // One not listed but not known to be gone: ended once its machine answers.
     if (runs.some(x => x.task === id && held.has(x.id))) return
@@ -419,11 +452,13 @@ async function takeOver(deps: PmLaunchDeps, { task, plan, p, t }: Ctx, worker: R
       const waits = (await paceOf(deps.store, p, task)).waits
       const placed = await placeFor(deps, task, { waits, weight: reviveWeight(weightOf(t, task).weight, step, s.shots), replaces: !!live })
       if ('hold' in placed) return hold(placed.hold)
-      const run = await noteSession(deps, worker)
-      const talk = startsFresh(next, run) || run.stalled ? undefined : await lastTalk(deps, run)
+      let run = await noteSession(deps, worker)
+      const talk = next.retry?.fresh || run.stalled ? undefined : await lastTalk(deps, run)
       if (talk && 'lost' in talk && needsTalk(next, run))
         return void await turn.store.logTask({ ...task, held: undefined, handoff: s.since, state: 'waiting', waitKind: undefined, waiting: noTalk(next.model, talk.lost) }, 'engine', `${why}: ${noTalk(next.model, talk.lost)}`)
       if (!(await turn.holds())) return
+      // Codex's, read from its process: gone with it.
+      if (talk && 'session' in talk && run.program === 'codex') run = (await deps.store.updateRun(run.id, r => ({ ...r, session: talk.session }))) ?? run
       if (live) {
         // Never a second worker beside one whose terminal is not confirmed ended, and never in the middle of its work.
         const err = await killTerminal(deps, run.terminal!, (x: StatusTerminal) => (busyNow(x) ? BUSY : undefined)).then(() => '', (e: Error) => e.message || 'no answer')
@@ -435,7 +470,12 @@ async function takeOver(deps: PmLaunchDeps, { task, plan, p, t }: Ctx, worker: R
       const again = `Read ${run.instructions} again first: it holds the task and its instructions as they are now.\n\n${text}\n\n${appendLine(runFiles(run.instructions).note)}`
       const started = await startTask(deps, task.id, { turn, handover, revive: true,
         ...(talk && 'session' in talk ? { resume: { session: talk.session, text: showIds([p], again), program: run.program, agent: run.agent, model: run.model } } : {}) })
-      if (await turn.holds()) await turn.store.logTask(started, 'engine', started.state === 'working' ? `started the worker again in its worktree: ${why}` : `could not start the worker again (${why}): ${started.waiting ?? ''}`)
+      if (!(await turn.holds())) return
+      if (started.state === 'working' && !await launched(deps.store, started)) {
+        const held = `${MODEL_HOLD}herdr-core has not confirmed that ${next.model} started`
+        return void await turn.store.logTask({ ...started, held }, 'engine', held)
+      }
+      await turn.store.logTask(started, 'engine', started.state === 'working' ? `started the worker again in its worktree: ${why}` : `could not start the worker again (${why}): ${started.waiting ?? ''}`)
     })
   } finally { release() }
 }
