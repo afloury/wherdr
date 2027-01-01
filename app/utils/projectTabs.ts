@@ -30,17 +30,17 @@ export const projectOnTab = (tabMachines: readonly string[] | null, selection: r
 // most urgent (lowest urgency); an offline machine's row counts only when it is
 // a task's agent (it keeps its card). Alfred shows on every tab (tabMachines
 // null); a coordinator waiting for the user (a proposal to answer) counts in Your turn.
-export type CountGroup = 'blocked' | 'working' | 'ready'
+export type CountGroup = 'blocked' | 'working' | 'waiting' | 'ready'
 export interface TabCounted { group: CountGroup }
 export interface TabRow extends TabCounted { base: string, task?: string, urgency?: number, offline?: boolean }
 export function tabCounts(rows: readonly TabRow[], coordinators: readonly (TabCounted & { tabMachines: readonly string[] | null })[], selection: readonly string[] | null) {
-  const counts: Record<CountGroup, number> = { blocked: 0, working: 0, ready: 0 }
+  const counts: Record<CountGroup, number> = { blocked: 0, working: 0, waiting: 0, ready: 0 }
   const listed = rows.filter(r => (!selection || selection.includes(r.base)) && (!r.offline || r.task !== undefined))
   for (const { lead } of groupTaskAgents(listed, r => r.task, r => r.urgency ?? 0)) counts[lead.group]++
   for (const c of coordinators) if (projectOnTab(c.tabMachines, selection)) counts[c.group]++
   return counts
 }
-export const countsTotal = (c: Record<CountGroup, number>) => c.blocked + c.working + c.ready
+export const countsTotal = (c: Record<CountGroup, number>) => c.blocked + c.working + c.waiting + c.ready
 
 // Whether a home tab holds a project (selection as projectOnTab's): a project
 // whose tab machines are not known yet (undefined: not loaded) shows. The rule

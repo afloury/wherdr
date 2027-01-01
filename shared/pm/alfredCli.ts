@@ -20,7 +20,7 @@ export const SETTING_VALUES: Partial<Record<SyncedSetting, readonly string[]>> =
   'theme': THEMES.map(t => t.id), 'themeMode': THEME_MODES,
   'machineBar': ON_OFF, 'machineBarStyle': ['auto', 'tabs', 'picker'],
   'projectBar': ON_OFF, 'projectBarStyle': ['auto', 'tabs', 'picker'],
-  'showCounters': ON_OFF, 'showQuotas': ON_OFF, 'quotaDisplay': ['left', 'used'],
+  'showCounters': ON_OFF, 'showWaiting': ON_OFF, 'showQuotas': ON_OFF, 'quotaDisplay': ['left', 'used'],
   'autoReorderReady': ON_OFF, 'readySort': READY_SORTS,
   'typewriterSpeed': ['off', 'fast', 'medium', 'slow'], 'encryptedText': ON_OFF, 'defaultViewMode': ['chat', 'term'],
   'wherdr.files.hidden': ON_OFF, 'wherdr.files.md': ['rendered', 'source'],
@@ -29,7 +29,7 @@ export const SETTING_VALUES: Partial<Record<SyncedSetting, readonly string[]>> =
 export const SETTING_TARGETS: Partial<Record<SyncedSetting, UiTargetId>> = {
   theme: 'appearance.theme', themeMode: 'appearance.theme', machineBar: 'appearance.home-screen', machineBarStyle: 'appearance.home-screen',
   projectBar: 'appearance.home-screen', projectBarStyle: 'appearance.home-screen',
-  showCounters: 'appearance.home-screen', showQuotas: 'appearance.home-screen',
+  showCounters: 'appearance.home-screen', showWaiting: 'appearance.home-screen', showQuotas: 'appearance.home-screen',
   autoReorderReady: 'appearance.home-screen', quotaDisplay: 'appearance.quotas',
   typewriterSpeed: 'conversation.typewriter', encryptedText: 'conversation.typewriter',
   defaultViewMode: 'conversation.default-pane',

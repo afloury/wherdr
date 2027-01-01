@@ -8,7 +8,7 @@
 // at once, not here. Pure: the engine's pass records what it reads (task.ci,
 // task.idle, task.stalls), the board computes from it.
 import { durationMs, type PlannedStep } from './steps'
-import type { Task } from './run'
+import type { AgentWait, Task } from './run'
 import { recovering } from './incident'
 
 // Red CI sent to the agent, still red on that same commit, no other engine move.
@@ -35,6 +35,21 @@ export function awaitsHolder(task: Task, plan: PlannedStep[]): boolean {
     && (c.step.ends === 'report' || c.step.ends === 'verdict') && c.s.told === c.s.since
 }
 
+// Where a PR was read from: a wait says nothing of another step, attempt or run.
+export const waitPlace = (task: Task) => [task.step?.at, task.step?.since, task.run].join(':')
+
+// What the task's worker rests for, as the engine last read it: its PR's checks or review (prWaitOf),
+// or its turn in the reviewer account's queue. Not when something is the agent's or the user's to do.
+export function taskWait(task: Task, plan: PlannedStep[], now: number): AgentWait | undefined {
+  const c = current(task, plan), w = task.prWait
+  if (!c?.step || c.s.acting || c.s.agent || c.s.catchUp) return
+  if (c.step.holder === 'reviewer') return task.reviewWait && c.s.told !== c.s.since ? { kind: 'review', since: c.s.since ?? now } : undefined
+  if (!w || now >= w.until || w.place !== waitPlace(task)) return
+  // Sent back with something to fix: no review is waited for until the agent says it is done.
+  if (w.kind === 'review' && (c.s.backFrom || c.s.fix)) return
+  if (c.step.action?.kind === 'github.merge' || (c.step.holder === 'worker' && awaitsHolder(task, plan))) return { kind: w.kind, since: w.since }
+}
+
 export function stallOf(task: Task, plan: PlannedStep[], now: number): Stall | undefined {
   const c = current(task, plan)
   if (!c?.step) return
@@ -49,7 +64,7 @@ export function stallOf(task: Task, plan: PlannedStep[], now: number): Stall | u
   }
   if (sent !== undefined && sent === last && sent >= since && now - sent >= RED_CI_WAIT_MS)
     return of(`red:${task.ci!.head}`, 'CI red, no new push for 10 min', sent + RED_CI_WAIT_MS)
-  if (task.idle !== undefined && awaitsHolder(task, plan)) {
+  if (task.idle !== undefined && awaitsHolder(task, plan) && !taskWait(task, plan, now)) {
     const from = Math.max(task.idle, since) + IDLE_WAIT_MS
     if (now >= from) return of(`idle:${c.s.at}:${since}`, `The ${c.step.holder} stopped before saying it is done`, from)
   }

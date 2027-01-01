@@ -1,0 +1,71 @@
+import { expect, it } from 'vitest'
+import { IDLE_WAIT_MS, stallOf, taskWait } from '../shared/pm/blocked'
+import { github } from '../shared/pm/examples'
+import { prWaitOf, type PrState } from '../shared/pm/mechanic'
+import type { Run, Task } from '../shared/pm/run'
+import { planSteps, type StepState } from '../shared/pm/steps'
+import { taskAgents } from '../shared/pm/taskAgents'
+
+// github / simple: todo, work (worker), pr, review (reviewer), merge (github.merge), done.
+const plan = planSteps(github, { type: 'simple' })
+const MIN = 60_000, now = 100 * MIN
+const at = (i: number, more: Partial<StepState> = {}): StepState => ({ at: i, started: true, since: 1000, told: 1000, proofs: {}, rounds: {}, ...more })
+const task = (more: Partial<Task> = {}): Task =>
+  ({ id: 'CO-1', project: 'CO', title: 'Fix', description: '', type: 'simple', state: 'working', step: at(1), run: 'w', idle: 2000, createdAt: 1, ...more })
+const check = (status: string, conclusion = '') => ({ name: 'test', status, conclusion })
+const pr = (more: Partial<PrState> = {}): PrState => ({ url: 'https://github.com/acme/example/pull/7', baseRefName: 'main', headRefOid: 'abc', statusCheckRollup: [check('IN_PROGRESS')], ...more })
+const reviewed = pr({ statusCheckRollup: [check('COMPLETED', 'SUCCESS')], reviewDecision: 'REVIEW_REQUIRED' })
+const read = (t: Task, p: PrState, when = now): Task => ({ ...t, prWait: prWaitOf(t, p, 'abc', when) })
+
+it('a wait keeps when it began while it is read again, and starts anew for another reason', () => {
+  const ci = read(task(), pr())
+  expect(taskWait(ci, plan, now)).toEqual({ kind: 'ci', since: now })
+  // Read again at once: nothing to save. Later: confirmed for longer, same start.
+  expect(read(ci, pr(), now + MIN).prWait).toBe(ci.prWait)
+  const later = read(ci, pr(), now + 4 * MIN)
+  expect(taskWait(later, plan, now + 8 * MIN)).toEqual({ kind: 'ci', since: now })
+  expect(taskWait(read(later, reviewed, now + 5 * MIN), plan, now + 5 * MIN)).toEqual({ kind: 'review', since: now + 5 * MIN })
+  // No longer confirmed: over.
+  expect(taskWait(ci, plan, now + 5 * MIN)).toBeUndefined()
+})
+
+it('a PR with something to fix, merged or at another commit waits for nothing', () => {
+  const green = [check('COMPLETED', 'SUCCESS')]
+  for (const p of [
+    pr({ statusCheckRollup: green }), pr({ statusCheckRollup: [check('IN_PROGRESS'), check('COMPLETED', 'FAILURE')] }),
+    pr({ reviewDecision: 'CHANGES_REQUESTED' }), pr({ mergeStateStatus: 'DIRTY' }), pr({ merged: true }), pr({ headRefOid: 'def' }),
+    pr({ statusCheckRollup: green, mergeStateStatus: 'BLOCKED' }),
+  ]) expect(prWaitOf(task(), p, 'abc', now), JSON.stringify(p)).toBeUndefined()
+})
+
+it('a resting agent whose PR waits is not stalled; one that must act, or whose wait is over, is', () => {
+  for (const p of [pr(), reviewed]) {
+    const waits = read(task(), p)
+    expect(stallOf(waits, plan, now)).toBeUndefined()
+    expect(stallOf(waits, plan, now + 5 * MIN)?.cause).toBe('idle:1:1000')
+    expect(stallOf({ ...waits, prWait: undefined }, plan, now)?.cause).toBe('idle:1:1000')
+  }
+  // Sent back by the review: its push's checks may run, but no review is waited for.
+  const fixing = task({ step: at(1, { backFrom: 'review' }) })
+  expect(stallOf(read(fixing, pr()), plan, now)).toBeUndefined()
+  expect(stallOf(read(fixing, reviewed), plan, now)).toBeDefined()
+  // Read at another step, attempt or run.
+  const waits = read(task(), pr())
+  expect(stallOf({ ...waits, run: 'w2' }, plan, now)).toBeDefined()
+  expect(stallOf({ ...waits, step: at(1, { since: 3000, told: 3000 }) }, plan, 3000 + IDLE_WAIT_MS + now)).toBeDefined()
+})
+
+it('only the task\'s own worker shows the wait, and not while the user or an agent must act', () => {
+  const run = (id: string, more: Partial<Run> = {}): Run => ({ id, task: 'CO-1', role: 'worker', program: 'claude', model: 'm', machine: '', worktree: '/w', branch: 'b', instructions: '/i', terminal: id, attempt: 1, state: 'running', startedAt: 1, ...more })
+  const runs = [run('old', { state: 'ended' }), run('w', { startedAt: 2 }), run('r', { role: 'reviewer' })]
+  const waiting = (t: Task, when = now) => Object.entries(taskAgents([t], runs, () => plan, id => id, when)).filter(([k, a]) => a.waiting && !k.includes('#')).map(([k, a]) => [k, a.waiting!.kind])
+  const merging = task({ step: at(4) })
+  expect(waiting(read(merging, pr()))).toEqual([['w', 'ci']])
+  expect(waiting(read(merging, pr()), now + 5 * MIN)).toEqual([])
+  for (const step of [at(4, { yourTurn: { reason: 'user', badge: 'Merge' } }), at(4, { agent: { kind: 'ci-to-agent', at: 1 } }), at(3)])
+    expect(waiting(read(task({ step }), pr())), JSON.stringify(step)).toEqual([])
+  expect(waiting({ ...read(merging, pr()), state: 'waiting', waitKind: 'question' })).toEqual([])
+  // Its review waits its turn on the reviewer's account, then the reviewer has it.
+  expect(waiting(task({ step: at(3, { told: undefined }), reviewWait: 'codex' }))).toEqual([['w', 'review']])
+  expect(waiting(task({ step: at(3), reviewWait: 'codex' }))).toEqual([])
+})

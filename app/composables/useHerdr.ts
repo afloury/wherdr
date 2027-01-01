@@ -76,6 +76,8 @@ export const socketWake = ref(0)
 // server and follow the user (shared/settings.ts, useSyncedSettings.ts); the
 // others stay on this device.
 export const showCounters = syncedRef('showCounters', flag.read(true), flag.write)
+// Home's Waiting group (useTaskAgents.ts paneWait).
+export const showWaiting = syncedRef('showWaiting', flag.read(false), flag.write)
 export const showQuotas = syncedRef('showQuotas', flag.read(true), flag.write)
 
 if (import.meta.client) {

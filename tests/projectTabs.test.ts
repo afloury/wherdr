@@ -78,6 +78,7 @@ describe('tab counts', () => {
     { base: '', group: 'working' as const },
     { base: 'laptop', group: 'blocked' as const },
     { base: 'devbox', group: 'ready' as const },
+    { base: 'devbox', group: 'waiting' as const },
   ]
   const coordinators = [
     { tabMachines: null, group: 'ready' as const }, // Alfred
@@ -87,15 +88,15 @@ describe('tab counts', () => {
   const tab = (pick: string) => tabCounts(rows, coordinators, barMachineSelection(pick, groups))
 
   it('counts the rows and coordinators the tab shows, a waiting coordinator in Your turn', () => {
-    expect(tab(BAR_ALL)).toEqual({ blocked: 2, working: 2, ready: 2 })
-    expect(tab('*group:personal')).toEqual({ blocked: 2, working: 2, ready: 1 })
-    expect(tab('*group:work')).toEqual({ blocked: 0, working: 1, ready: 2 })
-    expect(tab('laptop')).toEqual({ blocked: 1, working: 0, ready: 1 })
+    expect(tab(BAR_ALL)).toEqual({ blocked: 2, working: 2, waiting: 1, ready: 2 })
+    expect(tab('*group:personal')).toEqual({ blocked: 2, working: 2, waiting: 0, ready: 1 })
+    expect(tab('*group:work')).toEqual({ blocked: 0, working: 1, waiting: 1, ready: 2 })
+    expect(tab('laptop')).toEqual({ blocked: 1, working: 0, waiting: 0, ready: 1 })
   })
 
   it('a tab badge is its counters total', () => {
-    expect(countsTotal(tab(BAR_ALL))).toBe(6)
-    expect(countsTotal(tab('*group:work'))).toBe(3)
+    expect(countsTotal(tab(BAR_ALL))).toBe(7)
+    expect(countsTotal(tab('*group:work'))).toBe(4)
   })
 
   // docs/home.md (States): the counters are the list's rows, plus Alfred and the running coordinators (WHR-912).
@@ -107,14 +108,14 @@ describe('tab counts', () => {
       { base: 'devbox', group: 'ready' as const, offline: true }, // no card
     ]
     const alfred = [{ tabMachines: null, group: 'ready' as const }]
-    expect(tabCounts(listed, alfred, null)).toEqual({ blocked: 0, working: 2, ready: 1 })
-    expect(tabCounts(listed, alfred, ['laptop'])).toEqual({ blocked: 0, working: 1, ready: 1 })
-    expect(tabCounts(listed, alfred, ['devbox'])).toEqual({ blocked: 0, working: 1, ready: 1 })
+    expect(tabCounts(listed, alfred, null)).toEqual({ blocked: 0, working: 2, waiting: 0, ready: 1 })
+    expect(tabCounts(listed, alfred, ['laptop'])).toEqual({ blocked: 0, working: 1, waiting: 0, ready: 1 })
+    expect(tabCounts(listed, alfred, ['devbox'])).toEqual({ blocked: 0, working: 1, waiting: 0, ready: 1 })
     // A worker and its reviewer on two machines: one row on each machine's tab, one on both.
     const split = [{ ...listed[0]!, base: 'devbox' }, listed[1]!]
-    expect(tabCounts(split, [], ['devbox'])).toEqual({ blocked: 0, working: 1, ready: 0 })
-    expect(tabCounts(split, [], ['laptop'])).toEqual({ blocked: 0, working: 0, ready: 1 })
-    expect(tabCounts(split, [], null)).toEqual({ blocked: 0, working: 1, ready: 0 })
+    expect(tabCounts(split, [], ['devbox'])).toEqual({ blocked: 0, working: 1, waiting: 0, ready: 0 })
+    expect(tabCounts(split, [], ['laptop'])).toEqual({ blocked: 0, working: 0, waiting: 0, ready: 1 })
+    expect(tabCounts(split, [], null)).toEqual({ blocked: 0, working: 1, waiting: 0, ready: 0 })
   })
 })
 

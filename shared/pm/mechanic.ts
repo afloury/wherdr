@@ -11,6 +11,7 @@ import { isProtected, type ResolvedGuards } from './guards'
 import { NOT_PUSHED, mergeGoesOn } from './mergeQueue'
 import { DEFAULT_ROUNDS, WORKERS_ERROR, sendBackTo, waitsToMerge, type PlannedStep } from './steps'
 import { linkedMerge, type Task } from './run'
+import { waitPlace } from './blocked'
 import { blockOf } from './selfFix'
 
 export interface PrState extends PrInfo { mergeStateStatus?: string }
@@ -74,6 +75,20 @@ function redChecks(pr: PrState) {
 // running: its checks have not all finished (a finished run is news for rechecks).
 export const ciOf = (pr: PrState | undefined, head: string | undefined): NonNullable<Task['ci']> | undefined =>
   pr && head && !pr.merged ? { head, red: pr.headRefOid === head && redChecks(pr).length > 0, ...(checksRun(pr) ? { running: true as const } : {}) } : undefined
+
+// What the PR waits on at the task's commit: its running checks, else a review GitHub requires.
+// None once something is to fix (a failed check, changes requested, a conflict). The same wait
+// keeps when it began, and the same object while it is not worth saving again.
+const WAIT_LEASE_MS = 5 * 60_000
+export function prWaitOf(task: Task, pr: PrState | undefined, head: string | undefined, now: number): Task['prWait'] {
+  if (!pr || !head || pr.merged || pr.headRefOid !== head || pr.mergeStateStatus === 'DIRTY' || pr.reviewDecision === 'CHANGES_REQUESTED') return
+  if (pr.statusCheckRollup?.some(c => (c.conclusion && !GREEN.includes(c.conclusion)) || ['ERROR', 'FAILURE'].includes(c.state ?? ''))) return
+  const kind = checksRun(pr) ? 'ci' : pr.reviewDecision === 'REVIEW_REQUIRED' ? 'review' : undefined
+  if (!kind) return
+  const was = task.prWait, place = waitPlace(task), same = was?.kind === kind && was.head === head && now < was.until
+  if (same && was.place === place && was.until - now > WAIT_LEASE_MS / 2) return was
+  return { kind, since: same ? was.since : now, head, place, until: now + WAIT_LEASE_MS }
+}
 
 // How long a task's PR read may serve before GitHub is asked again (WHR-796,
 // as sheprd's refresh pace, Apache-2.0, idea only): each tick while checks run,

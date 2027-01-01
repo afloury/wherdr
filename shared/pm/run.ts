@@ -32,6 +32,11 @@ export type TaskOrigin = 'user' | 'coordinator' | 'automation' | 'mission' | 'we
 // origin: the issue or PR the task was added from (githubLink.ts), never the task's own PR.
 export interface TaskLink { label: string, url: string, origin?: true }
 
+// What a resting worker waits on outside wherdr, and since when: its PR's checks or a review.
+export interface AgentWait { kind: 'ci' | 'review', since: number }
+// Read at this commit, step and run (place); a wait no later read confirms ends at `until`.
+export interface PrWait extends AgentWait { head: string, place: string, until: number }
+
 export interface Task {
   id: string // <project key>-<n>
   project: string
@@ -49,6 +54,7 @@ export interface Task {
   mech?: Record<string, number> // the engine's mechanical moves made (key → when): never twice
   stateRan?: Partial<Record<StateEvent, number>> // the state changes seen (onState.ts), each once: when
   ci?: { head: string, red: boolean, running?: true } // its PR's CI at the task's commit, as the engine last read it
+  prWait?: PrWait // what its PR waits on, as the engine last read it (blocked.ts taskWait)
   prBase?: { base: string, commits?: number } // its PR's base and commit count, as the engine last read them: kept once done
   queue?: number // its place in its project's merge queue (mergeQueue.ts), 1: merging now
   queueOut?: string // why it stepped out of the queue's line (a conflict, its checks, its agent's work)

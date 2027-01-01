@@ -2,14 +2,17 @@
 // task it works on and its role there. Rows stay herdr-core's own (one per
 // pane, its own status and group); this only names them.
 import type { PlannedStep } from './steps'
-import type { Run, Task } from './run'
+import type { AgentWait, Run, Task } from './run'
+import { taskWorker } from './attempts'
+import { taskWait } from './blocked'
 
 // dev: the worker on its step; fix: the worker sent back (review, red CI,
 // a failed action, the user); catch-up: the worker merging the base.
 export type AgentRole = 'dev' | 'review' | 'fix' | 'catch-up'
 // reserve: a reviewer kept between rounds, not reviewing now. step: its task's
 // started step (its id: work, review…), for the coordinator row's chips.
-export interface TaskAgent { task: string, shown: string, title: string, role: AgentRole, reserve?: true, step?: string }
+// waiting: what the task's worker waits on outside wherdr (Home's Waiting group).
+export interface TaskAgent { task: string, shown: string, title: string, role: AgentRole, reserve?: true, step?: string, waiting?: AgentWait }
 
 // The engine's own sends to the worker during a later step (pmMechanic.ts logs `<move>: <result>`).
 const SENT = /^(catch-up|ci-to-agent): (sent to the agent|started the worker again)/
@@ -31,7 +34,7 @@ export const labelKey = (task: string, role: string) => `${task}#${role}`
 // Every running agent of a task, by its herdr-core address; and each role a
 // task ever ran, by its labels (labelKey), for a terminal whose address or run
 // changed (re-attached after a core restart, resumed after a crash).
-export function taskAgents(tasks: Task[], runs: Run[], planOf: (t: Task) => PlannedStep[], shownOf: (id: string) => string): Record<string, TaskAgent> {
+export function taskAgents(tasks: Task[], runs: Run[], planOf: (t: Task) => PlannedStep[], shownOf: (id: string) => string, now = Date.now()): Record<string, TaskAgent> {
   const out: Record<string, TaskAgent> = {}
   const byId = new Map(tasks.map(t => [t.id, t]))
   for (const run of runs) {
@@ -39,7 +42,8 @@ export function taskAgents(tasks: Task[], runs: Run[], planOf: (t: Task) => Plan
     // A done task whose agents all ended has no row.
     if (!task || (task.step?.done && run.state === 'ended')) continue
     const plan = planOf(task), step = task.step?.started ? plan[task.step.at]?.id : undefined
-    const agent = { task: task.id, shown: shownOf(task.id), title: task.title, ...agentRole(task, plan, run), ...(step ? { step } : {}) }
+    const waiting = run.role === 'worker' && run.state === 'running' && taskWorker(runs, task) === run ? taskWait(task, plan, now) : undefined
+    const agent = { task: task.id, shown: shownOf(task.id), title: task.title, ...agentRole(task, plan, run), ...(step ? { step } : {}), ...(waiting ? { waiting } : {}) }
     out[labelKey(task.id, run.role)] = agent
     if (run.terminal && run.state !== 'ended') out[run.terminal] = agent
   }

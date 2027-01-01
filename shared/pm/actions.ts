@@ -48,7 +48,7 @@ export const RATE_PROBE = `gh api graphql -f query='{rateLimit{used remaining re
 // herdr-core returns no stderr.
 const IN = `cd "$1" || exit 1; shift; _e=$(mktemp) || exit 1; trap 'rm -f "$_e"' EXIT;`
 // What a PR read gives the engine (prInfo): the branch's open PR, or the linked one.
-const PR_FIELDS = 'url,baseRefName,headRefOid,mergeStateStatus,statusCheckRollup,files,additions,deletions,commits'
+const PR_FIELDS = 'url,baseRefName,headRefOid,mergeStateStatus,statusCheckRollup,files,additions,deletions,commits,reviewDecision'
 // Does merged PR head $p hold HEAD ($h)? A head pushed from elsewhere is fetched first.
 const HOLDS = `{ [ "$p" = "$h" ] || { git cat-file -e "$p^{commit}" 2>/dev/null || git fetch -q origin "$p" 2>/dev/null; git merge-base --is-ancestor "$h" "$p" 2>/dev/null; }; }`
 const CLEAN = `[ -z "$(git status --porcelain)" ] || { echo "uncommitted changes: commit them, then say you are done"; exit ${CODE.SEND_BACK}; };`
@@ -364,7 +364,7 @@ export interface Check { name?: string, context?: string, status?: string, concl
 // merged: no PR open, this one of the branch is merged already and holds the
 // task's commit; stray: merged, but at a head without the task's commit.
 // commits: the open PR's, for their count.
-export interface PrInfo { url: string, baseRefName: string, headRefOid: string, mergeStateStatus?: string, statusCheckRollup?: Check[], merged?: boolean, stray?: boolean, files?: { path: string }[], additions?: number, deletions?: number, commits?: unknown[] }
+export interface PrInfo { url: string, baseRefName: string, headRefOid: string, mergeStateStatus?: string, statusCheckRollup?: Check[], reviewDecision?: string | null, merged?: boolean, stray?: boolean, files?: { path: string }[], additions?: number, deletions?: number, commits?: unknown[] }
 
 // SCRIPT.prInfo's output: the commit on the first line, the PRs on the last
 // JSON line (a stderr line may come after it). Unreadable: undefined.
@@ -387,7 +387,7 @@ export function prBatchQuery(n: number) {
   const vars = Array.from({ length: n }, (_, i) => `,$b${i}:String!`).join('')
   const prs = Array.from({ length: n }, (_, i) => `p${i}:pullRequests(headRefName:$b${i},states:OPEN,first:1,orderBy:{field:CREATED_AT,direction:DESC}){nodes{...f}}`).join(' ')
   return `query($owner:String!,$name:String!${vars}){repository(owner:$owner,name:$name){${prs}}}
-fragment f on PullRequest{url baseRefName headRefOid mergeStateStatus additions deletions baseRef{target{oid}} files(first:100){nodes{path}} commits(first:100){nodes{commit{oid}}} tip:commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){nodes{...on StatusContext{context state} ...on CheckRun{name status conclusion}}}}}}}}`
+fragment f on PullRequest{url baseRefName headRefOid mergeStateStatus reviewDecision additions deletions baseRef{target{oid}} files(first:100){nodes{path}} commits(first:100){nodes{commit{oid}}} tip:commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){nodes{...on StatusContext{context state} ...on CheckRun{name status conclusion}}}}}}}}`
 }
 type Nodes<T> = { nodes?: (T | null)[] } | null | undefined
 interface GqlPr extends Omit<PrInfo, 'files' | 'commits' | 'statusCheckRollup'> {

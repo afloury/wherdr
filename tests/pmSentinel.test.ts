@@ -100,6 +100,33 @@ describe('engine liveness', () => {
     expect(calls).toEqual(['batch WH-1', 'batch WH-2'])
   })
 
+  it('a worker resting while its PR\'s checks run is not nudged; it gets its 5 minutes once they end', async () => {
+    let status = 'IN_PROGRESS'
+    const url = 'https://github.com/acme/example/pull/7'
+    const { store, deps, at, log } = await setup(() => ({ code: 0, text: `abc\n${JSON.stringify([{ url, baseRefName: 'v3', headRefOid: 'abc', mergeStateStatus: 'BLOCKED', statusCheckRollup: [{ name: 'ci', status, conclusion: status === 'COMPLETED' ? 'SUCCESS' : '' }] }])}` }))
+    await at('WH-2', { state: 'waiting', waiting: 'asked' })
+    const MIN = 60_000, t0 = Date.now(), sent: string[] = []
+    const t = (await store.task('WH-1'))!
+    // Seen stalled once before, long ago: that clock does not run during the wait.
+    await at('WH-1', { step: { ...t.step!, at: 1, since: t0, told: t0 }, links: [{ label: 'PR', url }], stalls: { [`idle:1:${t0}`]: { since: t0 - 60 * MIN, nudged: t0 } } })
+    const call = async (method: string, p: Record<string, unknown>) => {
+      if (method === 'terminal.send') sent.push(String(p.text))
+      return method === 'terminal.get' ? { state: 'live', status: { state: 'idle' } } : deps.call(method, p)
+    }
+    const resting = { ...deps, call } as PmLaunchDeps
+    for (let m = 0; m <= 40; m++) await mechanicTick(resting, t0 + m * MIN)
+    expect((await store.task('WH-1'))!.prWait).toMatchObject({ kind: 'ci', since: t0 })
+    expect((await log('WH-1')).filter(l => l.startsWith('stalled'))).toEqual([])
+    status = 'COMPLETED'
+    for (let m = 41; m <= 45; m++) await mechanicTick(resting, t0 + m * MIN)
+    expect((await log('WH-1')).filter(l => l.startsWith('stalled'))).toEqual([])
+    expect(sent.filter(s => s.includes('Your step still waits'))).toEqual([])
+    for (let m = 46; m <= 47; m++) await mechanicTick(resting, t0 + m * MIN)
+    // Then nudged once like any other stall, not restarted for the nudge from before.
+    expect((await log('WH-1')).filter(l => /stalled|nudged/.test(l))).toEqual(['stalled: The worker stopped before saying it is done', 'nudged the worker'])
+    expect(sent.filter(s => s.includes('Your step still waits'))).toHaveLength(1)
+  })
+
   it('gives back a spent merge move once, backs off, and wakes the coordinator once', async () => {
     const { store, deps, at } = await setup()
     await at('WH-2', { state: 'waiting', waiting: 'asked' })
