@@ -8,7 +8,7 @@
 // at once, not here. Pure: the engine's pass records what it reads (task.ci,
 // task.idle, task.stalls), the board computes from it.
 import { durationMs, type PlannedStep } from './steps'
-import { followsPr, linkedMerge, prLink, prUrl, type AgentWait, type Task } from './run'
+import { followsPr, prUrl, waitPr, type AgentWait, type Task } from './run'
 import { recovering } from './incident'
 
 // Red CI sent to the agent, still red on that same commit, no other engine move.
@@ -41,12 +41,6 @@ export const WAIT_LEASE_MS = 5 * 60_000
 // Where a PR was read from: a wait says nothing of another step, attempt or run.
 export const waitPlace = (task: Task) => [task.step?.at, task.step?.since, task.run].join(':')
 
-// Is this still the task's PR: the one its merge step or its worker linked, else the branch's.
-function samePr(task: Task, plan: PlannedStep[], pr: string) {
-  const follows = followsPr(plan, task.step!), link = follows ? linkedMerge(plan, task.step!) : prLink(task)
-  return link ? prUrl(link) === prUrl(pr) : follows
-}
-
 // What the task's worker rests for, as the engine last read it: its PR's checks or review (prWaitOf),
 // or its turn in the reviewer account's queue. Not when something is the agent's or the user's to do.
 export function taskWait(task: Task, plan: PlannedStep[], now: number): AgentWait | undefined {
@@ -56,7 +50,10 @@ export function taskWait(task: Task, plan: PlannedStep[], now: number): AgentWai
     const seen = task.reviewWaitAt ?? 0, since = c.s.since ?? 0
     return task.reviewWait && c.s.told !== c.s.since && seen >= since && now < seen + WAIT_LEASE_MS ? { kind: 'review', since } : undefined
   }
-  if (!w || now >= w.until || w.place !== waitPlace(task) || !samePr(task, plan, w.pr)) return
+  if (!w || now >= w.until || w.place !== waitPlace(task)) return
+  // Still the task's PR; its branch's only while none is recorded.
+  const pr = waitPr(plan, { ...task, step: c.s })
+  if (pr ? pr !== prUrl(w.pr) : !followsPr(plan, c.s)) return
   // Sent back with something to fix: no review is waited for until the agent says it is done.
   if (w.kind === 'review' && (c.s.backFrom || c.s.fix)) return
   if (c.step.action?.kind === 'github.merge' || (c.step.holder === 'worker' && awaitsHolder(task, plan))) return { kind: w.kind, since: w.since }

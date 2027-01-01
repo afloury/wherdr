@@ -30,10 +30,10 @@ describe('engine liveness', () => {
 
   // Two tasks at their merge step; prInfo(branch) answers each task's PR read.
   // batch(branches): the batched read's answer (SCRIPT.prBatch), when given; head: the worktrees' commit.
-  async function setup(prInfo: (branch: string) => { code: number, text: string } = () => ({ code: 1, text: '' }), batch?: (branches: string[]) => string, head = '') {
+  async function setup(prInfo: (branch: string) => { code: number, text: string } = () => ({ code: 1, text: '' }), batch?: (branches: string[]) => string, head = '', template = flow) {
     const store = createPmStore(dir)
     await store.setEnabled(true)
-    await store.saveTemplate(flow)
+    await store.saveTemplate(template)
     await store.addProject({ key: 'WH', machine: 'm1', path: '/home/u/wh', template: 'flow' }, async (_m, p) => p)
     const out = (code: number, text: string) => ({ code, stdout: Buffer.from(text).toString('base64') })
     let n = 0
@@ -164,6 +164,35 @@ describe('engine liveness', () => {
     // Over at once, or 5 min after the last answer: then its 5 minutes, and one nudge.
     await tick(41, 52)
     expect((await stalls()).slice(2)).toEqual(['stalled: The worker stopped before saying it is done', 'nudged the worker'])
+  })
+
+  it.each([false, true])('a worker resting after the PR step: the PR that step recorded is followed, not a newer one of the branch (batched: %s)', async (batched) => {
+    const steps = flow.taskTypes.simple!.steps, NEWER = 'https://github.com/acme/example/pull/8', RUNS = [{ name: 'ci', status: 'IN_PROGRESS' }]
+    const one = (url: string, checks: object[]) => ({ url, baseRefName: 'v3', headRefOid: 'abc', mergeStateStatus: 'BLOCKED', statusCheckRollup: checks })
+    for (const [mine, newer, stalled] of [[[], RUNS, true], [RUNS, [], false]] as const) {
+      const reads: string[][] = []
+      const { store, deps, at, log } = await setup(undefined, batched ? branches => JSON.stringify({ data: { repository: Object.fromEntries(branches.map((_, i) => [`p${i}`, { nodes: [{ url: NEWER, baseRefName: 'v3', headRefOid: 'abc', mergeStateStatus: 'BLOCKED', tip: { nodes: [{ commit: { statusCheckRollup: { contexts: { nodes: [...newer] } } } }] } }] }])) } }) : undefined, 'abc', { ...flow, taskTypes: { simple: { steps: [...steps.slice(0, 3), { ...steps[1]!, id: 'polish' }, ...steps.slice(3)] } } })
+      await at('WH-2', { state: 'waiting', waiting: 'asked' })
+      const t0 = Date.now(), t = (await store.task('WH-1'))!
+      await at('WH-1', { step: { ...t.step!, at: 3, since: t0, told: t0, proofs: { pr: { link: PR_URL } } } })
+      const call = async (method: string, p: Record<string, unknown>) => {
+        const argv = p.argv as string[] | undefined
+        if (method === 'terminal.get') return { state: 'live', status: { state: 'idle' } }
+        if (argv?.[2]?.includes('gh pr list') && argv.some(a => a.endsWith('WH-1'))) {
+          reads.push(argv.slice(-2))
+          return { code: 0, stdout: Buffer.from(`abc\n${JSON.stringify([one(NEWER, [...newer]), one(PR_URL, [...mine])])}`).toString('base64') }
+        }
+        return deps.call(method, p)
+      }
+      for (let m = 0; m <= 12; m++) await mechanicTick({ ...deps, call } as PmLaunchDeps, t0 + m * 60_000)
+      expect((await log('WH-1')).some(l => l.startsWith('stalled'))).toBe(stalled)
+      expect((await store.task('WH-1'))!.prWait?.pr).toBe(stalled ? undefined : PR_URL)
+      // Its checks running, read each minute whatever the newer one does.
+      if (!stalled) expect(reads).toHaveLength(13)
+      expect(reads[0]).toEqual([PR_URL, 'base'])
+      await fs.rm(dir, { recursive: true, force: true })
+      await fs.mkdir(dir)
+    }
   })
 
   it('a worker that rests after a quiet PR\'s checks began: its PR is read at once', async () => {

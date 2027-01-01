@@ -302,18 +302,20 @@ it('a worker that rests while its PR waits has not finished; a completed step, a
   const worker = plan.findIndex(s => s.holder === 'worker'), merge = plan.findIndex(s => s.action?.kind === 'github.merge')
   await store.saveRun({ id: 'w', task: task.id, role: 'worker', terminal: 't9', program: 'claude', state: 'running', startedAt: 1 } as never)
   await store.saveRun({ id: 'r', task: task.id, role: 'reviewer', terminal: 't8', program: 'claude', state: 'running', startedAt: 1 } as never)
-  // Its turn began `began` minutes after its step; sent: pushed or not, once its hold is over.
-  const sent = async (at: number, kind: 'ci' | 'review', o: { terminal?: string, began?: number, ends?: number, more?: Partial<Task> } = {}) => {
+  // Its turn began `began` minutes after its step, and its finish was held at `held`; sent: pushed or not, once its hold is over.
+  const sent = async (at: number, kind: 'ci' | 'review', o: { terminal?: string, began?: number, held?: number, ends?: number, more?: Partial<Task> } = {}) => {
     const send = vi.fn(async () => {}), since = now
     const t: Task = { ...task, state: 'working', run: 'w', links: [{ label: 'PR', url: PR }], step: { at, started: true, since, told: since, proofs: {}, rounds: {} } }
     await store.saveTask({ ...t, prWait: { kind, since, pr: PR, head: 'abc', place: waitPlace(t), until: now + (o.ends ?? 5) * MIN }, ...o.more })
-    holdFinish(task.id, send, now, now + (o.began ?? 0.1) * MIN, o.terminal ?? 't9')
-    await decisionsTick(store, async () => {}, async () => true, now + FINISH_HOLD_MS)
+    holdFinish(task.id, send, now + (o.held ?? 0) * MIN, now + (o.began ?? 0.1) * MIN, o.terminal ?? 't9')
+    await decisionsTick(store, async () => {}, async () => true, now + Math.max(0, o.held ?? 0) * MIN + FINISH_HOLD_MS)
     return send.mock.calls.length
   }
   expect([await sent(worker, 'ci'), await sent(worker, 'review'), await sent(merge, 'review')]).toEqual([0, 0, 0])
-  // The turn that reported the step before; a reviewer's; a wait that ended; no wait.
-  expect(await sent(merge, 'ci', { began: -1 })).toBe(1)
+  // The turn that reported the step before, whoever holds the next one (ended before or after that
+  // one began), or begun at a time not known; a reviewer's; a wait that ended; no wait.
+  for (const at of [worker, merge]) for (const o of [{ began: -1, held: -0.5 }, { began: -1, held: 0.1 }, { began: -now / MIN }])
+    expect(await sent(at, 'ci', o), JSON.stringify([at, o])).toBe(1)
   expect(await sent(merge, 'ci', { terminal: 't8' })).toBe(1)
   expect(await sent(worker, 'ci', { ends: 1 })).toBe(1)
   expect(await sent(worker, 'ci', { more: { prWait: undefined } })).toBe(1)

@@ -96,14 +96,14 @@ export const holdFinish = (task: string, send: () => Promise<unknown>, at = Date
   if (!told(task, since)) held.push({ task, at, since, send, terminal })
 }
 // Asked as it is sent: its worker only rests while its PR's checks or a review run (taskWait), nothing is finished.
-// A reviewer's finish, or a turn begun before the step that waits (the work it reported), is told.
+// A reviewer's finish, or a turn begun before the step that waits (the work it reported, whoever holds
+// the next step) or at a time not known, is told.
 export async function finishRests(store: Pick<PmStore, 'task' | 'runs' | 'projects' | 'workflow'>, f: Held, now: number) {
   const task = f.terminal ? await store.task(f.task) : null
-  if (!task?.step || taskWorker(await store.runs(), task)?.terminal !== f.terminal) return false
+  if (!task?.step || f.since < (task.step.since ?? 0) || taskWorker(await store.runs(), task)?.terminal !== f.terminal) return false
   const p = (await store.projects()).find(x => x.key === task.project), t = p && await store.workflow(p.key)
   if (!p || !t) return false
-  const plan = taskPlan(t, task, p)
-  return !!taskWait(task, plan, now) && (plan[task.step.at]?.holder === 'worker' || f.since >= (task.step.since ?? 0))
+  return !!taskWait(task, taskPlan(t, task, p), now)
 }
 // The finishes of turns begun up to at (a needs-human said then): a later turn's stays.
 export const dropFinishes = (task: string, at: number) => { held = held.filter(f => f.task !== task || f.since > at) }

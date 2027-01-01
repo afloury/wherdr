@@ -14,7 +14,7 @@ import { inMergeQueue, mergeAfterWake, mergeOrder, ordinal, queueOut } from '../
 import { awaitsHolder, forgetIdle, taskWait } from '../../shared/pm/blocked'
 import { MODEL_REFUSED, modelRefusal } from '../../shared/pm/refusal'
 import { caughtUpSettled, onEvent, reviewedCommit, waitsToMerge, type PlannedStep, type StepEvent } from '../../shared/pm/steps'
-import { LABEL, followsPr, hookGuards, isLoginPrompt, refusedModelOf, linkedMerge, linkedPr, prLink, taskPlan, trustKeys, waitOf, type LabelledTerminal, type PermissionAsk, type Run, type Task } from '../../shared/pm/run'
+import { LABEL, followsPr, hookGuards, isLoginPrompt, refusedModelOf, linkedMerge, linkedPr, prLink, taskPlan, trustKeys, waitOf, waitPr, type LabelledTerminal, type PermissionAsk, type Run, type Task } from '../../shared/pm/run'
 import { taskRun, taskWorker } from '../../shared/pm/attempts'
 import { PATH_SETUP } from './coreCreate'
 import { NOTIFY_SETTLE_MS } from './env'
@@ -608,7 +608,9 @@ async function followTask(deps: PmLaunchDeps, task: Task, projects: Project[], r
     prSeen.delete(task.id)
     facts.task = task = await noteLimit(store, task, undefined)
   } else if (readsPr(task, plan)) {
-    const r = await readPr(task, run, sh, now, linkedMerge(plan, task.step!))
+    // The PR its steps recorded is the one it waits on, also beside a newer one of its branch.
+    const merges = linkedMerge(plan, task.step!), waits = waitPr(plan, { ...task, step: task.step! })
+    const r = await readPr(task, run, sh, now, merges ?? waits, merges || !waits ? undefined : 'beside')
     const info = r.code === 0 ? readPrInfo(r.out) : undefined
     // Its action ran or started while the PR was read: this copy is old, the next tick follows it.
     if (await changed(deps, task)) return
@@ -630,7 +632,7 @@ async function followTask(deps: PmLaunchDeps, task: Task, projects: Project[], r
     // Kept for the board: a task is stalled only while its CI is still red (pm/blocked.ts).
     const ci = ciOf(facts.pr, facts.head)
     if (ci && (ci.head !== task.ci?.head || ci.red !== task.ci?.red || !!ci.running !== !!task.ci?.running)) facts.task = task = (await store.updateTask(task.id, x => ({ ...x, ci }))) ?? task
-    facts.task = task = await notePrWait(store, task, plan, facts.pr, facts.head, r.at, now)
+    facts.task = task = await notePrWait(store, task, plan, waits ? linkedPr(info.prs, waits) : facts.pr, facts.head, r.at, now)
     const seen = prNow(facts.pr, requiredChecks(plan))
     if (seen) prSeen.set(task.id, seen)
     else prSeen.delete(task.id)
@@ -690,31 +692,35 @@ async function noteLimit(store: PmStore, task: Task, until: number | undefined):
 // that found the PR unchanged (print); group: its project and machine, whose
 // base tips (tips) say when a base moved; quiet: a base read whose newest PR is
 // not the linked one, never a merge step's. Its pace is the linked PR's; that one
-// not found, a quiet one whatever the newest PR does.
+// not found, a quiet one whatever the newest PR does. Read beside the branch's PR: the
+// pace of whichever of the two is due first.
 type Read = { at: number, until: number, mark: string, r: ShellResult, print: string, same: number, group?: string, base?: string, quiet?: boolean }
 const prReads = new Map<string, Read>()
 const tips = new Map<string, string>()
 const markOf = (task: Task, run: Run) => JSON.stringify([task.step, task.log?.at(-1), run.id, run.worktree, run.branch, prLink(task)])
 const fresh = (last: Read | undefined, task: Task, run: Run, now: number) =>
   !!last && last.mark === markOf(task, run) && (last.at === now || (now < last.until && last.at >= (task.idle ?? 0) && (last.quiet || !task.step?.agent)))
-function keepRead(task: Task, run: Run, r: ShellResult, now: number, group?: string, baseOf?: string) {
+function keepRead(task: Task, run: Run, r: ShellResult, now: number, group?: string, link?: string, mode?: ReadMode) {
   const info = r.code === 0 ? readPrInfo(r.out) : undefined
   if (!info) return void prReads.delete(task.id)
-  const pr = baseOf ? linkedPr(info.prs, baseOf) : info.prs[0], last = prReads.get(task.id)
-  const print = JSON.stringify([info.head, pr?.url, pr?.headRefOid, pr?.mergeStateStatus, pr?.reviewDecision, pr?.baseRefName, pr?.merged, (pr?.statusCheckRollup ?? []).map(c => [c.name || c.context, c.status, c.conclusion, c.state])])
+  const linked = mode && linkedPr(info.prs, link), pr = mode === 'base' ? linked : info.prs[0], last = prReads.get(task.id)
+  const read = linked && linked !== pr ? [pr, linked] : [pr]
+  const print = JSON.stringify([info.head, read.map(x => [x?.url, x?.headRefOid, x?.mergeStateStatus, x?.reviewDecision, x?.baseRefName, x?.merged, (x?.statusCheckRollup ?? []).map(c => [c.name || c.context, c.status, c.conclusion, c.state])])])
   const same = last?.print === print ? last.same + 1 : 0
-  const quiet = !!baseOf && (!pr || pr !== info.prs[0])
+  const quiet = mode === 'base' && (!pr || pr !== info.prs[0])
   // A PR that waits is read again before that wait ends (WAIT_LEASE_MS), however long it is unchanged.
-  const pace = prPace(pr, info.head, Math.random(), { queue: task.queue, queueOut: task.queueOut, same: prWaitOf(task, pr, info.head, now) ? 0 : same, quiet: !!baseOf && !pr })
+  const pace = Math.min(...read.map(x => prPace(x, info.head, Math.random(), { queue: task.queue, queueOut: task.queueOut, same: prWaitOf(task, x, info.head, now) ? 0 : same, quiet: mode === 'base' && !x })))
   prReads.set(task.id, { at: now, until: now + pace, mark: markOf(task, run), r, print, same, group: group ?? last?.group, base: pr?.baseRefName, quiet })
 }
 // link: the PR its worker linked, which its merge step merges (linkedMerge);
-// mode base: read for the branch line and what the PR waits on. at: when GitHub answered.
-async function readPr(task: Task, run: Run, sh: Seen['sh'], now: number, link?: string, mode?: 'base'): Promise<ShellResult & { at: number }> {
+// mode base: read for the branch line and what the PR waits on; beside: the branch's PR, and the
+// linked one after it when it is another. at: when GitHub answered.
+type ReadMode = 'base' | 'beside'
+async function readPr(task: Task, run: Run, sh: Seen['sh'], now: number, link?: string, mode?: ReadMode): Promise<ShellResult & { at: number }> {
   const last = prReads.get(task.id)
   if (fresh(last, task, run, now) && (mode || !last!.quiet)) return { ...last!.r, at: last!.at }
-  const r = await sh(SCRIPT.prInfo, [run.worktree, run.branch, ...(link ? [link] : []), ...(mode ? [mode] : [])])
-  keepRead(task, run, r, now, undefined, mode && link)
+  const r = await sh(SCRIPT.prInfo, [run.worktree, run.branch, ...(link ? [link] : []), ...(mode ? ['base'] : [])])
+  keepRead(task, run, r, now, undefined, link, mode)
   return { ...r, at: now }
 }
 
@@ -735,7 +741,7 @@ async function prefetchPrs(deps: PmLaunchDeps, tasks: Task[], projects: Project[
     let on: string | undefined
     try { on = runOn(deps, run) } catch { continue }
     const key = `${on ?? ''}|${task.project}`, g = groups.get(key) ?? { sh: actionShell(deps, on), all: [] }
-    g.all.push({ task, run, link: linkedMerge(plan, task.step) })
+    g.all.push({ task, run, link: waitPr(plan, { ...task, step: task.step }) })
     groups.set(key, g)
   }
   for (const [key, g] of groups) {
@@ -753,7 +759,7 @@ async function batchPrs(sh: Seen['sh'], key: string, part: Due[], now: number) {
   const prs = r?.code === 0 ? readPrBatch(r.out, part.length) : undefined
   for (const [j, { task, run, link }] of part.entries()) {
     const found = prs?.[j]
-    // Not the PR its worker linked: readPr looks for that one.
+    // Not the PR its steps recorded: readPr looks for that one.
     if (!found || (link && !linkedPr([found], link))) continue
     const h = await sh(SCRIPT.head, [run.worktree]).catch(() => null)
     if (h?.code !== 0) continue

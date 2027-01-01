@@ -156,6 +156,10 @@ export const linkedMerge = (plan: PlannedStep[], s: Pick<StepState, 'at' | 'proo
   plan[s.at]?.action?.kind === 'github.merge' && !plan.slice(0, s.at).some(opensPr) ? taskPr(plan.slice(0, s.at), s) : undefined
 // The engine follows its PR: an earlier step opened it, or it is at the merge of a linked one.
 export const followsPr = (plan: PlannedStep[], s: Pick<StepState, 'at' | 'proofs'>) => plan.slice(0, s.at).some(opensPr) || !!linkedMerge(plan, s)
+// The PR whose checks and review the task waits on: once the engine follows its PR, the one its steps
+// recorded, before that the one its worker linked. None recorded: its branch's, once followed.
+export const waitPr = (plan: PlannedStep[], t: Pick<Task, 'links'> & { step: StepState }) =>
+  followsPr(plan, t.step) ? prUrl(taskPr(plan, t.step) ?? '') : prLink(t)
 
 export interface TaskLogEntry { at: number, by: string, text: string }
 export type SpecNote = TaskLogEntry

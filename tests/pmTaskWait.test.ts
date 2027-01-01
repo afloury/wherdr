@@ -41,6 +41,21 @@ it('a wait says nothing of another PR, and starts anew on another run or step', 
     expect(read(t, p, now + MIN).prWait).toMatchObject({ since: now + MIN })
 })
 
+it('after a github.pr step, the PR that step recorded is the one waited on; none recorded, the branch\'s', () => {
+  const OTHER = 'https://github.com/acme/example/pull/8'
+  // A worker's step after the PR step, and the merge.
+  const after = [...plan.slice(0, 3), { ...plan[1]!, id: 'polish' }, ...plan.slice(3)]
+  for (const i of [3, after.findIndex(s => s.action?.kind === 'github.merge')]) {
+    const t = (link?: string) => task({ links: [], step: at(i, { proofs: link ? { pr: { link: `${link}/files` } } : {} }) })
+    const waits = read(t(URL), pr())
+    expect(taskWait(waits, after, now)?.kind).toBe('ci')
+    expect(taskWait({ ...waits, step: t(OTHER).step }, after, now)).toBeUndefined()
+    expect(taskWait({ ...waits, step: t().step }, after, now)?.kind).toBe('ci')
+  }
+  const other = read(task({ links: [], step: at(3, { proofs: { pr: { link: URL } } }) }), pr({ url: OTHER }))
+  expect(stallOf(other, after, now)?.cause).toBe('idle:3:1000')
+})
+
 it('a wait is dated from when it was seen: a kept read or an old queue place confirms nothing', () => {
   const waits = read(task(), reviewed)
   for (let m = 1; m <= 9; m++) expect(read(waits, reviewed, now).prWait).toBe(waits.prWait)
