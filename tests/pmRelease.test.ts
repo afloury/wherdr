@@ -8,6 +8,7 @@ import { sessionNow, startTask, type PmLaunchDeps } from '../server/utils/pmLaun
 import { releaseIdle, reviveWorker, wakeReleased } from '../server/utils/pmRelease'
 import { chatPolled, forgetTalk, userWrote } from '../server/utils/pmTalk'
 import { advanceTick } from '../server/utils/pmAdvance'
+import { userStep } from '../server/utils/pmBoard'
 import { mechanicTick, noteIdle } from '../server/utils/pmMechanic'
 import { forgetMemory } from '../server/utils/pmMemory'
 import { askAgentFix } from '../server/utils/pmFix'
@@ -23,6 +24,7 @@ const task = (over: Partial<Task> = {}): Task => ({
   step: { ...initialState(), started: true, at: 1, since: 5, told: 5 }, ...over,
 })
 const yourTurn = (t = task()) => ({ ...t, step: { ...t.step!, at: 4, yourTurn: { reason: 'action' as const, badge: 'Merge: guarded' } } })
+const room = 'Waits for room (Home first): standard (≈3.4 GB) fits nowhere — m1: 1.0 GB free'
 
 describe('the release rules', () => {
   it('counts idle time only while the task waits for the user and no agent works', () => {
@@ -80,7 +82,6 @@ describe('the release rules', () => {
     // A task waiting to start needs the memory: the grace is cut, the plain 10 minutes apply.
     expect(releaseDue(idle, RELEASE_IDLE_MS, { at: said, open: true }, true)).toBe('cut')
     expect(releaseDue(idle, RELEASE_IDLE_MS - 1, { open: true }, true)).toBe(false)
-    const room = 'Waits for room (Home first): standard (≈3.4 GB) fits nowhere — m1: 1.0 GB free'
     expect(roomWanted([{ state: 'todo', held: room }], 'm1')).toBe(true)
     expect(roomWanted([{ state: 'todo', held: room, machine: 'm2' }], 'm1')).toBe(false)
     expect(roomWanted([{ state: 'todo', held: 'paused by the pace' }, { state: 'working', held: room }], 'm1')).toBe(false)
@@ -139,10 +140,10 @@ describe('release and restart on the server', () => {
   beforeEach(async () => { dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pm-release-')) })
   afterEach(() => fs.rm(dir, { recursive: true, force: true }))
 
-  async function setup() {
+  async function setup(template = wherdr) {
     const store = createPmStore(dir)
     await store.setEnabled(true)
-    await store.saveTemplate(wherdr)
+    await store.saveTemplate(template)
     await store.addProject({ key: 'WH', machine: 'm1', path: '/home/u/wh', template: 'wherdr' }, async (_m, p) => p)
     await store.addTask({ project: 'WH', title: 'Fix it', type: 'simple' })
     const calls: [string, Record<string, unknown>][] = [], files: Record<string, string> = {}
@@ -157,15 +158,74 @@ describe('release and restart on the server', () => {
         return { code: 0, stdout: '' }
       }
       if (method === 'terminal.run') return { address: `m1/t${calls.filter(c => c[0] === 'terminal.run').length}` }
-      if (method === 'terminal.list') return { terminals: [{ address: 'm1/t1', labels: {}, state: 'running', status: { state: 'idle' } }] }
+      if (method === 'terminal.list') return { terminals: (await store.runs()).filter(r => r.state === 'running').map(r => ({ address: r.terminal, labels: {}, state: 'running', status: { state: 'idle' } })) }
       if (['terminal.get', 'terminal.kill', 'terminal.label', 'terminal.send'].includes(method)) return { state: 'running' }
       throw new Error(`unexpected ${method}`)
     }
     const deps = { call, store, machines: () => [{ key: 'm1', label: 'm1', local: false, status: 'online' }], launchWatchMs: 0 } as unknown as PmLaunchDeps
     await startTask(deps, 'WH-1')
-    await store.saveTask(yourTurn((await store.task('WH-1'))!))
+    if (template === wherdr) await store.saveTask(yourTurn((await store.task('WH-1'))!))
     return { store, calls, files, deps }
   }
+
+  async function awaitingInspection(keepWorker?: boolean) {
+    const template = structuredClone(wherdr)
+    template.taskTypes.simple!.steps.splice(2, 0,
+      { id: 'inspect', column: 'Review', ends: 'user', userLabel: 'Accept the layout', keepWorker },
+      { id: 'schedule', column: 'Review', ends: 'user', userLabel: 'Confirm the date' })
+    const { store, calls, deps } = await setup(template)
+    const t = (await store.task('WH-1'))!
+    const plan = planSteps(template, { type: 'simple' })
+    const { state } = onEvent(plan, t.step!, { kind: 'report', from: 'worker' }, 1)
+    await store.saveTask({ ...t, step: state })
+    expect(plan[state.at]?.id).toBe('inspect')
+    return { store, calls, deps, plan, t }
+  }
+
+  it('releases the worker at the same manual step by default', async () => {
+    const { store, deps, t } = await awaitingInspection()
+    await releaseIdle(deps, 0)
+    expect(await releaseIdle(deps, RELEASE_IDLE_MS)).toEqual([t.id])
+    expect(await store.runs()).toMatchObject([{ state: 'ended', endedBy: 'released' }])
+  })
+
+  it('releases an idle reviewer without ending the worker kept for the user', async () => {
+    const { store, calls, deps } = await awaitingInspection(true)
+    const worker = (await store.runs())[0]!
+    await store.saveRun({ ...worker, id: 'r-review', role: 'reviewer', terminal: 'm1/review' })
+    await releaseIdle(deps, 0)
+    await releaseIdle(deps, RELEASE_IDLE_MS)
+    expect(calls.filter(c => c[0] === 'terminal.kill')).toEqual([['terminal.kill', { terminal: 'm1/review' }]])
+    const runs = await store.runs()
+    expect(runs.find(r => r.id === worker.id)?.state).toBe('running')
+    expect(runs.find(r => r.id === 'r-review')).toMatchObject({ state: 'ended', endedBy: 'released' })
+  })
+
+  it('keeps the worker through idle and room pressure only until the user approves the opted-in step', async () => {
+    const { store, calls, deps, plan, t } = await awaitingInspection(true)
+    expect(await releaseIdle(deps, 0)).toEqual([])
+    const later = 24 * 60 * 60_000
+    expect(await releaseIdle(deps, later)).toEqual([])
+
+    const other = await store.addTask({ project: 'WH', title: 'Next task', type: 'simple' })
+    await store.saveTask({ ...other, machine: 'm1', held: room })
+    userWrote('m1/t1', later)
+    try {
+      expect(await releaseIdle(deps, later + RELEASE_IDLE_MS)).toEqual([])
+      expect(calls.some(c => c[0] === 'terminal.kill')).toBe(false)
+      expect(await store.runs()).toMatchObject([{ state: 'running', terminal: 'm1/t1' }])
+
+      const approved = await userStep(deps, t.id)
+      expect(plan[approved.step!.at]?.id).toBe('schedule')
+      // The next wait has no opt-in: room pressure cuts the conversation grace.
+      expect(await releaseIdle(deps, later + RELEASE_IDLE_MS + 1)).toEqual([])
+      expect(await releaseIdle(deps, later + 2 * RELEASE_IDLE_MS + 1)).toEqual([t.id])
+      expect(calls.filter(c => c[0] === 'terminal.kill')).toEqual([['terminal.kill', { terminal: 'm1/t1' }]])
+      expect(await store.runs()).toMatchObject([{ state: 'ended', endedBy: 'released' }])
+    } finally {
+      forgetTalk('m1/t1')
+    }
+  })
 
   it('follows the project\'s setting, read at each pass: a longer limit waits, a change applies at once, never keeps', async () => {
     const { store, deps } = await setup()

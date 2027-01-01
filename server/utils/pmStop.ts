@@ -54,11 +54,11 @@ export async function pauseForRoom(deps: PmLaunchDeps, id: string, why: string, 
 
 // Ends the task's agents through herdr-core, one log line each; the worktree,
 // the branch and the files stay. `why`: added to the line ("after 10 minutes idle").
-export async function endAgents(deps: Pick<PmLaunchDeps, 'store' | 'call'> & Parameters<typeof noteSession>[0], task: Task, endedBy: 'stopped' | 'released', why = '', extra: Partial<Run> = {}): Promise<Task> {
+export async function endAgents(deps: Pick<PmLaunchDeps, 'store' | 'call'> & Parameters<typeof noteSession>[0], task: Task, endedBy: 'stopped' | 'released', why = '', { keepWorker, ...extra }: { keepWorker?: boolean, idleLimit?: Run['idleLimit'] } = {}): Promise<Task> {
   const { store } = deps
   let saved = task
   // An omp worker's session is only readable while it runs: noted on each before the worker is picked.
-  const live = await Promise.all((await store.runs()).filter(x => x.task === task.id && x.state !== 'ended').map(x => noteSession(deps, x)))
+  const live = await Promise.all((await store.runs()).filter(x => x.task === task.id && x.state !== 'ended' && !(keepWorker && x.role === 'worker')).map(x => noteSession(deps, x)))
   for (const r of ownLast(live, [task])) {
     const err = r.terminal ? await killTerminal(deps, r.terminal).then(() => '', (e: Error) => e.message) : ''
     await store.saveRun({ ...r, state: 'ended', endedBy, ...(endedBy === 'released' ? { endedAt: Date.now() } : {}), ...extra })

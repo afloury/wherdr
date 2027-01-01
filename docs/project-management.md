@@ -2899,7 +2899,21 @@ A task under *Your turn* (a step you end, a merge only you may do, a failure)
 keeps its agents only for a while: once they have been idle for 10 minutes
 (or the time set in the project's *Release idle agents after*, General tab:
 from 1 minute to 7 days, or *Never*), wherdr ends them to free the machine's memory. The worktree, the branch and
-the files stay, and the card shows the task as before. When the task needs an
+the files stay, and the card shows the task as before. A step of yours may keep
+the worker instead: `"keepWorker": true` (off by default), only on a manual
+`ends: "user"` step, with no action and no holder or `holder: "none"`:
+
+```json
+{ "id": "qa", "column": "Review", "ends": "user", "keepWorker": true }
+```
+
+While the task waits for you at that step, its existing worker is not ended,
+even when its machine needs room. There is no time limit, so it holds its
+memory as long as you take, and tasks waiting for room may keep waiting. This
+ends when the task leaves the step (you approve it or send it back). Stopping
+the task, a crash or a restart work as usual.
+
+When the task needs an
 agent again (you send it back, a merge finds a conflict, CI goes red, new
 commits need a review), wherdr starts the worker or the reviewer again in the
 same worktree, with a note on where the work stands. The task's log says when
