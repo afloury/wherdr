@@ -134,24 +134,27 @@ describe('Codex', () => {
     expect(items.filter(item => item.role === 'tool').map(item => item.toolPending))
       .toEqual([undefined, undefined, undefined, undefined])
   })
-  it('tracks local shell completion from matching execution events or a function result', () => {
+  it('tracks local shell completion and failure from matching execution events or a function result', () => {
     const call = (ids: object) => JSON.stringify({ type: 'response_item', payload: {
       type: 'local_shell_call', status: 'completed', action: { type: 'exec', command: ['pwd'] }, ...ids,
     } })
-    const completed = (id: string, source = 'agent') => JSON.stringify({ type: 'event_msg', payload: {
-      type: 'item_completed', item: { type: 'CommandExecution', source, id, status: 'failed', exit_code: 1 },
+    const completed = (id: string, source = 'agent', outcome: object = { status: 'failed' }) => JSON.stringify({ type: 'event_msg', payload: {
+      type: 'item_completed', item: { type: 'CommandExecution', source, id, ...outcome },
     } })
     const result = JSON.stringify({ type: 'response_item', payload: {
       type: 'function_call_output', call_id: 'legacy', output: '/work/demo',
     } })
     const lines = [
       completed('a'), call({ call_id: 'a' }), call({ call_id: 'b', id: 'item-b' }), call({ id: 'legacy' }),
-      completed('item-b'), completed('b', 'user_shell'), completed('b'), result,
+      completed('item-b'), completed('b', 'user_shell'), completed('b', 'agent', { status: 'completed', exit_code: 1 }), result,
     ]
-    const pending = (count: number) => parseLines(lines.slice(0, count).join('\n'), 'codex').map(item => item.toolPending)
+    const parsed = (count: number) => parseLines(lines.slice(0, count).join('\n'), 'codex')
+    const pending = (count: number) => parsed(count).map(item => item.toolPending)
     expect(pending(6)).toEqual([false, true, true])
     expect(pending(7)).toEqual([false, false, true])
     expect(pending(8)).toEqual([false, false, false])
+    expect(parsed(6).map(item => item.error)).toEqual([true, undefined, undefined])
+    expect(parsed(8).map(item => item.error)).toEqual([true, true, undefined])
   })
   it('compte les images', () => {
     const img = items.find(i => i.images)!

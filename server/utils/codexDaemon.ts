@@ -66,12 +66,12 @@ export function codexHistoryItems(entries: Entry[]): ChatItem[] {
     } else if (item.type === 'commandExecution') {
       // The user's own "!command" is not an agent call.
       const toolPending = item.source === 'userShell' ? undefined : agentToolPending(item.status, completed || item.exitCode != null || item.durationMs != null)
-      result.push({ role: 'tool', name: 'shell', text: clip(item.command || '', 300), ts, error: item.exitCode != null && item.exitCode !== 0, toolPending })
+      result.push({ role: 'tool', name: 'shell', text: clip(item.command || '', 300), ts, error: item.status === 'failed' || (item.exitCode != null && item.exitCode !== 0), toolPending })
     } else if (item.type === 'mcpToolCall' || item.type === 'dynamicToolCall') {
       const hasResult = item.type === 'mcpToolCall' ? item.result != null || Boolean(item.error)
         : typeof item.success === 'boolean' || Array.isArray(item.contentItems)
       const toolPending = agentToolPending(item.status, completed || hasResult)
-      result.push({ role: 'tool', name: item.tool || 'tool', text: clip(JSON.stringify(item.arguments ?? {}), 300), ts, error: Boolean(item.error) || item.success === false, toolPending })
+      result.push({ role: 'tool', name: item.tool || 'tool', text: clip(JSON.stringify(item.arguments ?? {}), 300), ts, error: item.status === 'failed' || Boolean(item.error) || item.success === false, toolPending })
     } else if (item.type === 'fileChange') {
       const toolPending = agentToolPending(item.status, completed)
       result.push({ role: 'tool', name: 'apply_patch', text: clip((item.changes || []).map(c => c.path).join(', '), 300), ts, error: item.status === 'failed', toolPending })

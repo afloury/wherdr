@@ -140,6 +140,10 @@ describe('Codex daemon history', () => {
       expect(item?.toolPending).toBe(pending)
     }
   })
+  it.each(['commandExecution', 'mcpToolCall', 'dynamicToolCall'])('flags a %s that reports failure only through its status', type => {
+    const [item] = codexHistoryItems([{ item: { id: 'action', type, status: 'failed' } }])
+    expect(item?.error).toBe(true)
+  })
   it('uses recorded completion or terminal results when a status is not available', () => {
     const cases: Entry[] = [
       { item: { id: 'shell', type: 'commandExecution', exitCode: 0 } },

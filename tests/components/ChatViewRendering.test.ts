@@ -7,6 +7,7 @@ import { lightboxSet, lightboxSrc } from '~/composables/useUi'
 import { conversationNotices, conversationToolActions, herdrState } from '~/composables/useHerdr'
 import type { ChatItem, Pane } from '#shared/types'
 import { parseLines } from '../../server/utils/transcripts'
+import { codexHistoryItems } from '../../server/utils/codexDaemon'
 import ompErrors from '../fixtures/omp-errors.jsonl?raw'
 import devinAtif from '../fixtures/devin-atif-v1.7-real.json'
 import { parseDevin } from '../../server/utils/devinTranscripts'
@@ -339,6 +340,37 @@ describe('conversation rendering', () => {
       await nextTick()
       expect(w.find('.compact-tool').exists()).toBe(false)
       expect(w.find('.tools').text()).toBe(full)
+    } finally { w.unmount() }
+  })
+
+  it('marks Codex failures in Compact and keeps them in None from either reader', async () => {
+    const idle: Pane = { ...pane, agent: 'codex', status: 'idle' }
+    herdrState.value = { ok: true, workspaces: [], panes: [idle] }
+    const call = (id: string) => ({ type: 'response_item', payload: {
+      type: 'local_shell_call', call_id: id, action: { type: 'exec', command: ['npm', id] },
+    } })
+    const done = (id: string, outcome: object) => ({ type: 'event_msg', payload: {
+      type: 'item_completed', item: { type: 'CommandExecution', source: 'agent', id, ...outcome },
+    } })
+    const lines = [
+      done('lint', { status: 'failed' }), call('lint'),
+      call('test'), done('test', { exit_code: 1 }),
+      call('build'), done('build', { status: 'completed', exit_code: 0 }),
+    ]
+    items = [
+      ...parseLines(lines.map(line => JSON.stringify(line)).join('\n'), 'codex'),
+      ...codexHistoryItems([{ item: { id: 'check', type: 'commandExecution', command: 'npm check', status: 'failed' } }]),
+    ]
+    conversationToolActions.value = 'compact'
+    const w = await mountSuspended(ChatView, { props: { pane: idle, localQueued: [] } })
+    try {
+      await expect.poll(() => w.findAll('.compact-tool').length).toBe(4)
+      expect(w.findAll('.compact-tool.err')).toHaveLength(3)
+      conversationToolActions.value = 'none'
+      await nextTick()
+      const text = w.get('.chat').text()
+      for (const command of ['npm lint', 'npm test', 'npm check']) expect(text).toContain(command)
+      expect(text).not.toContain('npm build')
     } finally { w.unmount() }
   })
 

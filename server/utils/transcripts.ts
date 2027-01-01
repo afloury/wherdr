@@ -836,25 +836,30 @@ function onlyOwnLabels(text: string, images: number): boolean {
 
 type CodexToolEvent =
   | { type: 'call', id: string, item: ChatItem, local: boolean }
-  | { type: 'shell-completed', id: string }
+  | { type: 'shell-completed', id: string, failed: boolean }
   | { type: 'output', id: string, ref?: string, images: number }
 
 function codexToolMatcher() {
   const calls = new Map<string, ChatItem>()
-  // A paginated rollout can record completion before the raw local shell call.
-  const localShells = new Map<string, ChatItem | null>()
+  // A paginated rollout can record completion before the raw local shell call:
+  // until then, the entry only says whether the command failed.
+  const localShells = new Map<string, ChatItem | boolean>()
   return (event: CodexToolEvent) => {
     const { id } = event
     if (event.type === 'call') {
       const { item, local } = event
       // A response item's status describes model output, not tool execution.
-      item.toolPending = !local || localShells.get(id) !== null
+      const early = local ? localShells.get(id) : undefined
+      item.toolPending = typeof early !== 'boolean'
+      if (early === true) item.error = true
       calls.set(id, item)
       if (local) localShells.set(id, item)
     } else if (event.type === 'shell-completed') {
       const call = localShells.get(id)
-      if (call) call.toolPending = false
-      else localShells.set(id, null)
+      if (typeof call === 'object') {
+        call.toolPending = false
+        if (event.failed) call.error = true
+      } else localShells.set(id, event.failed || call === true)
     } else {
       const call = calls.get(id)
       if (!call) return
@@ -888,8 +893,9 @@ export function parseCodex(lines: Lines, record?: (event: CodexToolEvent, line: 
       if (event?.type === 'turn_aborted' && event.reason === 'interrupted') {
         items.push({ role: 'system', text: 'Interrupted', ts: d.timestamp || null })
       } else if (event?.type === 'item_completed' && event.item?.type === 'CommandExecution') {
-        const { id, source } = event.item
-        if (typeof id === 'string' && id && source === 'agent') toolEvent({ type: 'shell-completed', id }, li)
+        const { id, source, status, exit_code: exit } = event.item
+        const failed = status === 'failed' || (typeof exit === 'number' && exit !== 0)
+        if (typeof id === 'string' && id && source === 'agent') toolEvent({ type: 'shell-completed', id, failed }, li)
       }
       continue
     }
