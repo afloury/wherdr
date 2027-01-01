@@ -237,9 +237,14 @@ global.
 
 Off by default. With *Show memory and CPU usage on coordinators* on, *Usage history*, under that
 switch, keeps the memory and CPU of each coordinator and task, with its machine, for 7, 14 or 30
-days. The usage window then has **Now** and **History**: what used the most memory or CPU over 24
-hours, 7 days or 30 days (when more than 7 are kept), in every project. Tap a coordinator's figures,
-then **History**; a coordinator with nothing running shows **History** in place of its figures.
+days. The usage window then has **Now** and **History**, over 24 hours, 7 days or 30 days (when more
+than 7 are kept). Tap a coordinator's figures, then **History**; a coordinator with nothing running
+shows **History** in place of its figures.
+
+**History** charts the memory and CPU of one coordinator or task, average and peak, above the list of
+what used the most memory or CPU in every project: it opens on the opened coordinator, and you tap
+one in the list to chart it. Point at a chart, or use the left and right arrow keys, to read a time.
+A break in the line is a time with no reading (not running, or could not be read), never zero.
 
 wherdr saves the figures it already reads once a minute, as one average and one peak every 5
 minutes, in `DATA_DIR/usage-history/`: at most 2 MB a day (about 10 MB for 30 days with 30 agents

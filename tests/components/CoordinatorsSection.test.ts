@@ -30,7 +30,7 @@ registerEndpoint('/api/pm/coordinators', async () => { const v = views, h = held
 // Tasks to review's live list: unread (the server's counts) unless a test sets it.
 let handle: ToHandle[] | null = null
 registerEndpoint('/api/pm/usage', () => ({ total: { mb: 2560, offline: ['laptop'] }, lines: [{ machine: 'host', mb: 512, cores: 0.04 }, { task: 'CO-1', title: 'Add a page', role: 'worker', machine: 'host', mb: 2048 }, { task: 'CO-1', title: 'Add a page', role: 'reviewer', machine: 'laptop', offline: true }], apart: [{ name: 'builder', machine: 'host', mb: 100 }] }))
-registerEndpoint('/api/pm/usage-history', () => ({ from: 0, to: 1, top: [] }))
+registerEndpoint('/api/pm/usage-history', () => ({ from: 0, to: 1, step: 300_000, top: [], points: [] }))
 registerEndpoint('/api/pm/handle', () => { if (!handle) throw createError({ statusCode: 503 }); return handle })
 registerEndpoint('/api/pm/coordinator-start', { method: 'POST', handler: async (e) => { posts.push(await readBody(e)); return { terminal: 'host/t9' } } })
 registerEndpoint('/api/pm/project-update', { method: 'POST', handler: async (e) => { posts.push({ update: await readBody(e) }); return {} } })

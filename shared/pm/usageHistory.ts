@@ -6,7 +6,12 @@ import type { SettingsMap } from '../settings'
 const MIN = 60_000, DAY = 1440 * MIN
 // The time one saved line covers.
 export const USAGE_INTERVAL = 5 * MIN
-export const USAGE_RANGES = { '24h': { ms: DAY }, '7d': { ms: 7 * DAY }, '30d': { ms: 30 * DAY } } as const
+// The periods: how far back, and the time each of the chart's points covers.
+export const USAGE_RANGES = {
+  '24h': { ms: DAY, step: USAGE_INTERVAL },
+  '7d': { ms: 7 * DAY, step: 30 * MIN },
+  '30d': { ms: 30 * DAY, step: 120 * MIN },
+} as const
 export type UsageRange = keyof typeof USAGE_RANGES
 
 // The days to keep, a choice under Show memory and CPU usage on coordinators: 0, none, unless chosen.
@@ -29,6 +34,12 @@ export interface UsageTop {
   cpuHours?: number
 }
 
-// GET /api/pm/usage-history?range=24h|7d|30d
+// From `at` to `to`, without a break. A time with no reading has no point: a gap, never a zero.
+// A step with a break inside has a point on each side of it, so two points join only when the
+// next starts where this one ends. A time with memory but no CPU reading has its own points, without cores.
+export interface UsagePoint { at: number, to: number, mb: number, mbPeak: number, cores?: number, coresPeak?: number }
+
+// GET /api/pm/usage-history?range=24h|7d|30d[&id=ID&machine=NAME]
 // top: everything read in the period, in every project, highest memory peak first.
-export interface UsageHistory { from: number, to: number, top: UsageTop[] }
+// points: the asked id's on that machine, in time order; none without one.
+export interface UsageHistory { from: number, to: number, step: number, top: UsageTop[], points: UsagePoint[] }

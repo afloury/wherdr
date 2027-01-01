@@ -66,7 +66,7 @@ const figures = (u: UsageLine | UsageTotal) => (u.mb === undefined && u.offline 
   <AppSheet v-model:open="open" :title="tl(`${name} · Usage`)">
     <div class="usage" data-testid="usage-sheet">
       <SettingsChoice v-if="usageHistoryDaysSetting" v-model="view" class="usage-view" :label="tl('Usage')" :items="views" />
-      <LazyUsageHistory v-if="view === 'history'" />
+      <LazyUsageHistory v-if="view === 'history'" :key="project" :project="project" />
       <template v-else-if="!detail && !error">
         <USkeleton v-for="i in 3" :key="i" class="usage-skel" />
       </template>

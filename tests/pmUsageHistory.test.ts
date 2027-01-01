@@ -70,7 +70,7 @@ describe('recording', () => {
     h.tick(T0 + 6 * MIN, 0)
     h.record(T0 + 6 * MIN, [line('DEMO-2', 300)])
     await h.close()
-    expect(await h.read('24h')).toEqual({ from: T0 - DAY, to: T0, top: [] })
+    expect(await h.read('24h', 'DEMO', 'host-a')).toEqual({ from: T0 - DAY, to: T0, step: 5 * MIN, top: [], points: [] })
     expect(JSON.parse(fs.readFileSync(file(), 'utf8')).t).toBe(T0)
   })
 
@@ -138,10 +138,68 @@ describe('reading', () => {
     const after = open()
     after.record(T0 + 4 * MIN, [line('DEMO', 1100, 120)], MIN)
     clock = T0 + 5 * MIN
-    const expected = [{ mb: 300, mbPeak: 1100, cores: 0.88, coresPeak: 2, cpuHours: 210 / 3600 }]
-    expect((await after.read('24h')).top).toMatchObject(expected)
-    await after.close()
-    expect((await after.read('24h')).top).toMatchObject(expected)
+    const expected = { mb: 300, mbPeak: 1100, cores: 0.88, coresPeak: 2 }
+    for (const saved of [false, true]) {
+      if (saved) await after.close()
+      const r = await after.read('24h', 'DEMO', 'host-a')
+      expect(r.top).toMatchObject([{ ...expected, cpuHours: 210 / 3600 }])
+      expect(r.points).toEqual([{ at: T0, to: clock, ...expected }])
+    }
+  })
+
+  it('averages by looks and measured seconds and keeps peaks for each step', async () => {
+    const first = T0 - 120 * MIN
+    seed(0, ...Array.from({ length: 24 }, (_, i) => entry(first + i * 5 * MIN, [
+      i ? ['DEMO', 100, 110, 1, 30, 60, 0.5] : ['DEMO', 400, 500, 3, 240, 120, 3],
+    ])).reverse())
+    const h = open(30)
+    for (const [range, minutes, count, mb, cores] of [
+      ['24h', 5, 24, 400, 2], ['7d', 30, 4, 213, 0.93], ['30d', 120, 1, 135, 0.62],
+    ] as const) {
+      const r = await h.read(range, 'DEMO', 'host-a')
+      expect(r.step).toBe(minutes * MIN)
+      expect(r.points).toHaveLength(count)
+      expect(r.points[0]).toEqual({ at: first, to: first + r.step, mb, mbPeak: 500, cores, coresPeak: 3 })
+      expect(r.top).toMatchObject([{ mb: 135, mbPeak: 500, cores: 0.62, coresPeak: 3, cpuHours: 930 / 3600 }])
+    }
+  })
+
+  it.each([['7d', 25], ['30d', 115]] as const)('keeps gaps in %s and joins consecutive steps', async (range, gap) => {
+    const h = open(30), first = T0 - 5 * MIN, last = T0 + gap * MIN
+    h.record(first, [line('DEMO', 100), line('DEMO-1', 200)])
+    for (let t = T0; t < last; t += 5 * MIN) h.record(t, [line('DEMO-1', 200)])
+    h.record(last, [line('DEMO', 300), line('DEMO-1', 200)])
+    clock = last
+    const broken = (await h.read(range, 'DEMO', 'host-a')).points
+    expect(broken.map(p => [p.at, p.to])).toEqual([[first, T0], [last, last + 5 * MIN]])
+    const whole = (await h.read(range, 'DEMO-1', 'host-a')).points
+    expect(whole.map(p => [p.at, p.to])).toEqual([[first, T0], [T0, last + 5 * MIN]])
+  })
+
+  it.each(['24h', '7d', '30d'] as const)('keeps a time with memory but no CPU apart over %s', async (range) => {
+    const h = open(30)
+    for (let i = 0; i < 15; i++) h.record(T0 + i * MIN, [line('DEMO-1', 300, i >= 5 && i < 10 ? undefined : 60)], MIN)
+    clock = T0 + 15 * MIN
+    expect((await h.read(range, 'DEMO-1', 'host-a')).points.map(p => [p.at, p.to, p.mb, p.cores])).toEqual([
+      [T0, T0 + 5 * MIN, 300, 1],
+      [T0 + 5 * MIN, T0 + 10 * MIN, 300, undefined],
+      [T0 + 10 * MIN, T0 + 15 * MIN, 300, 1],
+    ])
+  })
+
+  it('orders the unsaved interval inside a step without bridging a missing interval', async () => {
+    seed(0, entry(T0, [['DEMO', 300, 300, 1]]), entry(T0 - 10 * MIN, [['DEMO', 200, 200, 1]]))
+    const h = open()
+    h.record(T0 - 25 * MIN, [line('DEMO', 100)])
+    const r = await h.read('7d', 'DEMO', 'host-a')
+    expect(r.points.map(p => [p.at, p.to, p.mb])).toEqual([
+      [T0 - 25 * MIN, T0 - 20 * MIN, 100], [T0 - 10 * MIN, T0 - 5 * MIN, 200], [T0, T0 + 5 * MIN, 300],
+    ])
+    for (const [id, machine] of [[undefined, 'host-a'], ['DEMO-1', 'host-a'], ['DEMO', 'laptop']]) {
+      const other = await h.read('7d', id, machine)
+      expect(other.points).toEqual([])
+      expect(other.top).toEqual(r.top)
+    }
   })
 
   it.each(['unsaved', 'saved'])('counts measured processor seconds in %s partial intervals', async (how) => {

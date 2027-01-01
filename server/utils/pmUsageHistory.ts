@@ -20,12 +20,16 @@ function inner<K, V>(map: Map<K, Map<string, V>>, key: K) {
   if (!m) map.set(key, m = new Map())
   return m
 }
-function add(ids: Map<string, Sum>, id: string, mb: number, peak: number, n: number, secs: number, span: number, coresPeak: number) {
-  let s = ids.get(id)
-  if (!s) ids.set(id, s = { n: 0, mb: 0, peak: 0, secs: 0, span: 0, coresPeak: 0 })
-  s.n += n, s.mb += mb * n, s.peak = Math.max(s.peak, peak)
+function add<K>(map: Map<K, Sum>, key: K, mb: number, peak: number, n: number, secs: number, span: number, coresPeak: number) {
+  let s = map.get(key)
+  if (!s) map.set(key, s = { n: 0, mb: 0, peak: 0, secs: 0, span: 0, coresPeak: 0 })
+  s.n += n, s.mb += mb, s.peak = Math.max(s.peak, peak)
   s.secs += secs, s.span += span, s.coresPeak = Math.max(s.coresPeak, coresPeak)
 }
+const figures = (s: Sum) => ({
+  mb: Math.round(s.mb / s.n), mbPeak: Math.round(s.peak),
+  ...(s.span ? { cores: cents(s.secs / s.span), coresPeak: cents(s.coresPeak) } : {}),
+})
 const entryOf = (t: number, machines: Machines) => ({
   t,
   m: Object.fromEntries([...machines].map(([machine, ids]) => [machine, [...ids].map(([id, s]) => {
@@ -35,7 +39,7 @@ const entryOf = (t: number, machines: Machines) => ({
   })])),
 })
 
-function merge(total: Machines, entry: unknown, since: number, to: number) {
+function merge(total: Machines, entry: unknown, since: number, to: number, intervals: Map<number, Sum>, selectedId?: string, selectedMachine?: string) {
   const { t, m } = (entry ?? {}) as { t?: unknown, m?: unknown }
   if (!fine(t) || t % USAGE_INTERVAL || t < since || t > to || !m || typeof m !== 'object' || Array.isArray(m)) return
   for (const [machine, rows] of Object.entries(m)) {
@@ -45,7 +49,8 @@ function merge(total: Machines, entry: unknown, since: number, to: number) {
       const [id, mb, peak, n, secs = 0, span = 0, coresPeak = 0] = row
       if (typeof id !== 'string' || !id || !Number.isSafeInteger(n) || n <= 0 || !fine(mb) || !fine(peak)) continue
       if (row.length === 7 && (!fine(secs) || !fine(span) || !span || !fine(coresPeak))) continue
-      add(inner(total, machine), id, mb, peak, n, secs, span, coresPeak)
+      add(inner(total, machine), id, mb * n, peak, n, secs, span, coresPeak)
+      if (id === selectedId && machine === selectedMachine) add(intervals, t, mb * n, peak, n, secs, span, coresPeak)
     }
   }
 }
@@ -54,7 +59,7 @@ export interface UsageRecorder {
   tick: (at: number, keep: number) => void
   record: (at: number, readings: UsageReading[], ms?: number) => void
   close: () => Promise<void>
-  read: (range: UsageRange) => Promise<UsageHistory>
+  read: (range: UsageRange, id?: string, machine?: string) => Promise<UsageHistory>
 }
 
 export function createUsageHistory({ dir, now = Date.now }: { dir: string, now?: () => number }): UsageRecorder {
@@ -139,31 +144,45 @@ export function createUsageHistory({ dir, now = Date.now }: { dir: string, now?:
     write(Infinity)
     await queue
   }
-  async function read(range: UsageRange): Promise<UsageHistory> {
-    const to = now(), from = to - USAGE_RANGES[range].ms, top: UsageTop[] = []
-    if (!days) return { from, to, top }
+  async function read(range: UsageRange, id?: string, machine?: string): Promise<UsageHistory> {
+    const { ms, step } = USAGE_RANGES[range], to = now(), from = to - ms
+    const top: UsageTop[] = [], points: UsageHistory['points'] = []
+    if (!days) return { from, to, step, top, points }
     const since = Math.max(from, to - days * DAY)
     // Snapshot what isn't queued for disk yet.
     const unsaved = [...pending].map(([t, machines]) => entryOf(t, machines))
     return enqueue(async () => {
-      const total: Machines = new Map()
+      const total: Machines = new Map(), intervals = new Map<number, Sum>()
       for (let at = Math.floor(since / DAY) * DAY; at <= to; at += DAY) {
         const file = path.join(dir, `${dayOf(at)}.jsonl`)
+        intervals.clear()
         const text = await fs.readFile(file, 'utf8').catch(() => '')
         for (const line of text.split('\n')) {
           if (!line) continue
-          try { merge(total, JSON.parse(line), since, to) }
+          try { merge(total, JSON.parse(line), since, to, intervals, id, machine) }
           catch { /* torn or damaged */ }
         }
+        for (const e of unsaved) if (e.t >= at && e.t < at + DAY) merge(total, e, since, to, intervals, id, machine)
+        if (!intervals.size) continue
+        // Each UTC day starts a step. A missed interval, or CPU that starts or stops being read, also ends a run.
+        let first = 0, end = 0
+        for (const t of [...intervals.keys()].sort((a, b) => a - b)) {
+          const s = intervals.get(t)!
+          if (t !== end || t % step === 0 || !s.span !== !intervals.get(first)!.span) {
+            if (end) points.push({ at: first, to: end, ...figures(intervals.get(first)!) })
+            first = t
+          }
+          else add(intervals, first, s.mb, s.peak, s.n, s.secs, s.span, s.coresPeak)
+          end = t + USAGE_INTERVAL
+        }
+        points.push({ at: first, to: end, ...figures(intervals.get(first)!) })
       }
-      for (const entry of unsaved) merge(total, entry, since, to)
       for (const [machine, ids] of total) for (const [id, s] of ids) top.push({
         id, machine, ...(/-\d+$/.test(id) ? { task: true as const } : {}),
-        mb: Math.round(s.mb / s.n), mbPeak: Math.round(s.peak),
-        ...(s.span ? { cores: cents(s.secs / s.span), coresPeak: cents(s.coresPeak), cpuHours: s.secs / 3600 } : {}),
+        ...figures(s), ...(s.span ? { cpuHours: s.secs / 3600 } : {}),
       })
       top.sort((a, b) => b.mbPeak - a.mbPeak || a.id.localeCompare(b.id, 'en', { numeric: true }) || a.machine.localeCompare(b.machine))
-      return { from, to, top }
+      return { from, to, step, top, points }
     })
   }
   return { tick, record, close, read }
