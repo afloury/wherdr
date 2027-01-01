@@ -2,7 +2,9 @@
 // notification type (shared/notificationRules.ts), or nothing.
 import { askedLines } from '../../shared/askedLines'
 import type { NotificationEvent } from '../../shared/notificationRules'
-import { LABEL } from '../../shared/pm/run'
+import { LABEL, taskPlan } from '../../shared/pm/run'
+import { taskWorker } from '../../shared/pm/attempts'
+import { taskWait } from '../../shared/pm/blocked'
 import type { CoordinatorRecord, PmStore } from './pmStore'
 
 // On a coordinator's record. turn: the user's message (wroteAt) whose answer was told.
@@ -71,7 +73,9 @@ export const asksNotTold = async (store: Pick<PmStore, 'coordinators' | 'updateC
 // goes. later: those whose question is left to its coordinator, whose finish stays held
 // until it is told or answered. In memory: a restart drops what is held.
 export const FINISH_HOLD_MS = 90_000
-let held: { task: string, at: number, since: number, send: () => Promise<unknown> }[] = []
+// terminal: the agent's.
+interface Held { task: string, at: number, since: number, terminal?: string, send: () => Promise<unknown> }
+let held: Held[] = []
 // What the user was told, for a finish that comes after it (the agent's last words, the settle):
 // handed: when a task was last told of (a review, a stop, its agent's wait, a needs-human push);
 // the finish of a turn begun before is that tell's, answered or not. asked: the tasks whose
@@ -88,8 +92,18 @@ export const stillAsked = (tasks: ReadonlySet<string>) => { asked = tasks }
 export const resetTold = () => { handed.clear(); asked = new Set() }
 const told = (task: string, since: number) => since <= (handed.get(task) ?? -1)
 // since: when the turn that ended began (0: not known, before wherdr saw it).
-export const holdFinish = (task: string, send: () => Promise<unknown>, at = Date.now(), since = 0) => {
-  if (!told(task, since)) held.push({ task, at, since, send })
+export const holdFinish = (task: string, send: () => Promise<unknown>, at = Date.now(), since = 0, terminal?: string) => {
+  if (!told(task, since)) held.push({ task, at, since, send, terminal })
+}
+// Asked as it is sent: its worker only rests while its PR's checks or a review run (taskWait), nothing is finished.
+// A reviewer's finish, or a turn begun before the step that waits (the work it reported), is told.
+export async function finishRests(store: Pick<PmStore, 'task' | 'runs' | 'projects' | 'workflow'>, f: Held, now: number) {
+  const task = f.terminal ? await store.task(f.task) : null
+  if (!task?.step || taskWorker(await store.runs(), task)?.terminal !== f.terminal) return false
+  const p = (await store.projects()).find(x => x.key === task.project), t = p && await store.workflow(p.key)
+  if (!p || !t) return false
+  const plan = taskPlan(t, task, p)
+  return !!taskWait(task, plan, now) && (plan[task.step.at]?.holder === 'worker' || f.since >= (task.step.since ?? 0))
 }
 // The finishes of turns begun up to at (a needs-human said then): a later turn's stays.
 export const dropFinishes = (task: string, at: number) => { held = held.filter(f => f.task !== task || f.since > at) }

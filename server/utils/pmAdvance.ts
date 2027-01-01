@@ -17,6 +17,7 @@ import { accountOut } from '../../shared/pm/pace'
 import { codexError } from '../../shared/codexError'
 import { codexLimitReset } from './quotas'
 import type { Quotas } from '../../shared/types'
+import { WAIT_LEASE_MS } from '../../shared/pm/blocked'
 import { reviewAccount, reviewCap, reviewTurn, reviewerOut, runningReviews } from '../../shared/pm/reviewQueue'
 import { policyIn, readPolicies } from './pacingPolicies'
 import { showIds } from '../../shared/pm/projectKey'
@@ -438,12 +439,13 @@ async function reviewer(deps: PmLaunchDeps, { task, p, t, on }: Ctx, text: strin
     const turn = reviewTurn(task, acc.key, tasks, running, reviewCap(acc.quota, now))
     if ('ahead' in turn) {
       const held = `Review waits: ${turn.ahead} ahead on ${acc.name}`
-      if (task.reviewWait !== acc.key) await store.logTask({ ...task, held, reviewWait: acc.key }, 'engine', `review: waits, ${turn.ahead} ahead on ${acc.name}`)
-      else if (task.held !== held) await store.saveTask({ ...task, held })
+      const waits = { ...task, held, reviewWait: acc.key, reviewWaitAt: now }
+      if (task.reviewWait !== acc.key) await store.logTask(waits, 'engine', `review: waits, ${turn.ahead} ahead on ${acc.name}`)
+      else if (task.held !== held || now - (task.reviewWaitAt ?? 0) >= WAIT_LEASE_MS / 2) await store.saveTask(waits)
       return
     }
   }
-  task = { ...task, held: undefined, reviewWait: undefined }
+  task = { ...task, held: undefined, reviewWait: undefined, reviewWaitAt: undefined }
   const ws = await workspaceFiles(deps, task, p)
   task = ws.task
   // A new reviewer reads the commits its worker read; a running one keeps its own (its folders were allowed at its start).

@@ -9,6 +9,9 @@ import { noteTurn } from '../server/utils/coordinatorTurn'
 import { decisionsTick, resetDecisionsTold } from '../server/utils/pmDecisions'
 import { needsHumanTick } from '../server/utils/pmNeedsHuman'
 import { FINISH_HOLD_MS, dueFinishes, asksNotTold, finishOf, holdFinish, userWroteTo } from '../server/utils/pmFinish'
+import { waitPlace } from '../shared/pm/blocked'
+import { github } from '../shared/pm/examples'
+import { taskPlan, type Task } from '../shared/pm/run'
 import { createPmStore, type PmStore } from '../server/utils/pmStore'
 
 let dir = '', store: PmStore, clock = 1000
@@ -288,6 +291,32 @@ it('a login gives way or not as its own push did, whatever the switches say late
     await decisionsTick(store, notify, async () => !allowed, now + 150_000 + FINISH_HOLD_MS)
     expect(send).toHaveBeenCalledTimes(allowed ? 1 : 2)
   }
+})
+
+it('a worker that rests while its PR waits has not finished; a completed step, a reviewer and a wait that is over are told', async () => {
+  resetDecisionsTold()
+  await store.saveTemplate(github)
+  const MIN = 60_000, now = Date.now() + 60 * MIN, PR = 'https://github.com/acme/example/pull/7'
+  const task = await store.addTask({ project: 'GH', title: 'Fix it', type: 'simple' })
+  const plan = taskPlan((await store.workflow('GH'))!, task, (await store.projects())[0]!)
+  const worker = plan.findIndex(s => s.holder === 'worker'), merge = plan.findIndex(s => s.action?.kind === 'github.merge')
+  await store.saveRun({ id: 'w', task: task.id, role: 'worker', terminal: 't9', program: 'claude', state: 'running', startedAt: 1 } as never)
+  await store.saveRun({ id: 'r', task: task.id, role: 'reviewer', terminal: 't8', program: 'claude', state: 'running', startedAt: 1 } as never)
+  // Its turn began `began` minutes after its step; sent: pushed or not, once its hold is over.
+  const sent = async (at: number, kind: 'ci' | 'review', o: { terminal?: string, began?: number, ends?: number, more?: Partial<Task> } = {}) => {
+    const send = vi.fn(async () => {}), since = now
+    const t: Task = { ...task, state: 'working', run: 'w', links: [{ label: 'PR', url: PR }], step: { at, started: true, since, told: since, proofs: {}, rounds: {} } }
+    await store.saveTask({ ...t, prWait: { kind, since, pr: PR, head: 'abc', place: waitPlace(t), until: now + (o.ends ?? 5) * MIN }, ...o.more })
+    holdFinish(task.id, send, now, now + (o.began ?? 0.1) * MIN, o.terminal ?? 't9')
+    await decisionsTick(store, async () => {}, async () => true, now + FINISH_HOLD_MS)
+    return send.mock.calls.length
+  }
+  expect([await sent(worker, 'ci'), await sent(worker, 'review'), await sent(merge, 'review')]).toEqual([0, 0, 0])
+  // The turn that reported the step before; a reviewer's; a wait that ended; no wait.
+  expect(await sent(merge, 'ci', { began: -1 })).toBe(1)
+  expect(await sent(merge, 'ci', { terminal: 't8' })).toBe(1)
+  expect(await sent(worker, 'ci', { ends: 1 })).toBe(1)
+  expect(await sent(worker, 'ci', { more: { prWait: undefined } })).toBe(1)
 })
 
 it('a push that reached no device told nothing: the finish goes', async () => {

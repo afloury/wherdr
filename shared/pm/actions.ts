@@ -47,6 +47,8 @@ export const RATE_PROBE = `gh api graphql -f query='{rateLimit{used remaining re
 // warning is never read as a result, and an error still shows where
 // herdr-core returns no stderr.
 const IN = `cd "$1" || exit 1; shift; _e=$(mktemp) || exit 1; trap 'rm -f "$_e"' EXIT;`
+// What tells the base, the checks and the review of a linked PR read beside a newer one of its branch.
+const LINKED_FIELDS = 'url,baseRefName,headRefOid,mergeStateStatus,statusCheckRollup,reviewDecision'
 // What a PR read gives the engine (prInfo): the branch's open PR, or the linked one.
 const PR_FIELDS = 'url,baseRefName,headRefOid,mergeStateStatus,statusCheckRollup,files,additions,deletions,commits,reviewDecision'
 // Does merged PR head $p hold HEAD ($h)? A head pushed from elsewhere is fetched first.
@@ -186,7 +188,7 @@ printf '%s\\n' "\${cur#* }"`,
   // $2: the PR its worker linked, when no step of the engine opened it: that one
   // only, never another PR of the branch; merged, it is found from any branch;
   // open while the branch lists another open PR, it is read by itself (same fields).
-  // $3 = base: read for the branch line only, as without a link; when another PR of its
+  // $3 = base: read for the branch line and what the PR waits on, as without a link; when another PR of its
   // repository is the newest open one, the linked one is added after it if open on this
   // branch. A failed lookup adds nothing: asked again at a quiet pace.
   prInfo: `${IN} h=$(git rev-parse HEAD) || exit 1
@@ -195,7 +197,7 @@ j=$(printf '%s\\n' "$o" | grep '^\\[' | tail -1)
 [ -n "$j" ] || { printf '%s\\n' "$h" "$o"; exit 0; }
 if [ "$3" = base ]; then
   case "$j" in '[]'|*"\\"url\\":\\"$2\\""*) ;; *"\\"url\\":\\"\${2%/pull/*}/pull/"*)
-    v=$(gh pr view "$2" --json state,headRefName,url,baseRefName,headRefOid,commits -q '.state+" "+.headRefName+" "+({url,baseRefName,headRefOid,commits:(.commits | map({oid}))} | tojson)' 2>/dev/null)
+    v=$(gh pr view "$2" --json state,headRefName,commits,${LINKED_FIELDS} -q '.state+" "+.headRefName+" "+({${LINKED_FIELDS},commits:(.commits | map({oid}))} | tojson)' 2>/dev/null)
     case "$v" in "OPEN $1 {"*"}") j="\${j%]},\${v#"OPEN $1 "}]";; esac;;
   esac
   set -- "$1"

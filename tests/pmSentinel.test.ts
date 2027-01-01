@@ -127,6 +127,70 @@ describe('engine liveness', () => {
     expect(sent.filter(s => s.includes('Your step still waits'))).toHaveLength(1)
   })
 
+  // WH-1's worker rests on its step with its PR linked; tick(from, to): the engine's pass, each minute.
+  async function resting(answer: () => { code: number, text: string }, agent = () => 'idle') {
+    const { store, deps, at, log } = await setup(branch => branch.endsWith('WH-1') ? answer() : { code: 1, text: '' })
+    await at('WH-2', { state: 'waiting', waiting: 'asked' })
+    const MIN = 60_000, t0 = Date.now(), t = (await store.task('WH-1'))!
+    await at('WH-1', { step: { ...t.step!, at: 1, since: t0, told: t0 }, links: [{ label: 'PR', url: PR_URL }] })
+    const call = async (method: string, p: Record<string, unknown>) => method === 'terminal.get' ? { state: 'live', status: { state: agent() } } : deps.call(method, p)
+    const tick = async (from: number, to: number) => { for (let m = from; m <= to; m++) await mechanicTick({ ...deps, call } as PmLaunchDeps, t0 + m * MIN) }
+    const stalls = async () => (await log('WH-1')).filter(l => /^(stalled|nudged|restarted|still stalled)/.test(l))
+    return { tick, stalls, t0, MIN, task: async () => (await store.task('WH-1'))! }
+  }
+  const PR_URL = 'https://github.com/acme/example/pull/7'
+  const answer = (more: object) => ({ code: 0, text: `abc\n${JSON.stringify([{ url: PR_URL, baseRefName: 'v3', headRefOid: 'abc', mergeStateStatus: 'BLOCKED', statusCheckRollup: [], ...more }])}` })
+
+  it.each<[string, { code: number, text: string }]>([
+    ['its PR is gone', { code: 0, text: 'abc\n[]' }],
+    ['GitHub no longer answers', { code: 1, text: 'gh: HTTP 502' }],
+  ])('a wait that ends because %s: the worker is nudged, not restarted for the nudge from before', async (_why, end) => {
+    let said = answer({}), agent = 'idle'
+    const { tick, stalls, task } = await resting(() => said, () => agent)
+    // Nothing waited for at first: stalled, nudged once.
+    await tick(0, 6)
+    expect(await stalls()).toEqual(['stalled: The worker stopped before saying it is done', 'nudged the worker'])
+    said = answer({ statusCheckRollup: [{ name: 'ci', status: 'IN_PROGRESS' }] })
+    // It pushes, then rests: its PR is read anew, however quiet it was.
+    agent = 'working'
+    await tick(7, 7)
+    agent = 'idle'
+    await tick(8, 8)
+    expect((await task()).prWait?.kind).toBe('ci')
+    await tick(9, 40)
+    expect((await task()).prWait?.kind).toBe('ci')
+    expect((await task()).stall).toBeUndefined()
+    said = end
+    // Over at once, or 5 min after the last answer: then its 5 minutes, and one nudge.
+    await tick(41, 52)
+    expect((await stalls()).slice(2)).toEqual(['stalled: The worker stopped before saying it is done', 'nudged the worker'])
+  })
+
+  it('a worker that rests after a quiet PR\'s checks began: its PR is read at once', async () => {
+    let checks: object[] = [], agent = 'working'
+    const { tick, stalls, task } = await resting(() => answer({ statusCheckRollup: checks }), () => agent)
+    for (let m = 0; m < 40; m += 10) {
+      // Long at work, its PR quiet: read up to every 10 minutes.
+      checks = []; agent = 'working'
+      await tick(m, m + 7)
+      checks = [{ name: 'ci', status: 'IN_PROGRESS' }]; agent = 'idle'
+      await tick(m + 8, m + 8)
+      expect((await task()).prWait?.kind).toBe('ci')
+      await tick(m + 9, m + 9)
+    }
+    expect(await stalls()).toEqual([])
+  })
+
+  it('a review that lasts, its PR unchanged, is read again before its wait ends', async () => {
+    let reads = 0
+    const { tick, stalls, task, t0 } = await resting(() => { reads++; return answer({ reviewDecision: 'REVIEW_REQUIRED' }) })
+    await tick(0, 60)
+    expect(await stalls()).toEqual([])
+    expect((await task()).prWait).toMatchObject({ kind: 'review', since: t0 })
+    // Not each minute either.
+    expect(reads).toBeLessThan(45)
+  })
+
   it('gives back a spent merge move once, backs off, and wakes the coordinator once', async () => {
     const { store, deps, at } = await setup()
     await at('WH-2', { state: 'waiting', waiting: 'asked' })

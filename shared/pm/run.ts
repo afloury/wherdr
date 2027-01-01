@@ -34,8 +34,8 @@ export interface TaskLink { label: string, url: string, origin?: true }
 
 // What a resting worker waits on outside wherdr, and since when: its PR's checks or a review.
 export interface AgentWait { kind: 'ci' | 'review', since: number }
-// Read at this commit, step and run (place); a wait no later read confirms ends at `until`.
-export interface PrWait extends AgentWait { head: string, place: string, until: number }
+// Read on this PR, at this commit, step and run (place); a wait no later read confirms ends at `until`.
+export interface PrWait extends AgentWait { pr: string, head: string, place: string, until: number }
 
 export interface Task {
   id: string // <project key>-<n>
@@ -108,6 +108,7 @@ export interface Task {
   fellBack?: number // the step (its since) at which its worker hit its usage limit and the fallback worker took over: once per step
   picked?: number // the step (its since) at which the user picked its worker's agent (Continue with…, task edit --agent): no fallback for the rest of it
   reviewWait?: string // the reviewer account its review waits on, in that account's queue (reviewQueue.ts)
+  reviewWaitAt?: number // when the engine last saw it wait there (blocked.ts taskWait)
   files?: string[] // the files or folders it plans to change (files.ts)
   context?: ContextSpec // read-only context folders of the workspace's other members for its agents (context.ts); wins over its task type's
   changed?: string[] // what it changed since its branch started, as the engine last read it

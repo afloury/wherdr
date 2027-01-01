@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { IDLE_WAIT_MS, stallOf, taskWait } from '../shared/pm/blocked'
+import { IDLE_WAIT_MS, WAIT_LEASE_MS, stallOf, taskWait } from '../shared/pm/blocked'
 import { github } from '../shared/pm/examples'
 import { prWaitOf, type PrState } from '../shared/pm/mechanic'
 import type { Run, Task } from '../shared/pm/run'
@@ -8,12 +8,13 @@ import { taskAgents } from '../shared/pm/taskAgents'
 
 // github / simple: todo, work (worker), pr, review (reviewer), merge (github.merge), done.
 const plan = planSteps(github, { type: 'simple' })
+const URL = 'https://github.com/acme/example/pull/7'
 const MIN = 60_000, now = 100 * MIN
 const at = (i: number, more: Partial<StepState> = {}): StepState => ({ at: i, started: true, since: 1000, told: 1000, proofs: {}, rounds: {}, ...more })
 const task = (more: Partial<Task> = {}): Task =>
-  ({ id: 'CO-1', project: 'CO', title: 'Fix', description: '', type: 'simple', state: 'working', step: at(1), run: 'w', idle: 2000, createdAt: 1, ...more })
+  ({ id: 'CO-1', project: 'CO', title: 'Fix', description: '', type: 'simple', state: 'working', step: at(1), run: 'w', idle: 2000, links: [{ label: 'PR', url: URL }], createdAt: 1, ...more })
 const check = (status: string, conclusion = '') => ({ name: 'test', status, conclusion })
-const pr = (more: Partial<PrState> = {}): PrState => ({ url: 'https://github.com/acme/example/pull/7', baseRefName: 'main', headRefOid: 'abc', statusCheckRollup: [check('IN_PROGRESS')], ...more })
+const pr = (more: Partial<PrState> = {}): PrState => ({ url: URL, baseRefName: 'main', headRefOid: 'abc', statusCheckRollup: [check('IN_PROGRESS')], ...more })
 const reviewed = pr({ statusCheckRollup: [check('COMPLETED', 'SUCCESS')], reviewDecision: 'REVIEW_REQUIRED' })
 const read = (t: Task, p: PrState, when = now): Task => ({ ...t, prWait: prWaitOf(t, p, 'abc', when) })
 
@@ -27,6 +28,27 @@ it('a wait keeps when it began while it is read again, and starts anew for anoth
   expect(taskWait(read(later, reviewed, now + 5 * MIN), plan, now + 5 * MIN)).toEqual({ kind: 'review', since: now + 5 * MIN })
   // No longer confirmed: over.
   expect(taskWait(ci, plan, now + 5 * MIN)).toBeUndefined()
+})
+
+it('a wait says nothing of another PR, and starts anew on another run or step', () => {
+  const waits = read(task(), reviewed)
+  const moved = { ...waits, links: [{ label: 'PR', url: 'https://github.com/acme/example/pull/8' }] }
+  expect(taskWait(moved, plan, now)).toBeUndefined()
+  expect(stallOf(moved, plan, now)?.cause).toBe('idle:1:1000')
+  expect(taskWait({ ...waits, links: [] }, plan, now)).toBeUndefined()
+  // The same commit, on that other PR, on another run, at another step.
+  for (const [t, p] of [[moved, { ...reviewed, url: moved.links[0]!.url }], [{ ...waits, run: 'w2' }, reviewed], [{ ...waits, step: at(1, { since: 3000, told: 3000 }) }, reviewed]] as [Task, PrState][])
+    expect(read(t, p, now + MIN).prWait).toMatchObject({ since: now + MIN })
+})
+
+it('a wait is dated from when it was seen: a kept read or an old queue place confirms nothing', () => {
+  const waits = read(task(), reviewed)
+  for (let m = 1; m <= 9; m++) expect(read(waits, reviewed, now).prWait).toBe(waits.prWait)
+  expect(taskWait(waits, plan, now + WAIT_LEASE_MS)).toBeUndefined()
+  const queued = task({ step: at(3, { told: undefined }), reviewWait: 'codex', reviewWaitAt: now })
+  expect(taskWait(queued, plan, now + WAIT_LEASE_MS - 1)).toEqual({ kind: 'review', since: 1000 })
+  expect(taskWait(queued, plan, now + WAIT_LEASE_MS)).toBeUndefined()
+  expect(taskWait({ ...queued, step: at(3, { told: undefined, since: now + 1 }) }, plan, now + 2)).toBeUndefined()
 })
 
 it('a PR with something to fix, merged or at another commit waits for nothing', () => {
@@ -66,6 +88,6 @@ it('only the task\'s own worker shows the wait, and not while the user or an age
     expect(waiting(read(task({ step }), pr())), JSON.stringify(step)).toEqual([])
   expect(waiting({ ...read(merging, pr()), state: 'waiting', waitKind: 'question' })).toEqual([])
   // Its review waits its turn on the reviewer's account, then the reviewer has it.
-  expect(waiting(task({ step: at(3, { told: undefined }), reviewWait: 'codex' }))).toEqual([['w', 'review']])
-  expect(waiting(task({ step: at(3), reviewWait: 'codex' }))).toEqual([])
+  expect(waiting(task({ step: at(3, { told: undefined }), reviewWait: 'codex', reviewWaitAt: now }))).toEqual([['w', 'review']])
+  expect(waiting(task({ step: at(3), reviewWait: 'codex', reviewWaitAt: now }))).toEqual([])
 })

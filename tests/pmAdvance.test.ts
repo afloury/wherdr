@@ -349,6 +349,46 @@ describe('advanceTick (store and a fake herdr-core)', () => {
     finally { await fs.rm(dir, { recursive: true, force: true }) }
   })
 
+  it('a review that waits its turn on its account is seen waiting as long as the engine finds it there', async () => {
+    const { createPmStore } = await import('../server/utils/pmStore')
+    const { advanceTick } = await import('../server/utils/pmAdvance')
+    const { taskWait } = await import('../shared/pm/blocked')
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pm-advance-'))
+    const MIN = 60_000, t0 = 1_000_000_000
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(t0)
+    try {
+      const store = createPmStore(dir), plan = planSteps(github, { type: 'simple' }), at = plan.findIndex(s => s.id === 'review')
+      await store.setEnabled(true)
+      await store.saveTemplate({ ...github, prefs: { ...github.prefs, reviewAgent: 'codex', reviewModel: 'gpt-6.1-sol' } })
+      await store.addProject({ key: 'CO', machine: '', path: '/src', template: 'github' }, async (_m, p) => p)
+      const install = await store.install(), terminals: unknown[] = []
+      const run = async (task: string, id: string, role: 'worker' | 'reviewer') => {
+        await store.saveRun({ id, task, role, program: role === 'worker' ? 'claude' : 'codex', model: 'm', machine: '', worktree: '/w', branch: `task/${task}`, instructions: '/i.md', terminal: `h/${id}`, attempt: 1, state: 'running', startedAt: 1 })
+        terminals.push({ address: `h/${id}`, labels: { 'wherdr.install': install, 'wherdr.task': task, 'wherdr.run': id, 'wherdr.role': role } })
+      }
+      // Two reviews run on the account, its cap; the third waits.
+      for (const n of [1, 2, 3]) {
+        const t = await store.addTask({ project: 'CO', title: `Fix ${n}`, type: 'simple' })
+        await run(t.id, `w${n}`, 'worker')
+        if (n < 3) await run(t.id, `r${n}`, 'reviewer')
+        await store.saveTask({ ...t, state: 'working', run: n < 3 ? `r${n}` : `w${n}`, step: { at, started: true, since: 5, ...(n < 3 ? { told: 5 } : {}), proofs: {}, rounds: {} } })
+      }
+      const call = async (method: string) => method === 'terminal.list' ? { terminals } : method === 'machine.exec' ? { code: 0, stdout: '' } : {}
+      const quotas = async () => ({ claude: null, codex: null, accounts: [] })
+      const deps = { store, call, quotas, machines: () => [{ key: '', local: true, label: 'host' }], launchWatchMs: 0 } as unknown as Parameters<typeof advanceTick>[0]
+      const waits = async () => taskWait((await store.task('CO-3'))!, plan, Date.now())
+      for (let m = 0; m <= 12; m++) {
+        clock.mockReturnValue(t0 + m * MIN)
+        await advanceTick(deps, Date.now())
+        expect(await waits(), `minute ${m}`).toEqual({ kind: 'review', since: 5 })
+      }
+      // The engine no longer looks.
+      clock.mockReturnValue(t0 + 20 * MIN)
+      expect(await waits()).toBeUndefined()
+    }
+    finally { clock.mockRestore(); await fs.rm(dir, { recursive: true, force: true }) }
+  })
+
   it('a Codex reviewer idle on its usage-limit message, the reading empty: its review and the waiting ones go to the fallback', async () => {
     const { createPmStore } = await import('../server/utils/pmStore')
     const { advanceTick, SCREEN_OUT } = await import('../server/utils/pmAdvance')

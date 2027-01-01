@@ -37,8 +37,8 @@ test('board: Your turn, the reviewer\'s state and the step button', async ({ pag
     await json('tasks/CM-1.json', task('CM-1', 'feature-split', step(1, { yourTurn: { reason: 'user', badge: `Create these tasks ${LONG}` } })))
     // A worker at rest while its PR's checks run: the optional Waiting group, its long row and the fourth counter.
     await writeFile(join(data, 'settings.json'), JSON.stringify({ v: 1, settings: { showWaiting: '1' } }))
-    const began = Date.now() - 12.5 * 60_000
-    await json('tasks/CO-2.json', { ...task('CO-2', 'feature', step(1, { since: 1, told: 1 })), run: 'r2', prWait: { kind: 'ci', since: began, head: 'abc', place: '1:1:r2', until: began + 3_600_000 } })
+    const began = Date.now() - 12.5 * 60_000, PR = 'https://github.com/acme/example/pull/7'
+    await json('tasks/CO-2.json', { ...task('CO-2', 'feature', step(1, { since: 1, told: 1 })), run: 'r2', links: [{ label: 'PR', url: PR }], prWait: { kind: 'ci', since: began, pr: PR, head: 'abc', place: '1:1:r2', until: began + 3_600_000 } })
     await json('runs/r2.json', { id: 'r2', task: 'CO-2', role: 'worker', program: 'claude', model: 'm', machine: '', worktree: '/w', branch: 'task/CO-2', instructions: '/i', terminal: 'host-a/t8', attempt: 1, state: 'running', startedAt: 1 })
     await json('runs/r1.json', { id: 'r1', task: 'CO-1', role: 'reviewer', program: 'codex', model: 'm', machine: '', worktree: '/w', branch: 'task/CO-1', instructions: '/i', terminal: terminal.address, attempt: 1, state: 'running', startedAt: 1 })
   })
