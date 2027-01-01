@@ -14,6 +14,14 @@ its wait for less than the settle and comes back is the same request, unless her
 another permission: a second question asked that fast after the first is not told apart. Details in
 [herdr-core › Notifications](core.md#notifications).
 
+The title says **who it is about, then what is needed**: `DEMO-43: Which port should it use?`,
+``DEMO-43: Allow `npm test`?``, `DEMO-43: Worker finished`. Who is the task, the coordinator or the
+conversation's title; the line below is the task's title, a reason, or the agent, machine and space.
+Several new decisions at once read *3 decisions wait for you*, each on its own line. Links, paths
+and text that looks like a credential read `[link]`, `[path]` and `[credential]`, and most commands
+to allow show without their arguments. That is a best effort: to keep everything off a lock screen,
+use **Private notifications**.
+
 **Do not disturb** (top of Settings → Notifications) stops every push, for this device or for all
 devices, for 1 hour, until 8 am or until turned back on. The server applies it before sending and
 keeps it across restarts (`data/quiet.json` for all devices). While it is on, the agent list
@@ -32,8 +40,8 @@ already gets notifications takes a new image with the app's next update, without
 
 **A notification closes by itself** on a device whose app is open, once what it tells is read or
 over. An agent's: when you read its conversation on that device, when it no longer waits for you,
-or when its finished turn was marked read elsewhere. The grouped *decisions wait for you*: when none
-of the decisions it counts waits any more (opening one of them changes nothing). The app looks when
+or when its finished turn was marked read elsewhere. The grouped one of what waits in Tasks to review: when none
+of the decisions it counts waits any more, also when its title names a single one (opening one of them changes nothing). The app looks when
 it opens or comes back, then every 10 seconds; while it is closed, notifications stay. An agent's
 stays too while its state is not sure: its machine offline or reconnecting, or its wait gone for
 less than the settle. So do these, until you swipe them away: those shown before this version; the other kinds (*needs you now*, a
@@ -46,7 +54,7 @@ about the same thing (they share a tag), but iOS does not do it reliably
 ([WebKit bug 258922](https://bugs.webkit.org/show_bug.cgi?id=258922)): both may stay in the
 notification centre. One may also stay there once it is read or over: swipe it away.
 
-Every push goes through the same rules: the grouped *decisions wait for you* push leaves out
+Every push goes through the same rules: the grouped push of what waits in Tasks to review leaves out
 the types switched off and the projects whose coordinator is muted, and *the coordinator is not
 answering* follows that coordinator's exception, like an agent's push.
 

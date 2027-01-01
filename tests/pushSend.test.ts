@@ -83,8 +83,7 @@ describe('envoi Web Push', () => {
     const got: Record<string, { title: string, body: string, titleFr?: string }> = {}
     sendNotification.mockReset()
     sendNotification.mockImplementation(async (s: { endpoint: string }, body: string) => { got[s.endpoint.split('/').pop()!] = JSON.parse(body) })
-    const { title, titleFr } = push.agentNotificationTitle('blocked', 'Claude')
-    expect(await push.pushSend({ title, titleFr, body: 'Run it?', tag: 'x', url: '/' })).toBe(3)
+    expect(await push.pushSend({ title: 'Claude needs your input', titleFr: 'Claude attend ta réponse', body: 'Run it?', tag: 'x', url: '/' })).toBe(3)
     expect(got.fr!.title).toBe('Claude attend ta réponse')
     expect(got.en!.title).toBe('Claude needs your input')
     expect(got.old!.title).toBe('Claude needs your input')

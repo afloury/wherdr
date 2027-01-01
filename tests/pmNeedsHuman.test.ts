@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { github } from '../shared/pm/examples'
 import { planSteps, type StepState } from '../shared/pm/steps'
 import { stallOf, IDLE_WAIT_MS } from '../shared/pm/blocked'
@@ -6,6 +6,9 @@ import { cardOf, toHandle } from '../shared/pm/board'
 import { needsHumanDue, parseNeedsHuman } from '../shared/pm/needsHuman'
 import type { Task } from '../shared/pm/run'
 import { needsHumanDone, needsHumanTick } from '../server/utils/pmNeedsHuman'
+
+const pushSend = vi.hoisted(() => vi.fn(async (_: unknown) => 1))
+vi.mock('../server/utils/push', () => ({ pushSend }))
 
 const plan = planSteps(github, { type: 'simple' })
 const at = (i: number): StepState => ({ at: i, started: true, since: 1000, proofs: {}, rounds: {} })
@@ -50,6 +53,15 @@ it('pushes the user each time it is due, once per slot, and drops a finished tas
   await run(0); await run(MIN); await run(5 * MIN); await run(15 * MIN); await run(60 * MIN)
   expect(sent).toEqual(['CO-1:0:false', 'CO-1:1:true', 'CO-1:2:true'])
   expect(saved.get('CO-2')!.needsHuman).toBeUndefined()
+})
+
+it('titles its push with the task and what the person must do, its link left in the app', async () => {
+  for (const [kind, pushed, need] of [['login', 0, 'Log in'], ['LOGIN', 1, 'Log in (again)'], ['signature', 0, 'Needs you now: signature']] as const) {
+    const t = task({ needsHuman: { kind, url: 'https://example.com/login?code=1', at: 0, pushed, step: 1 } })
+    const store = { projects: async () => [], tasks: async () => [t], saveTask: async (x: Task) => x }
+    await needsHumanTick(store as never, 5 * MIN, undefined, async () => true)
+    expect(pushSend).toHaveBeenLastCalledWith(expect.objectContaining({ title: `CO-1: ${need}`, body: 'T' }))
+  }
 })
 
 it('is not the step\'s stall: a task that waits for the person is left alone like a parked one', () => {

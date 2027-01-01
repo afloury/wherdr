@@ -23,8 +23,12 @@ import { coreCall } from './core'
 import { createCodexDaemonHistory } from './codexDaemon'
 import { createCodexDaemonRpc } from './codexDaemonRpc'
 import { createCorePreviews } from './corePreview'
+import { NEED, askedCommand, askedQuestion, notificationCopy } from '../../shared/notificationCopy'
+import { cleanTitle } from '../../shared/paneTitle'
+import { shownTaskId } from '../../shared/pm/projectKey'
+import { LABEL, isLoginPrompt } from '../../shared/pm/run'
 import { paneTag } from '../../shared/alertAbout'
-import { agentNotificationTitle, pushSend } from './push'
+import { pushSend } from './push'
 import { machineOfPane } from './machines'
 import { createCodexStatus, dirWritable } from './codexStatus'
 import { runLocal, setCodexKnownWeek } from './quotas'
@@ -316,7 +320,6 @@ export function stopPolling() {
 // ---------------------------------------------------------------- notifications
 const AGENT_LABEL: Record<string, string> = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', opencode: 'OpenCode', cursor: 'Cursor', omp: 'OMP', pi: 'Pi', agy: 'Antigravity' }
 const agentLabel = (k: string | null) => (k && AGENT_LABEL[k]) || (k ? k[0]!.toUpperCase() + k.slice(1) : 'Agent')
-const notificationTitle = (title: string | null) => (title || '').replace(/^[^\p{L}\p{N}]+/u, '').trim()
 
 const isTaskAgent = async (address: string) => {
   try { const pm = pmStore(); return (await pm.enabled()) && (await pm.runs()).some(r => r.terminal === address && r.state !== 'ended') }
@@ -372,6 +375,15 @@ export function alertAgent(pane: string) {
   return p && address && reachable(p) && !coreAlerts?.justLeft(address) ? coreSession?.get(address) : undefined
 }
 
+// What an agent that waits needs, for its notification's title.
+function paneNeed(p: Pane, status: { state?: string, msg?: string | null } | null | undefined) {
+  const msg = status?.msg ?? ''
+  if (isLoginPrompt(msg)) return 'Log in again'
+  if (status?.state === 'error') return 'Stopped on an error'
+  const command = p.prompt?.detail?.command ?? /^approve (?:bash|shell): ([\s\S]+)$/i.exec(msg)?.[1]
+  return command ? askedCommand(command) : askedQuestion(p.prompt?.question || msg) || 'Needs your input'
+}
+
 async function notifyCorePane(address: string, kind: CoreAlertKind, since?: number) {
   const p = state.panes.find(x => x.coreAddress === address)
   if (!p) return
@@ -387,15 +399,24 @@ async function notifyCorePane(address: string, kind: CoreAlertKind, since?: numb
   const coordinator = await coordinatorAt(address)
   const allowed = (e: NotificationEvent) => notificationAllowed(e, state, p, { machine: p.machine ?? '', ...(coordinator ? { coordinator: coordinator.target } : {}) })
   const ws = state.workspaces.find(w => w.id === p.workspace)
-  const where = [ws && ws.label, notificationTitle(p.title)].filter(Boolean).join(' · ')
-  const on = state.machines && state.machines.length > 1 && p.machine ? `${state.machines.find(m => m.key === p.machine)?.label ?? p.machine} · ` : ''
+  const agent = agentLabel(p.agent), titled = cleanTitle(p.label || p.title)
+  const on = state.machines && state.machines.length > 1 && p.machine ? state.machines.find(m => m.key === p.machine)?.label ?? p.machine : ''
+  const where = [(coordinator || titled) && agent, on, ws?.label].filter(Boolean).join(' · ')
   const send = async () => {
     // What it counts as says what it is told as: a question switched off is a plain finish.
     const as = await allowed(event) ? event : or && await allowed(or) ? or : null
     if (!as) return
-    const { title, titleFr } = agentNotificationTitle(as === 'ask' ? 'blocked' : 'done', `${on}${coordinator?.name || agentLabel(p.agent)}`)
+    let who = coordinator?.name || titled || agent, more = where
+    let need = coordinator && as === 'finished' ? 'Replied' : NEED.finished
+    if (as === 'ask') need = kind === 'finished' ? askedQuestion(asks?.[0] ?? '') || 'Asks a question' : paneNeed(p, terminal?.status)
+    else if (task) {
+      const store = pmStore()
+      who = shownTaskId(await store.projects().catch(() => []), task)
+      more = (await store.task(task).catch(() => undefined))?.title ?? where
+      need = as === 'scheduled' ? NEED.automation : terminal?.labels?.[LABEL.role] === 'reviewer' ? 'Reviewer finished' : NEED.worker
+    }
     const badge = state.panes.filter(x => x.status === 'blocked' || x.status === 'done').length
-    const sent = await pushSend({ title, titleFr, body: where || p.id, tag: paneTag(p.id), url: `/#/a/${encodeURIComponent(p.id)}`, badge, about: { at: Date.now(), ...tells } })
+    const sent = await pushSend({ ...notificationCopy(who, need, more || p.id), tag: paneTag(p.id), url: `/#/a/${encodeURIComponent(p.id)}`, badge, about: { at: Date.now(), ...tells } })
     return sent ? as : undefined
   }
   // Held: the switches and exceptions as they are when it goes.

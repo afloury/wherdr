@@ -139,14 +139,6 @@ export async function writeGlobalQuiet(quiet: Quiet | null) {
   await writeJsonAtomic(QUIET_FILE, { quiet })
 }
 
-// `force`: the test notification goes through despite quiet mode (explicit gesture).
-// Title of an agent notification ("laptop · Claude needs your input"), in both languages.
-export function agentNotificationTitle(kind: 'blocked' | 'done', who: string): { title: string, titleFr: string } {
-  return kind === 'blocked'
-    ? { title: `${who} needs your input`, titleFr: `${who} attend ta réponse` }
-    : { title: `${who} has finished`, titleFr: `${who} a terminé` }
-}
-
 // A subscription saved under an earlier lock generation (Lock all devices
 // since): the device has no session any more and gets nothing.
 export const staleSub = (sub: PushSub, generation: string) => sub.gen !== undefined && sub.gen !== generation
@@ -168,6 +160,7 @@ export const privatePayload = (p: PushPayload): PushPayload =>
 let lastPrivate = false
 const privateOn = () => loadSettings().then(s => (lastPrivate = s.privateNotifications === '1'), () => lastPrivate)
 
+// `force`: the test notification goes through despite quiet mode (explicit gesture).
 export async function pushSend(payload: PushPayload, audience?: PushAudience, force = false): Promise<number> {
   if (!pushReady()) return 0
   if (await privateOn()) payload = privatePayload(payload)
