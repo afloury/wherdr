@@ -58,9 +58,8 @@ const earlier = (id: string) => props.card.state?.earlierShots?.[id] ?? []
 // The fallback took the last review (the review agent out of quota): said on the review step it holds now or held last.
 const switched = computed(() => reviewSwitch(props.card.log))
 const switchAt = computed(() => props.card.plan.findLastIndex((s, i) => s.holder === 'reviewer' && (done.value || i <= at.value)))
-// Where it stands before it has a PR (same files as another task, held, opening
-// the PR); once it has one, the PR's badge says it.
-const status = computed(() => { const s = !pr.value && cardStatus(props.card); return s ? { ...s, text: statusText(s, fmtDateTime, true) } : undefined })
+// A PR's badge replaces the status, except when a restart waits in To do.
+const status = computed(() => { const s = (!pr.value || props.card.phase === 'todo') && cardStatus(props.card); return s ? { ...s, text: statusText(s, fmtDateTime, true) } : undefined })
 
 // Which branch merges into which, once it has a branch.
 const branch = computed(() => branchLine(props.card, props.projectBase))

@@ -5,6 +5,7 @@
 // the board's summary (boardSummary.ts); a card's sheet reads its whole card on its own.
 import { featureCard, featureView, withFeatures } from '#shared/pm/featureCard'
 import { asker, boardLanes, boardTags, canStart, canStop, linkLabel, mainLink, statusText, waitsFor, type BoardMachine, type Card } from '#shared/pm/board'
+import { isThrottleHold } from '#shared/pm/placement'
 import type { BoardSummary, SummaryCard } from '#shared/pm/boardSummary'
 import type { PmOverview } from '#shared/pm/project'
 import { BOARD_PATH, BOARD_SETUP_PATH, boardEntry } from '~/utils/boardEntry'
@@ -323,7 +324,7 @@ onBeforeUnmount(() => { headerSize?.disconnect(); headerKids?.disconnect() })
             <b>{{ c.title }}</b>
           </span>
           <small class="mono-label board-card-id"><ProjectBadge :text="c.shown" :color="c.color" copy /><template v-if="c.machine"> · <span data-testid="board-machine">{{ c.machine }}</span></template><template v-if="timeOf(c)"> · <span data-testid="board-time">{{ timeOf(c) }}</span></template><template v-else-if="showStep(c, l.id)"> · {{ c.step }}</template></small>
-          <small v-if="statusOf(c)" class="board-status" :class="statusOf(c)!.tone" :title="tl(statusOf(c)!.text)" data-testid="board-status">{{ tl(statusOf(c)!.text) }}</small>
+          <small v-if="statusOf(c)" class="board-status" :class="[statusOf(c)!.tone, { throttled: isThrottleHold(c.held) }]" :title="tl(statusOf(c)!.text)" data-testid="board-status">{{ tl(statusOf(c)!.text) }}</small>
           <BranchLine v-if="branchOf(c)" :line="branchOf(c)!" compact />
           <!-- A merge stuck on its worker (even in Your turn): no spinner, the sheet's Start the worker. -->
           <span v-if="c.mergeStuck" class="board-badge" :title="tl(c.mergeStuck)" data-testid="board-merge-stuck"><UIcon name="i-lucide-triangle-alert" aria-hidden="true" />{{ tl('Merge waits for its worker') }}</span>
@@ -426,6 +427,7 @@ onBeforeUnmount(() => { headerSize?.disconnect(); headerKids?.disconnect() })
 /* A long command asked for: its start, the whole on the sheet. */
 .board-turn { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; }
 .board-status.wait { color: var(--working); }
+.board-status.throttled { white-space: normal; overflow-wrap: anywhere; }
 .board-merging { display: inline-flex; align-items: center; gap: 4px; border-color: var(--working); color: var(--working); }
 .board-merging .spin { animation: spin .8s linear infinite; }
 .board-status.bad { color: var(--danger); }

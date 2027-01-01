@@ -8,7 +8,8 @@ import { sessionNow, startTask, type PmLaunchDeps } from '../server/utils/pmLaun
 import { releaseIdle, reviveWorker, wakeReleased } from '../server/utils/pmRelease'
 import { chatPolled, forgetTalk, userWrote } from '../server/utils/pmTalk'
 import { advanceTick } from '../server/utils/pmAdvance'
-import { mechanicTick, noteIdle } from '../server/utils/pmMechanic'
+import { resumeTask, stopTask } from '../server/utils/pmStop'
+import { mechanicTick, noteIdle, startHeld } from '../server/utils/pmMechanic'
 import { forgetMemory } from '../server/utils/pmMemory'
 import { askAgentFix } from '../server/utils/pmFix'
 import { releaseIdleMs, releaseIdleText, releasedWhy, isReleaseIdle } from '../shared/pm/releaseIdle'
@@ -145,11 +146,14 @@ describe('release and restart on the server', () => {
     await store.saveTemplate(wherdr)
     await store.addProject({ key: 'WH', machine: 'm1', path: '/home/u/wh', template: 'wherdr' }, async (_m, p) => p)
     await store.addTask({ project: 'WH', title: 'Fix it', type: 'simple' })
+    forgetMemory('m1')
+    let load = 0
     const calls: [string, Record<string, unknown>][] = [], files: Record<string, string> = {}
     const call = async (method: string, p: Record<string, unknown>) => {
       calls.push([method, p])
       if (method === 'machine.exec') {
         const [, , script, , ...args] = p.argv as string[]
+        if (script!.includes('meminfo')) return { code: 0, stdout: Buffer.from(`cores: 8\nloadavg: ${load} 1 1\nMemTotal: 32768000 kB\nMemAvailable: 30000000 kB\n`).toString('base64') }
         if (args[0]?.includes('/.wherdr-tmp/session-')) return { code: 0, stdout: Buffer.from(files[args[0]] ?? '').toString('base64') }
         if (script!.includes('command -v')) return { code: 0, stdout: Buffer.from('claude').toString('base64') }
         if (script!.includes('$HOME')) return { code: 0, stdout: Buffer.from('/home/u').toString('base64') }
@@ -164,8 +168,57 @@ describe('release and restart on the server', () => {
     const deps = { call, store, machines: () => [{ key: 'm1', label: 'm1', local: false, status: 'online' }], launchWatchMs: 0 } as unknown as PmLaunchDeps
     await startTask(deps, 'WH-1')
     await store.saveTask(yourTurn((await store.task('WH-1'))!))
-    return { store, calls, files, deps }
+    const busy = (on: boolean) => { load = on ? 8 : 0; forgetMemory('m1') }
+    return { store, calls, files, deps, busy }
   }
+
+  it('queues a restart the throttle holds with every message, and starts it once the load is gone', async () => {
+    const { store, calls, files, deps, busy } = await setup()
+    await releaseIdle(deps, 0)
+    await releaseIdle(deps, RELEASE_IDLE_MS)
+    await store.updateProject('WH', { throttlePercent: 80 })
+    busy(true)
+    await wakeReleased(deps, 'WH-1')
+    await reviveWorker(deps, 'WH-1', 'red CI', 'Fix the red CI.')
+    const queued = await reviveWorker(deps, 'WH-1', 'a message', 'Also rename it.')
+    expect(queued).toMatchObject({ state: 'todo', startWait: { kind: 'revive' } })
+    expect(await startHeld(deps)).toEqual([])
+    expect(calls.filter(c => c[0] === 'terminal.run')).toHaveLength(1)
+    busy(false)
+    expect(await startHeld(deps)).toEqual(['WH-1'])
+    const note = files['/home/u/.wherdr/pm/tasks/WH-1/instructions.md']!
+    expect(note.match(/Fix the red CI\./g)).toHaveLength(1)
+    expect(note.match(/Also rename it\./g)).toHaveLength(1)
+    const resumed = String(calls.filter(c => c[0] === 'terminal.run')[1]![1].line)
+    expect(resumed.match(/Fix the red CI\./g)).toHaveLength(1)
+    expect(resumed.match(/Also rename it\./g)).toHaveLength(1)
+  })
+
+  it('keeps a parked worker’s resume instruction after an empty conversation wake', async () => {
+    const { store, calls, deps, busy } = await setup()
+    await releaseIdle(deps, 0)
+    await releaseIdle(deps, RELEASE_IDLE_MS)
+    await store.updateProject('WH', { throttlePercent: 80 })
+    busy(true)
+    await wakeReleased(deps, 'WH-1')
+    await reviveWorker(deps, 'WH-1', 'dependency finished', undefined, undefined, undefined, 'Continue after the dependency.')
+    busy(false)
+    expect(await startHeld(deps)).toEqual(['WH-1'])
+    expect(calls.filter(c => c[0] === 'terminal.run')[1]![1].line).toContain('Continue after the dependency.')
+  })
+
+  it.each([1, 4])('retries a throttled Continue at step %i without starting the wrong agent', async at => {
+    const { store, calls, deps, busy } = await setup()
+    await store.saveTask({ ...(await store.task('WH-1'))!, step: { ...task().step!, at } })
+    await stopTask(deps, 'WH-1', { who: 'user' }, 'later', 'user')
+    await store.updateProject('WH', { throttlePercent: 80 })
+    busy(true)
+    const queued = await resumeTask(deps, 'WH-1', 'continue', { who: 'user' }, 'user')
+    expect(queued).toMatchObject({ state: 'todo', startWait: { kind: 'continue' }, stopped: { why: 'later' } })
+    busy(false)
+    expect(await startHeld(deps)).toEqual(['WH-1'])
+    expect(calls.filter(c => c[0] === 'terminal.run')).toHaveLength(at === 1 ? 2 : 1)
+  })
 
   it('follows the project\'s setting, read at each pass: a longer limit waits, a change applies at once, never keeps', async () => {
     const { store, deps } = await setup()

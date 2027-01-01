@@ -100,9 +100,11 @@ async function machineViews(deps: PmLaunchDeps, p: Project, now: number, task?: 
     const m = deps.machines().find(x => x.key === key)
     const online = !!m && (m.local || m.status === 'online')
     const home = key === p.machine, ready = home ? '' : lastReadiness(p.key, key)
+    const capacity = online ? await machineCapacity(deps, key) : null
+    const wait = waits[key] ?? (ready ? `not ready (${ready})` : task ? undefined : throttleReason(capacity, p.throttlePercent))
     return {
-      key, label: m?.label ?? key, online, home, ...(isPaused(p, key) ? { paused: true } : waits[key] ? { wait: waits[key] } : ready ? { wait: `not ready (${ready})` } : {}), ...(ready === undefined ? { unchecked: true } : {}),
-      settings: settings[key] ?? DEFAULT_MEMORY, capacity: online ? await machineCapacity(deps, key) : null, running: online ? await atWork(deps.store, key) : [],
+      key, label: m?.label ?? key, online, home, ...(isPaused(p, key) ? { paused: true } : wait ? { wait } : {}), ...(ready === undefined ? { unchecked: true } : {}),
+      settings: settings[key] ?? DEFAULT_MEMORY, capacity, running: online ? await atWork(deps.store, key) : [],
     }
   }))
 }
@@ -128,8 +130,10 @@ export async function machinesNow(deps: PmLaunchDeps, p: Project, now = Date.now
   const strategy = p.placement ?? 'strongest'
   if (!task) return { strategy, machines, next: null }
   const weight = weightOf(await deps.store.workflow(p.key), task).weight
-  const candidates = (await machineViews(deps, p, now, task)).map(v => (v.paused ? { ...v, wait: PAUSED } : v))
-  const placed = placeTask({ weight, estimate: estimates[weight], home: p.machine, strategy, candidates })
+  const pinned = task.machine ?? (task.run ? p.machine : undefined)
+  const prefer = task.startWait?.kind === 'manual' ? task.startWait.on : undefined
+  const candidates = (await machineViews(deps, p, now, task)).map(v => (v.paused && pinned === undefined ? { ...v, wait: PAUSED } : v))
+  const placed = placeTask({ weight, estimate: estimates[weight], home: p.machine, strategy, candidates, pinned, prefer, throttlePercent: p.throttlePercent })
   // A member's limits: its workspace's autopilot, over all its projects' tasks.
   const { ap, all: counted, holds } = await pilotOf(deps.store, projects, p.key), runs = await deps.store.runs()
   const pace = await paceOf(deps.store, p, task, now).catch(() => undefined)

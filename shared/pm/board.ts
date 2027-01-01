@@ -6,6 +6,7 @@ import { actionField, type Holder } from './workflow'
 import { caughtUpSettled, stepLabels, waitsToMerge, type PlannedStep, type StepState } from './steps'
 import { askText, endsItself, followsPr, type PermissionAsk, type Run, type SpecNote, type Task, type TaskLink, type WaitKind } from './run'
 import { taskRun, taskWorker } from './attempts'
+import { isThrottleHold } from './placement'
 import { notStarted, type Stopped } from './stop'
 import { movingNow, movingText, type CardMove } from './move'
 import { HANDLE_AFTER_MS, stallOf, stallTurn, type Stall } from './blocked'
@@ -124,7 +125,9 @@ export function boardColumns(plans: PlannedStep[][]): string[] {
 // waited: the ids open tasks wait for (stop.ts waitedOn): such a task is not offered for removal.
 export function cardOf(task: Task, plan: PlannedStep[], runs: Run[], now = Date.now(), waited: ReadonlySet<string> = new Set()): Card {
   const s = task.step, move = movingNow(task)
-  const started = !!s?.started && !!plan.length
+  // A restart keeps its proofs and step, but the step is not running until the hold lifts.
+  const throttled = task.state === 'todo' && !!task.held && (!!task.startWait || task.recovery?.waits || isThrottleHold(task.held))
+  const started = !throttled && !!s?.started && !!plan.length
   // Working with no step recorded (started before the engine kept it): its worker's step.
   const running = !started && task.state === 'working'
   const step = started ? plan[s!.at] : running ? plan.find(p => p.holder === 'worker') : undefined
@@ -135,7 +138,7 @@ export function cardOf(task: Task, plan: PlannedStep[], runs: Run[], now = Date.
   const run = holder === 'worker' || holder === 'reviewer' ? live(holder) : undefined
   const worker = live('worker')?.terminal
   const reviewer = live('reviewer')?.terminal
-  const stall = stallOf(task, plan, now)
+  const stall = throttled ? undefined : stallOf(task, plan, now)
   const replied = repliedOpen(task)
   const lastWorker = taskWorker(runs, task)
   const branch = lastWorker?.branch
@@ -153,8 +156,8 @@ export function cardOf(task: Task, plan: PlannedStep[], runs: Run[], now = Date.
   const queued = !refused && ((queue ?? 0) > 1 || !!queueOut)
   // Just updated with its base: the user's turn waits for GitHub's read of the new commit (prUpdating).
   const settling = !!s?.caughtUp && !caughtUpSettled(s.caughtUp, undefined, now)
-  const needsHuman = s?.done || task.stopped ? undefined : needsHumanOpen(task)
-  const yourTurn = s?.done || move ? undefined : (needsHuman ? needsHumanTurn(needsHuman) : undefined) || ((queued && s?.yourTurn?.reason === 'action') || settling ? undefined : s?.yourTurn?.badge) || (task.state === 'waiting' && !recovering(task) ? task.waiting || 'Waiting' : undefined)
+  const needsHuman = throttled || s?.done || task.stopped ? undefined : needsHumanOpen(task)
+  const yourTurn = throttled || s?.done || move ? undefined : (needsHuman ? needsHumanTurn(needsHuman) : undefined) || ((queued && s?.yourTurn?.reason === 'action') || settling ? undefined : s?.yourTurn?.badge) || (task.state === 'waiting' && !recovering(task) ? task.waiting || 'Waiting' : undefined)
     || (stall && now - stall.since >= HANDLE_AFTER_MS ? stallTurn(stall) : undefined)
     // Work handed to an agent that cannot do it, no coordinator woken for it: the user's.
     || (s?.agent?.waits && s.agent.told === 'user' && !s.done ? s.agent.waits : undefined)
@@ -188,8 +191,8 @@ export function cardOf(task: Task, plan: PlannedStep[], runs: Run[], now = Date.
     ...(s ? { state: s } : {}),
     ...(task.workReports?.length ? { workReports: task.workReports } : {}),
     ...(replied ? { replied } : {}),
-    ...(task.stopped && !move ? { stopped: task.stopped } : {}),
-    ...(!task.stopped && loginStopped(task) ? { loginStop: task.recovery!.label } : {}),
+    ...(task.stopped && !move && !throttled ? { stopped: task.stopped } : {}),
+    ...(!throttled && !task.stopped && loginStopped(task) ? { loginStop: task.recovery!.label } : {}),
     ...(task.state === 'waiting' && task.waitKind ? { asks: { kind: task.waitKind, text: askText(task), ...askedOf(task), ...(task.waitKind === 'permission' ? task.perm : {}) } } : {}),
     // Waiting for the engine to resume it after an incident, or for its agent to start again (watchdog.ts): shown as a wait, not the user's turn.
     ...(move ? { held: movingText(move) } : task.held && (task.state === 'todo' || task.state === 'working') ? { held: task.held } : recovering(task) ? { held: task.held || task.waiting || 'Waiting' } : s?.mergeWait && s.acting && !s.done ? { held: s.mergeWait } : {}),
@@ -272,7 +275,7 @@ export const asker = (c: Pick<Card, 'asks' | 'stopped' | 'terminal'>) => (c.asks
 
 // The card's one-tap link: its PR when it has one, else its first link.
 // A task the user may stop: started, not done, not stopped already.
-export const canStop = (c: Pick<Card, 'stopped'> & { state?: Pick<StepState, 'started'> & Partial<Pick<StepState, 'done'>> }) => !!c.state?.started && !c.state.done && !c.stopped
+export const canStop = (c: Pick<Card, 'stopped'> & Partial<Pick<Card, 'phase'>> & { state?: Pick<StepState, 'started'> & Partial<Pick<StepState, 'done'>> }) => c.phase !== 'todo' && !!c.state?.started && !c.state.done && !c.stopped
 // The agent holding the task's step runs: only then is Stop of use on its sheet
 // (at a merge step no agent holds it, even while the worker's conversation stays open).
 export const agentRuns = (c: Pick<Card, 'terminal'>) => !!c.terminal
@@ -410,7 +413,7 @@ export function cardStatus(c: Pick<Card, 'plan' | 'state' | 'stopped' | 'prNow' 
   const s = c.state
   // A GitHub rate limit waited out: a long one on a merge, or the engine's PR
   // read (WHR-854); it goes on by itself (before any hold, which it outlasts).
-  if (s?.limited && !s.done && !c.stopped && (!s.acting || MERGES.includes(c.plan[s.at]?.action?.kind ?? ''))) {
+  if (s?.limited && !s.done && !c.stopped && !isThrottleHold(c.held) && (!s.acting || MERGES.includes(c.plan[s.at]?.action?.kind ?? ''))) {
     const d = new Date(s.limited), hh = (n: number) => String(n).padStart(2, '0')
     return { text: `Waiting for GitHub's limit, retries at ${hh(d.getHours())}:${hh(d.getMinutes())}`, tone: 'wait' }
   }
@@ -475,7 +478,7 @@ export function branchLine(c: Pick<Card, 'branch' | 'pr' | 'plan' | 'state'>, pr
 // refused (the user's turn again), or when no merge was approved.
 export function mergeWaits(c: Pick<Card, 'plan' | 'state' | 'stopped' | 'yourTurn' | 'prNow' | 'held' | 'queue' | 'queueOut' | 'sameFiles'>): string | undefined {
   const s = c.state
-  if (!s?.approved || s.done || c.stopped || c.yourTurn || !waitsToMerge(c.plan[s.at])) return
+  if (!s?.approved || s.done || c.stopped || c.yourTurn || isThrottleHold(c.held) || !waitsToMerge(c.plan[s.at])) return
   const pr = c.prNow && c.prNow !== 'ready to merge' && c.prNow !== 'merged' ? c.prNow : undefined
   return cardStatus(c)?.text || pr || 'waiting for its turn to merge'
 }
@@ -517,7 +520,7 @@ export function prUpdating(c: Pick<Card, 'plan' | 'state' | 'stopped'> & Partial
 // coordinator took it over: agent.told 'user').
 export function mergeStuck(c: Parameters<typeof mergeWaits>[0], now = Date.now()): string | undefined {
   const s = c.state
-  const handed = !!s?.agent?.waits && !s.done && !c.stopped && waitsToMerge(c.plan[s.at])
+  const handed = !!s?.agent?.waits && !s.done && !c.stopped && !isThrottleHold(c.held) && waitsToMerge(c.plan[s.at])
   if (!handed && mergeWaits(c) === undefined) return
   if (s!.agent?.waits === AGENT_ENDED) return 'Its worker ended before finishing what the merge needs. Start it again to finish; the merge then goes on.'
   if (s!.agent?.waits) return `${s!.agent.waits}. Start the worker again to go on with the merge.`
