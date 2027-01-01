@@ -24,7 +24,8 @@ export type FirstDeps = CoreAdminDeps & { store: FirstStore, startGapMs?: number
 // was given so far, confirmed or not: each may have its own line in the conversation.
 // unsure: the first of `texts` may have arrived, in this conversation (its session).
 export interface Undelivered { texts: string[], why: string, at: number, queued?: true, user?: true, given?: Given[], unsure?: string }
-export interface Given { text: string, at: number }
+// at: when herdr-core was given it; none: wherdr stopped around that moment, so it is not known.
+export interface Given { text: string, at?: number }
 export type FirstStore = Pick<PmStore, 'coordinator' | 'coordinators' | 'saveCoordinator' | 'updateCoordinator' | 'logProject'>
 
 const BY = 'wherdr'
@@ -83,20 +84,21 @@ export async function deliverFirst(deps: FirstDeps, key: string, address: string
         r = s === 'blocked' || asksTrust(screen) ? 'dialog' : 'skipped'
       } else {
         const before = given
-        const seen: { held?: boolean, onSend: () => Promise<void> } = {
+        const seen: { held?: boolean, sentAt?: number, onSend: () => Promise<void> } = {
           // Kept on the record before it is typed: a wherdr restart must not forget it.
           onSend: async () => {
             session = await sessionOf(deps, address)
-            given = [...before, { text: texts[i]!, at: Date.now() }]
+            given = [...before, { text: texts[i]! }]
             await mark(deps, key, address, was => was && { ...was, given })
           },
         }
         const sent = await sendFirstMessage(deps, address, texts[i]!, seen).catch(() => 'skipped' as const)
+        if (sent === 'sent' || sent === 'uncertain') given = [...before, { text: texts[i]!, at: seen.sentAt }]
         if (sent === 'sent') {
           i++
           up()
           // Still queued: what is left to type (a restart delivers it).
-          if (i < texts.length) await mark(deps, key, address, was => was?.queued ? { ...was, texts: texts.slice(i), unsure: undefined } : was)
+          if (i < texts.length) await mark(deps, key, address, was => was?.queued ? { ...was, texts: texts.slice(i), given, unsure: undefined } : was)
           continue
         }
         // Maybe typed (core did not answer in time): never typed again here, left to Check delivery or Send again.
@@ -159,9 +161,11 @@ export async function checkFirst(deps: FirstDeps, key: string): Promise<{ confir
   if (!rec || !was?.unsure || was.queued) throw new HerdrError('not_found', 'No first message waits to be checked')
   const { unsure, ...rest } = was
   const text = was.texts[0]!.trim()
-  const at = (was.given ?? []).filter(g => g.text.trim() === text).map(g => g.at)
+  const sends = (was.given ?? []).filter(g => g.text.trim() === text)
+  const at = sends.flatMap(g => g.at ?? [])
   const pane = deps.panes().find(p => p.coreAddress && p.coreAddress === rec.terminal)
-  if (!pane || !deps.readChat || !at.length) return { confirmed: false }
+  // A send whose time is not known: no line can be told from an earlier one.
+  if (!pane || !deps.readChat || !at.length || at.length < sends.length) return { confirmed: false }
   // A conversation that cannot be read, or another one (or maybe another) in its terminal, proves nothing.
   const items = await chatSince(async (o) => {
     const r = await deps.readChat!(pane, { ...o, exact: true })

@@ -313,6 +313,31 @@ describe('first messages of coordinators', () => {
     expect(await checkFirst(s.deps, 'K')).toEqual({ confirmed: false })
   })
 
+  it('a line from while the send was being put on the record does not count, nor any when its time was never kept', async () => {
+    const s = unsure(), update = s.deps.store.updateCoordinator, now = vi.spyOn(Date, 'now')
+    s.recs.get('K')!.undelivered = queuedFirst(['hello'])
+    let sentAt = 0
+    s.deps.store.updateCoordinator = async (k, change) => {
+      const c = await update(k, change)
+      if (!sentAt) {
+        const t = Date.now()
+        s.lines = [said('hello', t + 5)]
+        now.mockReturnValue(sentAt = t + 11)
+      }
+      return c
+    }
+    await deliverFirst(s.deps, 'K', 'K', ['hello'])
+    now.mockRestore()
+    expect(await checkFirst(s.deps, 'K')).toEqual({ confirmed: false })
+    expect(s.recs.get('K')!.undelivered!.given).toEqual([{ text: 'hello', at: sentAt }])
+    // wherdr stopped before it kept the time of an earlier send.
+    s.recs.get('K')!.undelivered!.given!.unshift({ text: 'hello' })
+    s.lines = [said('hello', sentAt), said('hello', sentAt + 1)]
+    expect(await checkFirst(s.deps, 'K')).toEqual({ confirmed: false })
+    s.recs.get('K')!.undelivered!.given!.shift()
+    expect(await checkFirst(s.deps, 'K')).toEqual({ confirmed: true })
+  })
+
   it('every earlier send of the same words needs its own line: spaces around them aside, confirmed or not', async () => {
     const s = unsure()
     // 'hello ' is confirmed by herdr-core, then 'hello' is not.

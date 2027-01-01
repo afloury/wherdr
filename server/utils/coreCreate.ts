@@ -179,8 +179,9 @@ const READ_MISSES = 5
 // A send that timed out or lost core may have been typed: 'uncertain', never sent again.
 // `seen.held`, on 'dialog': a real question waits for the user (core says blocked, or
 // Claude's live trust box), not just a screen that looks like a dialog.
-// `seen.onSend`: awaited just before it is given to core, once the earlier writers are done.
-export async function sendFirstMessage(deps: CoreAdminDeps, address: string, text: string, seen?: { held?: boolean, onSend?: () => Promise<void> }): Promise<'sent' | 'skipped' | 'dialog' | 'installing' | 'uncertain'> {
+// `seen.onSend`: awaited before it is given to core, once the earlier writers are done.
+// `seen.sentAt`: when it was given to core, after onSend.
+export async function sendFirstMessage(deps: CoreAdminDeps, address: string, text: string, seen?: { held?: boolean, sentAt?: number, onSend?: () => Promise<void> }): Promise<'sent' | 'skipped' | 'dialog' | 'installing' | 'uncertain'> {
   const step = deps.pollMs ?? 500
   const end = Date.now() + (deps.readyWatchMs ?? 15000)
   let last = '', stable = 0, sawStatus = false, misses = 0
@@ -201,6 +202,7 @@ export async function sendFirstMessage(deps: CoreAdminDeps, address: string, tex
     if (state === 'idle' ? stable >= 2 : !sawStatus && stable >= STILL_POLLS) {
       const send = async (call: CoreAdminDeps['call']) => {
         await seen?.onSend?.()
+        if (seen) seen.sentAt = Date.now() // nothing awaited between this and the call
         await call('terminal.send', { terminal: address, text }, 30000)
       }
       try { await (deps.inTurn ? deps.inTurn(address, send) : send(deps.call)); return 'sent' } catch (e) { return mayHaveBeenSent(e) ? 'uncertain' : 'skipped' }
