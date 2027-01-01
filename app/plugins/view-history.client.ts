@@ -1,5 +1,6 @@
+import { BOARD_PATH } from '~/utils/boardEntry'
 import { takeBackLostEntries } from '~/composables/useSheetBack'
-import { internalBack, isDetailRoute, LAST_VIEW_KEY, reachableState } from '~/utils/viewHistory'
+import { internalBack, isDetailRoute, LAST_VIEW_KEY, reachableState, SHEET_KEY } from '~/utils/viewHistory'
 
 export default defineNuxtPlugin((app) => {
   const router = useRouter()
@@ -43,13 +44,23 @@ export default defineNuxtPlugin((app) => {
     // (router.options.ts): its predecessor may be gone too.
     const stack = router.options.history
     if (reachableState(history.state) !== history.state) stack.replace(stack.location, { back: null })
+    putHomeUnder()
+    // The setting can come from the server after the start, and with a window open:
+    // then once its entry is taken back.
+    watch(backGoesHome, putHomeUnder)
+    window.addEventListener('popstate', () => setTimeout(putHomeUnder))
+  })
+  // A cold notification or direct link has no app screen behind it. Put Home
+  // underneath the detail once, including on reload, and underneath the Board when
+  // Back goes to Home. Use RouterHistory so its position/back/forward bookkeeping
+  // stays consistent with native iOS/Android back gestures, without rendering an
+  // intermediate screen or adding a loop.
+  function putHomeUnder() {
     const route = router.currentRoute.value
-    if (desk.value || !isDetailRoute(route.path) || internalBack(history.state?.back)) return
-    // A cold notification or direct link has no app screen behind it. Put Home
-    // underneath the detail once, including on reload. Use RouterHistory so its
-    // position/back/forward bookkeeping stays consistent with native iOS/Android
-    // back gestures, without rendering an intermediate screen or adding a loop.
+    if (desk.value || !(isDetailRoute(route.path) || (route.path === BOARD_PATH && backGoesHome()))) return
+    const { state } = history
+    if (!state || internalBack(state.back) || state[SHEET_KEY] || state.current !== route.fullPath) return
     router.options.history.replace('/')
     router.options.history.push(route.fullPath)
-  })
+  }
 })

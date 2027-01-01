@@ -379,3 +379,67 @@ test('with Back goes to Home off, Back closes a task opened from its card, and A
     await core.stop()
   }
 })
+
+test('a Board opened by a direct link: Back goes Home with Back goes to Home on, and leaves the app with it off', async ({ context }) => {
+  const core = await task()
+  const outside = 'data:text/html,<title>Outside</title>'
+  const cold = async (path: string) => {
+    const page = await context.newPage()
+    await page.goto(outside)
+    await core.open(page, path)
+    await expect(board(page)).toBeVisible()
+    return page
+  }
+  const on = (page: Page) => page.waitForFunction(() => localStorage.getItem('homeBack') === '1')
+  const expectHomeThenOutside = async (page: Page) => {
+    await page.goBack()
+    await expectFirstHome(page)
+    await page.goBack()
+    await expect(page).toHaveURL(outside)
+    await page.close()
+  }
+  try {
+    const off = await cold('/#/board')
+    await off.goBack()
+    await expect(off).toHaveURL(outside)
+    await off.close()
+
+    // The setting reaches this device after the start, a window open over the Board:
+    // turned on in another tab.
+    const late = await cold('/#/board')
+    await late.getByTestId('board-add').tap()
+    await windowEntry(late, 1)
+    const settings = await context.newPage()
+    await core.open(settings, '/#/settings?section=phone')
+    await settings.getByRole('switch', { name: /^Back goes to Home/ }).tap()
+    await expect.poll(async () => (await settings.request.get(`${core.url}/api/settings`)).text()).toContain('"homeBack":"1"')
+    await settings.close()
+    await on(late)
+    await late.goBack()
+    await expect(late.getByTestId('add-task')).toBeHidden()
+    await late.waitForFunction(() => history.state?.back === '/')
+    await expectHomeThenOutside(late)
+
+    // The server has it, this device not yet; then a start that knows it.
+    for (const known of [false, true]) {
+      const page = await context.newPage()
+      if (!known) await page.addInitScript(() => { if (!sessionStorage.getItem('started')) { localStorage.removeItem('homeBack'); sessionStorage.setItem('started', '1') } })
+      await page.goto(outside)
+      await core.open(page, '/#/board')
+      await expect(board(page)).toBeVisible()
+      await on(page)
+      await expectHomeThenOutside(page)
+    }
+
+    const linked = await cold('/#/board?task=WH-3')
+    await expect(linked.getByTestId('task-sheet')).toBeVisible()
+    await linked.reload()
+    await expect(linked.getByTestId('task-sheet')).toBeVisible()
+    await linked.goBack()
+    await expect(linked.getByTestId('task-sheet')).toHaveCount(0)
+    await expect(board(linked)).toBeVisible()
+    await expectHomeThenOutside(linked)
+  } finally {
+    await core.stop()
+  }
+})
