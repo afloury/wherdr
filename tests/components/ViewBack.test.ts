@@ -40,6 +40,23 @@ it.each([null, {}, { back: null }, { back: '//example.org' }, { back: 'https://e
   },
 )
 
+it('a fast double tap on a phone goes back once, even on the next page\'s button', () => {
+  const pop = vi.spyOn(useRouter(), 'back').mockImplementation(() => {})
+  history.replaceState({ back: '/board' }, '')
+  const tap = (timeStamp: number, detail = 1) => useViewBack()({ timeStamp, detail } as MouseEvent)
+  tap(1000)
+  tap(1200)
+  expect(pop).toHaveBeenCalledTimes(1)
+  tap(1600)
+  expect(pop).toHaveBeenCalledTimes(2)
+  tap(1650, 0) // the keyboard's click
+  expect(pop).toHaveBeenCalledTimes(3)
+  desk.value = true
+  tap(1700)
+  expect(pop).toHaveBeenCalledTimes(4)
+  desk.value = false
+})
+
 // The board's back (lastView): opened with no in-app place behind it, a
 // computer reopens the last conversation if it is still there, else Home.
 it.each([

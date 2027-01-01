@@ -1,10 +1,21 @@
 import { internalBack, LAST_VIEW_KEY, lastViewBack } from '~/utils/viewHistory'
 
+// Phone: the second tap of a fast double tap can land on the Back button of the
+// page just opened. Shared by every header, so it does not go back twice.
+let lastTap = -Infinity
+export function isDoubleTap(e?: MouseEvent) {
+  if (!e?.detail || desk.value) return false // from the keyboard, or a computer
+  const double = e.timeStamp - lastTap < 300
+  lastTap = e.timeStamp
+  return double
+}
+
 // lastView: with no in-app place behind, a computer reopens the last
 // conversation or pane (Home's main pane is empty there); a phone keeps Home.
 export function useViewBack(opts: { lastView?: boolean } = {}) {
   const router = useRouter()
-  return () => {
+  return (e?: MouseEvent) => {
+    if (isDoubleTap(e)) return
     if (internalBack(history.state?.back)) { router.back(); return }
     let to = '/'
     if (opts.lastView && desk.value) {

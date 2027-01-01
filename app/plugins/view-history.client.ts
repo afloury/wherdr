@@ -1,3 +1,4 @@
+import { takeBackLostEntries } from '~/composables/useSheetBack'
 import { internalBack, isDetailRoute, LAST_VIEW_KEY } from '~/utils/viewHistory'
 
 export default defineNuxtPlugin((app) => {
@@ -34,10 +35,10 @@ export default defineNuxtPlugin((app) => {
     await nextTick()
     document.querySelector('#home .scroll')?.scrollTo({ top: home.scroll })
   })
-  app.hook('app:mounted', () => {
+  app.hook('app:mounted', async () => {
     // Capture the predecessor before Vue Router handles this native entry.
     window.addEventListener('popstate', onPop, { capture: true })
-    const router = useRouter()
+    await takeBackLostEntries()
     const route = router.currentRoute.value
     if (desk.value || !isDetailRoute(route.path) || internalBack(history.state?.back)) return
     // A cold notification or direct link has no app screen behind it. Put Home
