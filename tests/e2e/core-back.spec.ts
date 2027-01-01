@@ -159,13 +159,18 @@ test('closing search on Home leaves its scroll where it is', async ({ page }) =>
 test('a restored tab without the entries its state tells about: Back goes Home', async ({ context }) => {
   const core = await startCore()
   try {
-    for (const [outside, wherdrSheet] of [[false, 0], [true, 1]] as const) {
+    // The last one kept its window's entry and the page's under it, not the one before.
+    for (const [outside, wherdrSheet, kept] of [[false, 0, false], [true, 1, false], [true, 1, true]] as const) {
       const page = await context.newPage()
       if (outside) await page.goto('data:text/html,<title>Outside</title>')
-      await page.addInitScript((wherdrSheet) => {
-        if (location.hash) history.replaceState({ current: location.hash.slice(1), position: 2, back: '/board', wherdrSheet }, '')
-      }, wherdrSheet)
+      await page.addInitScript(({ wherdrSheet, kept }) => {
+        if (!location.hash) return
+        const state = { current: location.hash.slice(1), position: 2, back: '/board' }
+        history.replaceState(kept ? state : { ...state, wherdrSheet }, '')
+        if (kept) history.pushState({ ...state, wherdrSheet }, '')
+      }, { wherdrSheet, kept })
       await core.open(page, '/#/a/demo')
+      await windowEntry(page, 0)
       await back(page).tap()
       await expect(home(page)).toBeVisible()
       await page.close()
