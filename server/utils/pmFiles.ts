@@ -80,10 +80,12 @@ export async function syncFiles(deps: PmLaunchDeps, now = Date.now()) {
     const read = parseFilesRead(r.out)
     const files = read.files.length ? read.files : task.files
     if (same(files, task.files) && same(read.changed, task.changed)) continue
-    const next: Task = { ...task, files, changed: read.changed }
-    const was = beyond(task), added = beyond(next).filter(f => !was.includes(f))
-    if (added.length) await store.logTask(next, 'engine', `changed files beyond the declared ones: ${added.slice(0, 5).join(', ')}${added.length > 5 ? '…' : ''}`)
-    else await store.saveTask(next)
+    const was = beyond(task), added = beyond({ files, changed: read.changed }).filter(f => !was.includes(f))
+    // Only its two lists, on the task as it is now, while they and its worker are those of this reading; else read again at the next tick.
+    const saved = await store.updateTask(task.id, async x => (x.step?.started && !x.step.done && same(x.files, task.files) && same(x.changed, task.changed)
+      && taskWorker(await store.runs(), x)?.id === run.id ? { ...x, files, changed: read.changed } : null),
+    added.length ? { by: 'engine', text: `changed files beyond the declared ones: ${added.slice(0, 5).join(', ')}${added.length > 5 ? '…' : ''}` } : undefined)
+    if (!saved) readAt.delete(task.id)
   }
 }
 

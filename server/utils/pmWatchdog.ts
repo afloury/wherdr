@@ -77,7 +77,8 @@ export async function watchAgents(deps: PmLaunchDeps, wake: (task: Task, why: st
       watches.delete(task.id)
       // Its agent is back (or not needed): the watchdog's status goes.
       // A hold the mechanic set (it cannot follow the task) is the mechanic's to clear.
-      if (task.held && task.state === 'working' && !task.reviewWait && !isReadHold(task.held)) await store.saveTask({ ...task, held: undefined })
+      if (task.held && task.state === 'working' && !task.reviewWait && !isReadHold(task.held))
+        await store.updateTask(task.id, x => (x.state === 'working' && x.held === task.held && !x.reviewWait ? { ...x, held: undefined } : null))
       continue
     }
     watches.set(task.id, watch)
