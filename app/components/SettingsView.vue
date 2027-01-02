@@ -159,6 +159,7 @@ onMounted(async () => {
 })
 // Global refs bound in the template: local (assignable) aliases.
 const countersOn = showCounters
+const compactCountsOn = compactCounts
 const quotasOn = showQuotas
 const autoReorderOn = autoReorderReady
 const encryptedOn = encryptedText
@@ -478,6 +479,10 @@ onMounted(() => {
             <label class="settings-toggle">
               <span><b>{{ t('Show counters') }}</b><small>{{ t('Show agent counters on the home screen.') }}</small></span>
               <USwitch v-model="countersOn" size="xl" />
+            </label>
+            <label class="settings-toggle">
+              <span><b>{{ t('Compact counts') }}</b><small>{{ t('Show heading, tab and board counts only from two items. Follows you on every device.') }}</small></span>
+              <USwitch v-model="compactCountsOn" size="xl" data-testid="compact-counts-toggle" />
             </label>
             <label class="settings-toggle">
               <span><b>{{ t('Show quotas') }}</b><small>{{ t('Show Claude and Codex quotas on the home screen.') }}</small></span>

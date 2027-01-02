@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { mountSuspended, registerEndpoint } from '@nuxt/test-utils/runtime'
 import { nextTick } from 'vue'
 import HomeView from '~/components/HomeView.vue'
-import { herdrState, homeGroupBy } from '~/composables/useHerdr'
+import { compactCounts, herdrState, homeGroupBy } from '~/composables/useHerdr'
 import type { Pane } from '#shared/types'
 
 registerEndpoint('/api/pm/overview', () => ({ enabled: true, projects: [], templates: [] }))
@@ -15,7 +15,7 @@ registerEndpoint('/api/pm/coordinators', () => [
 
 const pane = (n: number, status: string) => ({ id: `w1:p${n}`, workspace: 'w1', tab: `w1:t${n}`, cwd: '/w', agent: 'claude', status, coreAddress: `host/t${n}` }) as unknown as Pane
 let w: Awaited<ReturnType<typeof mountSuspended>> | null = null
-afterEach(() => { w?.unmount(); w = null; homeGroupBy.value = 'status'; herdrState.value = { ok: false, workspaces: [], panes: [] } })
+afterEach(() => { w?.unmount(); w = null; compactCounts.value = false; homeGroupBy.value = 'status'; herdrState.value = { ok: false, workspaces: [], panes: [] } })
 
 const mountHome = async (panes: Pane[]) => {
   herdrState.value = { ok: true, panes, workspaces: [{ id: 'w1', label: 'w', tabs: panes.map((p, i) => ({ id: p.tab, label: '', number: i + 1 })) }] } as unknown as typeof herdrState.value
@@ -47,7 +47,7 @@ it('groups by status, or by project, kept on this device', async () => {
   homeGroupBy.value = 'project'
   await nextTick()
   await vi.waitFor(() => expect(sections()).toEqual([
-    ['web-app', '2', 'Working', 'w1:p3', 'Ready', 'w1:p2'], ['co-app', 'Working', 'w1:p1'], ['No project', 'Ready', 'w1:p4'],
+    ['web-app', '2', 'Working1', 'w1:p3', 'Ready1', 'w1:p2'], ['co-app', '1', 'Working1', 'w1:p1'], ['No project', '1', 'Ready1', 'w1:p4'],
   ]))
   expect(groupBy()).toBe('Group by: Project')
   // Each project heading carries its color for the group's line; No project has none.
@@ -57,17 +57,34 @@ it('groups by status, or by project, kept on this device', async () => {
   expect(styles[2]).toBeUndefined()
   expect(squares()).toEqual([['H4', 'working'], ['H4', 'idle'], ['H4', 'working'], ['H4', 'idle']])
   // The Ready sort stays reachable: on each project's Ready heading.
-  expect(sorts()).toEqual(['Ready', 'Ready'])
+  expect(sorts()).toEqual(['Ready1', 'Ready1'])
   expect(localStorage.getItem('homeGroupBy')).toBe('project')
+
+  compactCounts.value = true
+  await nextTick()
+  expect(sections()).toEqual([
+    ['web-app', '2', 'Working', 'w1:p3', 'Ready', 'w1:p2'], ['co-app', 'Working', 'w1:p1'], ['No project', 'Ready', 'w1:p4'],
+  ])
+  expect(sorts()).toEqual(['Ready', 'Ready'])
 })
 
-it('shows no heading count for a single agent', async () => {
+it('hides single-agent heading counts only with Compact counts on', async () => {
   w = await mountHome([pane(1, 'working')])
   const names = () => w!.findAll('[data-testid="agent-subgroup"] h3 .group-name').map(n => n.text())
+  const counts = () => w!.findAll('[data-testid="agent-section"] .count').map(n => n.text())
   await vi.waitFor(() => expect(names()).toEqual(['Working']))
-  expect(w.findAll('[data-testid="agent-section"] .count')).toEqual([])
+  expect(counts()).toEqual(['1', '1'])
   homeGroupBy.value = 'project'
   await vi.waitFor(() => expect(names()).toEqual(['co-app']))
-  expect(w.findAll('[data-testid="agent-status"]')).toHaveLength(1)
-  expect(w.findAll('[data-testid="agent-section"] .count')).toEqual([])
+  expect(counts()).toEqual(['1', '1', '1'])
+
+  compactCounts.value = true
+  await nextTick()
+  expect(names()).toEqual(['co-app'])
+  expect(w.get('[data-testid="agent-status"]').text()).toBe('Working')
+  expect(counts()).toEqual([])
+  homeGroupBy.value = 'status'
+  await nextTick()
+  expect(names()).toEqual(['Working'])
+  expect(counts()).toEqual([])
 })

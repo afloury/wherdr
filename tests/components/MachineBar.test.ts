@@ -4,7 +4,7 @@ import { mockNuxtImport, mountSuspended, registerEndpoint } from '@nuxt/test-uti
 import { UApp } from '#components'
 import HomeView from '~/components/HomeView.vue'
 import MachineBarSettings from '~/components/MachineBarSettings.vue'
-import { desk, eventsOpen, herdrState, hostLabel } from '~/composables/useHerdr'
+import { compactCounts, desk, eventsOpen, herdrState, hostLabel } from '~/composables/useHerdr'
 import { machineBarHidden, machineBarOn, machineBarOrder, machineBarSaved, machineBarStyle, machineGroups } from '~/composables/useMachineBar'
 import { BAR_ALL } from '~/utils/machineBar'
 import type { MachineInfo, Pane } from '#shared/types'
@@ -49,6 +49,7 @@ function reset() {
   homeListReady.value = true // the first load: HomeFirstLoad.test.ts
   for (const w of mounted) w.unmount()
   mounted = []
+  compactCounts.value = false
   machineGroups.value = []
   machineBarOn.value = true
   machineBarStyle.value = 'tabs'
@@ -177,7 +178,7 @@ describe('the machine bar on the home list', () => {
     const items = w.findAll('.machine-bar-item')
     expect(items.map(i => i.find('.machine-bar-label').text())).toEqual(['All', 'Server', 'Laptop', 'Devbox'])
     // An offline machine's agents are stale: the counts leave them out.
-    expect(items.map(i => i.element.querySelector('.machine-bar-count')?.textContent)).toEqual(['3', '2', undefined, undefined])
+    expect(items.map(i => i.element.querySelector('.machine-bar-count')?.textContent)).toEqual(['3', '2', '1', '0'])
     expect(items[0]!.classes()).toContain('on')
     expect(items[0]!.find('.machine-bar-state').exists()).toBe(false)
     expect(items[1]!.classes()).toContain('online')
@@ -329,7 +330,7 @@ describe('the machine bar on the home list', () => {
     expect(selectLabels(w, 'machine-bar-picker')).toEqual(['All', 'Server', 'Laptop', 'Devbox'])
     expect((select(w, 'machine-bar-picker').props('items') as { n: number }[]).map(i => i.n)).toEqual([3, 2, 1, 0])
     await pick(w, 'machine-bar-picker', 'm:laptop')
-    expect(w.find('[data-testid="machine-bar-picker"]').text()).toBe('Laptop')
+    expect(w.find('[data-testid="machine-bar-picker"]').text()).toBe('Laptop1')
     expect(w.findAll('.state-group .card').map(c => c.attributes('data-pane'))).toEqual(['laptop/w1:p1'])
   })
 
@@ -553,18 +554,17 @@ describe('project tabs (#1174)', () => {
   it('focuses the whole list on a project or a workspace; a machine tab without it falls back to All', async () => {
     const w = await mountHome()
     // Each counts its agents (and its running coordinator) on the machine tab; the workspace covers its member.
-    expect(tabs(w, 'project-bar')).toEqual(['All3', 'ABC app', 'TV app', 'APPS app'])
+    expect(tabs(w, 'project-bar')).toEqual(['All3', 'ABC app1', 'TV app1', 'APPS app1'])
     await w.find('.project-bar-row [data-bar-id="ABC"]').trigger('click')
     expect(localStorage.getItem('projectBarPick')).toBe('"ABC"')
     expect(cards(w)).toEqual(['w1:p1'])
     // Alfred stays at the top on a project tab.
     expect(w.find('[data-testid="alfred"]').exists()).toBe(true)
-    expect(w.find('[data-testid="coordinators"] .group-title').text()).toContain('Coordinator')
-    expect(w.find('[data-testid="coordinators"] .group-title').text()).not.toContain('Coordinator1')
-    expect(tabs(w, 'machine-bar')).toEqual(['All', 'Server', 'Laptop·', 'Devbox·'])
+    expect(w.find('[data-testid="coordinators"] .group-title').text()).toContain('Coordinator1')
+    expect(tabs(w, 'machine-bar')).toEqual(['All1', 'Server1', 'Laptop0·', 'Devbox0·'])
     // A machine tab without the project: its tab hides and the row falls back to All.
     await w.find('.machine-bar-row [data-bar-id="laptop"]').trigger('click')
-    expect(tabs(w, 'project-bar')).toEqual(['All', 'TV app', 'APPS app·'])
+    expect(tabs(w, 'project-bar').map(t => t.replace(/\d.*/, ''))).toEqual(['All', 'TV app', 'APPS app'])
     expect(projectBarSaved.value).toBe('*')
     await w.find('.machine-bar-row [data-bar-id=""]').trigger('click')
     expect(machineBarSaved.value).toBe('')
@@ -573,6 +573,22 @@ describe('project tabs (#1174)', () => {
     await w.find('.project-bar-row [data-bar-id="*"]').trigger('click')
     // All projects, on the Server tab still.
     expect(cards(w).sort()).toEqual(['w1:p1', 'w2:p1'])
+  })
+
+  it('Compact counts hides zero and one on tabs, the picker and the coordinator heading', async () => {
+    compactCounts.value = true
+    const w = await mountHome()
+    const items = w.findAll('.machine-bar-row .machine-bar-item')
+    expect(items.map(i => i.element.querySelector('.machine-bar-count')?.textContent)).toEqual(['3', '2', undefined, undefined])
+    expect(tabs(w, 'project-bar')).toEqual(['All3', 'ABC app', 'TV app', 'APPS app'])
+    await w.find('.project-bar-row [data-bar-id="ABC"]').trigger('click')
+    expect(w.get('[data-testid="coordinators"] .group-title').text()).toContain('Coordinator')
+    expect(w.find('[data-testid="coordinators-count"]').exists()).toBe(false)
+    await w.find('.project-bar-row [data-bar-id="*"]').trigger('click')
+    machineBarStyle.value = 'picker'
+    await nextTick()
+    await pick(w, 'machine-bar-picker', 'm:laptop')
+    expect(w.get('[data-testid="machine-bar-picker"]').text()).toBe('Laptop')
   })
 
   it('each project tab reopens its last conversation; one gone falls back to the empty state (WHR-785)', async () => {
