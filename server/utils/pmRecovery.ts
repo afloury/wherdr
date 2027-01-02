@@ -16,6 +16,8 @@ import { handoverText } from '../../shared/pm/stop'
 import { takesUp } from '../../shared/pm/park'
 import type { Run, Task } from '../../shared/pm/run'
 import { taskWorker } from '../../shared/pm/attempts'
+import { isThrottleHold } from '../../shared/pm/placement'
+import { queueStart } from './pmRelease'
 import { machineOn } from './coreCreate'
 import { HerdrError } from './herdr'
 import { hearsWakes } from './pmCoordinatorRest'
@@ -216,7 +218,12 @@ export async function resumeInterrupted(deps: IncidentDeps, now = Date.now()) {
       await store.saveRun({ ...stuck, state: 'ended', endedBy: 'exit' })
     }
     const placed = await placeFor(deps, t, { waits: (await paceOf(store, p, t, now)).waits })
-    if ('hold' in placed) { if (t.held !== placed.hold) await store.logTask({ ...t, held: placed.hold }, 'engine', `resumes once there is room: ${placed.hold}`); continue }
+    if ('hold' in placed) {
+      // Throttled: queued in To do, still recovering: this pass tries it again.
+      if (t.state === 'todo' || isThrottleHold(placed.hold)) await queueStart(store, t, 'engine', placed.hold)
+      else if (t.held !== placed.hold) await store.logTask({ ...t, held: placed.hold }, 'engine', `resumes once there is room: ${placed.hold}`)
+      continue
+    }
     machines.add(placed.machine)
     busy.add(r.incident)
     forgetMemory(placed.machine)
@@ -233,7 +240,8 @@ export async function resumeInterrupted(deps: IncidentDeps, now = Date.now()) {
     }
     const { plan } = await load(deps, t.id)
     // After a login incident, one message sets it going again: the resumed conversation's first, else its handover's next step (as tell --fix).
-    const said = r.cause === 'login' ? loginRestartText('worker') : undefined
+    // A message queued with a throttled restart goes along.
+    const said = [r.cause === 'login' ? loginRestartText('worker') : '', t.startWait?.kind === 'revive' ? t.startWait.message : ''].filter(Boolean).join('\n\n') || undefined
     const kin = takesUp(worker.program) ? await keptSession(deps, worker) : {}
     const session = kin.session ? { session: kin.session, text: said ?? resumeText(r, worker.instructions), program: worker.program, agent: worker.agent, model: worker.model } : undefined
     const handover = handoverText({ ...fresh, stopped: { by: 'the engine', why: interruptedWhy(r), at: now } }, plan, worker.branch)

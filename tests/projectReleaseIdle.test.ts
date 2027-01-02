@@ -48,3 +48,13 @@ describe('releaseIdleMinutes', () => {
     expect((await store.project('CO'))!.releaseIdleMinutes).toBeUndefined()
   })
 })
+
+it('stores the start throttle per project, off by default, set only by the user', async () => {
+  for (const v of [49, 100, 80.5, '80']) expect(cleanProjectUpdate({ throttlePercent: v }).errors[0]?.path).toBe('throttlePercent')
+  await updateProject(store, 'CO', { throttlePercent: 50 })
+  await updateProject(store, 'CO', { name: 'Company C' })
+  expect((await createPmStore(dir).project('CO'))!.throttlePercent).toBe(50)
+  await expect(updateProject(store, 'CO', { throttlePercent: null }, 'Bearer abc')).rejects.toThrow('Only the user')
+  await updateProject(store, 'CO', { throttlePercent: null })
+  expect((await store.project('CO'))!.throttlePercent).toBeUndefined()
+})

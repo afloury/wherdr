@@ -49,7 +49,9 @@ export function loginRenewed(i: Pick<Incident, 'machine' | 'program'>, incidents
 // The recovering tasks the engine may resume, oldest first: none whose
 // earlier tasks (after) are still recovering. Those wait for them.
 export function resumeOrder(tasks: Task[]): Task[] {
-  const waiting = new Set(tasks.filter(recovering).map(t => t.id))
+  // Queued in To do by the throttle while recovering: still this pass's.
+  const queued = (t: Task) => t.state === 'todo' && !!t.held && !!t.recovery?.waits && t.recovery.run === t.run && !t.stopped
+  const waiting = new Set(tasks.filter(t => recovering(t) || queued(t)).map(t => t.id))
   return tasks.filter(t => waiting.has(t.id) && !afterIds(t).some(id => waiting.has(id))).sort((a, b) => a.createdAt - b.createdAt)
 }
 

@@ -60,6 +60,7 @@ export async function projectView(store: PmStore, key: string) {
 // authorization: the request's; with a token (a coordinator, Alfred) the On state change command is refused.
 export async function updateProject(store: PmStore, key: unknown, body: Record<string, unknown>, authorization?: unknown) {
   if (body.releaseIdleMinutes !== undefined && bearer(authorization)) throw new HerdrError('forbidden', 'Only the user sets when idle agents are released, in the project\'s settings')
+  if (body.throttlePercent !== undefined && bearer(authorization)) throw new HerdrError('forbidden', 'Only the user sets the start throttle, in the project\'s settings')
   if ((body.onStateChange !== undefined || body.follow === 'onStateChange') && bearer(authorization)) throw new HerdrError('forbidden', 'Only the user sets the On state change command, in the project\'s settings')
   if (body.stopWoken !== undefined && bearer(authorization)) throw new HerdrError('forbidden', 'Only the user sets whether a wake starts a stopped coordinator, in the project\'s settings')
   // { follow: <field> }: a member takes its workspace's value of that field again.
