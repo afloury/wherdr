@@ -69,7 +69,7 @@ exit 127
 `
 
 const recorder = String.raw`const fs = require('node:fs')
-const { dirname, isAbsolute, join, resolve } = require('node:path')
+const { basename, dirname, isAbsolute, join } = require('node:path')
 const { randomUUID } = require('node:crypto')
 const { execFileSync } = require('node:child_process')
 const [tool, real, ...args] = process.argv.slice(2)
@@ -78,6 +78,8 @@ const root = __dirname
 const folder = join(root, 'owners', owner)
 const physical = fs.realpathSync.native
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i
+// Control characters, which the journal refuses, and names that are not UTF-8.
+const unsupported = /[\x00-\x1f\uFFFD]/
 function active() {
   if (!uuid.test(owner) || physical(folder) !== folder || fs.lstatSync(join(folder, 'ended'), {throwIfNoEntry:false})) return
   const flag = join(root, 'enabled')
@@ -107,18 +109,51 @@ function identity(path) {
 function absolute(cwd, path) {
   return isAbsolute(path) ? path : cwd + '/' + path
 }
+// Where a missing path will be: its existing parent resolved (the session's own
+// TMPDIR is a link), so that the result can be compared with this exact folder.
+function destination(path) {
+  const missing = []
+  let dir = path.replace(/\/+$/, '')
+  if (!dir || fs.lstatSync(dir, {throwIfNoEntry:false})) return
+  do {
+    missing.unshift(basename(dir))
+    dir = dirname(dir)
+  } while (!fs.lstatSync(dir, {throwIfNoEntry:false}))
+  if (!missing.some(name => name === '.' || name === '..')) return join(physical(dir), ...missing)
+}
+function registrations(db) {
+  try { return fs.readdirSync(join(db,'worktrees')) } catch (e) { if (e.code === 'ENOENT') return []; throw e }
+}
+// A hook can put another checkout in the place of the one being created. Git
+// names a registration after its folder, adding a number when that is taken:
+// only the one new registration with that name is the command's. Else none is.
+function registered(proof, path, admin) {
+  const plain = name => name.replace(/[^A-Za-z0-9]+/g, '-')
+  const name = plain(basename(path).replace(/(?:\.lock)+$/, ''))
+  const created = registrations(proof.common).filter(entry => !proof.names.has(entry) &&
+    plain(entry).startsWith(name) && /^\d*$/.test(plain(entry).slice(name.length)))
+  return created.length === 1 && created[0] === basename(admin) && !proof.ids.has(identity(admin))
+}
+function evidence(generation, cwd, requested) {
+  const db = common(cwd), names = new Set(registrations(db))
+  const ids = new Set([...names].map(name => identity(join(db,'worktrees',name))))
+  return {generation, common:db, names, ids, requested, path:requested && destination(requested)}
+}
 // Do not infer the destination from a repository diff. Only interpret known
 // options, and only accept a genuinely missing path (not even an empty dir).
 function before() {
   const generation = active()
   if (!generation || process.env.GIT_DIR || process.env.GIT_WORK_TREE || process.env.GIT_COMMON_DIR ||
-      args.some(arg => /[\r\n\uFFFD]/.test(arg))) return
+      args.some(arg => unsupported.test(arg))) return
   if (tool === 'herdr') {
-    const option = args.findIndex(a => a === '--path' || a.startsWith('--path='))
-    if (option < 0) return {generation}
-    const path = args[option] === '--path' ? args[option+1] : args[option].slice(7)
-    if (isAbsolute(path) && !fs.lstatSync(path, {throwIfNoEntry:false})) return {generation, path:resolve(path)}
-    return
+    const option = name => {
+      const at = args.findIndex(a => a === name || a.startsWith(name + '='))
+      return at < 0 ? undefined : args[at] === name ? args[at+1] : args[at].slice(name.length + 1)
+    }
+    const path = option('--path')
+    if (path !== undefined && !isAbsolute(path)) return
+    const proof = evidence(generation, physical(absolute(process.cwd(), option('--cwd') ?? '.')), path)
+    return path === undefined || proof.path ? proof : undefined
   }
   let cwd = process.cwd(), i = 0
   if (tool === 'git') {
@@ -143,39 +178,38 @@ function before() {
     else if (!/^(?:-[qf]*[bB].+|-[dqf]+|--(?:detach|quiet|force|lock|json|orphan|(?:no-)?(?:checkout|track|guess-remote|relative-paths))|--(?:branch|force-branch|reason|track)=.+)$/.test(arg)) return
   }
   if (!dest) return
-  const path = absolute(cwd, dest).replace(/\/+$/, '')
-  if (!path || (path.split('/').includes('..') && physical(dirname(path)) !== dirname(resolve(path)))) return
-  if (fs.lstatSync(path, {throwIfNoEntry:false}) || process.env.WHERDR_OUTER_TREE === resolve(path)) return
-  return {generation, path:resolve(path), common:common(cwd)}
+  const proof = evidence(generation, cwd, absolute(cwd, dest))
+  return proof.path && process.env.WHERDR_OUTER_TREE !== proof.path ? proof : undefined
 }
 function save(proof, output) {
-  let {path} = proof, workspace, created, rootPane
+  let {path, requested} = proof, workspace, created, rootPane
   if (tool === 'herdr') {
     const result = JSON.parse(output).result
     if (result.type !== 'worktree_created') return
     created = result.worktree
     workspace = result.workspace.workspace_id
-    path = created.path
+    requested = created.path
     const linked = result.workspace.worktree
-    if (typeof workspace !== 'string' || !/^[\w-]+$/.test(workspace) || !isAbsolute(path) ||
-        (proof.path && proof.path !== path) || (created.open_workspace_id != null
+    if (typeof workspace !== 'string' || !/^[\w-]+$/.test(workspace) || !isAbsolute(requested) ||
+        (created.open_workspace_id != null
           ? created.open_workspace_id !== workspace
-          : linked?.checkout_path !== path || linked.is_linked_worktree !== true) ||
+          : linked?.checkout_path !== requested || linked.is_linked_worktree !== true) ||
         created.is_linked_worktree !== true ||
         created.is_prunable !== false || created.is_bare !== false || created.is_detached !== false) return
     const p = result.root_pane
-    if (p?.workspace_id === workspace && p.cwd === path && p.agent_status === 'unknown' &&
+    if (p?.workspace_id === workspace && p.cwd === requested && p.agent_status === 'unknown' &&
         [p.pane_id,p.terminal_id,p.tab_id].every(v => typeof v === 'string' && v) &&
         Number.isSafeInteger(p.revision) && p.revision >= 0) {
       rootPane = {pane:p.pane_id,terminal:p.terminal_id,tab:p.tab_id,revision:p.revision}
     }
   }
-  if (physical(path) !== path) return
+  path ??= physical(requested)
+  if (physical(path) !== path || physical(requested) !== path) return
   const dirId = identity(path)
   const db = common(path), repo = dirname(db)
-  if (db !== join(repo,'.git') || (proof.common && proof.common !== db) || path === repo) return
+  if (db !== join(repo,'.git') || proof.common !== db || path === repo || [repo,path].some(p => unsupported.test(p))) return
   const admin = git(path,'rev-parse','--absolute-git-dir').slice(0,-1)
-  if (dirname(admin) !== join(db,'worktrees') || physical(admin) !== admin) return
+  if (dirname(admin) !== join(db,'worktrees') || physical(admin) !== admin || !registered(proof, path, admin)) return
   const adminId = identity(admin)
   const entries = git(repo,'worktree','list','--porcelain','-z').split('\0\0')
   const trees = entries.filter(entry => entry.startsWith('worktree ' + path + '\0'))

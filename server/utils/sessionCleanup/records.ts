@@ -39,4 +39,5 @@ export interface Observation {
   alive: boolean
   ended: boolean
   tempsDone: boolean
+  unreadable?: true // one of its checkout records is not valid: nothing of this session may go
 }

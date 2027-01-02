@@ -157,6 +157,15 @@ describe('session exit receipts', () => {
     expect(shell('lost')).toBeTruthy()
     for (const reason of RESTART_REASONS) expect(shell('finished', reason)).toBeTruthy()
   })
+  it('removes nothing of a session with a damaged record, and still cleans the others', async () => {
+    const f = fixture(); f.enable()
+    f.journal.rows.unshift({ ...f.row, owner: { ...f.row.owner, id: 'damaged', session: 'two' }, trees: [], unreadable: true })
+    await f.observe()
+    expect(f.checkout).toHaveBeenCalledOnce()
+    expect(f.temps).toHaveBeenCalledOnce()
+    expect(f.temps).toHaveBeenCalledWith(expect.anything(), f.row.owner)
+    expect(f.mark).not.toHaveBeenCalledWith(expect.objectContaining({ id: 'damaged' }), expect.anything())
+  })
   it('keeps what a resumed conversation may still use when its id is not known', () => {
     const owner = { ...fixture().row.owner, program: 'claude', agent: '', session: 'one' }
     const live = (change: object, seen: object = {}) => ({ owner: { ...owner, id: 'b', session: 'b', ...change }, alive: true, ended: false, tempsDone: false, trees: [], ...seen })

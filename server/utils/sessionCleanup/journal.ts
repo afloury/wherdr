@@ -87,18 +87,17 @@ if (action === 'list') {
   fs.utimesSync('enabled', now, now)
 }
 const rows = []
-for (const name of id ? [id] : fs.readdirSync('owners')) {
-  if (!uuid.test(name)) continue
+function session(name) {
   const dir = 'owners/'+name
   const folder = fs.lstatSync(dir, {throwIfNoEntry:false})
-  if (!folder?.isDirectory() || folder.uid !== process.getuid() || folder.mode & 0o022) continue
+  if (!folder?.isDirectory() || folder.uid !== process.getuid() || folder.mode & 0o022) return
   const done = fs.lstatSync(dir+'/done', {throwIfNoEntry:false})
   // Prior versions left temps alongside done. Classify those once, then
   // only stat the markers until the resume window closes.
   if (done && (!done.isFile() || action !== 'list' ||
-      (done.mtimeMs > cutoff && !fs.lstatSync(dir+'/temps', {throwIfNoEntry:false})))) continue
+      (done.mtimeMs > cutoff && !fs.lstatSync(dir+'/temps', {throwIfNoEntry:false})))) return
   const record = fs.lstatSync(dir+'/owner.json', {throwIfNoEntry:false})
-  if (!record?.isFile()) continue
+  if (!record?.isFile()) return
   const owner = JSON.parse(text(dir+'/owner.json'))
   check(owner.id === name && uuid.test(owner.generation) && Number.isSafeInteger(owner.pid) && owner.pid > 1 && owner.start && owner.session && owner.agent)
   const files = fs.readdirSync(dir)
@@ -108,15 +107,21 @@ for (const name of id ? [id] : fs.readdirSync('owners')) {
       if ((done ?? record).mtimeMs <= cutoff) retire(dir, name, files)
       else finish(dir, name, files, done)
     }
-    continue
+    return
   }
-  const trees = files.filter(f => f.startsWith('tree-') && f.endsWith('.json')).map(f => {
+  const read = f => {
     const t = JSON.parse(text(dir+'/'+f))
     check(uuid.test(t.id) && f === 'tree-'+t.id+'.json' && t.owner === name && /^\d+:\d+:\d+:\d+$/.test(t.identity))
     check([t.repo,t.path].every(p => typeof p === 'string' && p.startsWith('/') && p !== '/' && !/[\x00-\x1f]/.test(p)))
     check(typeof t.branch === 'string' && (t.workspace === undefined || typeof t.workspace === 'string'))
     return t
-  })
+  }
+  const receipts = files.filter(f => f.startsWith('tree-') && f.endsWith('.json'))
+  let trees = [], unreadable
+  try { trees = receipts.map(read) } catch (e) {
+    if (action !== 'list') throw e
+    unreadable = true
+  }
   if (action === 'clear') {
     check(trees.some(t => t.id === tree))
     fs.renameSync(dir+'/tree-'+tree+'.json',dir+'/cleared-'+tree+'.json')
@@ -127,8 +132,14 @@ for (const name of id ? [id] : fs.readdirSync('owners')) {
     fs.writeFileSync(dir+'/temps',name,{flag:'wx',mode:0o600})
   } else {
     const ended = files.includes('ended') && text(dir+'/ended').trim() === name
-    rows.push({owner,ended,trees,tempsDone:files.includes('temps')})
+    rows.push({owner,ended,trees,tempsDone:files.includes('temps'),unreadable})
   }
+}
+if (id) {
+  if (uuid.test(id)) session(id)
+} else for (const name of fs.readdirSync('owners')) {
+  // One damaged record keeps its own session's files, never the other sessions'.
+  if (uuid.test(name)) try { session(name) } catch {}
 }
 if (rows.length) {
   const ps = cp.execFileSync('ps',['-A','-o','pid=,lstart='],{encoding:'utf8',env:{...process.env,LC_ALL:'C'}})

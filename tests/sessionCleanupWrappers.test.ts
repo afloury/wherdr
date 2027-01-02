@@ -1,4 +1,4 @@
-import { spawn, spawnSync } from 'node:child_process'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import fs from 'node:fs'
@@ -59,6 +59,49 @@ it('records the exact directory and Git registration for a successful add', () =
     return [dev, ino]
   }).join(':')
   expect(receipts()).toEqual([{ id: expect.any(String), owner, repo, path, branch: 'feature/a', identity }])
+})
+
+it('records a checkout made through a linked parent at its real path', () => {
+  const real = join(home, 'real')
+  fs.mkdirSync(real)
+  fs.symlinkSync(real, join(home, 'alias'))
+  env.TMPDIR = join(home, 'alias')
+  executable('create', 'git worktree add -q -b in-temp "$TMPDIR/new/side"')
+  run('create')
+  expect(receipts()).toEqual([expect.objectContaining({ path: join(real, 'new/side'), branch: 'in-temp' })])
+})
+
+it('records each of two checkouts with the same folder name, and names Git has to change', () => {
+  run('git', 'worktree', 'add', '-qd', '../one/side')
+  run('git', 'worktree', 'add', '-qd', '../two/side')
+  run('git', 'worktree', 'add', '-qd', '../~a..b é.lock')
+  expect(receipts().map(r => r.path).sort()).toEqual([join(home, 'one/side'), join(home, 'two/side'), join(home, '~a..b é.lock')].sort())
+})
+
+it.each(['before', 'during'])('records nothing when a hook puts a checkout made %s the command in its place', when => {
+  const create = `"${run('sh', '-c', 'PATH=${PATH#*:}; command -v git').trim()}" -C "${repo}" worktree add -q -b other "${home}/old/side"`
+  const before = when === 'before'
+  const hook = `#!/bin/sh
+[ "$PWD" = "${home}/side" ] || exit 0
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+${before ? '' : create}
+mv "${home}/side" "${home}/aside" && mv "${home}/old/side" "${home}/side"\n`
+  if (before) execFileSync('sh', ['-c', create], { env: { ...env, WHERDR_SESSION_OWNER: '' } })
+  fs.writeFileSync(join(repo, '.git/hooks/post-checkout'), hook, { mode: 0o700 })
+  run('git', 'worktree', 'add', '-q', '-b', 'mine', '../side')
+  expect(run('git', '-C', '../side', 'branch', '--show-current').trim()).toBe('other')
+  expect(fs.existsSync(join(home, 'aside'))).toBe(true)
+  expect(receipts()).toEqual([])
+})
+
+it.each(['tab\there', 'escape\u001b'])('does not record a folder name the journal cannot hold: %j', name => {
+  run('git', 'worktree', 'add', '-qd', `../${name}`)
+  expect(fs.existsSync(join(home, name))).toBe(true)
+  const result = spawnSync('git', ['worktree', 'add', '-qd', 'inside'], { cwd: join(home, name), env })
+  expect(result.status).toBe(0)
+  expect(receipts()).toEqual([])
+  run('git', 'worktree', 'add', '-qd', '../plain')
+  expect(receipts()).toHaveLength(1)
 })
 
 it('attributes scripts and npm lifecycle hooks to their own inherited session or subagent', () => {
