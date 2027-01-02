@@ -102,6 +102,22 @@ it('keeps a report recorded during the pass, and pushes no ask cleared meanwhile
   } finally { await fs.rm(dir, { recursive: true, force: true }) }
 })
 
+it('two passes at once push a due ask once', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pm-needs-'))
+  try {
+    const store = createPmStore(dir)
+    await store.setEnabled(true)
+    await store.saveTask(task({ needsHuman: { kind: 'login', at: 0, pushed: 0, step: 1 } }))
+    let sent = 0, reading = 0, go = () => {}
+    const both = new Promise<void>((resolve) => { go = resolve })
+    // Each has read the same due ask before either notes its push.
+    const tick = () => needsHumanTick(store, 0, async () => ++sent, async () => { if (++reading === 2) go(); await both; return true })
+    await Promise.all([tick(), tick()])
+    expect(sent).toBe(1)
+    expect((await store.task('CO-1'))!.needsHuman).toMatchObject({ pushed: 1, told: true })
+  } finally { await fs.rm(dir, { recursive: true, force: true }) }
+})
+
 it('Done, go on clears the ask and tells the running worker, keeping what changed while it sends', async () => {
   let cur = task({ run: 'r1', needsHuman: { kind: 'login', url: 'https://example.com', at: 5, pushed: 1, step: 1 } })
   const sent: unknown[] = []

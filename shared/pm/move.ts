@@ -260,3 +260,7 @@ export const movedText = (m: Move, was: string, now: string) => [
 // The first message of the source's conversation, taken up again.
 export const moveFailedText = (m: Move, kept: boolean) =>
   `This task was being moved to ${m.toLabel}, but that failed (${m.failed}): it goes on here, where you left it.${kept && m.wip ? ` Your uncommitted changes are now in the commit ${m.wip.slice(0, 10)} (WIP): go on from it.` : ''} Check git status first.`
+
+// The task's step, state, stop and run are still those a copy read before its awaits; not on the move since.
+export const sameTurn = (fresh: Task, read: Task) => !movingNow(fresh) && JSON.stringify(fresh.step) === JSON.stringify(read.step)
+  && fresh.state === read.state && fresh.stopped?.at === read.stopped?.at && fresh.run === read.run
