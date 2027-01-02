@@ -264,8 +264,22 @@ it('shows the reviewer\'s state in review, and no indicator on a holder: none ca
   // Waiting for a merge by hand: no agent, no indicator, in Your turn with its badge and step.
   expect(card(w, 'CO-2').find('[data-testid="holder-state"]').exists()).toBe(false)
   expect(laneOf(w, 'CO-2')).toBe('your-turn')
-  expect(card(w, 'CO-2').text()).toContain('Merge the PR')
+  expect(card(w, 'CO-2').get('[data-testid="board-badge"]').text()).toBe('Merge the PR, press I merged it')
   expect(card(w, 'CO-2').text()).toContain('merge')
+})
+
+it('shows a workflow’s button once and a permission action without the prompt or preview', async () => {
+  const before = herdrState.value
+  herdrState.value = { ...before, panes: before.panes.map(p => p.coreAddress === 'host-a/t1'
+    ? { ...p, status: 'blocked', preview: 'private preview', prompt: { question: 'private question', cursor: 0, options: [], detail: { tool: 'bash', command: 'private command' } } } : p) }
+  const gate = { id: 'test_live', ends: 'user' as const, text: '', badge: 'Live: test it', userLabel: 'Tested, it works' }
+  board.cards[2] = cardOf(task('CO-2', at(0, { yourTurn: { reason: 'user', badge: gate.badge } })), [gate], [])
+  try {
+    const w = await mount()
+    expect(card(w, 'CO-2').get('[data-testid="board-badge"]').text()).toBe('Live: test it, press Tested, it works')
+    expect(card(w, 'VIB-1').get('[data-testid="board-badge"]').text()).toBe('Permission needed: allow or deny')
+    expect(w.text()).not.toContain('private')
+  } finally { herdrState.value = before }
 })
 
 it('moves a card to Your turn when its agent waits for the user', async () => {
@@ -274,7 +288,7 @@ it('moves a card to Your turn when its agent waits for the user', async () => {
   try {
     const w = await mount()
     expect(laneOf(w, 'VIB-1')).toBe('your-turn')
-    expect(card(w, 'VIB-1').text()).toContain('Answer the agent')
+    expect(card(w, 'VIB-1').text()).toContain('User action needed: open chat')
     expect(card(w, 'VIB-1').find('[data-testid="holder-state"]').classes()).toContain('blocked')
     // WHR-145: a tap opens that agent's conversation; the task's sheet stays in the menu.
     navigate.mockReset()
@@ -591,7 +605,7 @@ it('a workspace picked: each feature is one card with its sub-tasks as chips, fo
   expect(w.findAll('[data-testid="board-card"]')).toHaveLength(0)
   const f = card(w, 'WS-1')
   expect(laneOf(w, 'WS-1')).toBe('your-turn')
-  expect(f.find('[data-testid="board-badge"]').text()).toBe('WEB-1: Merge the PR')
+  expect(f.find('[data-testid="board-badge"]').text()).toBe('WEB-1: Merge the PR, press I merged it')
   expect(f.findAll('[data-testid="feature-chip"]').map(c => c.attributes('data-state'))).toEqual(['done', 'waiting', 'todo'])
   expect(f.findAll('[data-testid="feature-chip"] .project-badge').map(b => b.text())).toEqual(['PAY-1', 'WEB-1', 'MOB-1'])
   expect(f.find('[data-testid="feature-order"]').text()).toBe('Order: The API first: the app calls it')

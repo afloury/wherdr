@@ -58,7 +58,7 @@ function go(c: WorkChip) {
 .wchip { position: relative; display: flex; flex: none; align-items: center; gap: 5px; height: 20px; padding: 0 6px; border: 1px solid var(--line); background: var(--bg); color: var(--muted); font: 500 10px/1 var(--mono); white-space: nowrap; cursor: pointer; -webkit-touch-callout: none; user-select: none; }
 .wchip b { color: var(--text-2); font-weight: 600; }
 /* The agent cards' state square: working pulses violet, waiting for you is amber. */
-.wchip i { flex: none; width: 6px; height: 6px; background: var(--working); animation: pulse 1.3s ease-in-out infinite; }
+.wchip i { flex: none; width: 6px; height: 6px; background: var(--working); animation: var(--working-pulse, none); }
 .wchip.waiting i { background: var(--blocked); animation: none; }
 .wchip.waiting { border-color: color-mix(in srgb, var(--blocked) 45%, var(--line)); }
 /* The hit area, without changing the chip; on touch 44 px tall: a taller chip
@@ -72,5 +72,4 @@ function go(c: WorkChip) {
 @media (hover: hover) { .wchip:hover { border-color: var(--line-strong); color: var(--text); } }
 .wchip:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
 .wtip { margin: 0; padding: 0 10px 6px 30px; color: var(--text-2); font: 12px/1.4 var(--mono); overflow-wrap: anywhere; }
-@media (prefers-reduced-motion: reduce) { .wchip i { animation: none; } }
 </style>

@@ -35,11 +35,16 @@ icon. Reuse `.card-state i` or `.pill i`, as in
 [AgentView.vue](../app/components/AgentView.vue). Their base size is **7 × 7 px**.
 Keep the label alongside the indicator so color is not the only signal.
 
+The table shows the defaults. **Settings › Appearance › Agent status › Pulse only Working**
+is off by default and saved on this device. Turn it on to keep Your turn steady
+and pulse Working on tabs and nonzero counters as well as cards and conversations.
+System reduced motion keeps all agent status squares steady in either mode.
+
 | State | Theme token | Shape and behavior | Source example |
 | --- | --- | --- | --- |
 | Ready (`idle` in CSS) | `--idle` (green by default) | Hollow square, inset outline | `.card-state.idle i`, `.pill.idle i` |
 | Working | `--working` (purple by default) | Filled square, 1.3 s pulse | `.card-state.working i`, `.pill.working i` |
-| Blocked | `--blocked` (orange by default) | Filled square, 0.9 s pulse | `.card-state.blocked i`, `.pill.blocked i` |
+| Your turn (`blocked` in CSS) | `--blocked` (orange by default) | Filled square, 0.9 s pulse | `.card-state.blocked i`, `.pill.blocked i` |
 | Done | `--done` (green by default) | Filled square | `.card-state.done`, `.pill.done` |
 | Inactive | `--muted` | Hollow square | `.pill.inactive i` |
 | Unknown / shell (card dot only: on the home, no status counts as Ready) | `--dim` | Filled square | `.card-state.unknown`, `.card-state.shell`, `.pill.unknown`, `.pill.shell` |

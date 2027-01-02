@@ -16,7 +16,8 @@ vi.mock('../server/utils/coreAdminDeps', () => ({ coreAdminDeps: () => ({ machin
 const { createPmStore } = await import('../server/utils/pmStore')
 const { board } = await import('../server/utils/pmBoard')
 import { SUMMARY_MAX_PROJECTS, parseBoardQuery, summaryCard, summaryOf, type BoardSummary } from '../shared/pm/boardSummary'
-import { cardOf, type Board } from '../shared/pm/board'
+import { cardOf, taskRow, type Board } from '../shared/pm/board'
+import { AGENT_ENDED } from '../shared/pm/release'
 import { initialState, planSteps } from '../shared/pm/steps'
 import { company } from '../shared/pm/examples'
 
@@ -96,6 +97,55 @@ it('lists the full board\'s cards of the named projects, in the board\'s order, 
   }
   expect(full.cards[0]).toHaveProperty('description')
   expect(((await call({ view: 'summary' })) as BoardSummary).cards[0]).not.toHaveProperty('description')
+})
+
+// A WEB task at its fifth step, as each test needs it.
+const blocked = (step: object, task: object = {}) => cardOf({
+  id: 'WEB-1', project: 'WEB', title: 'Add search', type: 'feature', state: 'working', description: '', createdAt: 1,
+  step: { ...initialState(), at: 4, started: true, ...step }, ...task,
+}, planSteps(company, { type: 'feature' }), [])
+const failed = (error: string, task?: object) => blocked({ yourTurn: { reason: 'action', badge: `Merge: ${error}`, error } }, task)
+
+it.each([
+  ['a PR closed without merging', () => failed('merge: the PR was closed without being merged (https://example.com/pr/1): reopen it, or open a new one'),
+    'PR closed without merging: reopen it or open a new one', 'Reopen'],
+  ['a PR with outside commits', () => failed('merge: the PR head abc1234 has commits the task\'s worktree never had (pushed from elsewhere): bring them into the worktree, or merge by hand'),
+    'PR has outside commits: bring them into the worktree or merge by hand', 'Update'],
+  ['new commits before a merge', () => failed('merge: new commits since the review (abc1234..def5678)'), 'New commits since review: review again', 'Review'],
+  ['new commits before a landing', () => failed('land: new commits since the review (abc1234..def5678)'), 'New commits since review: review again', 'Review'],
+  ['a failed deploy', () => failed('pipeline: Deploy failed (build): https://example.com/run/1'), 'Deploy failed: open task', 'Open'],
+  ['an ended agent', () => blocked({ agent: { kind: 'catch-up', at: 2, waits: AGENT_ENDED, told: 'user' } }), 'Agent ended: stop, then resume', 'Resume'],
+  ['a waiting task whose agent ended', () => blocked({}, { state: 'waiting', waiting: AGENT_ENDED }), 'Agent ended: stop, then resume', 'Resume'],
+])('says why %s is blocked, briefly, on the summary and the task row', (_, card, line, label) => {
+  const c = card(), summary = summaryCard(c), row = taskRow(c)
+  expect(summary.turn).toBe(line)
+  expect(row.action).toBe(line)
+  expect(row.label).toBe(label)
+  expect(`${summary.turn} ${summary.status?.text} ${row.action}`).not.toMatch(/https?:|abc1234|def5678/)
+})
+
+it('keeps an unknown error generic and private, beside a status of its own', () => {
+  const c = failed('merge: private output https://example.com/private')
+  const summary = summaryCard(c)
+  expect(summary.turn).toBe('Step failed: retry in task')
+  expect(taskRow(c).action).toBe('Step failed: retry in task')
+  expect(summary.status).toEqual({ text: 'See task details for the error', tone: 'bad' })
+  const held = summaryCard(failed('merge: private output', { held: 'Waiting for memory on host-a' }))
+  expect(held.turn).toBe('Step failed: retry in task')
+  expect(held.status).toEqual({ text: 'Waiting for memory on host-a', tone: 'wait' })
+})
+
+it('explains refusals once, without process output, and hides retry during a repair', () => {
+  const conflict = failed('merge: the PR conflicts with main')
+  expect(summaryCard(conflict).turn).toBe('The PR conflicts with main: retry in task')
+  const repairing = { ...conflict, log: [{ at: 2, by: 'engine', text: 'catch-up: sent to the agent' }], prNow: 'conflict' }
+  expect(summaryCard(repairing).turn).toBe('')
+  for (const error of ['pipeline: still running after 3h. private output', 'checks still failing after 2 fixes by the agent: private output']) {
+    const summary = summaryCard(failed(error))
+    expect(summary.turn).toMatch(/: retry in task$/)
+    expect(summary.turn).not.toContain('private output')
+    expect(summary.status).toBeUndefined()
+  }
 })
 
 it('answers no query and view=full with the board it always gave', async () => {

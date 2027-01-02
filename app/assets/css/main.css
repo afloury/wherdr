@@ -290,6 +290,26 @@
 @keyframes drawer-in { from { transform: translateX(-24px); opacity: .6; } }
 @keyframes scrim-in { from { opacity: 0; } }
 @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .3; } }
+/* Agent status only: the device's reduced-motion setting takes precedence. */
+@media (prefers-reduced-motion: no-preference) {
+  :root { --working-pulse: pulse 1.3s ease-in-out infinite; }
+  .card-state.working i,
+  .pill.working i,
+  .chat-status.typing:not(.calm) .status-dot,
+  [data-pulse-only-working] .card-tab-dots i.working,
+  [data-pulse-only-working] .tab-chip.working .tab-chip-dot,
+  [data-pulse-only-working] .stat.working:not(.zero) span i,
+  [data-pulse-only-working] .rail-stat.working:not(.zero) i { animation: var(--working-pulse); }
+
+  :root:not([data-pulse-only-working]) .chat-status.waiting .status-dot { animation: var(--working-pulse); }
+  :root:not([data-pulse-only-working]) :is(
+    .card-state.blocked i,
+    .pill.blocked i,
+    .card-tab-dots i.blocked,
+    .tab-chip.blocked .tab-chip-dot,
+    .choices-eyebrow i
+  ) { animation: pulse .9s ease-in-out infinite; }
+}
 
 .view {
   position: fixed; left: 0; right: 0; top: 0; height: 100%;
@@ -811,9 +831,7 @@ body.short-bottom { --safe-bottom: 0px; }
 .pill i { width: 7px; height: 7px; background: currentColor; flex: none; }
 .pill .sep { color: var(--dim); margin: 0 -1px; } /* overflow-safe: between the pill's own items, inside its padding */
 .pill.working { color: var(--working); }
-.pill.working i { animation: pulse 1.3s ease-in-out infinite; }
 .pill.blocked { color: var(--blocked); }
-.pill.blocked i { animation: pulse .9s ease-in-out infinite; }
 .pill.done { color: var(--done); }
 .pill.idle { color: var(--idle); opacity: .85; }
 .pill.idle i { background: transparent; box-shadow: inset 0 0 0 1.5px currentColor; }
@@ -1603,10 +1621,10 @@ button.omp-tool-head:hover .omp-tool-chev { color: var(--text-strong); }
 
 /* "Claude is working…" (UChatShimmer). */
 .chat-status { display: flex; align-items: center; gap: 10px; padding: 4px 16px 18px; font-size: 14px; color: var(--muted); }
-.chat-status .status-dot { width: 7px; height: 7px; background: var(--working); flex: none; animation: pulse 1.3s ease-in-out infinite; }
+.chat-status .status-dot { width: 7px; height: 7px; background: var(--working); flex: none; }
 .chat-status.waiting { color: color-mix(in srgb, var(--rose) 55%, var(--text)); }
 .chat-status.waiting .status-dot { background: var(--rose); }
-.chat-status.calm .status-dot { background: var(--muted); animation: none; }
+.chat-status.calm .status-dot { background: var(--muted); }
 /* Claude's verb ("✻ Orbiting…"): same shimmer, in Claude orange. The star
    (ClaudeSpinner) has a fixed box: the verb does not move when it changes. */
 .chat-status .claude-verb-line { display: inline-flex; align-items: baseline; min-width: 0; font-family: var(--font-mono); font-size: 13px; }
@@ -1691,7 +1709,7 @@ button.omp-tool-head:hover .omp-tool-chev { color: var(--text-strong); }
   max-height: 46%; overflow-y: auto;
 }
 .choices-eyebrow { color: var(--rose); margin: 0 2px 8px; }
-.choices-eyebrow i { width: 7px; height: 7px; background: var(--rose); animation: pulse .9s ease-in-out infinite; }
+.choices-eyebrow i { width: 7px; height: 7px; background: var(--rose); }
 /* Tabs of omp's "Ask" box (several questions, then Submit). */
 .choices-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 10px; }
 .choices-tabs button {
@@ -2853,7 +2871,7 @@ ol[data-slot="viewport"] { top: calc(var(--safe-top) + 12px) !important; bottom:
 /* Space with several tabs: one state dot per tab, in order (same colors as the pill). */
 .card-tab-dots { display: inline-flex; gap: 3px; margin-left: 7px; vertical-align: 1px; }
 .card-tab-dots i { width: 6px; height: 6px; flex: none; border: 1px solid var(--dim); }
-.card-tab-dots i.blocked { background: var(--blocked); border-color: var(--blocked); animation: pulse .9s ease-in-out infinite; }
+.card-tab-dots i.blocked { background: var(--blocked); border-color: var(--blocked); }
 .card-tab-dots i.working { background: var(--working); border-color: var(--working); }
 .card-tab-dots i.done { background: var(--done); border-color: var(--done); }
 .card-tab-dots i.idle { border-color: var(--idle); }
@@ -3317,7 +3335,7 @@ body.kb .interactive-terminal { top: var(--vv-top, 0px); bottom: auto; height: v
 .space-tabs { padding-top: calc(var(--safe-top) + 10px); padding-bottom: 2px; }
 .space-tabs + .top.bar { padding-top: 6px; }
 .tab-chip-dot { width: 7px; height: 7px; flex: none; border: 1px solid var(--muted); }
-.tab-chip.blocked .tab-chip-dot { background: var(--rose); border-color: var(--rose); animation: pulse .9s ease-in-out infinite; }
+.tab-chip.blocked .tab-chip-dot { background: var(--rose); border-color: var(--rose); }
 .tab-chip.working .tab-chip-dot { background: var(--working); border-color: var(--working); }
 .tab-chip.done .tab-chip-dot { background: var(--done); border-color: var(--done); }
 .tab-chip-label { max-width: 22ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -3678,9 +3696,8 @@ button.msg-ref:is(:hover, :focus-visible) { border-color: color-mix(in srgb, var
 .card-state { flex: none; display: grid; place-items: center; width: 10px; height: 10px; color: var(--muted); }
 .card-state i { width: 7px; height: 7px; background: currentColor; }
 .card-state.working { color: var(--working); }
-.card-state.working i { animation: pulse 1.3s ease-in-out infinite; }
 .card-state.blocked { color: var(--blocked); }
-.card-state.blocked i { width: 8px; height: 8px; animation: pulse .9s ease-in-out infinite; }
+.card-state.blocked i { width: 8px; height: 8px; }
 .card-state.done { color: var(--done); }
 .card-state.idle { color: var(--idle); }
 .card-state.idle i { background: transparent; box-shadow: inset 0 0 0 1.5px currentColor; }

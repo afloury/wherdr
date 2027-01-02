@@ -1,6 +1,9 @@
 import { expect, it } from 'vitest'
 import { agentRole, taskAgents } from '../shared/pm/taskAgents'
 import { planSteps } from '../shared/pm/steps'
+import { cardOf, taskRow } from '../shared/pm/board'
+import { summaryCard } from '../shared/pm/boardSummary'
+import { turnLine } from '../shared/pm/turn'
 import { company } from '../shared/pm/examples'
 import { groupTaskAgents, stateDuration, taskAgentTitle } from '../app/utils/taskAgentRow'
 import type { Run, Task } from '../shared/pm/run'
@@ -27,8 +30,44 @@ it('the role says what the agent does in its task', () => {
   expect(agentRole(task(at(1, { backFrom: 'review' })), plan, reviewer)).toEqual({ role: 'review', reserve: true })
 })
 
+const run = (id: string, extra: Partial<Run>): Run => ({ id, task: 'CO-1', role: 'worker', program: 'claude', model: 'm', machine: '', worktree: '~/project', branch: 'b', instructions: 'i', attempt: 1, state: 'running', startedAt: 1, ...extra })
+
+it('only the current asking pane gets the turn, without the request or an old gate', () => {
+  const t: Task = { ...task(at(2, { yourTurn: { reason: 'timeout', badge: 'Review overdue' } })), state: 'waiting', run: 'r', waitKind: 'permission', waiting: 'private request' }
+  const runs = [run('w', { terminal: 'worker' }), run('r', { role: 'reviewer', terminal: 'review' }), run('old', { role: 'reviewer', terminal: 'old', startedAt: 2 })]
+  const rows = taskAgents([t], runs, () => plan, id => id)
+  expect(rows.review?.turn).toEqual({ kind: 'permission' })
+  expect(rows.worker?.turn).toBeUndefined()
+  expect(rows.old?.turn).toBeUndefined()
+  expect(rows['CO-1#reviewer']?.turn).toBeUndefined()
+  expect(JSON.stringify(rows)).not.toContain('private request')
+})
+
+it('projects the public action on the worker, never a reserve reviewer or a completed step', () => {
+  const runs = [run('w', { terminal: 'worker' }), run('r', { role: 'reviewer', terminal: 'review' })]
+  const gate = { reason: 'user', badge: 'Check the screenshots\nprivate details' }
+  const rows = (extra: object) => taskAgents([task(at(4, { yourTurn: gate, ...extra }))], runs, () => plan, id => id)
+  expect(rows({}).worker?.turn).toEqual({ kind: 'step', badge: 'Check the screenshots', button: 'I merged it' })
+  expect(rows({}).review?.turn).toBeUndefined()
+  expect(rows({ done: true }).worker?.turn).toBeUndefined()
+  expect(rows({ yourTurn: { reason: 'action', badge: 'Private output', error: 'Private output' } }).worker?.turn).toEqual({ kind: 'action' })
+})
+
+it.each(['user', 'action'] as const)('a failed %s merge check asks for the merge before a retry on all compact cards', (ends) => {
+  const steps = plan.map((step, i) => i === 4 ? { ...step, ends } : step)
+  const error = 'verify-merged: commit abc is not in origin/develop'
+  const t = task(at(4, { yourTurn: { reason: 'action', error, badge: `Private details: ${error}` } }))
+  const runs = [run('w', { terminal: 'worker' })]
+  const action = 'Merge the PR, then press “Try again”'
+  const agent = taskAgents([t], runs, () => steps, id => id).worker!
+  expect(turnLine(agent.turn!)).toBe(action)
+  expect(JSON.stringify(agent)).not.toContain('origin/develop')
+  const card = cardOf(t, steps, runs)
+  expect(summaryCard(card).turn).toBe(action)
+  expect(taskRow(card)).toMatchObject({ action, label: 'Try again' })
+})
+
 it('running agents are listed by address, and each role a task ran by its labels, with the shown key', () => {
-  const run = (id: string, extra: Partial<Run>): Run => ({ id, task: 'CO-1', role: 'worker', program: 'claude', model: 'm', machine: '', worktree: '~/project', branch: 'b', instructions: 'i', attempt: 1, state: 'running', startedAt: 1, ...extra })
   const runs = [run('a', { terminal: 't1' }), run('b', { terminal: 't2', state: 'ended' }), run('c', {}), run('d', { terminal: 't3', task: 'CO-9' })]
   const dev = { task: 'CO-1', shown: 'AC-1', title: 'Fix the login', role: 'dev', step: 'work' }
   expect(taskAgents([task(at(1))], runs, () => plan, id => id.replace('CO', 'AC'))).toEqual({ 't1': dev, 'CO-1#worker': dev })

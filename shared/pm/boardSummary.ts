@@ -7,6 +7,7 @@ import type { TaskLink } from './run'
 import { branchLine, cardStatus, mergeGoesNow, mergeStuck, mergeWaits, needsPerson, prUpdating, waitsOnYou, type BranchLine, type Board, type Card, type CardStatus, type BoardProject } from './board'
 import { canCheckGithub } from './ghCheck'
 import { turnText } from './refusal'
+import { cardTurn } from './turn'
 import type { StepState } from './steps'
 import { KEY_RE } from './project'
 
@@ -86,7 +87,8 @@ export const summaryProject = (p: BoardProject): BoardSummaryProject => ({
 // A card as the summary tells it. No agent's live state is known to the server (waitsOnYou's `working`).
 // enabled: project management is on; off, nothing waits for the user (GET /api/pm/handle lists none), the card says the rest.
 export function summaryCard(c: Card, enabled = true): SummaryCard {
-  const status = cardStatus(c), s = c.state, turn = turnText(c), stuck = mergeStuck(c), line = branchLine(c)
+  const s = c.state, copy = cardTurn(c, turnText(c)), turn = copy?.line, stuck = mergeStuck(c), line = branchLine(c)
+  const status = cardStatus(c, copy ? copy.unknown ? 'unknown' : 'explained' : undefined)
   const merging = mergeGoesNow(c) ? mergeWaits(c) : undefined
   return {
     id: c.id, shown: c.shown, project: c.project, ...(c.color ? { color: c.color } : {}), title: c.title, tags: c.tags, links: c.links,

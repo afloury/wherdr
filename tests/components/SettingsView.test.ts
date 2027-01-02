@@ -126,6 +126,28 @@ it('Shortcuts: Change records new keys, refuses a conflict, Reset and Reset all 
   } finally { w.unmount(); shortcutBindings.value = {} }
 })
 
+it('Appearance: Pulse only Working is opt-in and reduced motion leaves the saved choice intact', async () => {
+  desk.value = true
+  reducedMotion.value = false
+  const w = await mountSuspended(SettingsView, { route: '/settings?section=appearance', global })
+  try {
+    const row = w.findAll('.settings-toggle').find(r => r.text().includes('Pulse only Working'))!
+    expect(row.isVisible()).toBe(true)
+    const toggle = row.get('[role="switch"]')
+    expect(toggle.attributes('aria-checked')).toBe('false')
+    await toggle.trigger('click')
+    expect(localStorage.getItem('pulseOnlyWorking')).toBe('1')
+    reducedMotion.value = true
+    await nextTick()
+    expect(row.text()).toContain('All status squares stay still')
+    reducedMotion.value = false
+    await nextTick()
+    expect(toggle.attributes('aria-checked')).toBe('true')
+    await toggle.trigger('click')
+    expect(localStorage.getItem('pulseOnlyWorking')).toBeNull()
+  } finally { w.unmount() }
+})
+
 it('Terminal: smooth touch scrolling defaults to off and the switch persists across remounts', async () => {
   expect(smoothTouchScrolling.value).toBe(false)
   const mount = () => mountSuspended(SettingsView, { route: '/settings?section=terminal', global })

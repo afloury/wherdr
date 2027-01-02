@@ -14,6 +14,7 @@ import { cardTime } from '#shared/pm/times'
 import { shownTaskId, storedTaskId } from '#shared/pm/projectKey'
 import type { Pane } from '#shared/types'
 import { projectOption } from '~/utils/projectOption'
+import { paneTurnCopy } from '~/utils/turnCopy'
 import type { FunctionalComponent } from 'vue'
 import { createReusableTemplate } from '@vueuse/core'
 import { tabsFit } from '~/utils/fitTabs'
@@ -94,8 +95,11 @@ watch(taskSheetTick, load) // an action in a task's sheet, also read by Tasks to
 
 // An agent asking a question or a permission puts its card in Your turn too.
 type Lite = Pick<Card, 'holder' | 'terminal' | 'yourTurn'> & { state?: { done?: boolean }, updating?: true }
-const waitsForYou = (c: Lite) => { const p = paneOf(c); return !!p && hasAgent(c) && statusKey(p) === 'blocked' }
-const agentTurn = <C extends Lite>(c: C): C => (!c.yourTurn && waitsForYou(c) ? { ...c, yourTurn: tl('Answer the agent', 'Réponds à l’agent'), updating: undefined } : c)
+const waitingPane = (c: Lite) => { const p = paneOf(c); return p && hasAgent(c) && statusKey(p) === 'blocked' ? p : undefined }
+const agentTurn = <C extends Lite>(c: C): C => {
+  const p = !c.yourTurn && waitingPane(c)
+  return p ? { ...c, yourTurn: paneTurnCopy(p), updating: undefined } : c
+}
 const fullCards = computed(() => (data.value?.cards ?? [])
   .filter(c => shownProject(c.project) && (!tag.value || c.tags.includes(tag.value)))
   .map(agentTurn))
@@ -103,7 +107,12 @@ const fullCards = computed(() => (data.value?.cards ?? [])
 // agent, not Your turn, until it is idle again, unless it needs a person (needsPerson). Only what the
 // lanes show: the task keeps its step, and its sheet keeps the full card (fullCards).
 const shownCards = computed(() => fullCards.value
-  .map(c => (c.yourTurn && !c.hidden && taskAgentWorking(c.id) && !c.needsPerson ? { ...c, yourTurn: undefined } : c)))
+  .map((c) => {
+    if (!c.yourTurn) return c
+    if (!c.hidden && taskAgentWorking(c.id) && !c.needsPerson) return { ...c, yourTurn: undefined }
+    // Folded features read their sub-task's visible line, not the raw badge.
+    return c.turn === undefined ? c : { ...c, yourTurn: tl(c.turn) }
+  }))
 // Each feature placed by its sub-tasks; with a workspace picked, its sub-tasks
 // fold into its card unless the switch shows them in their columns too.
 const unfold = ref(false)
@@ -118,9 +127,7 @@ const coordinator = computed(() => (project.value ? coordinators.value.find(c =>
 // The project's Machines view (its sheet, General tab); with several projects, the list.
 const machinesLink = computed(() => (project.value ? `/settings?section=projects&project=${encodeURIComponent(project.value)}&tab=general&target=project.machines` : '/settings?section=projects'))
 const columns = computed(() => (project.value && !workspace.value ? data.value?.projects.find(p => p.key === project.value)?.columns ?? [] : null))
-// Your turn's call, as turnText words it (the server's when it differs from yourTurn).
-const turnOf = (c: SummaryCard) => c.yourTurn && (c.turn ?? c.yourTurn)
-const lanes = computed(() => boardLanes(cards.value, columns.value, c => (!!turnOf(c) || c.mergeStuck !== undefined) && !c.updating && !endsItself(c.asks)))
+const lanes = computed(() => boardLanes(cards.value, columns.value, c => (!!c.yourTurn || c.mergeStuck !== undefined) && !c.updating && !endsItself(c.asks)))
 // Before the first read: lanes of shapes, not empty lanes counting 0 (nor the
 // default lanes before a project's own columns); none for a short read.
 const skeleton = useDelayedFlag(computed(() => !data.value && !error.value))
@@ -155,7 +162,7 @@ const tap = (c: SummaryCard) => { if (cardMenu.swallowClick()) return; const p =
 // A tap goes where the user acts: the conversation of the agent that asks (a
 // question, a permission) when it is on screen here; else the task's sheet, on
 // its To do tab when it waits for the user. The sheet stays in the menu.
-const askingPane = (c: SummaryCard) => (c.yourTurn && (asker(c) || waitsForYou(c)) ? paneOf(c) : undefined)
+const askingPane = (c: SummaryCard) => (c.yourTurn ? (asker(c) ? paneOf(c) : waitingPane(c)) : undefined)
 const reporting = ref(false)
 const show = (id: string, stop = false, check = false, report = false) => { stopping.value = stop; checking.value = check; reporting.value = report; open.value = id }
 const act = (fn: () => Promise<unknown>) => fn().then(load, (e: Error) => { error.value = e.message })
@@ -326,8 +333,8 @@ onBeforeUnmount(() => { headerSize?.disconnect(); headerKids?.disconnect() })
           <small v-if="statusOf(c)" class="board-status" :class="statusOf(c)!.tone" :title="tl(statusOf(c)!.text)" data-testid="board-status">{{ tl(statusOf(c)!.text) }}</small>
           <BranchLine v-if="branchOf(c)" :line="branchOf(c)!" compact />
           <!-- A merge stuck on its worker (even in Your turn): no spinner, the sheet's Start the worker. -->
-          <span v-if="c.mergeStuck" class="board-badge" :title="tl(c.mergeStuck)" data-testid="board-merge-stuck"><UIcon name="i-lucide-triangle-alert" aria-hidden="true" />{{ tl('Merge waits for its worker') }}</span>
-          <span v-else-if="turnOf(c)" class="board-badge board-turn" data-testid="board-badge">{{ turnOf(c) }}</span>
+          <span v-if="c.mergeStuck" class="board-badge" :title="tl(c.mergeStuck)" data-testid="board-merge-stuck"><UIcon name="i-lucide-triangle-alert" aria-hidden="true" />{{ tl('Merge on hold: start the worker') }}</span>
+          <span v-else-if="c.yourTurn" class="board-badge" data-testid="board-badge">{{ tl(c.yourTurn) }}</span>
           <EndsItself v-if="c.asks?.until !== undefined" :until="c.asks.until" class="board-status wait" />
           <!-- An accepted merge on its way: Merging until it ends, what it waits for on the status line above (none while its checks are red). -->
           <span v-else-if="c.merging" class="board-badge board-merging" role="status" :aria-label="`${tl('Merging')}: ${c.merging}`" data-testid="board-merging"><UIcon name="i-lucide-loader-circle" class="spin" aria-hidden="true" />{{ tl('Merging') }}</span>
@@ -423,8 +430,8 @@ onBeforeUnmount(() => { headerSize?.disconnect(); headerKids?.disconnect() })
 .board-skel-line.small { height: 11px; margin: 4px 0 2px; }
 .board-card-head { display: flex; align-items: center; gap: 8px; }
 .board-status { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--muted); }
-/* A long command asked for: its start, the whole on the sheet. */
-.board-turn { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; }
+/* Narrow lanes wrap the action too, including on a folded feature. */
+.board-card :deep(.board-badge) { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
 .board-status.wait { color: var(--working); }
 .board-merging { display: inline-flex; align-items: center; gap: 4px; border-color: var(--working); color: var(--working); }
 .board-merging .spin { animation: spin .8s linear infinite; }

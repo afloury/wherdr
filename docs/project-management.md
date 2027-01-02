@@ -1555,8 +1555,10 @@ step (*12 min in review*) or, once done, how long it took from start to done
 *checks failed*, *merging*, *The PR conflicts with v3*, *merged …*; *review pending*, never
 *ready to merge*, while a review is still ahead or under way), its branch line when it
 goes elsewhere than the project's working branch (*task/WHR-12 → develop*), what you have to do under
-Your turn, the tasks it waits for, its first tags and its PR link. A refused
-step is said in plain words, never as a command: the commands go to the agent.
+Your turn, the tasks it waits for, its first tags and its PR link. A **Your turn** card
+pairs the reason with the next action, using the step's button label when available
+(*Merge the PR, press I merged it*). On a narrow task row the reason shortens first.
+A refused step is said in plain words, never as a command: the commands go to the agent.
 When the engine has already asked the agent to bring a conflicting PR up to
 date, the card says *The PR conflicts with v3: the agent is updating it* and
 leaves Your turn while the PR is still in conflict; once it is not, it is back
