@@ -195,6 +195,9 @@ const widthItems = computed(() => [
 const defaultPane = defaultViewMode
 // A local binding: v-model cannot write to an auto-imported ref.
 const copyOnSelectOn = copyOnSelect
+const jumpMyMessagesOn = jumpMyMessages
+const pinMyMessageOn = pinMyMessage
+const myMessageRailOn = myMessageRail
 const defaultPaneItems = [
   { label: t('Conversation'), description: t('Read the transcript first.'), value: 'chat', icon: 'i-lucide-message-square' },
   { label: t('Terminal'), description: t('Type straight into the pane.'), value: 'term', icon: 'i-lucide-square-terminal' },
@@ -522,6 +525,22 @@ onMounted(() => {
                 <span><b>{{ t('Copy text as soon as you select it') }}</b><small>{{ t('Selecting text with the mouse, in a conversation or a terminal, copies it at once and shows Copied. Never in a text field. On by default on a computer, off on a phone. Follows you on every device.') }}</small></span>
                 <USwitch v-model="copyOnSelectOn" size="xl" />
               </label>
+            </div>
+            <div class="settings-group">
+              <h3>{{ t('Find my messages') }}</h3>
+              <label class="settings-toggle">
+                <span><b>{{ t('Jump between my messages') }}</b><small>{{ t('Use the arrows to go to your previous or next message.') }}</small></span>
+                <USwitch v-model="jumpMyMessagesOn" size="xl" :aria-label="t('Jump between my messages')" />
+              </label>
+              <label class="settings-toggle">
+                <span><b>{{ t('Pin my message') }}</b><small>{{ t('Keep one line of your message at the top while you read replies.') }}</small></span>
+                <USwitch v-model="pinMyMessageOn" size="xl" :aria-label="t('Pin my message')" />
+              </label>
+              <label class="settings-toggle">
+                <span><b>{{ t('Show my message rail') }}</b><small>{{ t('Pick a message from the rail on a computer or the bookmark list on a phone.') }}</small></span>
+                <USwitch v-model="myMessageRailOn" size="xl" :aria-label="t('Show my message rail')" />
+              </label>
+              <p class="muted settings-hint">{{ t('Each setting follows you on every device.') }}</p>
             </div>
             <div class="settings-group">
               <h3>{{ t('Notices') }}</h3>

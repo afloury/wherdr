@@ -1626,6 +1626,62 @@ button.omp-tool-head:hover .omp-tool-chev { color: var(--text-strong); }
   background: var(--surface-2); border: 1px solid var(--line); box-shadow: 0 8px 22px var(--shadow);
 }
 
+/* My messages. The pinned line alone needs no gutter. On a computer the
+   controls use the reading column's existing margin before narrowing it. */
+.chat-wrap:has(> .my-messages:is(.has-arrows, .has-rail)) { --my-gutter: 56px; }
+.chat-wrap:has(> .my-messages.has-arrows.has-rail:not(.phone)) { --my-gutter: 104px; }
+.chat-wrap:has(> .my-messages:is(.has-arrows, .has-rail)) :is(.chat-list, .queued-list, .chat-status) {
+  padding-right: max(24px, var(--my-gutter) - max(0px, (100% - var(--read)) / 2));
+}
+.cell-view .chat-wrap:has(> .my-messages:is(.has-arrows, .has-rail)) :is(.chat-list, .queued-list, .chat-status),
+.chat-wrap:has(> .my-messages.phone:is(.has-arrows, .has-rail)) :is(.chat-list, .queued-list, .chat-status) {
+  padding-right: var(--my-gutter);
+}
+.my-messages { position: absolute; inset: 0; z-index: 3; pointer-events: none; }
+.my-messages button, .my-list button { pointer-events: auto; cursor: pointer; border-radius: 0; }
+.my-messages button:focus-visible, .my-list button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.my-pinned, .my-bookmark, .my-list button {
+  display: flex; align-items: center; gap: 10px; background: var(--surface); color: var(--text-2);
+  font: 400 13px/1.4 var(--sans); text-align: left;
+}
+.my-pinned { width: 100%; height: 44px; padding: 0 16px; border-bottom: 1px solid var(--line); }
+.my-time { color: var(--accent); font: 500 11px/1 var(--mono); text-transform: uppercase; letter-spacing: .06em; white-space: nowrap; }
+.my-preview { flex: 1; min-width: 0; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.my-rail, .my-jumps {
+  position: absolute; inset: 0 8px 0 auto; width: 44px; display: flex; flex-direction: column;
+  overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none;
+}
+/* Keep the rail steady when the pinned line appears and disappears. */
+.my-pinned ~ .my-jumps, .my-messages.has-pin .my-rail { top: 44px; }
+.my-rail { pointer-events: auto; }
+.my-rail > i { flex-basis: 0; }
+.my-mark { flex: 0 0 44px; display: flex; align-items: center; justify-content: flex-end; }
+@media (pointer: fine) and (hover: hover) and (not (any-pointer: coarse)) {
+  .my-mark { flex-basis: 16px; }
+}
+.my-mark::before { content: ''; width: 10px; height: 10px; background: var(--surface); border: 1px solid var(--muted); }
+.my-mark:is([aria-current], :hover, :focus-visible)::before { background: var(--accent); border-color: var(--accent); }
+.my-jumps { bottom: 11px; gap: 4px; padding-top: 6px; }
+.my-messages.has-rail:not(.phone) .my-jumps { right: 54px; }
+.phone-chrome.keybar-toggle .my-messages.phone .my-jumps { bottom: 55px; }
+.my-jumps > button { flex: 0 0 44px; width: 44px; }
+.my-prev { margin-top: auto; }
+.my-jumps :is(.my-prev, .my-next) {
+  display: grid; place-items: center; font-size: 18px; color: var(--accent); background: var(--surface-2);
+  border: 3px solid transparent; background-clip: padding-box; box-shadow: inset 0 0 0 1px currentColor;
+}
+.my-jumps :is(.my-prev, .my-next):focus-visible { outline-offset: -1px; }
+.my-jumps :is(.my-prev, .my-next):hover:not(:disabled) { box-shadow: inset 0 0 0 2px currentColor; }
+.my-jumps button:disabled { color: var(--dim); cursor: default; }
+.my-bookmark { gap: 4px; justify-content: center; border: 1px solid var(--line); font-family: var(--mono); }
+.my-bookmark.many { flex-direction: column; gap: 2px; font-size: 11px; }
+.my-popover { border-radius: 0; border: 1px solid var(--line); background: var(--surface); }
+.my-list { width: min(340px, 100vw - 24px); max-height: min(45dvh, var(--reka-popover-content-available-height)); overflow-y: auto; overscroll-behavior: contain; }
+.my-list button { width: 100%; min-height: 44px; padding: 0 10px; }
+.my-list button + button { border-top: 1px solid var(--line); }
+.my-pinned:hover, .my-list button:is(:hover, [aria-current]), .my-bookmark[aria-expanded="true"] { background: var(--surface-2); }
+.my-flash .msg-bubble, .my-flash .msg-atts { outline: 1px solid var(--accent); outline-offset: 3px; }
+
 /* Images in messages */
 .thumbs { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; white-space: normal; }
 .thumbs .msg-img { width: 92px; height: 92px; object-fit: cover; cursor: zoom-in; background: var(--surface-2); border: 1px solid var(--line); }

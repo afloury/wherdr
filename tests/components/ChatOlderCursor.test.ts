@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { mountSuspended } from '@nuxt/test-utils/runtime'
 import ChatView from '~/components/ChatView.vue'
+import { jumpMyMessages } from '~/composables/useFindMyMessages'
 import { cachedAt, herdrState, locked, netDown } from '~/composables/useHerdr'
 import type { ChatResponse, Pane } from '#shared/types'
 
@@ -12,6 +13,7 @@ const TAIL = [{ role: 'user' as const, text: 'The latest question.', ts: null },
 let asks: Record<string, string>[] = []
 
 afterEach(() => {
+  jumpMyMessages.value = false
   herdrState.value = { ok: false, panes: [], workspaces: [] }
   vi.restoreAllMocks(); vi.unstubAllGlobals()
 })
@@ -35,6 +37,35 @@ const tail = (token: string, start: number, opaque = true): ChatResponse =>
   ({ available: true, file: FILE, token, start, items: structuredClone(TAIL), ...(opaque ? { cursorKind: 'opaque' as const } : {}) })
 const page = (start: number, text: string, opaque = true): ChatResponse =>
   ({ available: true, file: FILE, older: true, start, items: [{ role: 'user', text, ts: null }], ...(opaque ? { cursorKind: 'opaque' as const } : {}) })
+
+it('keeps message navigation out of the conversation by default', async () => {
+  const { w } = await mount(() => tail('opaque-tail', 1))
+  try {
+    expect(w.find('[aria-label="Previous message of mine"]').exists()).toBe(false)
+    expect(w.find('[aria-label^="My messages"]').exists()).toBe(false)
+    expect(w.find('.my-messages').exists()).toBe(false)
+  } finally { w.unmount() }
+})
+
+it('jumps across a reply-only page to the previous question and back to the newest one', async () => {
+  jumpMyMessages.value = true
+  const { w } = await mount(q => q.before === '1'
+    ? { ...page(2, ''), items: [{ role: 'assistant', text: 'Additional context.', ts: null }] }
+    : q.before === '2' ? page(0, 'Earlier question.') : tail('opaque-tail', 1))
+  try {
+    const selected = () => w.find('.my-flash').text()
+    expect(w.find('[aria-label^="My messages"]').exists()).toBe(false)
+    await w.get('.my-prev').trigger('click')
+    await expect.poll(selected).toContain('The latest question.')
+    await w.get('.my-prev').trigger('click')
+    await expect.poll(selected).toContain('Earlier question.')
+    expect(w.get('.my-prev').attributes('disabled')).toBeDefined()
+    await w.get('.my-next').trigger('click')
+    await expect.poll(selected).toContain('The latest question.')
+    expect(w.get('.my-next').attributes('disabled')).toBeDefined()
+    expect(asks.filter(q => q.before).map(q => q.before)).toEqual(['1', '2'])
+  } finally { w.unmount() }
+})
 
 it('reloads the tail when a daemon cursor expired, then pages from the new cursor', async () => {
   let expired = false
