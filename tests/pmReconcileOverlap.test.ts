@@ -3,9 +3,11 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPmStore } from '../server/utils/pmStore'
-import { GEMINI_SCRIPT, reconcileRuns, startTask, type PmLaunchDeps } from '../server/utils/pmLaunch'
+import { GEMINI_SCRIPT, holdStart, reconcileRuns, startTask, type PmLaunchDeps } from '../server/utils/pmLaunch'
+import { stopTask } from '../server/utils/pmStop'
+import { watchAgents } from '../server/utils/pmWatchdog'
 import { CoreError } from '../server/utils/core'
-import type { Run } from '../shared/pm/run'
+import { LABEL, STARTING_MS, type Run } from '../shared/pm/run'
 import type { Template } from '../shared/pm/workflow'
 
 const template: Template = {
@@ -19,7 +21,7 @@ afterEach(async () => { vi.restoreAllMocks(); await fs.rm(dir, { recursive: true
 const b64 = (s: string) => Buffer.from(s).toString('base64')
 
 // WEB-1 is started by each test; WEB-2's worker started an hour ago and its terminal is gone.
-// Lists never show WEB-1's terminal, and its machine's own core says it has none.
+// Lists show only hooks.listed, never WEB-1's terminal, and its machine's own core says it has none.
 async function setup(gemini = false) {
   const store = createPmStore(dir)
   await store.setEnabled(true)
@@ -28,13 +30,14 @@ async function setup(gemini = false) {
   await store.addProject({ key: 'WEB', machine, path: '/home/u/web', template: 'vibe' }, async (_m, p) => p)
   await store.addTask({ project: 'WEB', title: 'New', type: 'simple' })
   await store.addTask({ project: 'WEB', title: 'Old', type: 'simple' })
-  const hooks: { list?: () => Promise<void>, run?: () => Promise<void>, prepare?: () => Promise<void> } = {}
+  const hooks: { list?: () => Promise<void>, run?: () => Promise<void>, prepare?: () => Promise<void>, get?: () => Promise<void>, ask?: () => Promise<void>, listed?: unknown[] } = {}
   const launched: string[] = []
   const call = async (method: string, p: Record<string, unknown>) => {
-    if (method === 'terminal.list') { const h = hooks.list; hooks.list = undefined; await h?.(); return { terminals: [] } }
+    if (method === 'terminal.list') { const h = hooks.list; hooks.list = undefined; await h?.(); return { terminals: hooks.listed ?? [] } }
     if (method === 'machine.list') return { machines: [{ name: machine, id: 'core-1' }] }
     if (method === 'machine.exec') {
       const [, , script, , ...args] = p.argv as string[]
+      if (script!.includes('" connect "')) await hooks.ask?.()
       if (script!.includes('" connect "')) return { code: 0, stdout: b64('{"id":1,"result":{"core":{"id":"core-1"}}}\n{"id":2,"result":{"terminals":[]}}') }
       if (script!.includes('command -v')) return { code: 0, stdout: b64(args.filter(a => a === 'claude' || a === 'gemini').join('\n')) }
       if (script!.includes('printf %s "$HOME"')) return { code: 0, stdout: b64('/home/u') }
@@ -44,6 +47,7 @@ async function setup(gemini = false) {
     }
     if (method === 'terminal.run') { await hooks.run?.(); launched.push(`${machine}/t${launched.length + 1}`); return { address: launched.at(-1)! } }
     if (method === 'terminal.get') {
+      await hooks.get?.()
       if (launched.includes(p.terminal as string)) return { state: 'running' }
       throw new CoreError('not_found', 'no such terminal')
     }
@@ -79,13 +83,6 @@ async function check(s: Awaited<ReturnType<typeof setup>>) {
 }
 
 describe('reconcileRuns while an agent is being started', () => {
-  it('leaves alone a run started in full while the terminals are listed', async () => {
-    const s = await setup()
-    s.hooks.list = async () => { await startTask(s.deps, 'WEB-1') }
-    await reconcileRuns(s.deps)
-    await check(s)
-  })
-
   it('leaves alone a run saved while the terminals are listed, after a slow preparation', async () => {
     const s = await setup(true)
     const preparing = await heldStart(s, 'prepare')
@@ -118,5 +115,51 @@ describe('reconcileRuns while an agent is being started', () => {
     await reconcileRuns(s.deps)
     expect(await s.store.incidents()).toEqual([])
     expect((await s.store.runs()).find(r => r.id === 'old')).toMatchObject({ state: 'ended', endedBy: 'user' })
+  })
+
+  it.each(['gone', 'there'])('a run stopped during the checks stays ended, its agent found %s', async (found) => {
+    const s = await setup()
+    const old = (await s.store.runs())[0]!
+    const task = (await s.store.task('WEB-2'))!
+    await s.store.saveTask({ ...task, step: { ...task.step!, started: true } as never })
+    // Another run whose terminal is gone: asking about it is when the stop lands.
+    await s.store.saveRun({ ...old, id: 'other', task: 'WEB-1', terminal: `${old.machine}/t98` })
+    if (found === 'there') s.hooks.listed = [{ address: old.terminal, state: 'running', labels: { [LABEL.install]: await s.store.install(), [LABEL.run]: 'old' } }]
+    s.hooks.get = async () => { s.hooks.get = undefined; await stopTask(s.deps, 'WEB-2', { who: 'user' } as never, 'enough', 'user') }
+    await reconcileRuns(s.deps)
+    expect((await s.store.runs()).find(r => r.id === 'old')).toMatchObject({ state: 'ended', endedBy: 'stopped' })
+    expect(await s.store.task('WEB-2')).toMatchObject({ state: 'waiting', stopped: { why: 'enough' }, waiting: expect.stringContaining('enough') })
+    expect((await s.store.incidents()).flatMap(i => i.runs)).toEqual(['other'])
+  })
+})
+
+describe('the watchdog while an agent is being started', () => {
+  const run = async (s: Awaited<ReturnType<typeof setup>>, id: string) => (await s.store.runs()).find(r => r.id === id)
+  const late = () => Date.now() + STARTING_MS + 1000
+
+  it('leaves a start longer than a minute to its launch, and ends one left by an earlier process', async () => {
+    const s = await setup()
+    const held = await heldStart(s, 'run')
+    await s.store.saveRun({ ...(await run(s, 'old'))!, state: 'starting', terminal: undefined })
+    await watchAgents(s.deps, async () => [], late())
+    expect(await run(s, 'old')).toMatchObject({ state: 'ended', endedBy: 'lost' })
+    expect((await s.store.runs()).filter(r => r.task === 'WEB-1')).toMatchObject([{ state: 'starting' }])
+    held.go(); await held.start
+    expect((await s.store.runs()).filter(r => r.task === 'WEB-1')).toMatchObject([{ state: 'running', terminal: expect.any(String) }])
+  })
+
+  it('leaves a run settled, or its task started again, while its machine was asked', async () => {
+    const s = await setup()
+    const left = { ...(await run(s, 'old'))!, state: 'starting' as const, terminal: undefined }
+    await s.store.saveRun(left)
+    s.hooks.ask = async () => { await s.store.saveRun({ ...left, state: 'running', terminal: 'x/t1' }) }
+    await watchAgents(s.deps, async () => [], late())
+    expect(await run(s, 'old')).toMatchObject({ state: 'running', terminal: 'x/t1' })
+    await s.store.saveRun(left)
+    let release: (() => void) | undefined
+    s.hooks.ask = async () => { release = holdStart('WEB-2', 'worker', 'a start') }
+    await watchAgents(s.deps, async () => [], late())
+    expect(await run(s, 'old')).toMatchObject({ state: 'starting' })
+    release!()
   })
 })
