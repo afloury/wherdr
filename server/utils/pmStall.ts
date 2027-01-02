@@ -4,7 +4,7 @@
 // The nudge and the restart are the engine's tries (selfFix.ts): the
 // coordinator is woken only once both failed. Each step goes to the task's log.
 import { SCRIPT } from '../../shared/pm/actions'
-import { backToWork, failingTests, nudgeText, stallMoves, stallOf, type Stall } from '../../shared/pm/blocked'
+import { backToWork, failingTests, nudgeText, stallHandover, stallMoves, stallOf, type Stall } from '../../shared/pm/blocked'
 import type { PlannedStep } from '../../shared/pm/steps'
 import type { Run, Task } from '../../shared/pm/run'
 import { taskRun } from '../../shared/pm/attempts'
@@ -13,6 +13,7 @@ import type { PmLaunchDeps } from './pmLaunch'
 import type { PmStore } from './pmStore'
 import { notificationAllowed } from './notificationRules'
 import { pushSend } from './push'
+import { taskTag } from '../../shared/alertAbout'
 import { reviveWorker } from './pmRelease'
 import { noteFix } from '../../shared/pm/selfFix'
 import { sameTurn } from '../../shared/pm/move'
@@ -24,7 +25,7 @@ export type StallNotify = (task: Task, s: Stall, shown: string) => Promise<numbe
 
 const pushNotify: StallNotify = async (task, s, shown) =>
   await notificationAllowed('stuck', { workspaces: [] }, undefined, { machine: task.machine ?? '', project: task.project, board: true })
-    ? pushSend({ title: `${shown} needs you`, body: `${task.title}: stalled, ${s.reason}`, tag: `pm-stall-${task.id}`, url: `/#/board?task=${encodeURIComponent(task.id)}` })
+    ? pushSend({ title: `${shown} needs you`, body: `${task.title}: stalled, ${s.reason}`, tag: taskTag('stall', task.id), url: `/#/board?task=${encodeURIComponent(task.id)}`, about: { at: Date.now(), kind: 'stall', of: stallHandover(task, s)! } })
     : 0
 
 // The agent the stall waits on: the step's holder (idle), else the worker (red CI).

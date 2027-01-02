@@ -18,6 +18,7 @@ export interface CoreTerminal {
   // Completed turns (`herdr.seen` is compared to it), and when the status last changed (ms).
   turn?: number
   status_ms?: number | null
+  created_ms?: number
   // The terminal that started this one (a sub-agent has a parent).
   parent?: string | null
   keep?: boolean
@@ -46,6 +47,10 @@ export function coreActivity(terminal: CoreTerminal): AgentStatus | 'error' {
 // Name chosen in an interface (herdr-app's `herdr.title` label), else the name given at creation.
 export const TITLE_LABEL = 'herdr.title'
 export const SEEN_LABEL = 'herdr.seen'
+// On a terminal the user started from wherdr's New sheet: the request it answers.
+export const REQUEST_LABEL = 'wherdr-request'
+// `1`: a test's terminal, which never notifies.
+export const TEST_LABEL = 'wherdr.test'
 // A name that only repeats the address ("t2" for "box/t2") is no name.
 export const addressOnly = (name: string | null | undefined, address: string | null | undefined) =>
   Boolean(name && address && [address, address.split('/').pop()].includes(name.trim()))

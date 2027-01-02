@@ -14,6 +14,12 @@ its wait for less than the settle and comes back is the same request, unless her
 another permission: a second question asked that fast after the first is not told apart. Details in
 [herdr-core › Notifications](core.md#notifications).
 
+**A test's terminal never notifies.** That is a terminal labelled `wherdr.test=1`
+(`hc run --label wherdr.test=1 …`), or one started in a task's worktree with no parent
+(`hc run --no-parent`): agents open these to try something. Terminals you start from wherdr or
+herdr-app, a task's own agents and coordinators keep their notifications, wherever they run.
+One you start yourself with `hc run` in a task's worktree counts as a test.
+
 **Do not disturb** (top of Settings → Notifications) stops every push, for this device or for all
 devices, for 1 hour, until 8 am or until turned back on. The server applies it before sending and
 keeps it across restarts (`data/quiet.json` for all devices). While it is on, the agent list
@@ -30,16 +36,33 @@ notification itself keeps the app icon. Android draws only that image's transpar
 replacement in `BRANDING_DIR` (`icons/badge-96.png`) must be white on transparent. A device that
 already gets notifications takes a new image with the app's next update, without enabling them again.
 
-**A notification closes by itself** on a device whose app is open, once what it tells is read or
-over. An agent's: when you read its conversation on that device, when it no longer waits for you,
-or when its finished turn was marked read elsewhere. The grouped *decisions wait for you*: when none
-of the decisions it counts waits any more (opening one of them changes nothing). The app looks when
-it opens or comes back, then every 10 seconds; while it is closed, notifications stay. An agent's
-stays too while its state is not sure: its machine offline or reconnecting, or its wait gone for
-less than the settle. So do these, until you swipe them away: those shown before this version; the other kinds (*needs you now*, a
-stalled task, a coordinator not answering); a grouped one of more than 100 decisions; those of an
-agent wherdr no longer lists. A question only the agent's screen shows (a folder to trust, a Codex
-question asked while it works) closes only when you read its conversation.
+**A notification closes by itself** once what it tells is read or over:
+
+- An agent's: when you read its conversation on any device, when it no longer waits for you or
+  asks something else (even if that new question is not notified), when its finished turn was
+  marked read, or when it ended. What a task's agent finished on stays after wherdr stops it,
+  until its task is done; what a coordinator finished on stays too.
+- *Needs you now*, a stalled task, plan lines not ticked: when you read it in the task's sheet or
+  in Tasks to review, on any device, with notifications or not. Only that one: a later reminder
+  or stall notifies again, and seeing the task in a list does not count.
+- *Needs you now*, also when the task no longer needs a person. Its reminders replace it until then.
+- A stalled task, also when it goes on, waits for you otherwise, or is stopped or done.
+- *The coordinator is not answering*: when it answers that wake or a later one.
+- Plan lines not ticked, also when their feature is closed. The task's sheet says why they were not.
+- The grouped *decisions wait for you*: when none of the decisions it counts waits any more
+  (opening one of them changes nothing).
+
+The app looks when it opens or comes back, then every 10 seconds. While it is closed, the phone
+looks only when another notification arrives: wherdr never sends one just to clean up, since a
+browser shows a notice of its own for a push that shows nothing, or withdraws the permission.
+
+An agent's stays while its state is not sure: its machine offline, reconnecting or slow to answer,
+its screen unreadable, or its wait gone for less than the settle. So do these, until you swipe them
+away: those shown before this version, and a grouped one of more than 100 decisions. A question
+only the agent's screen shows (a folder to trust, a Codex question asked while it works) closes
+when you read its conversation, when the agent is back at its input field or asks something else,
+when its turn ends, or when the agent ends. A restart of wherdr forgets what was read elsewhere,
+except finished turns, and that an agent asked something else in the same turn.
 
 **On an iPhone or iPad this is not guaranteed.** A new notification is meant to replace the older one
 about the same thing (they share a tag), but iOS does not do it reliably
@@ -57,8 +80,10 @@ permission of the same agent once the one before was answered. To know, the fini
 worker or reviewer is held 90 seconds, longer while its question is left to its coordinator; the
 switches count as they are when it is sent. It is dropped when a push about its task went out,
 before or after it, for what that same turn handed over or still asks; not when that push was
-switched off or reached no device, and not for a turn that began after it. A finish still held
-when the server restarts is lost.
+switched off or reached no device, and not for a turn that began after it. It is also dropped when,
+while it was held, you read its conversation, its task was done or archived, or its agent ended,
+went back to work or was labelled as a test. wherdr asks herdr-core about an agent missing from its
+list; with no answer, the finish is sent. A finish still held when the server restarts is lost.
 
 The server's log has a line for each push, with its tag, title (the generic one under Private
 notifications) and number of devices.

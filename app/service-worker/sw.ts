@@ -7,6 +7,8 @@
 
 import { networkFirst } from './networkFirst'
 import { APP_START_CACHE, readAppStart } from '../../shared/appStart'
+import { askInBatches, closeOpenAlerts } from '../utils/openAlerts'
+import type { ShownAlert } from '../../shared/alertAbout'
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 interface SwGlobal {
@@ -14,6 +16,7 @@ interface SwGlobal {
   location: Location
   registration: {
     showNotification: (title: string, opts: Record<string, unknown>) => Promise<void>
+    getNotifications: ServiceWorkerRegistration['getNotifications']
   }
   clients: {
     claim: () => Promise<void>
@@ -111,14 +114,27 @@ sw.addEventListener('fetch', (e) => {
   e.respondWith(networkFirst(network, fromCache, NETWORK_WAIT_MS))
 })
 
+// The app may be closed: a push is then the one time the older notifications can be looked at.
+// Never the one just shown: a push that leaves nothing on screen costs the site its permission.
+const OVER_WAIT_MS = 10_000
+const alertsOver = async (alerts: ShownAlert[]): Promise<boolean[]> => {
+  const r = await fetch('/api/push/over', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ alerts }), signal: AbortSignal.timeout(OVER_WAIT_MS) })
+  if (!r.ok) throw new Error(`push/over: ${r.status}`)
+  return (await r.json()).over
+}
+const closeOlder = (shown: string) => closeOpenAlerts(
+  { getNotifications: async () => (await sw.registration.getNotifications()).filter(n => n.tag !== shown) },
+  () => null, alerts => askInBatches(alerts, alertsOver))
+
 sw.addEventListener('push', (e) => {
   let d: Record<string, any> = {}
   try { d = e.data ? e.data.json() : {} }
   catch { d = { body: e.data ? e.data.text() : '' } }
+  const tag = d.tag || 'herdr' // one notification per pane, replaced on each change
   e.waitUntil((async () => {
     await sw.registration.showNotification(d.title || 'wherdr', {
       body: d.body || '',
-      tag: d.tag || 'herdr', // one notification per pane, replaced on each change
+      tag,
       renotify: true,
       icon: '/icons/icon-192.png?v=5',
       // Android's status bar draws this image's alpha channel only: the mark on
@@ -130,6 +146,7 @@ sw.addEventListener('push', (e) => {
     try {
       if (typeof d.badge === 'number' && sw.navigator.setAppBadge) await sw.navigator.setAppBadge(d.badge)
     } catch { /* not supported */ }
+    await closeOlder(tag).catch(() => { /* offline or locked: they stay */ })
   })())
 })
 

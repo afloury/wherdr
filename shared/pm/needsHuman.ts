@@ -14,6 +14,10 @@ export interface NeedsHuman { kind: string, url?: string, at: number, pushed: nu
 // Still open: its step is the task's current one.
 export const needsHumanOpen = (task: { needsHuman?: NeedsHuman, step?: { at: number } }) => task.needsHuman && task.needsHuman.step === task.step?.at ? task.needsHuman : undefined
 
+// Nobody is needed any more: done, stopped or archived, or its step moved on.
+export const needsHumanOver = (t: { needsHuman?: NeedsHuman, step?: { at: number, done?: boolean }, stopped?: unknown, archived?: number }) =>
+  !!(t.step?.done || t.stopped || t.archived || !needsHumanOpen(t))
+
 const PREFIX = 'needs-human:'
 export const NEEDS_HUMAN_CMD = `hc label "$HC_TERMINAL_ID" "${LABEL.report}=${PREFIX} <kind> <url>"`
 export const needsHumanLine = () =>
@@ -27,6 +31,9 @@ export function parseNeedsHuman(label: string): { kind: string, url?: string } |
   if (m[1] === 'clear') return 'clear'
   return { kind: m[1]!.slice(0, 40), ...(m[2] ? { url: m[2].slice(0, 500) } : {}) }
 }
+
+// One push of an ask: reading it leaves its next reminder to come. pushed counts that push.
+export const needsHumanPush = (n: Pick<NeedsHuman, 'at' | 'pushed'>) => `${n.at}:${n.pushed}`
 
 // The minutes after the first push at which it is sent again.
 export const REPEAT_MIN = [5, 15]

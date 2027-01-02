@@ -357,6 +357,53 @@ it('To do shows the TL;DR, the screenshots under it, then a link to Comments (th
   held.unmount()
 })
 
+it('tells the server which update was read: in view, with someone at the page, once each', async () => {
+  const read: unknown[] = []
+  let fail = true
+  registerEndpoint('/api/push/read', { method: 'POST', handler: async (event) => {
+    if (fail) { fail = false; setResponseStatus(event, 503); return {} }
+    read.push(await readBody(event))
+    return { ok: true }
+  } })
+  const lines: { el: Element, cb: (e: { isIntersecting: boolean }[]) => void }[] = []
+  vi.stubGlobal('IntersectionObserver', class {
+    constructor(private cb: (e: { isIntersecting: boolean }[]) => void) {}
+    observe(el: Element) { lines.push({ el, cb: this.cb }) }
+    disconnect() {}
+  })
+  const focused = vi.spyOn(document, 'hasFocus').mockReturnValue(false)
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+  const see = (id: string, isIntersecting = true) => lines.filter(l => l.el.getAttribute('data-testid') === id).at(-1)!.cb([{ isIntersecting }])
+  const stalled = (handled: number): Card => ({ ...card, userLabel: undefined, yourTurn: 'Stalled: Idle', state: undefined, told: { kind: 'stall', of: `idle:1:1:${handled}` }, planMissed: { at: 7, why: 'local changes' } })
+  const w = await mountSuspended(TaskSheet, { props: { card: stalled(9) }, global: { stubs } })
+  try {
+    expect(w.get('[data-testid="task-plan-missed"]').text()).toBe('Plan lines not ticked: local changes')
+    see('task-todo') // on screen, nobody there
+    await vi.advanceTimersByTimeAsync(5000)
+    expect([read, fail]).toEqual([[], true])
+    focused.mockReturnValue(true)
+    await vi.advanceTimersByTimeAsync(5000) // not reached
+    await vi.waitFor(() => expect(fail).toBe(false))
+    // Told again at a later look, then no more.
+    await vi.waitFor(async () => { await vi.advanceTimersByTimeAsync(5000); expect(read).toEqual([{ task: 'WHR-1', kind: 'stall', of: 'idle:1:1:9' }]) })
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(read).toHaveLength(1)
+    see('task-plan-missed')
+    await vi.waitFor(() => expect(read.at(-1)).toEqual({ task: 'WHR-1', kind: 'plan', of: '7' }))
+    // Out of view, or another tab: a later one is not read.
+    see('task-todo', false)
+    await w.setProps({ card: stalled(20) })
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(read).toHaveLength(2)
+    see('task-todo')
+    await vi.waitFor(() => expect(read.at(-1)).toEqual({ task: 'WHR-1', kind: 'stall', of: 'idle:1:1:20' }))
+  } finally {
+    w.unmount()
+    vi.useRealTimers()
+    focused.mockRestore()
+    vi.unstubAllGlobals()
+  }
+})
 it('shows the PR as a badge on the branch line, in the header once that line scrolls away, not again under the description', async () => {
   let seen: (e: { isIntersecting: boolean }[]) => void = () => {}
   vi.stubGlobal('IntersectionObserver', class { constructor(cb: typeof seen) { seen = cb } observe() {} disconnect() {} })

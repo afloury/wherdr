@@ -1,7 +1,7 @@
 // A worker's `needs-human: <kind> <url>` report carried out (rules in
 // shared/pm/needsHuman.ts): saved on the task, and a push straight to the user
 // with a link to the task, sent again at 5 and 15 minutes while it is not cleared.
-import { NEEDS_HUMAN_CMD, needsHumanDue, needsHumanOpen, parseNeedsHuman, type NeedsHuman } from '../../shared/pm/needsHuman'
+import { NEEDS_HUMAN_CMD, needsHumanDue, needsHumanOpen, needsHumanOver, needsHumanPush, parseNeedsHuman, type NeedsHuman } from '../../shared/pm/needsHuman'
 import type { Run, Task } from '../../shared/pm/run'
 import { showIds, shownTaskId } from '../../shared/pm/projectKey'
 import type { PmLaunchDeps } from './pmLaunch'
@@ -10,6 +10,7 @@ import { notificationAllowed } from './notificationRules'
 import { HerdrError } from './herdr'
 import { dropFinishes, handedOver } from './pmFinish'
 import { pushSend } from './push'
+import { taskTag } from '../../shared/alertAbout'
 
 export async function needsHumanReport(deps: PmLaunchDeps, run: Run, label: string, now: number) {
   const { store } = deps
@@ -49,10 +50,10 @@ const askAllowed = (task: Pick<Task, 'machine' | 'project'>) =>
   notificationAllowed('ask', { workspaces: [] }, undefined, { machine: task.machine ?? '', project: task.project, board: true })
 const pushNotify: Notify = (task, n, shown, again) => pushSend({
   title: `${shown} needs you now${again ? ' (again)' : ''}`, body: `${task.title}: ${n.kind}${n.url ? ` ${n.url}` : ''}`.slice(0, 200),
-  tag: `pm-needs-human-${task.id}`, url: `/#/board?task=${encodeURIComponent(task.id)}`,
+  tag: taskTag('needs-human', task.id), url: `/#/board?task=${encodeURIComponent(task.id)}`,
+  // n: the ask before this push was counted.
+  about: { at: Date.now(), kind: 'needs-human', of: needsHumanPush({ at: n.at, pushed: n.pushed + 1 }) },
 })
-
-const isOver = (t: Task) => !!(t.step?.done || t.stopped || t.archived || !needsHumanOpen(t))
 
 // The pushes due: noted on the task before sending, so a failure never repeats one.
 // Whether it went is noted too: its agent's finish and the grouped push give way to it only then.
@@ -65,8 +66,8 @@ export async function needsHumanTick(store: PmStore, now = Date.now(), notify: N
     // Written on the task as it is now, while its ask is still this one: the engine may have recorded a report meanwhile.
     // Its pushes too: two passes at once (the timer, a worker's report) never both send the same one.
     const note = (needsHuman: Task['needsHuman'], text?: string) =>
-      store.updateTask(task.id, t => (t.needsHuman?.at === n.at && t.needsHuman.pushed === n.pushed && isOver(t) === !needsHuman ? { ...t, needsHuman } : null), text ? { by: 'engine', text } : undefined)
-    if (isOver(task)) { await note(undefined, `needs a person: over (${n.kind})`); continue }
+      store.updateTask(task.id, t => (t.needsHuman?.at === n.at && t.needsHuman.pushed === n.pushed && needsHumanOver(t) === !needsHuman ? { ...t, needsHuman } : null), text ? { by: 'engine', text } : undefined)
+    if (needsHumanOver(task)) { await note(undefined, `needs a person: over (${n.kind})`); continue }
     // Its finish gives way for the turn that said it, never a later one (also after a restart).
     if (n.told) handedOver(task.id, n.at)
     if (!needsHumanDue(n, now)) continue

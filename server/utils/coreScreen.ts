@@ -213,6 +213,8 @@ export function createCoreScreens(deps: CoreScreenDeps) {
       cache.delete(id)
       if (drafts.has(id)) keyed.set(id, now() + KEYED_MS)
     },
+    /** When the screen its prompt comes from was read (0: never). */
+    readAt: (id: string) => cache.get(id)?.at ?? 0,
     /** Fresh screen of one agent (before validating an answer). */
     async fresh(p: Pane): Promise<string> {
       const r = await deps.call('terminal.read', { terminal: p.coreAddress, lines: 0 }, 3000)

@@ -17,6 +17,7 @@ import { notificationAllowed } from './notificationRules'
 import { exec, type PmLaunchDeps } from './pmLaunch'
 import { wakeCoordinators } from './pmWakes'
 import { pushSend } from './push'
+import { taskTag } from '../../shared/alertAbout'
 
 // $1: the root, $2: the file (relative to it; an absolute path inside it works too).
 // The real root and file (every symlink followed, the file's own too) or an exit:
@@ -186,7 +187,7 @@ export const PLAN_TRY_MS = 3_600_000
 export type PlanNotify = (task: Task, shown: string, file: string, why: string) => Promise<unknown>
 const pushNotify: PlanNotify = async (task, shown, file, why) =>
   await notificationAllowed('stuck', { workspaces: [] }, undefined, { machine: task.machine ?? '', project: task.project, board: true })
-    ? pushSend({ title: `${shown}: plan lines not ticked`, body: `${file}: ${why}`.slice(0, 200), tag: `pm-plan-${task.id}`, url: `/#/board?task=${encodeURIComponent(task.id)}` })
+    ? pushSend({ title: `${shown}: plan lines not ticked`, body: `${file}: ${why}`.slice(0, 200), tag: taskTag('plan', task.id), url: `/#/board?task=${encodeURIComponent(task.id)}`, about: { at: Date.now(), kind: 'plan', of: String(task.planTick!.at) } })
     : 0
 
 let chain: Promise<unknown> = Promise.resolve()
@@ -223,9 +224,9 @@ async function tick(deps: PmLaunchDeps, id: string, notify: PlanNotify, now: num
   const root = membersOf(ws.key, projects).find(m => isRootMember(m, ws))
   const effective = root ? effectiveProject(root, ws) : undefined
   // Final: kept on the task, logged, told to the user and to the coordinator.
-  const told = async (why: string, text: string, kept: Task['planTick']) => {
+  const told = async (why: string, text: string, kept: NonNullable<Task['planTick']>) => {
     await store.updateTask(id, t => ({ ...t, planTick: kept, planTries: undefined }), { by: 'engine', text })
-    await notify(task, shown, file, why).catch(() => {})
+    await notify({ ...task, planTick: kept }, shown, file, why).catch(() => {})
     await wakeCoordinators(deps, task, `${shown} is done, but its plan lines ${refs} are not ticked in ${file}: ${why}. wherdr ticks them only when that is safe, never over local work: tell the user, who can fix it (commit or discard the change, or switch the root back to its branch) and tick them by hand, or leave them.`, now).catch(() => {})
   }
   const skip = (why: string) => told(why, `plan: ${refs} not ticked in ${file}: ${why}`, { at: now, skipped: why })

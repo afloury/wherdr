@@ -2,7 +2,7 @@
 // notification type (shared/notificationRules.ts), or nothing.
 import { askedLines } from '../../shared/askedLines'
 import type { NotificationEvent } from '../../shared/notificationRules'
-import { LABEL } from '../../shared/pm/run'
+import { LABEL, type Task } from '../../shared/pm/run'
 import type { CoordinatorRecord, PmStore } from './pmStore'
 
 // On a coordinator's record. turn: the user's message (wroteAt) whose answer was told.
@@ -18,6 +18,9 @@ export async function userWroteTo(store: Pick<PmStore, 'coordinators' | 'updateC
   const c = terminal && (await store.coordinators()).find(x => x.terminal === terminal)
   if (c) await store.updateCoordinator(c.project, f => f.terminal === terminal ? { ...f, wroteAt: at } : null)
 }
+
+// Its task is over: what its agents finished on is no news any more.
+export const taskFinishOver = (t: Pick<Task, 'step' | 'closed' | 'archived'>) => !!t.step?.done || !!t.closed || t.archived !== undefined
 
 type Store = Pick<PmStore, 'coordinators' | 'updateCoordinator' | 'task'>
 // said: the agent's last message.

@@ -26,6 +26,7 @@ export function createCoreAlerts(deps: CoreAlertDeps) {
   const began = new Map<string, number>() // address → when it went to work
   const sent = new Set<string>() // the finished turns told
   const asked = new Map<string, { turn: number, msg?: string, left?: number }>() // address → the request told; left: when its wait ended
+  const again = new Map<string, number>() // address → when it last asked something else than the request told
   const names = new Map<string, string>() // address → the permission core last named in the wait under way
   const holds = (kind: CoreAlertKind, t?: CoreTerminal) => kind === 'needs-you'
     ? waits(stateOf(t))
@@ -46,8 +47,11 @@ export function createCoreAlerts(deps: CoreAlertDeps) {
       else if (told && waits(now)) {
         // Over since the settle, or while wherdr was not told (a reconnect), or another permission named:
         // another request, whatever words core uses for it by the end of the settle.
-        if ((told.left === undefined ? moved(was) : Date.now() - told.left >= deps.settleMs) || another(told.msg, msg)) asked.delete(address)
-        else {
+        if ((told.left === undefined ? moved(was) : Date.now() - told.left >= deps.settleMs) || another(told.msg, msg)) {
+          asked.delete(address)
+          if (again.size > 2000) again.clear()
+          again.set(address, Date.now())
+        } else {
           told.left = undefined
           if (!named(told.msg)) told.msg = msg
         }
@@ -85,6 +89,8 @@ export function createCoreAlerts(deps: CoreAlertDeps) {
       timer.unref?.()
       timers.set(address, timer)
     },
+    // It asked something else since `at`: the request told by then is answered, pushed again or not.
+    askedSince: (address: string, at: number) => (again.get(address) ?? -1) > at,
     // Its wait ended less than a settle ago: maybe a flicker, its request not over yet.
     justLeft(address: string) {
       const left = asked.get(address)?.left

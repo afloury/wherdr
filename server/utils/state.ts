@@ -19,17 +19,21 @@ import { startingState } from '../../shared/stateReady'
 import { createStateFrames } from '../../shared/stateFrames'
 import { type TranscriptPane } from './transcripts'
 import { type CoreTranscripts, createCoreTranscripts } from './coreTranscripts'
-import { coreCall } from './core'
+import { coreCall, CoreError } from './core'
+import { promptAsks } from './alertsOver'
 import { createCodexDaemonHistory } from './codexDaemon'
 import { createCodexDaemonRpc } from './codexDaemonRpc'
 import { createCorePreviews } from './corePreview'
 import { paneTag } from '../../shared/alertAbout'
+import { lostToRestart, REQUEST_LABEL, seenTurn, TEST_LABEL, type CoreTerminal } from '../../shared/coreInventory'
+import { SPACE_LABEL, TAB_LABEL, WHERDR_TAB_LABEL } from '../../shared/coreLayout'
+import { LABEL } from '../../shared/pm/run'
 import { agentNotificationTitle, pushSend } from './push'
 import { machineOfPane } from './machines'
 import { createCodexStatus, dirWritable } from './codexStatus'
 import { runLocal, setCodexKnownWeek } from './quotas'
 import { pmStore } from './pmStore'
-import { asksNotTold, finishOf, holdFinish, userWroteTo, type Finish } from './pmFinish'
+import { asksNotTold, finishOf, holdFinish, taskFinishOver, userWroteTo, type Finish } from './pmFinish'
 import { projectCoordinatorName } from '../../shared/pm/project'
 import { HeldCancelledError, createHeld, heldFile, readyForHeld } from './coreHeld'
 import { writeFileAtomic } from './atomicWrite'
@@ -108,6 +112,17 @@ export function isViewed(paneId: string) {
   for (const v of eventClients.values()) if (v.pane === paneId && v.visible) return true
   return false
 }
+// When each conversation was last read, on any device, for the notifications the others
+// still show (alertsOver.ts). In memory: a restart forgets it.
+const readAt = new Map<string, number>()
+export function noteRead(paneId: string, now = Date.now()) {
+  const p = findPane(paneId)
+  // Its machine does not answer: what is on screen is from before.
+  if (!p || !reachable(p)) return
+  if (readAt.size > 2000) readAt.clear()
+  readAt.set(paneId, now)
+}
+export const lastRead = (paneId: string) => readAt.get(paneId) ?? 0
 // On someone's screen, used or not: a conversation (or its terminal window)
 // watched without touching it is still read at the viewed pace.
 export function isShown(paneId: string) {
@@ -372,12 +387,57 @@ export function alertAgent(pane: string) {
   return p && address && reachable(p) && !coreAlerts?.justLeft(address) ? coreSession?.get(address) : undefined
 }
 
+// What its screen said at the last read (coreScreen.ts): nothing when that read failed.
+export function alertScreen(pane: string) {
+  const p = state.panes.find(x => x.id === pane)
+  return { input: p?.interaction === 'input', ...(p?.interaction === 'native' && p.prompt ? promptAsks(p.prompt) : {}) }
+}
+export function askedSince(pane: string, at: number) {
+  const address = state.panes.find(x => x.id === pane)?.coreAddress
+  return !!address && !!coreAlerts?.askedSince(address, at)
+}
+
+// A terminal wherdr does not list, as herdr-core says of this very one: 'gone' once it ended, null when
+// that is not sure. A list cannot tell: a machine slow to answer it is `connected` with no terminal
+// (pmIncidents.ts askRun).
+async function unlisted(address: string): Promise<CoreTerminal | 'gone' | null> {
+  const slash = address.indexOf('/')
+  if (!coreSession?.connected || state.ok === false) return null
+  if (slash >= 0 && !state.machines?.some(m => !m.local && m.label === address.slice(0, slash) && m.status === 'online')) return null
+  try {
+    const t = await hcCall<CoreTerminal | null>('terminal.get', { terminal: address }, 3000)
+    return t?.state === 'finished' || t?.state === 'lost' ? 'gone' : t ?? null
+  } catch (e) { return e instanceof CoreError && e.kind === 'not_found' ? 'gone' : null }
+}
+export const terminalGone = async (address: string) => await unlisted(address) === 'gone'
+
+// A terminal an agent opened to try something (`hc run --no-parent`): labelled as a test, or
+// started in a task's worktree by neither wherdr, herdr nor the task itself. Its start folder
+// counts, not where its program went since.
+async function isTestTerminal(t: CoreTerminal, machine: string) {
+  const labels = t.labels ?? {}
+  if (labels[TEST_LABEL] === '1') return true
+  if (!t.cwd || [REQUEST_LABEL, SPACE_LABEL, TAB_LABEL, WHERDR_TAB_LABEL, LABEL.task, 'wherdr.coordinator'].some(l => labels[l] !== undefined)) return false
+  try {
+    const pm = pmStore()
+    if (!await pm.enabled()) return false
+    return (await pm.runs()).some(r => r.machine === machine && !!r.worktree && (t.cwd === r.worktree || t.cwd.startsWith(`${r.worktree}/`)))
+  } catch { return false }
+}
+
 async function notifyCorePane(address: string, kind: CoreAlertKind, since?: number) {
   const p = state.panes.find(x => x.coreAddress === address)
   if (!p) return
+  const now = Date.now()
   const terminal = coreSession?.get(address), core = terminal?.status?.state
+  // A screen read before this wait began may still show the question before it.
+  const fresh = coreScreens().readAt(p.id) >= now - NOTIFY_SETTLE_MS
+  if (terminal && await isTestTerminal(terminal, p.machine ?? '')) return
+  const turn = terminal?.turn ?? 0, created = terminal?.created_ms
   // A question core does not report (notifyScreenQuestions): its status never says that it ended.
-  const tells = kind === 'finished' ? { kind, turn: terminal?.turn ?? 0 } : { kind: core === 'blocked' || core === 'error' ? kind : 'screen' as const }
+  const reported = core === 'blocked' || core === 'error'
+  const tells = kind === 'finished' ? { kind, turn }
+    : { kind: reported ? kind : 'screen' as const, turn, ...(p.prompt && (fresh || !reported) ? promptAsks(p.prompt) : {}) }
   // Before anything is left out: a turn seen on screen is told too.
   const about: Finish | null = kind === 'finished' ? await finishOf(pmStore(), address, coreSession?.get(address)?.labels, () => lastSaid(p)) : { event: 'ask' }
   if (!about || isViewed(p.id)) return
@@ -395,10 +455,24 @@ async function notifyCorePane(address: string, kind: CoreAlertKind, since?: numb
     if (!as) return
     const { title, titleFr } = agentNotificationTitle(as === 'ask' ? 'blocked' : 'done', `${on}${coordinator?.name || agentLabel(p.agent)}`)
     const badge = state.panes.filter(x => x.status === 'blocked' || x.status === 'done').length
-    const sent = await pushSend({ title, titleFr, body: where || p.id, tag: paneTag(p.id), url: `/#/a/${encodeURIComponent(p.id)}`, badge, about: { at: Date.now(), ...tells } })
+    // What a task's agent or a coordinator ended on stands once wherdr has stopped it: no terminal told.
+    const sent = await pushSend({ title, titleFr, body: where || p.id, tag: paneTag(p.id), url: `/#/a/${encodeURIComponent(p.id)}`, badge,
+      // at: when it was noticed, so that what it asks or is read from then on counts.
+      about: { at: now, ...tells, ...(created === undefined ? {} : { created }), ...(kind === 'needs-you' || (!task && !coordinator) ? { terminal: address } : {}), ...(task ? { task } : {}) } })
     return sent ? as : undefined
   }
-  // Held: the switches and exceptions as they are when it goes.
-  if (task) holdFinish(task, async () => { if (!isViewed(p.id)) await send() }, undefined, since)
+  // Held: the switches and exceptions as they are when it goes; not once it was read meanwhile, its task
+  // is over, or its agent ended, was replaced, is a test or went on.
+  const over = async (task: string) => {
+    if (isViewed(p.id) || lastRead(p.id) >= now) return true
+    const t = await pmStore().task(task).catch(() => null)
+    if (t && taskFinishOver(t)) return true
+    const latest = coreSession?.get(address) ?? await unlisted(address)
+    if (!latest || latest === 'gone') return latest === 'gone'
+    return (latest.created_ms !== undefined && created !== undefined && latest.created_ms !== created) || lostToRestart(latest)
+      || (latest.turn ?? 0) !== turn || ['working', 'blocked', 'error'].includes(latest.status?.state ?? '')
+      || (turn > 0 && (seenTurn(latest) ?? -1) >= turn) || isTestTerminal(latest, p.machine ?? '')
+  }
+  if (task) holdFinish(task, async () => { if (!await over(task)) await send() }, undefined, since)
   else if (await send() !== 'ask' && asks) await asksNotTold(pmStore(), address, asks)
 }

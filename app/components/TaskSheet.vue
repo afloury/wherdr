@@ -117,6 +117,9 @@ const confirmDone = ref(false)
 const finish = async () => { await markDone(); if (!error.value) confirmDone.value = false }
 const stopIt = async (why: string) => { await stop(why); if (!error.value) confirmStop.value = false }
 const endings = computed(() => taskEndings(props.card))
+// Its plan lines left unticked: said here, where that notification leads.
+const planRow = ref<HTMLElement>()
+useTaskRead(planRow, () => (props.card.planMissed ? { task: props.card.id, kind: 'plan', of: String(props.card.planMissed.at) } : undefined))
 // A problem reported to the coordinator: open on the card until it acts or the user withdraws it.
 const reportOpen = ref(!!props.reporting)
 // An action step that failed (a merge refused): the user runs it again.
@@ -174,6 +177,7 @@ const remove = () => run(async () => { const yes = await removeTaskApi(props.car
           <a v-if="pr" :href="pr.url" target="_blank" rel="noopener" class="board-chip task-pr" data-testid="task-pr">{{ linkLabel(pr) }}<span v-if="prSays" class="task-pr-state" :data-state="prSays" data-testid="task-pr-state">{{ tl(prSays) }}</span> <UIcon name="i-lucide-arrow-up-right" aria-hidden="true" /></a>
           <span v-if="total" class="task-total" :title="tl('Total time')" data-testid="task-total">{{ total }}</span>
         </div>
+        <p v-if="card.planMissed" ref="planRow" class="task-status wait" data-testid="task-plan-missed">{{ card.planMissed.why ? tl(`Plan lines not ticked: ${card.planMissed.why}`) : tl('Plan lines not ticked: none of them matches an open line of the plan') }}</p>
         <p v-if="recheck" class="task-times" data-testid="task-recheck">{{ recheck }}</p>
         <p v-if="card.archived" class="muted" data-testid="task-archived">{{ tl('Archived') }} {{ fmtWhen(new Date(card.archived).toISOString()) }}</p>
         <div class="task-sheet-actions">

@@ -222,14 +222,18 @@ it('a request after an answered one alerts again in the same turn, a flicker doe
   await to('working', 500)
   await to('blocked', 500)
   expect(asked()).toBe(1)
+  const first = Date.now()
   await to('working', 50) // a flicker: its notification is not over either
   expect(a.justLeft('t1')).toBe(true)
   await to('blocked', 500)
   expect(asked()).toBe(0)
+  expect(a.askedSince('t1', first)).toBe(false)
   await to('working', 100)
   expect(a.justLeft('t1')).toBe(false)
   await to('blocked', 500)
   expect(asked()).toBe(1)
+  // The first request is over whether or not that one was pushed; that one is not.
+  expect([a.askedSince('t1', first), a.askedSince('t1', Date.now()), a.askedSince('t2', first)]).toEqual([true, false, false])
   // Answered while wherdr was disconnected: no event said so.
   held.set('t1', term('t1', { status: { state: 'working' } }))
   await to('blocked', 500)
