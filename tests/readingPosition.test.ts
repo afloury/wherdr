@@ -1,26 +1,18 @@
 import { describe, expect, it } from 'vitest'
-import { restoredScrollTop, saveReadingPosition } from '../app/utils/readingPosition'
+import { keptPosition, saveReadingPosition } from '../app/utils/readingPosition'
 
 const box = (scrollTop: number, scrollHeight = 5000, clientHeight = 800) => ({ scrollTop, scrollHeight, clientHeight })
 
-describe('position de lecture', () => {
-  it('reopens the conversation at the same place, measured from the bottom', () => {
-    saveReadingPosition('p1', 'a.jsonl', box(3000))
-    expect(restoredScrollTop('p1', 'a.jsonl', 5000)).toBe(3000)
-    // Older slices not reloaded yet: the same end stays on screen.
-    saveReadingPosition('p1', 'a.jsonl', box(7000, 9000))
-    expect(restoredScrollTop('p1', 'a.jsonl', 5000)).toBe(3000)
-    // Position in a missing slice: at the top (the rest reloads when scrolling up).
-    saveReadingPosition('p1', 'a.jsonl', box(1000, 9000))
-    expect(restoredScrollTop('p1', 'a.jsonl', 5000)).toBe(0)
+describe('reading position', () => {
+  it('keeps the message in view and the distance from the bottom', () => {
+    const message = { key: 'user:2026-01-01T00:00:00Z#0', ts: '2026-01-01T00:00:00Z', top: -54 }
+    saveReadingPosition('p1', 'a.jsonl', box(3000), message)
+    expect(keptPosition('p1')).toEqual({ file: 'a.jsonl', fromBottom: 2000, message })
+    expect(keptPosition('p2')).toBeNull()
   })
-  it('stays at the bottom when we were there', () => {
-    saveReadingPosition('p2', 'a.jsonl', box(4150))
-    expect(restoredScrollTop('p2', 'a.jsonl', 5000)).toBeNull()
-  })
-  it('ignores another session of the agent (/clear) and an unknown pane', () => {
-    saveReadingPosition('p3', 'a.jsonl', box(1000))
-    expect(restoredScrollTop('p3', 'b.jsonl', 5000)).toBeNull()
-    expect(restoredScrollTop('inconnu', 'a.jsonl', 5000)).toBeNull()
+  it('forgets the place once back at the bottom', () => {
+    saveReadingPosition('p3', 'a.jsonl', box(3000), null)
+    saveReadingPosition('p3', 'a.jsonl', box(4150), null)
+    expect(keptPosition('p3')).toBeNull()
   })
 })

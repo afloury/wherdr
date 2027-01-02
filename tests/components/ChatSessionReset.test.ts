@@ -15,7 +15,7 @@ import type { ChatItem, ChatResponse, Pane } from '#shared/types'
 
 vi.mock('~/utils/readingPosition', () => ({
   saveReadingPosition: vi.fn(),
-  restoredScrollTop: vi.fn(() => null),
+  keptPosition: vi.fn(() => null),
 }))
 vi.mock('~/utils/offlineCache', () => ({
   readChat: vi.fn(async () => null),
@@ -117,8 +117,8 @@ describe('conversation identity', () => {
       vi.mocked(saveChat).mockClear()
       await push({ ...pane, ...change })
       // The outgoing conversation's reading position was saved under its own
-      // pane id and transcript before the reset.
-      expect(vi.mocked(saveReadingPosition).mock.calls).toEqual([['w1:p1', FILE1, expect.anything()]])
+      // pane id and transcript before the reset (no message in view: nothing is laid out here).
+      expect(vi.mocked(saveReadingPosition).mock.calls).toEqual([['w1:p1', FILE1, expect.anything(), null]])
       // The old conversation was dropped and the new one loaded in its place.
       await expect.poll(() => w.find('.chat').text()).toContain('release notes')
       expect(w.find('.chat').text()).not.toContain('it was a race')
