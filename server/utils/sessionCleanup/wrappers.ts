@@ -127,6 +127,7 @@ function registrations(db) {
 // A hook can put another checkout in the place of the one being created. Git
 // names a registration after its folder, adding a number when that is taken:
 // only the one new registration with that name is the command's. Else none is.
+// One that the command's own hook made there instead is the session's too.
 function registered(proof, path, admin) {
   const plain = name => name.replace(/[^A-Za-z0-9]+/g, '-')
   const name = plain(basename(path).replace(/(?:\.lock)+$/, ''))

@@ -117,9 +117,14 @@ function session(name) {
     return t
   }
   const receipts = files.filter(f => f.startsWith('tree-') && f.endsWith('.json'))
-  let trees = [], unreadable
-  try { trees = receipts.map(read) } catch (e) {
+  let trees = [], ended = false, unreadable
+  try {
+    trees = receipts.map(read)
+    ended = files.includes('ended') && text(dir+'/ended').trim() === name
+  } catch (e) {
     if (action !== 'list') throw e
+    // Still listed: it may have taken up the conversation of another session.
+    trees = []
     unreadable = true
   }
   if (action === 'clear') {
@@ -131,7 +136,6 @@ function session(name) {
   } else if (action === 'temps') {
     fs.writeFileSync(dir+'/temps',name,{flag:'wx',mode:0o600})
   } else {
-    const ended = files.includes('ended') && text(dir+'/ended').trim() === name
     rows.push({owner,ended,trees,tempsDone:files.includes('temps'),unreadable})
   }
 }
