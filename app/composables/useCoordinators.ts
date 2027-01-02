@@ -32,15 +32,17 @@ export const stopWokenCoordinators = syncedRef('stopWokenCoordinators', flag.rea
 export const coordinatorUsage = syncedRef('coordinatorUsage', flag.read(false), flag.write)
 // Days of it the server keeps, listed in the usage sheet's History; 0: none.
 export const usageHistoryDaysSetting = syncedRef('usageHistoryDays', readHistoryDays, v => (v ? String(v) : null))
-// Its figure, a dash when nothing can be read, and the machines left out of it: "1.6 GB, 0.4 cores, laptop offline".
-const usageFigure = (u: UsageTotal) => (u.mb !== undefined ? gb(u.mb) : u.offline ? '' : '–')
 export const coresText = (cores: number) => tl(`${cores.toFixed(1)} cores`)
-export const usageText = (u: UsageTotal) => [usageFigure(u), u.cores === undefined ? '' : coresText(u.cores), u.offline ? tl(`${u.offline.join(', ')} offline`) : ''].filter(Boolean).join(', ')
-// The same in two short lines at most, for its row: offline takes the cores' place.
-export const usageLines = (u: UsageTotal) => [
-  { is: 'memory', text: usageFigure(u) },
-  u.offline ? { is: 'offline', text: tl('offline') } : { is: 'cores', text: u.cores === undefined ? '' : coresText(u.cores) },
-].filter(l => l.text)
+// Keep all readable figures, even if another machine is missing.
+export const usageLines = (u: UsageTotal) => {
+  const lines = []
+  if (u.mb !== undefined) lines.push({ is: 'memory', text: gb(u.mb) })
+  if (u.cores !== undefined) lines.push({ is: 'cores', text: coresText(u.cores) })
+  if (!lines.length) lines.push({ is: 'missing', text: '–' })
+  else if (u.offline?.length || u.stale) lines.push({ is: 'partial', text: tl('partial') })
+  return lines
+}
+export const usageText = (u: UsageTotal) => usageLines(u).map(l => l.is === 'missing' ? tl('no readings') : l.text).join(', ')
 // The removed ACT · IDL · HID toggles kept their state here: forgotten.
 if (import.meta.client) { try { localStorage.removeItem('coordinatorGroups') } catch { /* storage unavailable */ } }
 let loading: Promise<void> | null = null
