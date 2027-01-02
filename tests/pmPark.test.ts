@@ -149,6 +149,53 @@ describe('parking on the server', () => {
     expect(calls.filter(c => c[0] === 'terminal.send').map(c => c[1].text)).toEqual(Array(2).fill(expect.stringContaining('already waits for this task')))
     expect(calls.some(c => c[0] === 'terminal.kill')).toBe(false)
   })
+
+  it('parking on a task ends what the worker asked the user before; what it asks while parked stays once the task goes on', async () => {
+    const { store, calls, env, deps } = await setup()
+    // Its conversation cannot be taken up again: the worker stays, so it can still ask.
+    await store.saveRun({ ...(await store.runs())[0]!, program: 'codex', session: undefined })
+    const say = async (label: string, now: number) => { env.label = label; await advanceTick(deps, now) }
+    const listed = async () => { const t = (await store.task('WH-1'))!; return toHandle([cardOf(t, taskPlan(wherdr, t), await store.runs())]).map(x => x.needsHuman) }
+    await say('needs-human: login https://example.com/sign-in', 1000)
+    expect(await listed()).toMatchObject([{ kind: 'login', at: 1000 }])
+    await say('blocked:on WH-2: the endpoint', 2000)
+    expect((await store.task('WH-1'))!.parked).toBeDefined()
+    expect(await listed()).toEqual([])
+
+    // The same words again are a new request, with its own clock.
+    await say('needs-human: login https://example.com/sign-in', 3000)
+    expect(await listed()).toMatchObject([{ kind: 'login', at: 3000 }])
+    await store.saveTask({ ...(await store.task('WH-2'))!, step: { ...initialState(), started: true, done: true } })
+    await resumeParked(deps)
+    expect(calls.some(c => String(c[1].text).includes('WH-2 (API) is done'))).toBe(true)
+    expect((await store.task('WH-1'))!.parked).toBeUndefined()
+    expect(await listed()).toMatchObject([{ kind: 'login', at: 3000 }])
+  })
+
+  it('a request ended by parking on a repository does not come back when the task goes on', async () => {
+    const { store, env, deps } = await setup()
+    env.label = 'needs-human: login'
+    await advanceTick(deps, 1000)
+    env.label = 'blocked:on billing-api: a refund call'
+    await advanceTick(deps, 2000)
+    await store.saveTask({ ...(await store.task('WH-1'))!, after: 'WH-2' })
+    await store.saveTask({ ...(await store.task('WH-2'))!, step: { ...initialState(), started: true, done: true } })
+    await resumeParked(deps)
+    const t = (await store.task('WH-1'))!
+    expect([t.state, t.parked, t.needsHuman]).toEqual(['working', undefined, undefined])
+  })
+
+  it('a refused wait and a pause for room keep what the worker asked the user', async () => {
+    const { store, env, deps } = await setup({ after: 'WH-1' })
+    env.label = 'needs-human: login'
+    await advanceTick(deps, 1000)
+    env.label = 'blocked:on WH-2: the shared schema'
+    await advanceTick(deps, 2000)
+    expect(await store.task('WH-1')).toMatchObject({ needsHuman: { kind: 'login', at: 1000 } })
+    await pauseForRoom(deps, 'WH-1', 'machine over its cap', 'coordinator WH')
+    expect(await store.task('WH-1')).toMatchObject({ parked: { room: 'm1' }, needsHuman: { kind: 'login', at: 1000 } })
+  })
+
   it('paused for room: out of the user\'s lists, kept to its machine\'s cap, resumed in its conversation before a new task starts there', async () => {
     expect(parseCommand(['task', 'stop', 'WH-1', '--for-room', '--reason', 'machine over its cap'])).toMatchObject({ name: 'task stop', forRoom: true })
     const { store, calls, env, deps } = await setup()

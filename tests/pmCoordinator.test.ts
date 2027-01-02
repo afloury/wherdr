@@ -1662,13 +1662,44 @@ describe('commands of lot 10', () => {
     const second = await store.addTask({ project: 'CO', title: 'Second', type: 'feature' })
     await store.saveTask({ ...second, state: 'working', step: state(1) })
     await refused(cli(['task', 'edit', second.id, '--after', first.id, '--reason', 'Later']), 'has started')
-    await store.saveTask(stoppedTask((await store.task(second.id))!, { by: 'the coordinator', why: 'later', at: 1 }))
+    // Stopped with a request to the user not cleared yet: over with the stop, it does not come back.
+    await store.saveTask({ ...stoppedTask((await store.task(second.id))!, { by: 'the coordinator', why: 'later', at: 1 }), needsHuman: { kind: 'login', at: 1, pushed: 1, step: 1 } })
     const saved = (await cli(['task', 'edit', second.id, '--after', first.id, '--reason', 'Do it after the first']) as { task: Task }).task
     expect(saved).toMatchObject({ state: 'working', after: first.id, parked: { on: first.id, need: 'Do it after the first' } })
     expect(saved.stopped).toBeUndefined()
     expect(saved.waiting).toBeUndefined()
+    expect(saved.needsHuman).toBeUndefined()
     expect(parkWaits(saved)).toEqual([first.id])
     await refused(cli(['task', 'edit', first.id, '--after', second.id, '--reason', 'Cycle']), /cycle/)
+  })
+
+  it('a task edit --after overtaken by another one: a task parked or started again meanwhile keeps what its worker asked', async () => {
+    await noteTurn(store, 'CO', 'user', 'do the second after the others')
+    const first = await store.addTask({ project: 'CO', title: 'First', type: 'feature' })
+    const other = await store.addTask({ project: 'CO', title: 'Other', type: 'feature' })
+    const second = await store.addTask({ project: 'CO', title: 'Second', type: 'feature' })
+    const stopped = stoppedTask({ ...second, state: 'working', step: state(1) }, { by: 'the coordinator', why: 'later', at: 1 })
+    const ask = { kind: 'passkey', at: 5, pushed: 0, step: 1 }
+    // The edit has read the stopped task; `meanwhile` happens just before its write.
+    const overtaken = (meanwhile: () => Promise<unknown>) => {
+      const late = { ...store, updateTask: async (...a: Parameters<typeof store.updateTask>) => { await meanwhile(); return store.updateTask(...a) } }
+      return runCommand({ ...deps(), store: late }, token, { argv: ['task', 'edit', second.id, '--after', `${first.id},${other.id}`, '--reason', 'Late edit'] })
+    }
+    await store.saveTask(stopped)
+    await overtaken(async () => {
+      await cli(['task', 'edit', second.id, '--after', first.id, '--reason', 'Do it after the first'])
+      await store.saveTask({ ...(await store.task(second.id))!, needsHuman: ask })
+      await store.saveRun({ id: 'r1', task: second.id, role: 'worker', program: 'claude', session: 's1', model: 'opus', machine: '', worktree: '/w', branch: 'b', instructions: '', terminal: 'host/t3', attempt: 1, state: 'running', startedAt: 1 })
+    })
+    const parked = (await store.task(second.id))!
+    expect(parked).toMatchObject({ after: `${first.id},${other.id}`, needsHuman: ask, parked: { on: first.id, need: 'Do it after the first' } })
+    expect(parked.log!.filter(l => l.text.startsWith('parked: '))).toHaveLength(1)
+    expect((await store.runs()).find(x => x.id === 'r1')!.state).toBe('running')
+
+    await store.saveTask(stopped)
+    await refused(overtaken(() => store.saveTask({ ...second, state: 'working', step: state(1), needsHuman: ask })), 'has started')
+    const going = (await store.task(second.id))!
+    expect([going.parked, going.after, going.needsHuman]).toEqual([undefined, undefined, ask])
   })
 
   it('task edit --after never parks a task waiting on its agent\'s question, one stopped at the review, nor, in a wake, one the user stopped', async () => {

@@ -35,6 +35,7 @@ export type ParkResult =
 
 // What a blocked report does to the task: parked (with its wake), or refused
 // with what the worker is told (and, for a cycle, the coordinator's decision).
+// Parked, what it asked the user before is over (its `needs-human: clear` may never be seen: the label holds one value).
 export function parkOf(task: Task, on: string, need: string, tasks: Task[], projects: Project[], now: number): ParkResult {
   const show = (id: string) => shownTaskId(projects, id)
   const before = afterIds(task), id = storedTaskId(projects, on)
@@ -43,7 +44,7 @@ export function parkOf(task: Task, on: string, need: string, tasks: Task[], proj
   if (!other) {
     if (id) return { refused: `${on} is no task: name an existing task, or the repository you need something from.` }
     return {
-      park: { ...task, parked: { on, need, at: now, before } }, key: `blocked:${on}:${now}`,
+      park: { ...task, needsHuman: undefined, parked: { on, need, at: now, before } }, key: `blocked:${on}:${now}`,
       wake: `${head} is parked: its worker needs something from the repository ${on}, which no task covers: ${need}. Add a task there (wherdr pm task add), then link it: \`wherdr pm task edit ${show(task.id)} --after <the new task> --reason "<why>"\`. ${show(task.id)} goes on in the same conversation once that task is done.`,
     }
   }
@@ -58,7 +59,7 @@ export function parkOf(task: Task, on: string, need: string, tasks: Task[], proj
   }
   if (why) return { refused: `${on} is not a task of this project or workspace: name one of them, or the repository you need something from.` }
   return {
-    park: { ...task, after: [...before.filter(x => x !== other.id), other.id].join(','), parked: { on: other.id, need, at: now, before: before.filter(x => x !== other.id) } }, key: `blocked:${other.id}:${now}`,
+    park: { ...task, needsHuman: undefined, after: [...before.filter(x => x !== other.id), other.id].join(','), parked: { on: other.id, need, at: now, before: before.filter(x => x !== other.id) } }, key: `blocked:${other.id}:${now}`,
     wake: `${head} is parked: its worker waits for ${show(other.id)} (${other.title}): ${need}. If ${show(other.id)}'s work does not cover it, add a task for what is missing and link it (\`wherdr pm task edit ${show(task.id)} --after ${show(other.id)},<that task> --reason "<why>"\`), or tell the user. ${show(task.id)} goes on in the same conversation once ${show(other.id)} is done.`,
   }
 }

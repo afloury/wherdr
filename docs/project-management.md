@@ -2594,7 +2594,9 @@ the task is not parked: its worker stays where it is.
 - the task shows in **Needs you now**, its own card on Home above *Tasks to
   review*, and first in Tasks to review, with the kind and the link;
 - the worker ends it with `wherdr.report=needs-human: clear` once you are through
-  and it works again; the task being done or stopped ends it too.
+  and it works again; the task being done, stopped or
+  [parked behind another task](#a-task-waiting-for-another-task) ends it too. What
+  the worker asks after that is a new request, and stays when the task goes on.
 
 ### A task waiting for another task
 
