@@ -136,6 +136,31 @@ describe('session cleanup of owned checkouts', () => {
     expect(existsSync(tree)).toBe(true)
   })
 
+  it.each(['Git', 'rm'])('no longer keeps a checkout removed by hand with %s', async tool => {
+    const { repo, tree, git, main, remove } = fixture()
+    if (tool === 'Git') git(repo, 'worktree', 'remove', tree)
+    else rmSync(tree, { recursive: true })
+    expect(await remove()).toMatchObject({ status: 'gone' })
+    expect(git(repo, 'rev-parse', 'topic')).toBe(main)
+  })
+
+  it('no longer keeps a Herdr checkout removed by hand while its workspace stays open', async () => {
+    const { tree, receipt, remove } = fixture()
+    receipt.workspace = 'ws-1'
+    rmSync(tree, { recursive: true })
+    expect(await remove()).toMatchObject({ status: 'gone' })
+  })
+
+  it('keeps a checkout whose path is now a broken link, or whose machine cannot answer', async () => {
+    const { tree, ctx, remove } = fixture()
+    rmSync(tree, { recursive: true })
+    symlinkSync(join(ctx.home, 'elsewhere'), tree)
+    expect(await remove()).toMatchObject({ status: 'kept' })
+    rmSync(tree)
+    ctx.exec = async () => ({ code: 255, out: '', err: 'offline' })
+    expect(await remove()).toMatchObject({ status: 'kept' })
+  })
+
   it('accepts a squash merge only for the exact PR head', async () => {
     const { tree, remove, live, main, commit } = fixture()
     const head = commit()

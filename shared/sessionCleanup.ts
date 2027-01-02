@@ -1,7 +1,7 @@
 export interface CleanupItem {
   kind: 'checkout' | 'scratch' | 'process'
   name: string
-  status: 'kept' | 'cleared'
+  status: 'kept' | 'cleared' | 'gone'
   reason: string
 }
 
