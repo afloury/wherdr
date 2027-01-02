@@ -6,7 +6,7 @@ import { posix as px } from 'node:path'
 import { CoreError } from './core'
 import { asksTrust } from './coreScreen'
 import { HerdrError } from './herdr'
-import { programRuns } from '../../shared/coreInventory'
+import { programRuns, REQUEST_LABEL } from '../../shared/coreInventory'
 import { failure } from './coreInput'
 import { AGENT_KINDS, RESUME_ARGS } from './env'
 import { HERDR_AGENT_KINDS, availableAgentKinds } from '../../shared/launchableAgents'
@@ -44,7 +44,6 @@ export interface CoreAdminDeps {
   handOver?: (address: string, id: string, typed: boolean | 'unseen') => void
 }
 
-const REQUEST_LABEL = 'wherdr-request'
 // The launch line's PATH is the probe's (agentAvailability.ts): a program the
 // "New" sheet lists can always be started, nvm installs included.
 export const PATH_SETUP = USER_PATH_SETUP

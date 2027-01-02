@@ -24,6 +24,8 @@ import type { PmStore } from './pmStore'
 import { noteTurn } from './coordinatorTurn'
 import { hearsWakes, isGone, noteStopped, restCoordinators, startForWake } from './pmCoordinatorRest'
 import { pushSend } from './push'
+import { decisionKey } from './alertsOver'
+import { wakeDecision } from '../../shared/pm/decisions'
 import { projectNotificationAllowed } from './notificationRules'
 import { HerdrError } from './herdr'
 import { projectOf, shownKey, showIds } from '../../shared/pm/projectKey'
@@ -32,15 +34,15 @@ import { typingInto } from './terminalTurns'
 import { noticeLines } from './pmReply'
 import { noControls } from '../../shared/pm/hooks'
 
-export interface WakeDeps extends CoreAdminDeps { store: PmStore, notify?: (title: string, body: string, project: string) => Promise<unknown> }
+export interface WakeDeps extends CoreAdminDeps { store: PmStore, notify?: (title: string, body: string, project: string, wake: string) => Promise<unknown> }
 // Is this coordinator terminal on a usage limit (wakeHeld)? Set by
 // server/plugins/pm.ts from the panes and the resume-at-reset arms.
 let limitHeld: (terminal: string, now: number) => boolean = () => false
 export const holdWakesOnLimit = (fn: typeof limitHeld) => { limitHeld = fn }
 const newId = () => randomUUID().replace(/-/g, '').slice(0, 8)
 
-const pushNotify = async (title: string, body: string, project: string) =>
-  await projectNotificationAllowed(project, 'stuck') ? pushSend({ title, body, tag: `pm-wake-${project}`, url: '/#/board' }) : 0
+const pushNotify = async (title: string, body: string, project: string, wake: string) =>
+  await projectNotificationAllowed(project, 'stuck') ? pushSend({ title, body, tag: `pm-wake-${project}`, url: '/#/board', about: { at: Date.now(), decisions: [decisionKey(wakeDecision(wake))] } }) : 0
 
 // What herdr-core says of the coordinator's terminal; null: unknown this tick.
 async function statusOf(deps: WakeDeps, terminal: string | undefined): Promise<CoordStatus | null> {
@@ -225,7 +227,7 @@ export async function wakeTick(deps: WakeDeps, now = Date.now()) {
     }
     await store.saveWakes(r.changed)
     if (r.deliver && r.changed.some(w => w.id === r.deliver!.id && w.deliveredAt)) sent.push(key)
-    if (r.notify) await (deps.notify ?? pushNotify)(`${shown(key)}: the coordinator is not answering`, showIds(projects, `Wake ${r.notify.id} got no ack after two tries: ${r.notify.reasons[0]?.slice(0, 120) ?? ''}`), key).catch(() => {})
+    if (r.notify) await (deps.notify ?? pushNotify)(`${shown(key)}: the coordinator is not answering`, showIds(projects, `Wake ${r.notify.id} got no ack after two tries: ${r.notify.reasons[0]?.slice(0, 120) ?? ''}`), key, r.notify.id).catch(() => {})
   }
   await restCoordinators(deps, now)
   return sent

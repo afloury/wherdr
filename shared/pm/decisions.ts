@@ -72,6 +72,14 @@ export function adviceChoices(a: Advice): { options: Choice[], recommend?: Choic
 
 const KIND_TEXT: Record<WaitKind, string> = { permission: 'Asks for a permission', question: 'Asks a question', auth: 'Needs its login again' }
 
+// A wake that got no answer, unless the coordinator acked it since, or a later one.
+export function unansweredWake(wakes: Wake[], coordinator: string): Wake | undefined {
+  const mine = wakes.filter(w => w.coordinator === coordinator).sort((a, b) => a.createdAt - b.createdAt)
+  const last = mine.findLast(w => w.ended === 'unanswered')
+  return last && !mine.some(w => w.createdAt >= last.createdAt && w.ackedAt) ? last : undefined
+}
+export const wakeDecision = (wake: string) => `wake:${wake}`
+
 export function decisionsOf({ cards, tasks, coordinators, wakes, asks = [], now = Date.now() }: DecisionsInput): Decision[] {
   const out: Decision[] = []
   for (const c of cards) {
@@ -95,12 +103,10 @@ export function decisionsOf({ cards, tasks, coordinators, wakes, asks = [], now 
   }
   for (const c of coordinators)
     if (c.proposal) out.push({ id: `proposal:${c.project}:${c.proposal.at}`, group: 'proposal', project: c.project, title: projectCoordinatorName(c), text: c.proposal.said ? `After your message: “${c.proposal.said}”` : 'Template change proposed', at: c.proposal.at })
-  // A wake that got no answer, unless the coordinator acked a later one.
   for (const c of coordinators) {
-    const mine = wakes.filter(w => w.coordinator === c.project).sort((a, b) => a.createdAt - b.createdAt)
-    const last = mine.findLast(w => w.ended === 'unanswered')
-    if (last && !mine.some(w => w.createdAt > last.createdAt && w.ackedAt))
-      out.push({ id: `wake:${last.id}`, group: 'coordinator', project: c.project, title: projectCoordinatorName(c), text: `The coordinator did not answer wake ${last.id}: ${last.reasons[0]?.slice(0, 160) ?? ''}`, at: last.endedAt ?? last.createdAt })
+    const last = unansweredWake(wakes, c.project)
+    if (last)
+      out.push({ id: wakeDecision(last.id), group: 'coordinator', project: c.project, title: projectCoordinatorName(c), text: `The coordinator did not answer wake ${last.id}: ${last.reasons[0]?.slice(0, 160) ?? ''}`, at: last.endedAt ?? last.createdAt })
   }
   const rank = (d: Decision) => DECISION_GROUPS.indexOf(d.group)
   return out.sort((a, b) => rank(a) - rank(b) || Number(!!b.recommend) - Number(!!a.recommend) || a.at - b.at)

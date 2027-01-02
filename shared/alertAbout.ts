@@ -3,12 +3,20 @@
 // at: when it was sent, so that a later push about the same thing is another one.
 export type AlertAbout = { at: number } & (
   // The agent its tag names (paneTag): it needs you, asks what only its screen shows, or ended this turn.
-  | { kind: 'needs-you' | 'screen' }
-  | { kind: 'finished', turn: number }
+  // terminal: its herdr-core address, when the notification goes once that terminal has ended.
+  | { kind: 'needs-you' | 'screen', terminal?: string }
+  | { kind: 'finished', turn: number, terminal?: string }
+  // The task its tag names (taskTag): stalled, needs a person now, its plan lines not ticked.
+  | { [K in TaskAlert]: { kind: K } }[TaskAlert]
   // Every decision the grouped push counts (opaque keys: decisionKey).
   | { decisions: string[] }
 )
 export interface ShownAlert { tag: string, about: AlertAbout }
+
+const TASK = { 'stall': 'pm-stall-', 'needs-human': 'pm-needs-human-', 'plan': 'pm-plan-' } as const
+export type TaskAlert = keyof typeof TASK
+export const taskTag = (kind: TaskAlert, id: string) => TASK[kind] + id
+export const taggedTask = (kind: TaskAlert, tag: string) => tag.startsWith(TASK[kind]) ? tag.slice(TASK[kind].length) : null
 
 const PANE = 'pane-'
 export const paneTag = (pane: string) => PANE + pane
@@ -19,6 +27,7 @@ export const ABOUT_DECISIONS_MAX = 100
 // Asked about in one request: each came in a push of at most 4 KB, and a request holds 256 KB.
 export const ABOUT_ALERTS_MAX = 50
 const TAG_MAX = 4096 // in characters: a push holds no longer one
+const TERMINAL_MAX = 300
 const DECISION_KEY = /^[\w-]{12}$/ // decisionKey
 
 export function isShownAlert(v: { tag?: unknown, about?: unknown } | null | undefined): v is ShownAlert {
@@ -27,5 +36,7 @@ export function isShownAlert(v: { tag?: unknown, about?: unknown } | null | unde
   if (!Number.isFinite(a.at)) return false
   // One kind or the other: a grouped push names no agent's need.
   if ('decisions' in a) return !('kind' in a) && Array.isArray(a.decisions) && a.decisions.length > 0 && a.decisions.length <= ABOUT_DECISIONS_MAX && a.decisions.every(k => typeof k === 'string' && DECISION_KEY.test(k))
+  if (typeof a.kind === 'string' && Object.hasOwn(TASK, a.kind)) return !!taggedTask(a.kind as TaskAlert, v.tag)
+  if (a.terminal !== undefined && (typeof a.terminal !== 'string' || a.terminal.length > TERMINAL_MAX)) return false
   return taggedPane(v.tag) !== null && (a.kind === 'needs-you' || a.kind === 'screen' || (a.kind === 'finished' && Number.isInteger(a.turn)))
 }

@@ -18,6 +18,7 @@ vi.mock('web-push', () => ({
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wherdr-sw-push-'))
 const handlers: Record<string, (event: unknown) => void> = {}
 const showNotification = vi.fn(async (_title: string, _options: Record<string, unknown>) => {})
+let onScreen: { tag: string, data: unknown, close: () => void }[] = []
 const setAppBadge = vi.fn(async (_n: number) => {})
 let push: typeof Push
 
@@ -30,7 +31,7 @@ beforeAll(async () => {
   push.initVapid()
   vi.stubGlobal('self', {
     __WB_MANIFEST: [], location: new URL('https://wherdr.example'),
-    registration: { showNotification }, navigator: { setAppBadge },
+    registration: { showNotification, getNotifications: async () => [...onScreen] }, navigator: { setAppBadge },
     addEventListener: (type: string, fn: (event: unknown) => void) => { handlers[type] = fn },
   })
   await import('../app/service-worker/sw')
@@ -41,7 +42,7 @@ beforeAll(async () => {
   })
   await push.writeSubs([{ endpoint: 'https://push.example/phone', keys: { p256dh: 'k', auth: 'a' }, lang: 'en', addedAt: '2026-01-01T00:00:00.000Z' }])
 })
-beforeEach(() => { showNotification.mockClear(); setAppBadge.mockClear() })
+beforeEach(() => { showNotification.mockClear(); setAppBadge.mockClear(); onScreen = [] })
 afterAll(() => { vi.unstubAllGlobals(); fs.rmSync(dir, { recursive: true, force: true }) })
 
 const images = { icon: '/icons/icon-192.png?v=5', badge: '/icons/badge-96.png' }
@@ -60,6 +61,30 @@ describe('the notification a push shows', () => {
     expect(push.privatePayload({ ...agentPush, about })).toEqual({ ...push.PRIVATE_PUSH, tag: 'pane-1', url: '/', badge: 3, about })
     await push.pushSend({ ...agentPush, about })
     expect(showNotification.mock.calls[0]![1]).toMatchObject({ data: { url: '/?open=t1', about } })
+  })
+})
+
+describe('a push while the app is closed', () => {
+  const note = (tag: string, at: number) => {
+    const n = { tag, data: { url: '/', about: { at, kind: 'needs-you' } }, close: () => { onScreen = onScreen.filter(x => x !== n) } }
+    return n
+  }
+  const receive = async (answer: () => Promise<Response>) => {
+    onScreen = [note('pane-1', 2), note('pane-2', 1), note('pane-3', 1)]
+    const ask = vi.fn(async (_url: string, _init: { body: string }) => answer())
+    vi.stubGlobal('fetch', ask)
+    await push.pushSend({ ...agentPush, about: { at: 2, kind: 'needs-you' } })
+    return { tags: onScreen.map(n => n.tag), ask }
+  }
+  it('closes the older ones that are over, never the one it just showed', async () => {
+    const { tags, ask } = await receive(async () => Response.json({ over: [true, false] }))
+    expect(JSON.parse(ask.mock.calls[0]![1].body).alerts.map((a: { tag: string }) => a.tag)).toEqual(['pane-2', 'pane-3'])
+    expect(tags).toEqual(['pane-1', 'pane-3'])
+  })
+  it('closes nothing when the server cannot be asked or the app is locked', async () => {
+    expect((await receive(async () => { throw new Error('offline') })).tags).toHaveLength(3)
+    expect((await receive(async () => Response.json({ code: 'locked' }, { status: 401 }))).tags).toHaveLength(3)
+    expect(showNotification).toHaveBeenCalledTimes(2)
   })
 })
 

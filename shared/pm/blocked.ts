@@ -23,9 +23,20 @@ export const HANDLE_AFTER_MS = 30 * 60_000
 // cause: what stalls it, one nudge each (red:<commit>, idle:<step>:<attempt>); since: when it began.
 export interface Stall { cause: string, reason: string, since: number }
 
-const current = (task: Task, plan: PlannedStep[]) => {
+const stepUnderWay = (task: Task) => {
   const s = task.step
-  return s?.started && !s.done && !task.stopped && !task.parked && !task.needsHuman && task.state === 'working' && !s.yourTurn ? { s, step: plan[s.at] } : undefined
+  return s?.started && !s.done && !task.stopped && !task.parked && !task.needsHuman && task.state === 'working' && !s.yourTurn ? s : undefined
+}
+const current = (task: Task, plan: PlannedStep[]) => {
+  const s = stepUnderWay(task)
+  return s && { s, step: plan[s.at] }
+}
+
+// The stall handed to the user by `at` is still theirs: not once the task went on or its agent was
+// sent back to work (backToWork), nor for a stall handed over later.
+export const stallStands = (task: Task, at: number) => {
+  const handled = task.stall && task.stalls?.[task.stall.cause]?.handled
+  return !!stepUnderWay(task) && task.archived === undefined && handled !== undefined && handled <= at
 }
 
 // The step waits for its holder's report or verdict, and its instructions were delivered.

@@ -33,6 +33,7 @@ export default defineWebSocketHandler({
       if (m.device === 'phone' || m.device === 'computer') c.device = m.device
       const used = usedAt(m, Date.now())
       if (used !== null) c.activeAt = used
+      if (pane && visible) noteRead(pane)
       notificationPresence.heartbeat(peer.id, c.pane, c.visible)
       if (newlyViewed) wakeCorePoll()
     }

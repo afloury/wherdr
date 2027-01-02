@@ -19,7 +19,7 @@ interface PushWorker {
 }
 
 // The rules for each kind are in tests/openAlerts.test.ts; here, that the open app applies them.
-test('open app: settled notifications close, then the one of the conversation opened; a decision that waits and an unread one stay', async ({ page, context }) => {
+test('open app: settled notifications close, then the one of the conversation opened; a decision that waits and an unread one stay; closed app: the next push clears what is over', async ({ page, context }) => {
   const base = { ...fixture.inventory.terminals[0]!, cols: 80, rows: 24 }
   const finished = { ...base, address: 'host-a/t8', name: 'finished-agent', template: 'devin', argv: ['devin', '-r', 'devin-idle'], turn: 3, labels: { 'herdr.seen': '2' }, status: { state: 'idle', app: 'devin' } }
   const unread = { ...finished, address: 'host-a/t9', name: 'unread-agent' }
@@ -32,7 +32,7 @@ test('open app: settled notifications close, then the one of the conversation op
     await rename(`${file}.tmp`, file)
   }
   const core = await startCore(call =>
-    call.method === 'terminal.list' ? { ...fixture.inventory, terminals }
+    call.method === 'terminal.list' ? { ...fixture.inventory, machines: [{ name: 'host-a', state: 'connected' }], terminals }
     : call.method === 'events.subscribe' ? { seq: 1, terminals }
     : call.method === 'terminal.read' ? { text: idle }
     : call.method === 'terminal.get' ? terminals.find(t => t.address === call.params.terminal)
@@ -82,6 +82,14 @@ test('open app: settled notifications close, then the one of the conversation op
     await push({ title: 'Finished', tag: read, about: { at: 2, kind: 'finished', turn: 3 } })
     await page.evaluate((id) => { location.hash = `#/a/${encodeURIComponent(id)}` }, panes.get(finished.address)!)
     await expect.poll(look, { intervals: [500] }).toEqual(['older', other].sort())
+
+    // No page of the app is open: its agent ended, and only the next push can tell.
+    await page.goto('about:blank')
+    await push({ title: 'Asks', tag: other, about: { at: 3, kind: 'needs-you', terminal: unread.address } })
+    expect(await shown()).toEqual(['older', other].sort())
+    terminals.splice(1, 1)
+    core.event({ type: 'removed', terminal: unread.address })
+    await expect.poll(async () => { await push({ title: 'New', tag: 'new' }); return shown() }).toEqual(['new', 'older'])
   } finally {
     await core.stop()
   }

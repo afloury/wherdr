@@ -1,6 +1,6 @@
 // What waits for the user's choice, and one grouped push every 30 s for what is
 // new among it (server/plugins/pm.ts), instead of one per item. A tap opens Tasks to review.
-import { decisionEvent, decisionsOf, decisionsPush, heldWaits, type DecisionsInput } from '../../shared/pm/decisions'
+import { decisionEvent, decisionsOf, decisionsPush, heldWaits, unansweredWake, wakeDecision, type DecisionsInput } from '../../shared/pm/decisions'
 import { board } from './pmBoard'
 import type { PmStore } from './pmStore'
 import { dueFinishes, handedOver, resetTold, stillAsked } from './pmFinish'
@@ -12,12 +12,16 @@ import { projectNotificationAllowed } from './notificationRules'
 import { showIds } from '../../shared/pm/projectKey'
 import { REVIEW_LINK } from '../../shared/appLinks'
 import { coordinatorKey } from '../../shared/pm/workspace'
+import { MAIN } from '../../shared/pm/coordinator'
 import { inHours } from '../../shared/pm/autopilot'
 
 export const decisions = async (store: PmStore) => decisionsOf(await waiting(store))
 // Every one not settled yet, those held back for now too; null while projects are switched off.
+// Alfred's unanswered wake too: it is in no list, but has its notification (pmWakes.ts).
 export async function openDecisions(store: PmStore) {
-  return await store.enabled() ? decisionsOf({ ...await readInput(store, Date.now()), now: Infinity }).map(d => d.id) : null
+  if (!await store.enabled()) return null
+  const input = await readInput(store, Date.now()), alfred = unansweredWake(input.wakes, MAIN)
+  return [...decisionsOf({ ...input, now: Infinity }).map(d => d.id), ...(alfred ? [wakeDecision(alfred.id)] : [])]
 }
 const waiting = async (store: PmStore, now = Date.now()): Promise<DecisionsInput> =>
   await store.enabled() ? readInput(store, now) : { cards: [], tasks: [], coordinators: [], wakes: [] }

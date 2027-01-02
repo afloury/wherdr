@@ -24,6 +24,9 @@ import { createCodexDaemonHistory } from './codexDaemon'
 import { createCodexDaemonRpc } from './codexDaemonRpc'
 import { createCorePreviews } from './corePreview'
 import { paneTag } from '../../shared/alertAbout'
+import { REQUEST_LABEL, seenTurn, TEST_LABEL, type CoreInventory, type CoreTerminal } from '../../shared/coreInventory'
+import { SPACE_LABEL, TAB_LABEL, WHERDR_TAB_LABEL } from '../../shared/coreLayout'
+import { LABEL } from '../../shared/pm/run'
 import { agentNotificationTitle, pushSend } from './push'
 import { machineOfPane } from './machines'
 import { createCodexStatus, dirWritable } from './codexStatus'
@@ -108,6 +111,17 @@ export function isViewed(paneId: string) {
   for (const v of eventClients.values()) if (v.pane === paneId && v.visible) return true
   return false
 }
+// When each conversation was last read, on any device, for the notifications the others
+// still show (alertsOver.ts). In memory: a restart forgets it.
+const readAt = new Map<string, number>()
+export function noteRead(paneId: string, now = Date.now()) {
+  const p = findPane(paneId)
+  // Its machine does not answer: what is on screen is from before.
+  if (!p || !reachable(p)) return
+  if (readAt.size > 2000) readAt.clear()
+  readAt.set(paneId, now)
+}
+export const lastRead = (paneId: string) => readAt.get(paneId) ?? 0
 // On someone's screen, used or not: a conversation (or its terminal window)
 // watched without touching it is still read at the viewed pace.
 export function isShown(paneId: string) {
@@ -372,10 +386,35 @@ export function alertAgent(pane: string) {
   return p && address && reachable(p) && !coreAlerts?.justLeft(address) ? coreSession?.get(address) : undefined
 }
 
+// Every terminal, and the machines sure to be back: for an agent wherdr no longer lists, whose
+// machine may have been lost since the last look.
+export async function alertInventory() {
+  if (!coreSession?.connected || state.ok === false) return null
+  const list = await hcCall<CoreInventory>('terminal.list', {}, 3000).catch(() => null)
+  if (!list || !coreSession?.connected) return null
+  return { terminals: list.terminals, machines: list.machines?.filter(m => state.machines?.some(x => !x.local && x.label === m.name && x.status === 'online')) ?? [] }
+}
+
+// A terminal an agent opened to try something (`hc run --no-parent`): labelled as a test, or
+// started in a task's worktree by neither wherdr, herdr nor the task itself. Its start folder
+// counts, not where its program went since.
+async function isTestTerminal(t: CoreTerminal, machine: string) {
+  const labels = t.labels ?? {}
+  if (labels[TEST_LABEL] === '1') return true
+  if (!t.cwd || [REQUEST_LABEL, SPACE_LABEL, TAB_LABEL, WHERDR_TAB_LABEL, LABEL.task, 'wherdr.coordinator'].some(l => labels[l] !== undefined)) return false
+  try {
+    const pm = pmStore()
+    if (!await pm.enabled()) return false
+    return (await pm.runs()).some(r => r.machine === machine && !!r.worktree && (t.cwd === r.worktree || t.cwd.startsWith(`${r.worktree}/`)))
+  } catch { return false }
+}
+
 async function notifyCorePane(address: string, kind: CoreAlertKind, since?: number) {
   const p = state.panes.find(x => x.coreAddress === address)
   if (!p) return
+  const now = Date.now()
   const terminal = coreSession?.get(address), core = terminal?.status?.state
+  if (terminal && await isTestTerminal(terminal, p.machine ?? '')) return
   // A question core does not report (notifyScreenQuestions): its status never says that it ended.
   const tells = kind === 'finished' ? { kind, turn: terminal?.turn ?? 0 } : { kind: core === 'blocked' || core === 'error' ? kind : 'screen' as const }
   // Before anything is left out: a turn seen on screen is told too.
@@ -395,10 +434,16 @@ async function notifyCorePane(address: string, kind: CoreAlertKind, since?: numb
     if (!as) return
     const { title, titleFr } = agentNotificationTitle(as === 'ask' ? 'blocked' : 'done', `${on}${coordinator?.name || agentLabel(p.agent)}`)
     const badge = state.panes.filter(x => x.status === 'blocked' || x.status === 'done').length
-    const sent = await pushSend({ title, titleFr, body: where || p.id, tag: paneTag(p.id), url: `/#/a/${encodeURIComponent(p.id)}`, badge, about: { at: Date.now(), ...tells } })
+    // What a task's agent or a coordinator ended on stands once wherdr has stopped it: no terminal told.
+    const sent = await pushSend({ title, titleFr, body: where || p.id, tag: paneTag(p.id), url: `/#/a/${encodeURIComponent(p.id)}`, badge,
+      about: { at: Date.now(), ...tells, ...(kind === 'needs-you' || (!task && !coordinator) ? { terminal: address } : {}) } })
     return sent ? as : undefined
   }
-  // Held: the switches and exceptions as they are when it goes.
-  if (task) holdFinish(task, async () => { if (!isViewed(p.id)) await send() }, undefined, since)
+  // Held: the switches and exceptions as they are when it goes; not once it was read meanwhile.
+  const read = () => {
+    const latest = coreSession?.get(address), turn = terminal?.turn ?? 0
+    return isViewed(p.id) || lastRead(p.id) >= now || (!!latest && turn > 0 && (seenTurn(latest) ?? -1) >= turn)
+  }
+  if (task) holdFinish(task, async () => { if (!read()) await send() }, undefined, since)
   else if (await send() !== 'ask' && asks) await asksNotTold(pmStore(), address, asks)
 }

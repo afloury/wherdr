@@ -62,10 +62,11 @@ export async function startCore(answer: Answer = () => undefined, seed?: (data: 
   }
   // The server's SIGTERM in teardown can reset a socket: not a test failure.
   const sockets = new Set<Socket>()
+  const subscribers = new Set<Socket>()
   const core = createServer((socket) => {
     sockets.add(socket)
     socket.on('error', () => {})
-    socket.once('close', () => sockets.delete(socket))
+    socket.once('close', () => { sockets.delete(socket); subscribers.delete(socket) })
     // The first line can come in several chunks (a long request): read up to its end.
     let head = Buffer.alloc(0)
     const onHead = (chunk: Buffer) => {
@@ -78,7 +79,7 @@ export async function startCore(answer: Answer = () => undefined, seed?: (data: 
         calls.push(call)
         const line = JSON.stringify({ jsonrpc: '2.0', id: call.id, result: reply(call) }) + '\n'
         // A spec that answers the event stream gets a session that stays connected.
-        if (call.method === 'events.subscribe' && answer(call) !== undefined) socket.write(line)
+        if (call.method === 'events.subscribe' && answer(call) !== undefined) { socket.write(line); subscribers.add(socket) }
         else socket.end(line)
         return
       }
@@ -111,6 +112,8 @@ export async function startCore(answer: Answer = () => undefined, seed?: (data: 
     url,
     calls,
     framed,
+    // A live event, for a spec that answers the event stream.
+    event(params: object) { for (const s of subscribers) s.write(JSON.stringify({ jsonrpc: '2.0', method: 'event', params }) + '\n') },
     // Signed in with the test passkey session, then on `path` of the app.
     async open(page: Page, path = '/') {
       await page.context().addCookies([{ name: 'hw_session', value: pdfSession(), url }])

@@ -70,6 +70,8 @@ it('holds back an agent\'s wait until it needs the user', () => {
 it('drops an unanswered wake once the coordinator acked a later one', () => {
   const wakes = [wake('aaaaaaa1', 1, { ended: 'unanswered' }), wake('aaaaaaa2', 2, { ackedAt: 3, ended: 'ack' })]
   expect(decisionsOf(input({ wakes })).some(d => d.group === 'coordinator')).toBe(false)
+  // Or that same one, late.
+  expect(decisionsOf(input({ wakes: [wake('aaaaaaa1', 1, { ended: 'unanswered', ackedAt: 3 })] })).some(d => d.group === 'coordinator')).toBe(false)
 })
 
 it('pushes once for what is new, the count of all', () => {
@@ -128,6 +130,12 @@ it('the user settles a review in one tap, and the grouped push tells only what i
   await store.setEnabled(true)
   let looks = 0 // switched off, then maybe on again, while it is read: they still wait
   expect(await openDecisions({ ...store, enabled: async () => ++looks !== 2 })).toContain(`agent:GH-1:permission:${waitAt}`)
+  // Alfred's unanswered wake is in no list, but its notification is not over.
+  const alfred = wake('bbbbbbb1', 1, { coordinator: '_main', ended: 'unanswered' })
+  await store.saveWakes([alfred])
+  expect(await openDecisions(store)).toContain('wake:bbbbbbb1')
+  await store.saveWakes([{ ...alfred, ackedAt: 2 }])
+  expect(await openDecisions(store)).not.toContain('wake:bbbbbbb1')
   await store.saveTask({ ...task, state: 'waiting', waitKind: 'question', waiting: 'Which port?' })
   expect(await decisionsTick(store, notify, allow)).toBeNull()
   // A muted project's new decision is not pushed, nor told once unmuted.
