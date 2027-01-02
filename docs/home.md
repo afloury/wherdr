@@ -179,6 +179,21 @@ several open *Tasks to review* filtered to the project. It reads the same live l
 a task you merge, approve or send back leaves both at once, and a new one waiting joins both at once. A parked task (it waits for another task, no
 agent works on it) never counts as *working* on a coordinator's, a workspace's or a member's row.
 
+*Show memory and CPU usage on coordinators* (Settings › Appearance › Home screen, off by default, on every
+device) adds the memory each coordinator and its tasks use after its name (*2.5 GB*), a workspace's
+with its members' tasks, and under it the processor cores they use (*0.4 cores*), averaged over the
+last 5 minutes, what an agent that ended since used included: they come a minute after the memory, and
+a very narrow list hides the cores only when both readings are complete. It counts the coordinator, each running worker and reviewer with all
+they started, and what a task left running in its worktree, each process once, read every minute. What
+you start by hand never counts, in a task's worktree either: a leftover is known by what it
+inherited from its agent ([Processes an agent leaves behind](project-management.md#processes-an-agent-leaves-behind)). An
+unreadable machine is left out: *partial* appears below the available readings. A dash (*–*) means
+nothing can be read. A failed reading expires after 3 minutes. Tap the figure or dash for one line per agent: the
+coordinator, then each task's worker, reviewer and what it left running, with its machine. What an
+agent started that now runs on its own elsewhere (a shared build daemon) is listed apart, outside
+the total. On a Mac, the CPU of short commands that ended between two reads is missed: macOS does not
+tell it.
+
 A [workspace](workspaces.md)'s coordinator is its **workspace row**, in the same list (its
 members have none of their own): its key badge and name, its coordinator's state, then its
 members' key badges with how many tasks are *working*; *n need you* stands on the row itself (both count
@@ -217,6 +232,20 @@ where it does. An open coordinator
 conversation stays open on the tabs that show its project. The board follows the tab too when
 its picker is on *Follow machine tab* ([Board](project-management.md#board)); notifications stay
 global.
+
+#### Usage history
+
+Off by default. With *Show memory and CPU usage on coordinators* on, *Usage history*, under that
+switch, keeps the memory and CPU of each coordinator and task, with its machine, for 7, 14 or 30
+days. The usage window then has **Now** and **History**: what used the most memory or CPU over 24
+hours, 7 days or 30 days (when more than 7 are kept), in every project. Tap a coordinator's figures,
+then **History**; a coordinator with nothing running shows **History** in place of its figures.
+
+wherdr saves the figures it already reads once a minute, as one average and one peak every 5
+minutes, in `DATA_DIR/usage-history/`: at most 2 MB a day (about 10 MB for 30 days with 30 agents
+always at work), only ids, machine names, numbers and times. Older days are deleted by themselves;
+choosing fewer days deletes the older ones within a minute. Off, or with the figures on coordinators
+turned off, nothing more is saved, and the days already saved are deleted as they pass 30 days.
 
 ### Tasks to review
 

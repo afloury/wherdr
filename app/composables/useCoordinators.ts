@@ -7,6 +7,9 @@ import { projectCoordinatorName } from '#shared/pm/project'
 import type { CoordinatorShow } from '#shared/pm/coordinatorActivity'
 import type { Pane } from '#shared/types'
 import { readKeys } from '#shared/pm/coordinatorOrder'
+import { gb } from '#shared/pm/memory'
+import type { UsageTotal } from '#shared/pm/usage'
+import { readHistoryDays } from '#shared/pm/usageHistory'
 import { saveHomeSection } from '~/utils/offlineCache'
 import { safeStorage } from '~/utils/safeStorage'
 import { flag, syncedRef } from './useSyncedSettings'
@@ -25,6 +28,21 @@ export const coordinatorsShow = ref<CoordinatorShow>(import.meta.client ? readCo
 watch(coordinatorsShow, (v) => { if (v === 'all') safeStorage.remove('coordinatorsShow'); else safeStorage.set('coordinatorsShow', v) })
 // A wake starts a stopped coordinator, which stops again after it (Settings › Projects); a project may choose otherwise (stopsWoken).
 export const stopWokenCoordinators = syncedRef('stopWokenCoordinators', flag.read(false), flag.write)
+// Each row shows the memory and CPU it and its tasks use; off, the server does not read it either.
+export const coordinatorUsage = syncedRef('coordinatorUsage', flag.read(false), flag.write)
+// Days of it the server keeps, listed in the usage sheet's History; 0: none.
+export const usageHistoryDaysSetting = syncedRef('usageHistoryDays', readHistoryDays, v => (v ? String(v) : null))
+export const coresText = (cores: number) => tl(`${cores.toFixed(1)} cores`)
+// Keep all readable figures, even if another machine is missing.
+export const usageLines = (u: UsageTotal) => {
+  const lines = []
+  if (u.mb !== undefined) lines.push({ is: 'memory', text: gb(u.mb) })
+  if (u.cores !== undefined) lines.push({ is: 'cores', text: coresText(u.cores) })
+  if (!lines.length) lines.push({ is: 'missing', text: '–' })
+  else if (u.offline?.length || u.stale) lines.push({ is: 'partial', text: tl('partial') })
+  return lines
+}
+export const usageText = (u: UsageTotal) => usageLines(u).map(l => l.is === 'missing' ? tl('no readings') : l.text).join(', ')
 // The removed ACT · IDL · HID toggles kept their state here: forgotten.
 if (import.meta.client) { try { localStorage.removeItem('coordinatorGroups') } catch { /* storage unavailable */ } }
 let loading: Promise<void> | null = null
@@ -111,6 +129,12 @@ const projectBadges = computed(() => new Map<string, { label?: string, color?: C
 export function projectBadgeOf(key: string) {
   for (const [k, v] of projectBadges.value) if (k === key || v.label === key) return v
   return undefined
+}
+// A task id's badge: its project's label and colour, then its number.
+export function taskBadgeOf(id: string) {
+  const i = id.lastIndexOf('-')
+  const project = projectBadgeOf(id.slice(0, i))
+  return { text: `${project?.label ?? id.slice(0, i)}${id.slice(i)}`, color: project?.color }
 }
 // Is a badge's text (WD, WD-5) a workspace member's key or task id? Its badge has a dashed border.
 export const isMemberBadge = (text?: string) => Boolean(text && projectBadgeOf(text.replace(/-\d+$/, ''))?.member)
