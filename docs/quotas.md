@@ -93,6 +93,19 @@ reading without an account key) keeps a block of its own, titled with the machin
   Settings › Agents › Claude quotas), then send a message to any Claude agent there; its quotas
   appear on the home screen.
 
+## Optional omp readings on Home
+
+If you work in omp, set `WHERDR_OMP_QUOTAS=1` on the wherdr server and restart it.
+By default this is off. With **Show quotas** on, the server runs `omp usage --json`
+locally every ten minutes, not on connected machines. Turning **Show quotas** off
+stops the checks. A failed check leaves the last good reading at its original age.
+
+Home shows Claude and Z.AI/GLM (5 hours and week) and Codex (week). For a verified
+account match, Home uses the newer reading as a whole, except that it keeps the
+entire Codex reading while a limit or 5-hour window is still active, even if omp’s
+weekly reading is newer. Without a verified match, omp gets a separate row.
+These readings never affect Pace or reviewer fallback.
+
 ## An agent at its usage limit
 
 When an agent's own screen says it hit its usage limit, its card shows **Limit**. Hover or

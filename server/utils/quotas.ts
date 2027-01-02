@@ -31,6 +31,7 @@ import type { AccountQuota, ClaudeSetup, ClaudeSetupState, Quota, QuotaAccount, 
 import { type QuotaProgram, accountKey, uniqueKey } from '../../shared/quotaAccount'
 import { type PacingEntry, pacingEntry } from '../../shared/pacingLog'
 import { readAccountNames } from './accountNames'
+import type { OmpReading } from './ompQuotas'
 import { recordReadings } from './pacingLog'
 import { readDismissed } from './claudeSetup'
 import type { ExecResult, MachineFs } from './fsx'
@@ -754,6 +755,19 @@ export function sameCodexAccount(a: ClaudeReading, b: ClaudeReading, now = Date.
   return Boolean(x && x === (b.account ?? b.lastAccount))
 }
 
+// Keep evidence of identity with this snapshot, outside its serializable data.
+// A short display key or matching window times are not proof of an omp account.
+const verified = new WeakMap<QuotaAccount, string>()
+
+export function homeQuotaDisplay(native: Quotas, readings: readonly OmpReading[]): Quotas {
+  if (!readings.length) return native
+  const omp = readings.map(({ agent, q, fingerprint }) => {
+    const match = fingerprint && native.accounts?.find(a => a.program === agent && verified.get(a) === fingerprint)
+    return match ? { agent, q, account: match.key } : { agent, q }
+  })
+  return { ...native, omp }
+}
+
 // Assembles the readings of the online machines (in machine order).
 // `codexSeen: false`: the machine has no recent Codex conversation (missing:
 // unknown, as after a failed read).
@@ -792,7 +806,16 @@ export function mergeQuotas(readings: { key: string, label: string, claude: Clau
   if (codexAccounts.length && !shared) out.codexAccounts = codexAccounts
   const setup = readings.flatMap(r => (r.setup ? [r.setup] : []))
   if (setup.length) out.claudeSetup = setup
-  const table = (program: QuotaProgram) => (a: AccountQuota): QuotaAccount => ({ key: a.key, program, ...(a.name ? { name: a.name } : {}), machines: a.machines.map(m => m.key) })
+  const byMachine = new Map(readings.map(r => [r.key, r]))
+  const table = (program: QuotaProgram) => (a: AccountQuota): QuotaAccount => {
+    const machines = a.machines.map(m => m.key)
+    const row = { key: a.key, program, ...(a.name ? { name: a.name } : {}), machines }
+    // Codex can group unidentified machines by their windows. Never extend
+    // that inference to a different source, even for one member of the group.
+    const id = byMachine.get(machines[0]!)?.[program]?.account
+    if (id && machines.every(key => byMachine.get(key)?.[program]?.account === id)) verified.set(row, id)
+    return row
+  }
   if (accounts.length || codexAccounts.length) out.accounts = [...accounts.map(table('claude')), ...codexAccounts.map(table('codex'))]
   return out
 }

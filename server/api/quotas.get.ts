@@ -1,2 +1,5 @@
-// Usage quotas of the Claude and Codex accounts (see utils/quotas.ts).
-export default defineApi(() => readQuotas())
+import { ompReadings } from '../utils/ompQuotas'
+import { homeQuotaDisplay, readQuotas } from '../utils/quotas'
+
+// Only Home gets the extra readings. The native cache and pacing log stay independent.
+export default defineApi(async () => homeQuotaDisplay(await readQuotas(), ompReadings()))

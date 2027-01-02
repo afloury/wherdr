@@ -508,6 +508,8 @@ export interface AccountQuota extends Quota { machines: { key: string, label: st
 // it gets its own block: the (machine, program) -> account table.
 export interface QuotaAccount { key: string, program: 'claude' | 'codex', name?: string, machines: string[] }
 export interface Quotas {
+  // Home only. An account key means the server verified the match.
+  omp?: { agent: 'claude' | 'codex' | 'glm', q: Quota, account?: string }[]
   // Most recent reading, across all machines.
   claude: Quota | null
   codex: Quota | null

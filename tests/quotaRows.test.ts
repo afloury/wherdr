@@ -210,3 +210,59 @@ describe('different Codex accounts', () => {
     expect(machineQuotaRows(q, '', ['codex'])).toEqual([])
   })
 })
+
+describe('omp quotas', () => {
+  const w = (used: number) => ({ used, resetsAt: null, minutes: 300 })
+  const r = (used: number, at: number) => ({ five: w(used), week: w(used), at })
+  const seen = (rows: ReturnType<typeof quotaRows>) => rows.map(x => [x.agent, x.q.five?.used ?? null, x.q.week?.used, Boolean(x.omp)])
+
+  it('a matched account takes the native top row when strictly newer; Codex by its week only', () => {
+    const q = (at: number): Quotas => ({
+      claude: r(10, 5), codex: r(20, 5),
+      accounts: [{ key: 'claude:aaaa1111', program: 'claude', machines: [''] }, { key: 'codex:bbbb2222', program: 'codex', machines: [''] }],
+      omp: [{ agent: 'claude', account: 'claude:aaaa1111', q: r(30, at) }, { agent: 'codex', account: 'codex:bbbb2222', q: { ...r(40, at), five: null } }],
+    })
+    expect(seen(quotaRows(q(6)))).toEqual([['claude', 30, 30, true], ['codex', null, 40, true]])
+    expect(seen(quotaRows(q(5)))).toEqual([['claude', 10, 10, false], ['codex', 20, 20, false]])
+    expect(seen(quotaRows(q(6), ['claude']))).toEqual([['codex', null, 40, true]])
+    expect(seen(quotaRows(q(6), ['omp']))).toEqual(seen(quotaRows(q(5))))
+  })
+
+  const now = 1_800_000_000_000
+  const reset = now + 60_000
+  const at = now - 10 * 60_000
+  it.each([
+    ['an active limit', { five: null, week: null, at, limited: { resetsAt: reset } }],
+    ['a full 5-hour window', { five: { used: 100, resetsAt: reset, minutes: 300 }, week: w(20), at }],
+    ['a partly used 5-hour window', { five: { ...w(25), resetsAt: reset }, week: w(20), at }],
+  ] as const)('a newer week-only Codex reading does not hide %s before reset', (_, native) => {
+    const week = { five: null, week: { ...w(40), minutes: 10080 }, at: now }
+    const q: Quotas = {
+      claude: null, codex: native,
+      accounts: [{ key: 'codex:bbbb2222', program: 'codex', machines: [''] }],
+      omp: [{ agent: 'codex', account: 'codex:bbbb2222', q: week }],
+    }
+    const split: Quotas = { ...q, codexAccounts: [{ ...native, key: 'codex:bbbb2222', machines: [{ key: '', label: 'host-a' }] }] }
+    for (const rows of [(t: number) => quotaRows(q, [], t), (t: number) => machineQuotaRows(split, '', [], t)]) {
+      const [before] = rows(reset - 1)
+      expect([before!.q, Boolean(before!.omp)]).toEqual([native, false])
+      const [after] = rows(reset)
+      expect([after!.q, after!.omp]).toEqual([week, true])
+    }
+  })
+
+  it('a matched account goes under its machines; unverified ones and GLM get their own top rows', () => {
+    const q: Quotas = {
+      claude: r(10, 5), codex: null,
+      claudeAccounts: [
+        { ...r(10, 5), key: 'claude:aaaa1111', machines: [{ key: '', label: 'host-a' }] },
+        { ...r(15, 5), key: 'claude:cccc3333', machines: [{ key: 'b', label: 'host-b' }] },
+      ],
+      omp: [{ agent: 'claude', account: 'claude:aaaa1111', q: r(30, 6) }, { agent: 'claude', q: r(50, 6) }, { agent: 'glm', q: r(60, 6) }],
+    }
+    expect(seen(quotaRows(q))).toEqual([['claude', 50, 50, true], ['glm', 60, 60, true]])
+    expect(seen(machineQuotaRows(q, ''))).toEqual([['claude', 30, 30, true]])
+    expect(seen(machineQuotaRows(q, 'b'))).toEqual([['claude', 15, 15, false]])
+    expect(tabQuotaRows(quotaRows(q), machineQuotaRows(q, '')).map(x => x.agent)).toEqual(['claude', 'claude', 'glm'])
+  })
+})

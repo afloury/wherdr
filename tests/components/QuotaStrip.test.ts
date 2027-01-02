@@ -155,4 +155,12 @@ describe('QuotaStrip on API billing', () => {
     const none = await mountSuspended(QuotaStrip, { props: { rows: [] } })
     expect(none.find('.quotas').exists()).toBe(false)
   })
+
+  it('labels omp readings and offers no native refresh for them', async () => {
+    quotaNow.value = now
+    const q = { five: win(20, 60, 300), week: win(30, -60, 10080), at: now - 2 * 3600000 }
+    const w = await mountSuspended(QuotaStrip, { props: { rows: [{ key: 'omp:glm:0', agent: 'glm', omp: true, q }] satisfies QuotaRow[] } })
+    expect(w.findAll('.quota-who small').map(s => s.text())).toEqual(['Z.AI/GLM', 'omp', '2 h'])
+    expect(w.find('[data-testid="quota-unknown"]').attributes('aria-label')).toBe('Last read 2 h ago by omp')
+  })
 })
