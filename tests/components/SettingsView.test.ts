@@ -359,3 +359,27 @@ it('Appearance: a long custom theme name sits beside its Edit button, ellipsized
   }
   finally { w.unmount(); customThemes.value = [] }
 })
+
+it('Appearance: Show memory and CPU usage on coordinators is off by default and syncs on', async () => {
+  settingsSync.receive({ coordinatorUsage: null })
+  const posts: { settings: SettingsPatch }[] = []
+  const unregister = registerEndpoint('/api/settings', {
+    method: 'POST',
+    handler: async (e) => {
+      posts.push(await readBody(e))
+      return { settings: cleanSettings(Object.fromEntries(SYNCED_SETTINGS.map(k => [k, localStorage.getItem(k)]))) }
+    },
+  })
+  const w = await mountSuspended(SettingsView, { route: '/settings?section=appearance', global })
+  try {
+    const toggle = w.findAll('.settings-toggle').find(r => r.find('b').text() === 'Show memory and CPU usage on coordinators')!.get('[role="switch"]')
+    expect(toggle.attributes('aria-checked')).toBe('false')
+    await toggle.trigger('click')
+    expect(await settingsSync.flush()).toBe(true)
+    expect(posts.pop()!.settings).toMatchObject({ coordinatorUsage: '1' })
+  } finally {
+    w.unmount()
+    settingsSync.receive({ coordinatorUsage: null })
+    unregister()
+  }
+})
