@@ -32,11 +32,15 @@ import { load } from './pmStop'
 
 // The task's agent gone with this incident: it waits for the engine's resume,
 // or, the same cause again right after one, for the coordinators (told in the incident's wake).
+const notAgain = (i: Incident) => `not resumed again: the same cause right after a resume; the coordinators are told in incident ${i.id}'s wake`
 export async function interruptTask(deps: PmLaunchDeps, task: Task, i: Incident, now = Date.now()): Promise<Task> {
   const r = interrupted(task, i, now)
   if (!r.escalate) return deps.store.saveTask(r.task)
-  return deps.store.logTask(r.task, 'engine', `not resumed again: the same cause right after a resume; the coordinators are told in incident ${i.id}'s wake`)
+  return deps.store.logTask(r.task, 'engine', notAgain(i))
 }
+// The same on the task as it is at the write, only while `still` holds.
+export const interruptIf = (deps: PmLaunchDeps, task: Task, i: Incident, still: (t: Task) => boolean, now = Date.now()) =>
+  deps.store.updateTask(task.id, t => (still(t) ? interrupted(t, i, now).task : null), interrupted(task, i, now).escalate ? { by: 'engine', text: notAgain(i) } : undefined)
 
 // Agents an incident found missing that are live, listed or by their machine's own answer (askRun): they never stopped. It says so and
 // closes for them (isOpen); a worker's task it interrupted goes on with its agent, none started. Only
