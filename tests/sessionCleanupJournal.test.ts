@@ -67,11 +67,11 @@ it('ships executable helpers, retains ownership on reinstall, and retires only t
 it('keeps one damaged record from stopping the other sessions', () => {
   const { root, generation, sh, install, list } = fixture()
   install()
-  const [good, badTree, badOwner] = ['a', 'b', 'c'].map(session => {
+  const [good, badTree, badOwner, badEnd] = ['a', 'b', 'c', 'd'].map(session => {
     const owner = sh(`node "$1/launch.mjs" "$2" claude '' '' "$3"`, [root, String(process.pid), session])
     dirs.push(`/tmp/wherdr-${owner}`)
     return owner
-  }) as [string, string, string]
+  }) as [string, string, string, string]
   const receipt = (owner: string, path: string) => {
     const id = randomUUID()
     writeFileSync(join(root, 'owners', owner, `tree-${id}.json`), JSON.stringify({ id, owner, repo: '/repo', path, branch: 'topic', identity: '1:2:3:4' }), { mode: 0o600 })
@@ -81,13 +81,16 @@ it('keeps one damaged record from stopping the other sessions', () => {
   const valid = receipt(badTree, '/other')
   receipt(badTree, '/with\ttab')
   writeFileSync(join(root, 'owners', badOwner, 'owner.json'), '{', { mode: 0o600 })
+  receipt(badEnd, '/third')
+  symlinkSync('/dev/null', join(root, 'owners', badEnd, 'ended'))
   const { rows } = list()
-  expect(rows).toHaveLength(2)
+  expect(rows).toHaveLength(3)
   const found = rows.find(r => r.owner.id === good)!
   expect(found.trees).toMatchObject([{ path: '/side' }])
   expect(found.unreadable).toBeUndefined()
   // Still listed, for its conversation, with nothing that may be removed.
   expect(rows.find(r => r.owner.id === badTree)).toMatchObject({ trees: [], unreadable: true, owner: { session: 'b' } })
+  expect(rows.find(r => r.owner.id === badEnd)).toMatchObject({ alive: true, ended: false, trees: [], unreadable: true })
   expect(() => sh(READ, [generation, 'clear', badTree, valid])).toThrow()
 })
 
