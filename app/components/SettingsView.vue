@@ -213,6 +213,8 @@ const quotaItems = computed(() => [
 // ------------------------------------------------------------ notifications
 const subscribed = pushOn
 const refreshPush = refreshPushOn
+// Detailed titles: who needs what, instead of a count or "Claude needs your input".
+const detailedNotificationsOn = syncedRef('detailedNotifications', flag.read(false), flag.write)
 // Private notifications: the server sends one generic line instead (server/utils/push.ts).
 const privateNotificationsOn = syncedRef('privateNotifications', flag.read(false), flag.write)
 
@@ -621,6 +623,10 @@ onMounted(() => {
           </div>
           <NotificationRules />
           <div class="settings-group">
+            <label class="settings-toggle" data-testid="notification-detailed">
+              <span><b>{{ t('Detailed titles') }}</b><small>{{ t('The title says who needs what, such as “DEMO-43: Which port should it use?”. Part of a message can then show on the lock screen. On all devices; Private notifications hides it.') }}</small></span>
+              <USwitch v-model="detailedNotificationsOn" size="xl" />
+            </label>
             <label class="settings-toggle">
               <span><b>{{ t('Private notifications') }}</b><small>{{ t('Every notification only says “An agent needs you”: no message, task or conversation title, link or project name on the lock screen. On all devices.') }}</small></span>
               <USwitch v-model="privateNotificationsOn" size="xl" />

@@ -23,6 +23,10 @@ import { coreCall } from './core'
 import { createCodexDaemonHistory } from './codexDaemon'
 import { createCodexDaemonRpc } from './codexDaemonRpc'
 import { createCorePreviews } from './corePreview'
+import { NEED, askedCommand, askedQuestion, notificationCopy } from '../../shared/notificationCopy'
+import { cleanTitle } from '../../shared/paneTitle'
+import { shownTaskId } from '../../shared/pm/projectKey'
+import { LABEL, isLoginPrompt } from '../../shared/pm/run'
 import { paneTag } from '../../shared/alertAbout'
 import { agentNotificationTitle, pushSend } from './push'
 import { machineOfPane } from './machines'
@@ -372,6 +376,15 @@ export function alertAgent(pane: string) {
   return p && address && reachable(p) && !coreAlerts?.justLeft(address) ? coreSession?.get(address) : undefined
 }
 
+// What an agent that waits needs, for its detailed notification's title.
+function paneNeed(p: Pane, status: { state?: string, msg?: string | null } | null | undefined) {
+  const msg = status?.msg ?? ''
+  if (isLoginPrompt(msg)) return 'Log in again'
+  if (status?.state === 'error') return 'Stopped on an error'
+  const command = p.prompt?.detail?.command ?? /^approve (?:bash|shell): ([\s\S]+)$/i.exec(msg)?.[1]
+  return command ? askedCommand(command) : askedQuestion(p.prompt?.question || msg) || 'Needs your input'
+}
+
 async function notifyCorePane(address: string, kind: CoreAlertKind, since?: number) {
   const p = state.panes.find(x => x.coreAddress === address)
   if (!p) return
@@ -388,14 +401,25 @@ async function notifyCorePane(address: string, kind: CoreAlertKind, since?: numb
   const allowed = (e: NotificationEvent) => notificationAllowed(e, state, p, { machine: p.machine ?? '', ...(coordinator ? { coordinator: coordinator.target } : {}) })
   const ws = state.workspaces.find(w => w.id === p.workspace)
   const where = [ws && ws.label, notificationTitle(p.title)].filter(Boolean).join(' · ')
-  const on = state.machines && state.machines.length > 1 && p.machine ? `${state.machines.find(m => m.key === p.machine)?.label ?? p.machine} · ` : ''
+  const machine = state.machines && state.machines.length > 1 && p.machine ? state.machines.find(m => m.key === p.machine)?.label ?? p.machine : ''
+  const on = machine ? `${machine} · ` : ''
+  // The text with Detailed titles on.
+  const detail = async (as: NotificationEvent) => {
+    const agent = agentLabel(p.agent), titled = coordinator?.name || cleanTitle(p.label || p.title)
+    const context = [titled && agent, machine, ws?.label].filter(Boolean).join(' · ') || p.id
+    if (as === 'ask') return notificationCopy(titled || agent, kind === 'finished' ? askedQuestion(asks?.[0] ?? '') || 'Asks a question' : paneNeed(p, terminal?.status), context)
+    if (!task) return notificationCopy(titled || agent, coordinator && as === 'finished' ? 'Replied' : NEED.finished, context)
+    const store = pmStore(), title = (await store.task(task).catch(() => undefined))?.title
+    return notificationCopy(shownTaskId(await store.projects().catch(() => []), task),
+      as === 'scheduled' ? NEED.automation : terminal?.labels?.[LABEL.role] === 'reviewer' ? 'Reviewer finished' : NEED.worker, title ?? context)
+  }
   const send = async () => {
     // What it counts as says what it is told as: a question switched off is a plain finish.
     const as = await allowed(event) ? event : or && await allowed(or) ? or : null
     if (!as) return
     const { title, titleFr } = agentNotificationTitle(as === 'ask' ? 'blocked' : 'done', `${on}${coordinator?.name || agentLabel(p.agent)}`)
     const badge = state.panes.filter(x => x.status === 'blocked' || x.status === 'done').length
-    const sent = await pushSend({ title, titleFr, body: where || p.id, tag: paneTag(p.id), url: `/#/a/${encodeURIComponent(p.id)}`, badge, about: { at: Date.now(), ...tells } })
+    const sent = await pushSend({ title, titleFr, body: where || p.id, detailed: await detail(as), tag: paneTag(p.id), url: `/#/a/${encodeURIComponent(p.id)}`, badge, about: { at: Date.now(), ...tells } })
     return sent ? as : undefined
   }
   // Held: the switches and exceptions as they are when it goes.

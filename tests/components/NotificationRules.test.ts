@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 import { flushPromises } from '@vue/test-utils'
-import { mountSuspended } from '@nuxt/test-utils/runtime'
+import { mountSuspended, registerEndpoint } from '@nuxt/test-utils/runtime'
+import { readBody } from 'h3'
 import NotificationRules from '~/components/NotificationRules.vue'
 import SettingsView from '~/components/SettingsView.vue'
-import { desk, herdrState } from '~/composables/useHerdr'
+import { desk, herdrState, setToaster } from '~/composables/useHerdr'
 import { notificationClock, notificationRules } from '~/composables/useNotificationRules'
 import { pushOn } from '~/composables/usePush'
 import { LEVEL_EVENTS, chooseLevel, defaultNotifications, type NotificationEvent, type NotificationException, type NotificationSettings } from '#shared/notificationRules'
@@ -62,6 +63,29 @@ describe('notification settings: a default and exceptions', () => {
       expect(saved().events).toHaveLength(all ? 6 : 0)
       expect(level.text().includes('Every type below is off: no push is sent.')).toBe(!all)
     }
+    w.unmount()
+  })
+
+  it('sends an example of a type, also switched off, and says how many devices took it; none under an exception', async () => {
+    const asked: unknown[] = [], said: string[] = []
+    setToaster({ clear() {}, add: (t: { title: string }) => { said.push(t.title) } } as unknown as Parameters<typeof setToaster>[0])
+    let reply = { sent: 2, devices: 2 }
+    registerEndpoint('/api/push/example', { method: 'POST', handler: async (e) => { asked.push(await readBody(e)); return reply } })
+    registerEndpoint('/api/push/devices', { method: 'POST', handler: () => ({ devices: [] }) })
+    const w = await mount(policy(LEVEL_EVENTS.custom, agent('w3:p1', 'Standalone agent')))
+    const buttons = w.findAll('.notification-example')
+    expect(w.findAll('[data-testid="notification-exception"] .notification-example')).toHaveLength(0)
+    expect(buttons).toHaveLength(6)
+    expect(buttons[5]!.attributes('aria-label')).toBe('Send example: An automation or scheduled run finished')
+    for (const [answer, toast] of [[{ sent: 2, devices: 2 }, 'Example sent to 2 devices'], [{ sent: 1, devices: 2 }, 'Example sent to 1 of 2 devices'], [{ sent: 0, devices: 0 }, 'No device gets notifications yet']] as const) {
+      reply = answer
+      await buttons[5]!.trigger('click')
+      await vi.waitFor(() => expect(said.at(-1)).toBe(toast))
+      await vi.waitFor(() => expect(buttons[5]!.attributes('disabled')).toBeUndefined())
+    }
+    expect(asked).toEqual(Array(3).fill({ type: 'scheduled' }))
+    expect(notificationRules.value.default.events).not.toContain('scheduled')
+    setToaster(null as unknown as Parameters<typeof setToaster>[0])
     w.unmount()
   })
 
@@ -172,6 +196,7 @@ it('orders the Notifications section: Do not disturb, default, exceptions, this 
   expect(at('notification-default')).toBeLessThan(at('notification-exceptions'))
   expect(at('notification-exceptions')).toBeLessThan(at('push-card'))
   expect(w.find('[data-testid="notification-quiet"]').text()).toContain('Turns off every notification, no exceptions')
+  expect(w.find('[data-testid="notification-detailed"] [role="switch"]').attributes('aria-checked')).toBe('false')
   // No subscription on this device: its card shows first, with Enable notifications.
   await flushPromises()
   const device = () => w.find('[data-ui-target="notifications.device"]')

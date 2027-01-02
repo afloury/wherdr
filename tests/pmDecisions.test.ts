@@ -76,8 +76,26 @@ it('pushes once for what is new, the count of all', () => {
   const ds = decisionsOf(input())
   expect(decisionsPush(ds, new Set(ds.map(d => d.id)))).toBeNull()
   const told = new Set(ds.filter(d => d.task !== 'CO-4').map(d => d.id))
-  expect(decisionsPush(ds, told)).toEqual({ title: '7 decisions wait for you', titleFr: '7 décisions t’attendent', body: 'CO-4: Merge the PR' })
-  expect(decisionsPush(ds, new Set())!.body.split('\n')).toEqual(['CO-5: Asks for a permission', 'CO-3: Decide: review failed 3 times: New finding: crash', 'CO-2: Decide: review failed 3 times: New finding: crash', '+4 more'])
+  expect(decisionsPush(ds, told)).toEqual({ title: '7 decisions wait for you', titleFr: '7 décisions t’attendent', body: 'CO-4: Merge the PR', detailed: { title: 'CO-4: Merge the PR', body: 'Task CO-4\n+6 more waiting' } })
+  const all = decisionsPush(ds, new Set())!
+  expect(all.body.split('\n')).toEqual(['CO-5: Asks for a permission', 'CO-3: Decide: review failed 3 times: New finding: crash', 'CO-2: Decide: review failed 3 times: New finding: crash', '+4 more'])
+  expect(all.detailed.title).toBe('7 decisions wait for you')
+  expect(all.detailed.body.split('\n')).toEqual(['CO-5: Needs a permission', 'CO-3: Decide: review failed 3 times', 'CO-2: Decide: review failed 3 times', '+4 more'])
+})
+
+it('a detailed push titles one new decision with who it is about and what is needed', () => {
+  const push = (task: Partial<DecisionsInput['tasks'][number]>) =>
+    decisionsPush(decisionsOf({ cards: [card('CO-5', {})], tasks: [{ id: 'CO-5', state: 'waiting', ...task }], coordinators: [], wakes: [] }), new Set())!.detailed
+  const question = 'Is the scope right?\n\nWhich port should it use?\n\n```wherdr\nchoices "80" | "81"\n```'
+  expect(push({ waitKind: 'question', waiting: 'Is the scope right?', question })).toEqual({ title: 'CO-5: Which port should it use?', body: 'Task CO-5' })
+  expect(push({ waitKind: 'question', question: 'Use {"accessToken": "example"}?' }).title).toBe('CO-5: Use {"[credential]}?')
+  expect(push({ waitKind: 'permission', waiting: 'approve Bash: npm test' }).title).toBe('CO-5: Allow `npm test`?')
+  expect(push({ waitKind: 'permission', waiting: 'approve Bash: old', perm: { prompt: { tool: 'Bash', command: 'rm -rf build' } } }).title).toBe('CO-5: Allow `rm …`?')
+  expect(push({ waitKind: 'auth' }).title).toBe('CO-5: Log in again')
+  expect(push({ stopped: { by: 'the coordinator', why: 'out of scope', at: 3 } as never })).toEqual({ title: 'CO-5: Stopped, continue?', body: 'Stopped by the coordinator: out of scope' })
+  const only = (more: Partial<DecisionsInput>) => decisionsPush(decisionsOf(input({ cards: [], wakes: [], coordinators: [], ...more })), new Set())!.detailed
+  expect(only({ coordinators: input().coordinators }).title).toMatch(/^Company.*: Approve a workflow change\?$/)
+  expect(only({ cards: [card('CO-3', { yourTurn: advice('round', ['round']) })] })).toEqual({ title: 'CO-3: Decide: review failed 3 times', body: 'New finding: crash' })
 })
 
 let dir = ''
@@ -114,7 +132,7 @@ it('the user settles a review in one tap, and the grouped push tells only what i
   const allow = async () => !muted
   expect(await decisionsTick(store, notify, allow)).toBeNull() // the first look only notes
   await store.saveTask({ ...task, state: 'waiting', waitKind: 'question', waiting: 'Which port?' })
-  expect(await decisionsTick(store, notify, allow)).toEqual({ title: '2 decisions wait for you', titleFr: '2 décisions t’attendent', body: 'GH-1: Which port?' })
+  expect(await decisionsTick(store, notify, allow)).toEqual({ title: '2 decisions wait for you', titleFr: '2 décisions t’attendent', body: 'GH-1: Which port?', detailed: { title: 'GH-1: Which port?', body: 'Fix it\n+1 more waiting' } })
   expect(notify).toHaveBeenCalledTimes(1)
   // It tells about every decision it counts, not only the new one.
   expect(notify).toHaveBeenCalledWith(expect.anything(), 2, { at: expect.any(Number), decisions: (await decisions(store)).map(d => decisionKey(d.id)) })

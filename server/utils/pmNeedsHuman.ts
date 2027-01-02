@@ -2,6 +2,7 @@
 // shared/pm/needsHuman.ts): saved on the task, and a push straight to the user
 // with a link to the task, sent again at 5 and 15 minutes while it is not cleared.
 import { NEEDS_HUMAN_CMD, needsHumanDue, needsHumanOpen, parseNeedsHuman, type NeedsHuman } from '../../shared/pm/needsHuman'
+import { notificationCopy } from '../../shared/notificationCopy'
 import type { Run, Task } from '../../shared/pm/run'
 import { showIds, shownTaskId } from '../../shared/pm/projectKey'
 import type { PmLaunchDeps } from './pmLaunch'
@@ -47,8 +48,10 @@ type Notify = (task: Task, n: NeedsHuman, shown: string, again: boolean) => Prom
 
 const askAllowed = (task: Pick<Task, 'machine' | 'project'>) =>
   notificationAllowed('ask', { workspaces: [] }, undefined, { machine: task.machine ?? '', project: task.project, board: true })
+const NEEDS: Record<string, string> = { 'login': 'Log in', 'passkey': 'Use your passkey', '2fa': 'Complete two-factor authentication', 'payment': 'Confirm the payment', 'approval': 'Give your approval' }
 const pushNotify: Notify = (task, n, shown, again) => pushSend({
   title: `${shown} needs you now${again ? ' (again)' : ''}`, body: `${task.title}: ${n.kind}${n.url ? ` ${n.url}` : ''}`.slice(0, 200),
+  detailed: notificationCopy(shown, `${NEEDS[n.kind.toLowerCase()] ?? `Needs you now: ${n.kind}`}${again ? ' (again)' : ''}`, task.title),
   tag: `pm-needs-human-${task.id}`, url: `/#/board?task=${encodeURIComponent(task.id)}`,
 })
 

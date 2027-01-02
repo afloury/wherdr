@@ -120,6 +120,26 @@ describe('envoi Web Push', () => {
     await push.pushSend(secret)
     expect(JSON.parse(sent[1]!).body).toBe(secret.bodyFr)
   })
+
+  it('Detailed titles: off by default, hidden by Private notifications, never in the log', async () => {
+    await push.writeSubs([sub('https://push.example/a')]) // a French device
+    sendNotification.mockReset().mockResolvedValue(undefined)
+    const logged = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const count = { title: '1 decision waits for you', titleFr: '1 décision t’attend', body: 'DEMO-43: Which port?' }
+    const where = { tag: 'pm-decisions', url: '/#/board' }
+    const send = async (settings: Record<string, string>) => {
+      fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify({ v: 1, settings }))
+      await push.pushSend({ ...count, ...where, detailed: { title: 'DEMO-43: Which port?', body: 'Update the dashboard' } })
+      return JSON.parse(sendNotification.mock.lastCall![1])
+    }
+    expect(await send({})).toEqual({ title: count.titleFr, body: count.body, ...where })
+    expect(await send({ detailedNotifications: '1' })).toEqual({ title: 'DEMO-43: Which port?', body: 'Update the dashboard', ...where })
+    expect(await send({ detailedNotifications: '1', privateNotifications: '1' })).toEqual({ title: 'wherdr', body: 'An agent needs you', tag: 'pm-decisions', url: '/' })
+    const lines = logged.mock.calls.flat().join('\n')
+    logged.mockRestore()
+    expect(lines).toContain(count.title)
+    expect(lines).not.toContain('Which port')
+  })
 })
 
 describe('Web Push after Lock all devices', () => {

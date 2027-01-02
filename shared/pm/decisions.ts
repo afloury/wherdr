@@ -2,6 +2,7 @@
 // it opens Tasks to review), the recommended answer first. Pure: the server
 // (server/utils/pmDecisions.ts) gathers the cards, tasks, coordinators and wakes.
 import type { NotificationEvent } from '../notificationRules'
+import { NEED, askedCommand, askedQuestion, notificationCopy } from '../notificationCopy'
 import type { Card } from './board'
 import { waitEndsItself, type Task, type WaitKind } from './run'
 import type { Wake } from './wakes'
@@ -25,6 +26,8 @@ export interface Decision {
   task?: string
   title: string // the task's title, or the project's name
   text: string // what is asked
+  need?: string // the same in a detailed notification's title, when it is not text
+  why?: string // under that title, instead of the task's title
   kind?: WaitKind
   terminal?: string // the agent to answer in
   options?: Choice[] // arbitrate: recommended first
@@ -39,7 +42,7 @@ export const decisionEvent = (d: Pick<Decision, 'group' | 'failed'>): Notificati
 
 export interface DecisionsInput {
   cards: Card[]
-  tasks: Pick<Task, 'id' | 'state' | 'waiting' | 'waitKind' | 'waitAt' | 'perm' | 'stopped'>[]
+  tasks: Pick<Task, 'id' | 'state' | 'waiting' | 'waitKind' | 'waitAt' | 'perm' | 'stopped' | 'question'>[]
   coordinators: { project: string, name: string, coordinatorName?: string, proposal?: { at: number, said?: string } }[]
   wakes: Wake[]
   asks?: string[] // the projects whose coordinator is woken for an agent's question (its autopilot on, running, in its hours)
@@ -72,21 +75,28 @@ export function adviceChoices(a: Advice): { options: Choice[], recommend?: Choic
 
 const KIND_TEXT: Record<WaitKind, string> = { permission: 'Asks for a permission', question: 'Asks a question', auth: 'Needs its login again' }
 
+function needOf(t: DecisionsInput['tasks'][number]) {
+  if (t.waitKind === 'auth') return 'Log in again'
+  if (t.waitKind === 'question') return askedQuestion(t.question || t.waiting || '') || KIND_TEXT.question
+  // herdr-core's status names the request when its screen was not read ("approve Bash: npm test").
+  return askedCommand(t.perm?.prompt ? t.perm.prompt.command : /^approve (?:bash|shell): ([\s\S]+)$/i.exec(t.waiting ?? '')?.[1])
+}
+
 export function decisionsOf({ cards, tasks, coordinators, wakes, asks = [], now = Date.now() }: DecisionsInput): Decision[] {
   const out: Decision[] = []
   for (const c of cards) {
     const t = tasks.find(x => x.id === c.id)
     const base = { project: c.project, task: c.id, title: c.title, at: c.state?.since ?? 0, ...(c.terminal ? { terminal: c.terminal } : {}) }
     // Stopped: how to go on is the only thing asked.
-    if (t?.stopped) { out.push({ ...base, id: `stopped:${c.id}:${t.stopped.at}`, group: 'stopped', text: stoppedText(t.stopped), at: t.stopped.at }); continue }
+    if (t?.stopped) { out.push({ ...base, id: `stopped:${c.id}:${t.stopped.at}`, group: 'stopped', text: stoppedText(t.stopped), need: NEED.stopped, why: stoppedText(t.stopped), at: t.stopped.at }); continue }
     if (t?.state === 'waiting' && t.waitKind && !heldBack(t, asks.includes(c.project), now))
-      out.push({ ...base, id: `agent:${c.id}:${t.waitKind}:${t.waitAt ?? 0}`, group: 'agent', kind: t.waitKind, text: t.waiting?.split('\n')[0] || KIND_TEXT[t.waitKind] })
+      out.push({ ...base, id: `agent:${c.id}:${t.waitKind}:${t.waitAt ?? 0}`, group: 'agent', kind: t.waitKind, text: t.waiting?.split('\n')[0] || KIND_TEXT[t.waitKind], need: needOf(t) })
     const y = c.state?.yourTurn
     if (!y || c.state?.done) continue
     const id = `${y.reason}:${c.id}:${c.step}:${y.badge}`
     if (y.reason === 'rounds' && y.advice) {
       const { options, recommend } = adviceChoices(y.advice)
-      out.push({ ...base, id, group: 'arbitrate', text: `${y.badge}: ${y.advice.why}`, options, ...(recommend ? { recommend } : {}) })
+      out.push({ ...base, id, group: 'arbitrate', text: `${y.badge}: ${y.advice.why}`, need: y.badge, why: y.advice.why, options, ...(recommend ? { recommend } : {}) })
     } else if (y.reason === 'timeout') out.push({ ...base, id, group: 'overdue', text: y.badge, ...(c.userLabel ? { label: c.userLabel } : {}) })
     else {
       const text = turnText({ ...c, yourTurn: y.badge }) // none while the agent fixes a refused merge
@@ -94,7 +104,7 @@ export function decisionsOf({ cards, tasks, coordinators, wakes, asks = [], now 
     }
   }
   for (const c of coordinators)
-    if (c.proposal) out.push({ id: `proposal:${c.project}:${c.proposal.at}`, group: 'proposal', project: c.project, title: projectCoordinatorName(c), text: c.proposal.said ? `After your message: “${c.proposal.said}”` : 'Template change proposed', at: c.proposal.at })
+    if (c.proposal) out.push({ id: `proposal:${c.project}:${c.proposal.at}`, group: 'proposal', project: c.project, title: projectCoordinatorName(c), text: c.proposal.said ? `After your message: “${c.proposal.said}”` : 'Template change proposed', need: 'Approve a workflow change?', at: c.proposal.at })
   // A wake that got no answer, unless the coordinator acked a later one.
   for (const c of coordinators) {
     const mine = wakes.filter(w => w.coordinator === c.project).sort((a, b) => a.createdAt - b.createdAt)
@@ -108,13 +118,20 @@ export function decisionsOf({ cards, tasks, coordinators, wakes, asks = [], now 
 
 // One push for what is new since the last one; null when nothing is new.
 // The same tag replaces the previous push on the phone.
-export function decisionsPush(ds: Decision[], told: Set<string>): { title: string, titleFr: string, body: string } | null {
+// detailed: the same with Detailed titles on, a single new one being the title itself.
+export interface DecisionsPush { title: string, titleFr: string, body: string, detailed: { title: string, titleFr?: string, body: string } }
+export function decisionsPush(ds: Decision[], told: Set<string>): DecisionsPush | null {
   const fresh = ds.filter(d => !told.has(d.id))
   if (!fresh.length) return null
   const n = ds.length
+  const copies = fresh.slice(0, 3).map(d => notificationCopy(d.task ?? d.title, d.need ?? d.text, d.why ?? (d.task ? d.title : d.text)))
+  const count = n === 1 ? { title: '1 decision waits for you', titleFr: '1 décision t’attend' } : { title: `${n} decisions wait for you`, titleFr: `${n} décisions t’attendent` }
+  const list = (lines: string[]) => [...lines, ...(fresh.length > 3 ? [`+${fresh.length - 3} more`] : [])].join('\n')
   return {
-    title: n === 1 ? '1 decision waits for you' : `${n} decisions wait for you`,
-    titleFr: n === 1 ? '1 décision t’attend' : `${n} décisions t’attendent`,
-    body: [...fresh.slice(0, 3).map(d => `${d.task ?? d.project}: ${d.text.slice(0, 80)}`), ...(fresh.length > 3 ? [`+${fresh.length - 3} more`] : [])].join('\n'),
+    ...count,
+    body: list(fresh.slice(0, 3).map(d => `${d.task ?? d.project}: ${d.text.slice(0, 80)}`)),
+    detailed: fresh.length > 1
+      ? { ...count, body: list(copies.map(c => c.title)) }
+      : { title: copies[0]!.title, body: [copies[0]!.body, ...(n > 1 ? [`+${n - 1} more waiting`] : [])].join('\n') },
   }
 }

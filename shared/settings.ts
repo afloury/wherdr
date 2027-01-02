@@ -9,6 +9,7 @@ export const SYNCED_SETTINGS = [
   'notificationRules',
   // '1': every push shows one generic line, no user text, title or link (server/utils/push.ts)
   'privateNotifications',
+  'detailedNotifications',
   // Appearance
   'theme', 'themeMode', 'customThemes',
   // Machine bar and groups
