@@ -57,7 +57,7 @@ const seenAt = (at: number) => new Date(at).toDateString() === new Date().toDate
   : new Date(at).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
 const offline = (l: UsageLine) => (l.seen ? tl(`Offline, last seen ${seenAt(l.seen)}`) : tl('Offline'))
 // The two columns: a dash for what is not known, nothing when only offline machines hold it.
-const figures = (u: UsageLine | UsageTotal) => (u.mb === undefined && u.offline ? ['', ''] : [u.mb === undefined ? '–' : gb(u.mb), u.cores === undefined ? '–' : coresText(u.cores)])
+const figures = (u: UsageLine | UsageTotal) => (u.mb === undefined && u.cores === undefined && u.offline ? ['', ''] : [u.mb === undefined ? '–' : gb(u.mb), u.cores === undefined ? '–' : coresText(u.cores)])
 </script>
 
 <template>
