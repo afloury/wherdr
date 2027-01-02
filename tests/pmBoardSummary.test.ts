@@ -98,6 +98,24 @@ it('lists the full board\'s cards of the named projects, in the board\'s order, 
   expect(((await call({ view: 'summary' })) as BoardSummary).cards[0]).not.toHaveProperty('description')
 })
 
+it('explains refusals once, without process output, and hides retry during a repair', () => {
+  const plan = planSteps(company, { type: 'feature' })
+  const failed = (error: string) => cardOf({
+    id: 'WEB-1', project: 'WEB', title: 'Add search', type: 'feature', state: 'working', description: '', createdAt: 1,
+    step: { ...initialState(), at: 4, started: true, yourTurn: { reason: 'action', badge: `Merge: ${error}`, error } },
+  }, plan, [])
+  const conflict = failed('merge: the PR conflicts with main')
+  expect(summaryCard(conflict).turn).toBe('The PR conflicts with main: retry in task')
+  const repairing = { ...conflict, log: [{ at: 2, by: 'engine', text: 'catch-up: sent to the agent' }], prNow: 'conflict' }
+  expect(summaryCard(repairing).turn).toBe('')
+  for (const error of ['private output', 'pipeline: still running after 3h. private output', 'checks still failing after 2 fixes by the agent: private output']) {
+    const summary = summaryCard(failed(error))
+    expect(summary.turn).toMatch(/: retry in task$/)
+    expect(summary.turn).not.toContain('private output')
+    expect(summary.status).toBeUndefined()
+  }
+})
+
 it('answers no query and view=full with the board it always gave', async () => {
   const call = await route()
   vi.useFakeTimers({ toFake: ['Date'] }) // the full card's times are read against the clock

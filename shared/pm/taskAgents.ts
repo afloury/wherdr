@@ -1,15 +1,21 @@
 // What a task's agent is doing, for its sidebar row (GET /api/pm/agents): the
 // task it works on and its role there. Rows stay herdr-core's own (one per
 // pane, its own status and group); this only names them.
-import type { PlannedStep } from './steps'
-import type { Run, Task } from './run'
+import { stepLabels, type PlannedStep } from './steps'
+import { waitEndsItself, type Run, type Task } from './run'
+import { taskRun } from './attempts'
+import { needsHumanOpen } from './needsHuman'
+import { HANDLE_AFTER_MS, stallOf } from './blocked'
+import { movingNow } from './move'
+import { taskTurn, visibleGate, type Turn } from './turn'
 
 // dev: the worker on its step; fix: the worker sent back (review, red CI,
 // a failed action, the user); catch-up: the worker merging the base.
 export type AgentRole = 'dev' | 'review' | 'fix' | 'catch-up'
 // reserve: a reviewer kept between rounds, not reviewing now. step: its task's
 // started step (its id: work, review…), for the coordinator row's chips.
-export interface TaskAgent { task: string, shown: string, title: string, role: AgentRole, reserve?: true, step?: string }
+// turn: only on the current run's own terminal, never a label match.
+export interface TaskAgent { task: string, shown: string, title: string, role: AgentRole, reserve?: true, step?: string, turn?: Turn }
 
 // The engine's own sends to the worker during a later step (pmMechanic.ts logs `<move>: <result>`).
 const SENT = /^(catch-up|ci-to-agent): (sent to the agent|started the worker again)/
@@ -31,7 +37,7 @@ export const labelKey = (task: string, role: string) => `${task}#${role}`
 // Every running agent of a task, by its herdr-core address; and each role a
 // task ever ran, by its labels (labelKey), for a terminal whose address or run
 // changed (re-attached after a core restart, resumed after a crash).
-export function taskAgents(tasks: Task[], runs: Run[], planOf: (t: Task) => PlannedStep[], shownOf: (id: string) => string): Record<string, TaskAgent> {
+export function taskAgents(tasks: Task[], runs: Run[], planOf: (t: Task) => PlannedStep[], shownOf: (id: string) => string, now = Date.now()): Record<string, TaskAgent> {
   const out: Record<string, TaskAgent> = {}
   const byId = new Map(tasks.map(t => [t.id, t]))
   for (const run of runs) {
@@ -41,7 +47,27 @@ export function taskAgents(tasks: Task[], runs: Run[], planOf: (t: Task) => Plan
     const plan = planOf(task), step = task.step?.started ? plan[task.step.at]?.id : undefined
     const agent = { task: task.id, shown: shownOf(task.id), title: task.title, ...agentRole(task, plan, run), ...(step ? { step } : {}) }
     out[labelKey(task.id, run.role)] = agent
-    if (run.terminal && run.state !== 'ended') out[run.terminal] = agent
+    if (!run.terminal || run.state === 'ended') continue
+    out[run.terminal] = agent
+    const s = task.step
+    if (!s?.started || s.done || task.stopped || task.closed || task.archived || task.parked || movingNow(task)
+      || run.state !== 'running' || run.startedAt > now || waitEndsItself(task, now)) continue
+    const human = needsHumanOpen(task)
+    const ask = task.state === 'waiting' ? task.waitKind : undefined
+    const gate = visibleGate(task, now)
+    if (!human && !ask && !gate && !task.stall) continue
+    const current = plan[s.at]
+    const role = s.agent || human || current?.holder !== 'reviewer' ? 'worker' : 'reviewer'
+    if ((ask && !human ? task.run !== run.id : role !== run.role) || taskRun(runs, task, run.role) !== run) continue
+    if (!human && !ask && (s.agent || s.mergeWait) && gate?.reason !== 'rounds' && gate?.reason !== 'timeout') continue
+    const turn = taskTurn(human?.kind, ask, gate, current?.holder ?? 'none', current?.id,
+      current?.ends === 'user' ? stepLabels(current).button : undefined, current)
+    if (turn) out[run.terminal] = { ...agent, turn }
+    else if (task.stall) {
+      const stall = stallOf(task, plan, now)
+      if (stall?.cause === task.stall.cause && now - stall.since >= HANDLE_AFTER_MS)
+        out[run.terminal] = { ...agent, turn: { kind: 'stall' } }
+    }
   }
   return out
 }

@@ -265,11 +265,15 @@ export function stepLabels(step: Step, link?: string): { badge: string, button: 
   }
 }
 
+// A failed host merge check requires the merge itself before another press.
+export const unmergedCommit = (step: Step | undefined, error?: string) =>
+  step?.action?.kind === 'git.verify-merged' && error?.match(/^verify-merged: commit \S+ is not in \S+(.*)$/)
+
 // What a failed action says in the badge. git.verify-merged that finds the
 // commit not in its target yet says what to do next, with the PR link.
 function failureText(step: Step, error: string | undefined, link?: string): string {
   const l = stepLabels(step, link)
-  const m = step.action?.kind === 'git.verify-merged' && error?.match(/^verify-merged: commit \S+ is not in \S+(.*)$/)
+  const m = unmergedCommit(step, error)
   if (!m) return `${l.badge}: ${error || `${step.action!.kind} failed`}`
   const pr = link ? ` (${link})` : ''
   return `The PR is not merged into ${step.action!.target} yet: merge it on ${gitHost(link)}${pr}, then press “${l.button}” again${m[1]}`

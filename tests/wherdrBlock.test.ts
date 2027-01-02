@@ -82,7 +82,7 @@ describe('taskRow', () => {
   const card = (c: Partial<Card>) => ({ id: 'CO-4', shown: 'CO-4', project: 'co', title: 'Fix login', column: 'review', phase: 'working', holder: 'reviewer', ...c }) as Card
   it('says what to do in Your turn, else where the task stands and its column', () => {
     expect(taskRow(card({ yourTurn: 'Look at the screenshots\nmore', state: { yourTurn: { reason: 'user' } } as Card['state'], userLabel: 'Merge' })))
-      .toMatchObject({ action: 'Look at the screenshots', label: 'Merge' })
+      .toMatchObject({ action: 'Look at the screenshots, press Merge', label: 'Merge' })
     expect(taskRow(card({}))).toMatchObject({ action: 'Being reviewed', label: 'review' })
     expect(taskRow(card({ stopped: { by: 'user', why: 'paused', at: 1 } }))).toMatchObject({ action: 'Stopped: paused' })
     expect(taskRow(card({ phase: 'todo', column: 'To do', holder: 'none' }))).toMatchObject({ action: 'Not started yet', label: 'To do' })

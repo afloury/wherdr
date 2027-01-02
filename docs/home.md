@@ -48,6 +48,8 @@
   lists each agent's actions under its role. A reviewer kept between rounds shows dimmed. A
   row keeps its task look after a restart of wherdr or herdr-core: an agent is found by its
   task and role, even when it was resumed or its terminal re-attached.
+  Under **Your turn**, the agent line explains what it needs and how to respond, for example
+  *Permission needed: allow or deny*. A question with quick answers appears only once.
 - **Order**: the header (logo, version, Search, Board, Settings; when the list is too
   narrow, Search, then Board move into a ⋯ menu, Settings always stays a button), the counters, the quotas (a
   machine's own quotas under them), Alfred, the [project tabs](#projects-as-tabs), *Needs you
@@ -55,8 +57,10 @@
   the machines shown, in one *AGENTS* section. *Group by*, on its title line, sorts them under
   *Status* (the default: Your turn, Working, Ready) or *Project & status*: the projects in the
   coordinators' order, each with its statuses inside, agents of no project last under *No project*.
-  Every heading has its count, and a status its color and square (pulsing for Your turn and
-  Working, hollow for Ready). The Ready sort is on the Ready heading, under each project in
+  Every heading has its count, and a status its color and square. By default, Your turn and
+  Working pulse. Turn on **Settings › Appearance › Agent status › Pulse only Working** to keep
+  Your turn steady on this device. With reduced motion all status squares stay steady.
+  The Ready sort is on the Ready heading, under each project in
   *Project & status*. Ready lists the unread agents first, then the read ones, in one list with
   no sub-label: a filled square and bold title mark the unread, a hollow square the read. The choice is kept on each device. When the list mixes several machines,
   each card carries its machine's name. There is no section per machine. The list never scrolls

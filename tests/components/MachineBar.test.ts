@@ -130,7 +130,7 @@ describe('the machine bar on the home list', () => {
     expect(w.findAll('.state-group.working .card').map(c => c.attributes('data-pane'))).toEqual(['w1:p1'])
     const row = w.find('.state-group.blocked .card')
     expect(row.find('.card-title').text()).toBe('Fix the login')
-    expect(row.findAll('[data-testid="task-agent-line"]').map(l => l.text())).toEqual(['fix · Server', 'review · Laptop'])
+    expect(row.findAll('[data-testid="task-agent-line"]').map(l => l.text())).toEqual(['fix · Server · User action needed: open chat', 'review · Laptop'])
   })
 
   it('filters state groups by a machine group, including an empty group', async () => {

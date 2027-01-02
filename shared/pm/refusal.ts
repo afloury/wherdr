@@ -39,6 +39,7 @@ const INTERRUPTED: Record<string, [string, string]> = {
 // command's last output>"), a merge past MERGE_WAIT for GitHub to show its push ("… after 15 min").
 // The card keeps the command's cutoff ("status command hit its 60s limit"), the sheet has it under Details.
 const WATCH_TIMEOUT = /^pipeline: still running after (\S+?)(?:\.\s+(.+)|\.?$)/s
+const CHECK_FIX_LIMIT = /checks still failing after (\d+) fixes by the agent: (.+)$/
 const watchSaid = (limit: string, cutoff?: string): Said => ({
   short: `The pipeline did not finish within ${limit}${cutoff ? `. ${cutoff}` : ''}`,
   long: `The pipeline did not finish within its time limit (${limit}). Mark the task done to end it without this step, or watch again: wherdr waits up to ${limit} more.`,
@@ -53,7 +54,7 @@ const KNOWN: [RegExp, (m: RegExpMatchArray, told?: Told) => Said][] = [
     short: `GitHub did not show the push within ${m[1]} min`,
     long: `The merge waited ${m[1]} min for GitHub to show the PR's latest commits. Press again to wait again, or open the PR to check it.`,
   })],
-  [/checks still failing after (\d+) fixes by the agent: (.+)$/, m => ({
+  [CHECK_FIX_LIMIT, m => ({
     short: `Checks still failing after ${m[1]} fixes (${m[2]})`,
     long: `CI still fails on ${m[2]} after ${m[1]} fixes by the agent: look at the PR's checks, then ask the agent to fix them again, or try again.`,
   })],
@@ -94,15 +95,27 @@ const KNOWN: [RegExp, (m: RegExpMatchArray, told?: Told) => Said][] = [
 // A shell command in an unknown error (GitHub's "Run the following…" hint): never shown.
 const COMMAND = /&&|\b(gh|git) [a-z-]+ /
 
-export function refusalSaid(text: string, told?: Told): Said {
+function recognized(text: string, told?: Told, compact = false): Said | undefined {
   for (const [re, say] of KNOWN) {
     const m = text.match(re)
-    if (m) return say(m, told)
+    if (!m) continue
+    // Keep command output and the names of failing checks in the full explanation.
+    if (compact && re === WATCH_TIMEOUT) return { short: 'Pipeline timed out', long: 'The pipeline did not finish in time.' }
+    if (compact && re === CHECK_FIX_LIMIT) return { short: 'Checks still failing', long: 'Checks still fail after the agent tried to fix them.' }
+    return say(m, told)
   }
   if (COMMAND.test(text)) {
     const what = /\bmerge: /.test(text) ? 'GitHub refused the merge' : 'The step\'s action failed'
     return { short: what, long: `${what}. Press again, or ask the coordinator to look at the task.` }
   }
+}
+
+// Compact cards only use recognized explanations, never arbitrary process output.
+export const knownRefusal = (text: string, told?: Told) => recognized(text, told, true)
+
+export function refusalSaid(text: string, told?: Told): Said {
+  const known = recognized(text, told)
+  if (known) return known
   // An engine reason already in words: on the card without its "merge: " prefix.
   return { short: text.replace(/^[\w-]+: /, ''), long: text }
 }

@@ -158,6 +158,7 @@ onMounted(async () => {
   await router.push(here)
 })
 // Global refs bound in the template: local (assignable) aliases.
+const pulseOnlyWorkingOn = pulseOnlyWorking
 const countersOn = showCounters
 const quotasOn = showQuotas
 const autoReorderOn = autoReorderReady
@@ -468,6 +469,14 @@ onMounted(() => {
             </form>
           </AppSheet>
           <p class="muted settings-hint">{{ t('The theme and its mode follow you on every device. System follows the light or dark setting of this device.') }}</p>
+
+          <div class="settings-group">
+            <h3>{{ t('Agent status') }}</h3>
+            <label class="settings-toggle">
+              <span><b>{{ t('Pulse only Working') }}</b><small>{{ t(reducedMotion ? 'All status squares stay still while reduced motion is on.' : 'Keep Your turn steady and pulse Working across the app. Saved on this device.') }}</small></span>
+              <USwitch v-model="pulseOnlyWorkingOn" size="xl" />
+            </label>
+          </div>
 
           <div data-ui-target="appearance.home-screen" class="settings-group">
             <h3>{{ t('Home screen') }}</h3>

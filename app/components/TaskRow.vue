@@ -5,7 +5,8 @@
 // user, its action in the Your turn colour.
 import type { ToHandle } from '#shared/pm/board'
 
-defineProps<{ row: Pick<ToHandle, 'shown' | 'color' | 'title' | 'action' | 'label'>, turn?: boolean }>()
+const props = defineProps<{ row: Pick<ToHandle, 'shown' | 'color' | 'title' | 'action' | 'label'>, turn?: boolean }>()
+const saysLabel = computed(() => props.turn && props.row.action.toLowerCase().includes(props.row.label.toLowerCase()))
 </script>
 
 <template>
@@ -13,20 +14,21 @@ defineProps<{ row: Pick<ToHandle, 'shown' | 'color' | 'title' | 'action' | 'labe
     <span class="handle-head">
       <ProjectBadge :text="row.shown" :color="row.color" />
       <b class="handle-title">{{ row.title }}</b>
-      <small class="handle-label mono-label" :class="{ turn }">{{ t(row.label) }}</small>
+      <small v-if="!saysLabel" class="handle-label mono-label" :class="{ turn }">{{ t(row.label) }}</small>
     </span>
-    <small class="handle-action">{{ t(row.action) }}</small>
+    <TurnLine v-if="turn" class="handle-action" :class="{ turn: saysLabel }" :text="tl(row.action)" />
+    <small v-else class="handle-action">{{ tl(row.action) }}</small>
   </button>
 </template>
 
 <style scoped>
-.handle-row { flex: 1; min-width: 0; display: grid; gap: 2px; min-height: 48px; padding: 8px 12px; border: 0; background: none; color: var(--text); text-align: left; cursor: pointer; }
+.handle-row { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; min-height: 48px; padding: 8px 12px; border: 0; background: none; color: var(--text); text-align: left; cursor: pointer; }
 .handle-row:hover { background: var(--surface-2); }
 .handle-row:focus-visible { outline: 1px solid var(--mauve); outline-offset: -1px; }
 .handle-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .handle-title { flex: 1; min-width: 0; overflow: hidden; font: 600 14px/1.3 var(--display); text-overflow: ellipsis; white-space: nowrap; }
 /* A long step label (a custom button text) shrinks to half the row and ellipsizes. */
 .handle-label { flex: 0 1 auto; min-width: 0; max-width: 50%; overflow: hidden; color: var(--muted); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
-.handle-label.turn { color: var(--blocked); }
+.handle-row .turn { color: var(--blocked); }
 .handle-action { overflow: hidden; color: var(--muted); font: 12px/1.4 var(--mono); text-overflow: ellipsis; white-space: nowrap; }
 </style>

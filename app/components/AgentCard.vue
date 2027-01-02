@@ -23,6 +23,7 @@ import { chatHoverIntent } from '~/utils/chatIntent'
 import { interactionWindowFor } from '~/utils/interactionWindow'
 import { individualAgentTitle, isIndividualAgentRow } from '~/utils/homeAgentRows'
 import { stateDuration } from '~/utils/taskAgentRow'
+import { paneTurnCopy } from '~/utils/turnCopy'
 import { resetText } from '~/utils/quotas'
 import { language } from '~/utils/i18n'
 import type { AgentRole } from '#shared/pm/taskAgents'
@@ -64,10 +65,18 @@ const age = computed(() => (task.value ? stateDuration(props.pane.since, taskAge
 const grouped = computed(() => !!task.value && (props.agents?.length ?? 0) > 1)
 const agentLines = computed(() => !task.value ? [] : (grouped.value ? props.agents! : [{ pane: props.pane, machine: props.machineBadge }]).map(({ pane: p, machine }) => {
   const agent = taskAgentOf(p)
-  // The lead's message is already below when its answers show.
-  const message = p.id === props.pane.id ? (more.value ? '' : preview.value) : p.preview
+  const lead = p.id === props.pane.id
   const off = paneOfflineLabel(p)
-  return { pane: p, role: agent?.role, reserve: agent?.reserve, rest: off || [machine, message && verdictLine(message)].filter(Boolean).join(' · ') }
+  // Only the lead can show its prompt below. A task step may also need
+  // action while the agent itself is idle.
+  const expanded = lead && more.value
+  const needsAction = p.status === 'blocked' || (p.status !== 'working' && agent?.turn)
+  const turn = !off && !expanded && needsAction ? paneTurnCopy(p, agent?.turn) : ''
+  const message = off || expanded || turn ? '' : lead ? preview.value : p.preview
+  return {
+    pane: p, role: agent?.role, reserve: agent?.reserve, machine, turn,
+    rest: off || (!turn && [machine, message && verdictLine(message)].filter(Boolean).join(' · ')),
+  }
 }))
 // A reviewer's verdict JSON, as a short line: 'Passed, 0 findings', '2 findings: 1 major, 1 minor'.
 function verdictLine(text: string): string {
@@ -124,8 +133,18 @@ const resumeClock = computed(() => {
   return a ? new Date(a.resetsAt).toLocaleTimeString(language, { hour: '2-digit', minute: '2-digit' }) : ''
 })
 const resumeTitle = computed(() => statePane.value.resumeAt?.mode === 'resume' ? tl(`Resumes at ${resumeClock.value}`) : tl(`Snoozed until ${resumeClock.value}`))
-const preview = computed(() => limitText.value ? limitText.value : interactive.value ? tl('Interactive agent screen', 'Écran interactif de l’agent') : (screen.value && screenSummary(screen.value)) || (props.pane.menu && props.pane.status !== 'working' && menuSummary(props.pane.menu)) || (prompt.value ? prompt.value.kind === 'self-update' ? t(prompt.value.question || '') : prompt.value.question : props.pane.preview))
-const more = computed(() => !offline.value && compactOpen({ status: props.pane.status, preview: preview.value, detail: prompt.value?.detail, choices: quick.value.length }))
+const preview = computed(() => {
+  const question = prompt.value?.kind === 'self-update' ? t(prompt.value.question || '') : prompt.value?.question
+  if (task.value && props.pane.status === 'blocked') {
+    if (prompt.value) return question
+    if (interactive.value || task.value.turn || props.pane.wait || props.pane.pendingPrompt) return ''
+    return limitText.value
+  }
+  if (limitText.value) return limitText.value
+  if (interactive.value) return tl('Interactive agent screen', 'Écran interactif de l’agent')
+  return (screen.value && screenSummary(screen.value)) || (props.pane.menu && props.pane.status !== 'working' && menuSummary(props.pane.menu)) || (prompt.value ? question : props.pane.preview)
+})
+const more = computed(() => !offline.value && (interactive.value || compactOpen({ status: props.pane.status, preview: preview.value, detail: prompt.value?.detail, choices: quick.value.length })))
 // Read / unread: only for an agent that has finished (ready).
 const unread = computed(() => (space.value ? space.value.panes.filter(p => p.agent && p.status === 'done') : []))
 const readItem = computed(() => {
@@ -281,7 +300,13 @@ onUnmounted(list.unmount)
       >
         <span class="card-state" :class="stateKey(l.pane)" :title="stateText(l.pane)" role="img" :aria-label="stateText(l.pane)"><i /></span>
         <AgentAvatar v-if="l.pane.agent" :agent="l.pane.agent" />
-        <span class="task-agent-text"><b v-if="l.role" class="task-role" :class="l.role" :title="l.reserve ? tl('Reviewer kept for the next round') : roleTitleOf(l.role)" data-testid="agent-role">{{ tl(l.role) }}</b><template v-if="l.role && l.rest"> · </template>{{ l.rest }}</span>
+        <span class="task-agent-text" :class="{ 'has-turn': l.turn }">
+          <b v-if="l.role" class="task-role" :class="l.role" :title="l.reserve ? tl('Reviewer kept for the next round') : roleTitleOf(l.role)" data-testid="agent-role">{{ tl(l.role) }}</b>
+          <template v-if="l.role && (l.turn || l.rest)"> · </template>
+          <template v-if="l.turn && l.machine"><span class="turn-machine" :title="l.machine">{{ l.machine }}</span> · </template>
+          <TurnLine v-if="l.turn" :text="l.turn" />
+          <template v-else>{{ l.rest }}</template>
+        </span>
       </div>
       <span v-if="activityLine" class="home-task-line" :title="activityLine">{{ activityLine }}</span>
       <OmpContext v-if="statePane.agent === 'omp'" :pane="statePane" variant="bar" />
@@ -329,6 +354,8 @@ onUnmounted(list.unmount)
 .task-agent-line.link { cursor: pointer; }
 .task-agent-line.link:hover .task-agent-text { color: var(--text-2); }
 .task-agent-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-agent-text.has-turn { display: flex; align-items: baseline; gap: 3px; }
+.turn-machine { flex: none; max-width: min(12ch, 25%); overflow: hidden; text-overflow: ellipsis; }
 .task-agent-line .avatar { flex: none; width: 14px; height: 14px; font-size: 8px; }
 .task-agent-line .avatar :deep(.iconify) { width: 11px; height: 11px; }
 .task-role { font: 500 9.5px/1 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--text-2); }

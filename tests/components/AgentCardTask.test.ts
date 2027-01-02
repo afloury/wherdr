@@ -83,6 +83,47 @@ it('several agents of a task: one title line, then a line per agent that opens i
   } finally { w.unmount() }
 })
 
+it('shows each agent’s own action instead of a private preview, and only the lead’s live question', async () => {
+  const reviewer: Pane = { ...pane, id: 'w1:p2', coreAddress: 't2', status: 'blocked', wait: 'permission', preview: 'private log',
+    prompt: { question: 'Allow this edit?', cursor: 0, options: [{ label: 'Allow', hint: null }] } }
+  herdrState.value = { ok: true, panes: [pane, reviewer], workspaces: [] }
+  const task = { task: 'CO-1', shown: 'AC-1', title: 'Fix the login' }
+  taskAgents.value = {
+    t1: { ...task, role: 'dev', turn: { kind: 'step', badge: 'Live: test it', button: 'Tested, it works' } },
+    t2: { ...task, role: 'review', turn: { kind: 'timeout' } },
+  }
+  const w = await mountSuspended(AgentCard, { props: { pane, row, agents: [{ pane }, { pane: reviewer }] } })
+  try {
+    expect(w.findAll('.task-agent-line').map(l => l.text())).toEqual(['dev · Live: test it, press Tested, it works', 'review · Permission needed: allow or deny'])
+    expect(w.text()).not.toContain('Allow this edit?')
+    expect(w.text()).not.toContain('private log')
+    await w.setProps({ pane: reviewer })
+    expect(w.text().match(/Allow this edit\?/g)).toHaveLength(1)
+    expect(w.find('.card-choices button').text()).toContain('Allow')
+    expect(w.text()).not.toContain('Permission needed')
+    expect(w.text()).not.toContain('private log')
+    // The live pane resumes before the next task poll clears the turn.
+    const resumed: Pane = { ...reviewer, status: 'working', prompt: undefined, wait: undefined, preview: 'Checking the edit' }
+    await w.setProps({ pane: resumed, agents: [{ pane }, { pane: resumed }] })
+    expect(w.findAll('.task-agent-line').map(l => l.text())).toEqual(['dev · Live: test it, press Tested, it works', 'review · Checking the edit'])
+  } finally { w.unmount() }
+})
+
+it('keeps a blocked task’s action visible without a prompt and opens terminal interactions without repeating it', async () => {
+  const blocked: Pane = { ...pane, status: 'blocked', preview: 'private log' }
+  herdrState.value = { ok: true, panes: [blocked], workspaces: [] }
+  taskAgents.value = { t1: { task: 'CO-1', shown: 'AC-1', title: 'Fix the login', role: 'dev' } }
+  const w = await mountSuspended(AgentCard, { props: { pane: blocked, row, machineBadge: 'laptop' } })
+  try {
+    expect(w.find('.task-agent-line').text()).toBe('dev · laptop · User action needed: open chat')
+    expect(w.text()).not.toContain('private log')
+    await w.setProps({ pane: { ...blocked, interaction: 'terminal' } })
+    expect(w.find('.card-choices button').text()).toContain('Open interactive terminal')
+    expect(w.text()).not.toContain('User action needed')
+    expect(w.text()).not.toContain('private log')
+  } finally { w.unmount() }
+})
+
 it('a reviewer\'s verdict JSON previews as a short readable line', async () => {
   const reviewer: Pane = { ...pane, agent: 'codex', status: 'done' }
   const verdict = (findings: string) => `Checked the diff. {"findings":[${findings}]}`
