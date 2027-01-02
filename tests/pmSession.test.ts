@@ -261,7 +261,9 @@ it('omp killed as it takes its session up: tried once more with the same session
   await pauseForRoom(deps, 'WH-1', 'full', 'c')
   env.ends = { exit_code: null, signal: '9' }
   await resumeParked(deps)
-  expect(lines[2]).toBe(lines[1])
+  // The same command; only the run id it hands to session cleanup changes.
+  const command = (line?: string) => line?.slice(line.indexOf('exec omp'))
+  expect(command(lines[2])).toBe(command(lines[1]))
   expect(lines[2]).toContain(`${RESUMED} 'Your coordinator paused`)
   expect(await run()).toMatchObject({ state: 'running', session: FILE, attempt: 2 })
   expect(await log()).toContain('omp was killed as it took its conversation up again (9): tried once more')
