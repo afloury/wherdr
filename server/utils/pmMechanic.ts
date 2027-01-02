@@ -11,7 +11,7 @@ import { FIX_MOVE, blockOf, escalation, fixOf, mayTry, noteFix } from '../../sha
 import { addSkip, wakesFor } from '../../shared/pm/wakes'
 import { MAIN } from '../../shared/pm/coordinator'
 import { inMergeQueue, mergeAfterWake, mergeOrder, ordinal, queueOut } from '../../shared/pm/mergeQueue'
-import { awaitsHolder } from '../../shared/pm/blocked'
+import { awaitsHolder, backToWork } from '../../shared/pm/blocked'
 import { MODEL_REFUSED, modelRefusal } from '../../shared/pm/refusal'
 import { caughtUpSettled, onEvent, reviewedCommit, waitsToMerge, type PlannedStep, type StepEvent } from '../../shared/pm/steps'
 import { LABEL, followsPr, hookGuards, isLoginPrompt, refusedModelOf, linkedMerge, linkedPr, prLink, taskPlan, trustKeys, waitOf, type LabelledTerminal, type PermissionAsk, type Run, type Task } from '../../shared/pm/run'
@@ -34,6 +34,7 @@ import { CHAIN_WAIT, chainState } from '../../shared/pm/advance'
 import { isResumeWait, resumeWait } from '../../shared/pm/recovery'
 import { loginExpired, resumeInterrupted, wakeIncidents } from './pmRecovery'
 import { advanceTick } from './pmAdvance'
+import { sameTurn } from '../../shared/pm/move'
 import { forgetMemory } from './pmMemory'
 import { samplePeaks } from './pmPeaks'
 import { releaseIdle, reviveWorker, startQueuedRevive } from './pmRelease'
@@ -46,7 +47,7 @@ import { isRoomHold, isThrottleHold } from '../../shared/pm/placement'
 import { byBoardOrder } from '../../shared/pm/boardOrder'
 import { resumeTask } from './pmStop'
 import { isPaused, type Project } from '../../shared/pm/project'
-import { noteBack, noteStall } from './pmStall'
+import { noteStall, writeTurn } from './pmStall'
 import { asksTrust } from './coreScreen'
 import { askedQuestion } from './pmRead'
 import { promptText, readAsk, rewrapped, samePrompt } from './pmPermission'
@@ -374,7 +375,8 @@ export async function startHeld(deps: PmLaunchDeps, now = Date.now()) {
 
 // The worker fixing a failed step action (release.ts fixWatch): its quiet
 // time kept; stopped or ended without its report, the step is the user's again.
-async function noteFixWork(deps: PmLaunchDeps, task: Task, plan: PlannedStep[], run: Run, now: number): Promise<Task> {
+// Null, here and in noteHandedWork: the task moved on meanwhile (writeTurn).
+async function noteFixWork(deps: PmLaunchDeps, task: Task, plan: PlannedStep[], run: Run, now: number): Promise<Task | null> {
   if (!task.step || !retriesAction(plan, task.step)) return task
   let status: Parameters<typeof fixWatch>[2] = 'gone'
   if (run.terminal && run.state !== 'ended') {
@@ -384,7 +386,7 @@ async function noteFixWork(deps: PmLaunchDeps, task: Task, plan: PlannedStep[], 
   }
   const step = fixWatch(plan, task.step, status, now)
   if (!step) return task
-  return step.yourTurn ? deps.store.logTask({ ...task, step }, 'engine', step.yourTurn.badge) : deps.store.saveTask({ ...task, step })
+  return writeTurn(deps.store, task, x => ({ ...x, step }), step.yourTurn?.badge)
 }
 
 // The task's worker as this pass sees it; undefined: unknown (unread, still
@@ -408,23 +410,26 @@ async function workerNow(deps: PmLaunchDeps, run: Run): Promise<WorkerNow | unde
 // Work the engine handed the worker (handedWatch): its worker ended, started
 // again with it; it cannot be, the step says why it waits and the
 // coordinator is woken once (none: it is the user's).
-async function noteHandedWork(deps: PmLaunchDeps, task: Task, plan: PlannedStep[], run: Run, now: number): Promise<Task> {
+async function noteHandedWork(deps: PmLaunchDeps, task: Task, plan: PlannedStep[], run: Run, now: number): Promise<Task | null> {
   const s = task.step
   if (!s?.agent || task.state !== 'working' || s.done) return task
   const todo = handedWatch(plan, s, await workerNow(deps, run))
   if (!todo) return task
-  if ('back' in todo) return deps.store.logTask({ ...task, step: agentWaits(s, undefined) }, 'engine', `${s.agent.kind}: the worker is back on it`)
+  if ('back' in todo) return writeTurn(deps.store, task, x => ({ ...x, step: agentWaits(s, undefined) }), `${s.agent.kind}: the worker is back on it`)
   if ('waits' in todo) return handedWaits(deps, task, todo.waits, now)
   if (run.state !== 'ended') await deps.store.saveRun({ ...run, state: 'ended', endedBy: 'exit' })
   let hold: string | undefined
   await reviveWorker(deps, task.id, `${s.agent.kind}: its agent ended`, s.agent.text, h => { hold = h })
   const fresh = (await deps.store.task(task.id))!
-  if (isThrottleHold(hold)) return fresh
-  if (hold) return handedWaits(deps, fresh, hold, now)
+  // A throttled revival is queued in To do, not waiting on this turn.
+  if (hold) return !isThrottleHold(hold) && sameTurn(fresh, task) ? handedWaits(deps, fresh, hold, now) : null
   if (!fresh.step?.agent) return fresh
   // Started (or not: the task waits with why): never started again for this work.
-  const step = agentWaits(fresh.step, undefined)
-  return deps.store.saveTask({ ...fresh, step: { ...step, agent: { ...step.agent!, revived: now } } })
+  return deps.store.updateTask(task.id, (x) => {
+    if (x.step?.at !== s.at || x.step.agent?.kind !== s.agent!.kind || x.step.agent.head !== s.agent!.head) return null
+    const step = agentWaits(x.step, undefined)
+    return { ...x, step: { ...step, agent: { ...step.agent!, revived: now } } }
+  })
 }
 
 // The user's Start the worker on a merge that waits on it (board.ts mergeStuck), or
@@ -488,24 +493,27 @@ async function skipWake(deps: PmLaunchDeps, task: Task, why: string, now: number
 // worker again with it once the machine is back, and wakes only if that fails
 // (no coordinator to wake: the user's, as before). Waiting for room: no wake
 // either, until it has lasted 30 minutes (roomWakeDue), then once.
-async function handedWaits(deps: PmLaunchDeps, task: Task, why: string, now: number): Promise<Task> {
+async function handedWaits(deps: PmLaunchDeps, task: Task, why: string, now: number): Promise<Task | null> {
   const work = task.step!.agent!
   const room = isRoomHold(why)
   if (work.waits === why && !(room && roomWakeDue(work, now))) return task
   if (why === MACHINE_OFFLINE || why === MACHINE_PAUSED) {
     const n = await skipWake(deps, task, showIds(await deps.store.projects(), `${task.id} (${task.title}): ${work.kind} handed to its worker, which ${why.toLowerCase()}.`), now)
-    return deps.store.logTask({ ...task, step: agentWaits(task.step!, why, work.told ?? (n ? undefined : 'user'), now) }, 'engine', `${work.kind}: ${why}.${n ? ' No wake: the engine goes on once the machine is back.' : ' In Your turn.'}`)
+    return writeTurn(deps.store, task, x => ({ ...x, step: agentWaits(task.step!, why, work.told ?? (n ? undefined : 'user'), now) }), `${work.kind}: ${why}.${n ? ' No wake: the engine goes on once the machine is back.' : ' In Your turn.'}`)
   }
   const step = agentWaits(task.step!, why, work.told, now)
   if (room && !roomWakeDue(step.agent!, now)) {
     // Its numbers changed (free memory): saved, not logged again.
-    return work.waits && isRoomHold(work.waits) ? deps.store.saveTask({ ...task, step })
-      : deps.store.logTask({ ...task, step }, 'engine', `${work.kind}: ${why}. The coordinator is woken if that lasts 30 minutes.`)
+    return writeTurn(deps.store, task, x => ({ ...x, step }), work.waits && isRoomHold(work.waits) ? undefined
+      : `${work.kind}: ${why}. The coordinator is woken if that lasts 30 minutes.`)
   }
   const cannot = room ? 'which has waited 30 minutes for room on its machine' : 'which cannot do it'
   const told = work.told ?? ((await wakeCoordinators(deps, task, showIds(await deps.store.projects(), `${task.id} (${task.title}): ${work.kind} was handed to its worker, ${cannot}: ${why}. \`wherdr pm tell ${task.id} "<what to do>" --fix ${work.kind === 'catch-up' ? 'base' : 'ci'} --reason "<why>"\` starts it again with it.`), now)).length ? 'coordinator' : 'user')
   const woke = work.told ? '' : told === 'coordinator' ? ' Woke its coordinator.' : ' In Your turn.'
-  return deps.store.logTask({ ...task, step: agentWaits(task.step!, why, told, now) }, 'engine', `${work.kind}: ${why}.${woke}`)
+  const waits = { ...task, step: agentWaits(task.step!, why, told, now) }
+  // A wake sent is logged even on a task that moved on meanwhile, its step left as it is now.
+  const saved = await deps.store.updateTask(task.id, x => (sameTurn(x, task) ? { ...x, step: waits.step } : !work.told && told === 'coordinator' ? x : null), { by: 'engine', text: `${work.kind}: ${why}.${woke}` })
+  return saved && sameTurn(saved, waits) ? saved : null
 }
 
 // Keep the board busy (shared/pm/autopilot.ts busyNext): each project's next
@@ -549,24 +557,35 @@ export async function startNext(deps: PmLaunchDeps, now = Date.now()) {
 // Kept for the board: since when the agent holding the step sits idle while
 // the step waits for its report (pm/blocked.ts), also past its timeout. Unread
 // status: unchanged. Idle, then seen working, or a timeout in Your turn while it works: back to work (backToWork).
-export async function noteIdle(deps: PmLaunchDeps, task: Task, plan: PlannedStep[], runs: Run[], now: number): Promise<Task> {
+// Null, nothing written: the task moved on while its terminal was read (another step, run or state, or a
+// workflow saved with its step elsewhere), or `runs` is older than its agent: the reading or the plan is not its own.
+export async function noteIdle(deps: PmLaunchDeps, task: Task, plan: PlannedStep[], runs: Run[], now: number): Promise<Task | null> {
   const open = task.step?.yourTurn?.reason === 'timeout' ? { ...task, step: { ...task.step, yourTurn: undefined } } : task
   const step = awaitsHolder(open, plan) ? plan[task.step!.at] : undefined
   const holder = (step?.holder === 'worker' || step?.holder === 'reviewer') && taskRun(runs.filter(r => r.state !== 'ended' && r.terminal), task, step.holder)
+  // Its recorded agent started after `runs` was read, or had no terminal yet: never another run's reading in its place.
+  const recorded = runs.find(r => r.id === task.run)
+  if (step && task.run && (!recorded || (holder && recorded.role === holder.role && recorded.state !== 'ended' && recorded.id !== holder.id))) return null
   let idle: number | undefined
+  // On the task as it is now: what was written while its terminal was read stays.
+  const save = () => deps.store.updateTask(task.id, x => (sameTurn(x, task) ? { ...x, idle } : null))
   if (holder) {
     const st = await deps.call<{ status?: string | { state?: string } }>('terminal.get', { terminal: holder.terminal }, 3000).catch(() => null)
-    if (!st) return task
-    const s = typeof st.status === 'string' ? st.status : st.status?.state
-    idle = s === 'idle' || s === 'done' ? task.idle ?? now : undefined
+    const s = typeof st?.status === 'string' ? st.status : st?.status?.state
+    idle = !st ? task.idle : s === 'idle' || s === 'done' ? task.idle ?? now : undefined
     // A timeout in Your turn goes too when its agent is seen working, even if it was never seen idle
     // (the user wrote to it, the coordinator moved the task on, or the idle reading was lost meanwhile).
     if (s === 'working' && (task.idle !== undefined || task.step?.yourTurn?.reason === 'timeout')) {
-      const saved = await deps.store.saveTask({ ...task, idle })
-      return noteBack(deps.store, saved, plan, 'engine', `the ${step!.holder} is working again`, now)
+      const back = await deps.store.updateTask(task.id, x => (sameTurn(x, task) ? backToWork({ ...x, idle }, plan, now) ?? null : null),
+        { by: 'engine', text: `back to work: the ${step!.holder} is working again` })
+      return back ?? save()
     }
   }
-  return idle === task.idle ? task : deps.store.saveTask({ ...task, idle })
+  if (idle !== task.idle) return save()
+  if (!holder) return task
+  // The task as it is now goes on through the pass, which saves it whole; not when something was logged on it meanwhile.
+  const fresh = await deps.store.task(task.id)
+  return fresh && sameTurn(fresh, task) && JSON.stringify(fresh.log?.at(-1)) === JSON.stringify(task.log?.at(-1)) ? fresh : null
 }
 
 // doing: told each stage, for the log of a pass that outlasts its interval (server/plugins/pm.ts).
@@ -637,12 +656,18 @@ async function followTask(deps: PmLaunchDeps, task: Task, projects: Project[], r
   if (!run) { await noteCannotFollow(store, task, 'it has no worker run'); return }
   const plan = taskPlan(t, task, p)
   // Before the machine is reached: work handed to a worker on a machine gone offline says so.
-  task = await noteHandedWork(deps, task, plan, run, now)
+  const handed = await noteHandedWork(deps, task, plan, run, now)
+  if (!handed) return
+  task = handed
   let on: string | undefined
   try { on = runOn(deps, run) } catch (e) { await noteCannotFollow(store, task, `its machine: ${(e as Error).message}`); return }
   const sh = actionShell(deps, on)
-  task = await noteIdle(deps, task, plan, runs, now)
-  task = await noteFixWork(deps, task, plan, run, now)
+  const read = await noteIdle(deps, task, plan, runs, now)
+  // Moved on meanwhile: the next tick reads it again, with its plan.
+  if (!read) return
+  const fixing = await noteFixWork(deps, read, plan, run, now)
+  if (!fixing) return
+  task = fixing
   const facts: MechFacts = { task, plan, guards: taskGuards(t, task.type, hookGuards(task)), branch: run.branch, agentBusy: false, now }
   if (task.state === 'waiting' && task.waitKind === 'auth') {
     facts.loggedIn = (await exec(deps, on, `${PATH_SETUP}\n${LOGIN_SCRIPT}`, [run.program]).catch(() => null))?.code === 0
@@ -700,7 +725,9 @@ async function followTask(deps: PmLaunchDeps, task: Task, projects: Project[], r
   }
   if (await changed(deps, task)) return
   // A stall: the coordinator's wake, one nudge, then the user's (pmStall.ts).
-  facts.task = task = await noteStall(deps, task, plan, runs, run.worktree, sh, now).catch(() => task)
+  const stalled = await noteStall(deps, task, plan, runs, run.worktree, sh, now).catch(() => task)
+  if (!stalled) return
+  task = stalled
   facts.task = task = await noteCannotFollow(store, task)
   return { facts, run, sh }
 }
@@ -851,7 +878,9 @@ async function escalate(deps: PmLaunchDeps, task: Task, run: Run, now: number) {
   const down = await machineDown(deps, task, run)
   if (down) { await skipWake(deps, task, `${why} Not sent: it ${down.toLowerCase()}.`, now); return }
   const woken = await wakeCoordinators(deps, task, why, now)
-  await deps.store.logTask({ ...task, selfFix: { ...task.selfFix!, woke: now } }, 'engine', `gave up: ${why}${woken.length ? ` Woke ${woken.join(' and ')}.` : ''}`)
+  // The wake is logged on the task as it is now, its try noted as given up only while it is still this one.
+  const fix = task.selfFix!
+  await deps.store.updateTask(task.id, x => (x.selfFix?.step === fix.step && x.selfFix.block === fix.block ? { ...x, selfFix: { ...x.selfFix, woke: now } } : x), { by: 'engine', text: `gave up: ${why}${woken.length ? ` Woke ${woken.join(' and ')}.` : ''}` })
 }
 
 async function perform(deps: PmLaunchDeps, task: Task, run: Run, move: Move, f: MechFacts, sh: ReturnType<typeof actionShell>): Promise<string | null> {
