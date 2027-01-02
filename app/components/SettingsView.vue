@@ -204,6 +204,11 @@ const noticeItems = [
   { label: t('Compacted'), description: t('One line per notice. Click or tap the line to read the rest.'), value: 'compact' },
   { label: t('Expanded'), description: t('Show each notice in full.'), value: 'expanded' },
 ]
+const quotaStyle = quotaLayout
+const quotaLayoutItems = [
+  { label: t('Classic'), description: t('Show all quota windows in rows.'), value: 'classic' },
+  { label: t('Cards'), description: t('Show the weekly or monthly quota for each account.'), value: 'cards' },
+]
 const quotaMode = quotaDisplay
 const quotaItems = computed(() => [
   { label: t('Remaining'), description: t('What is left in each window, like Codex.'), value: 'left' },
@@ -489,6 +494,7 @@ onMounted(() => {
 
           <div data-ui-target="appearance.quotas" class="settings-group">
             <h3>{{ t('Quotas') }}</h3>
+            <SettingsChoice v-model="quotaStyle" :items="quotaLayoutItems" :label="t('Quota layout')" />
             <SettingsChoice v-model="quotaMode" :items="quotaItems" :label="t('Quotas')" />
             <p class="muted settings-hint">{{ t('The color always flags a nearly exhausted quota. Follows you on every device.') }}</p>
           </div>

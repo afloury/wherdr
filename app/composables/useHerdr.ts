@@ -92,6 +92,7 @@ watch(homeGroupBy, (v) => { if (v === 'status') ls.remove('homeGroupBy'); else l
 // Sorting of Ready (see shared/spaces.ts sortReady).
 export const readySort = syncedRef<ReadySort>('readySort', raw => ((READY_SORTS as readonly string[]).includes(raw || '') ? raw as ReadySort : 'herdr'), v => v)
 export const quotaDisplay = syncedRef<QuotaDisplay>('quotaDisplay', readQuotaDisplay, v => v)
+export const quotaLayout = syncedRef<'classic' | 'cards'>('quotaLayout', raw => raw === 'cards' ? 'cards' : 'classic', v => v)
 export const hiddenAgents = syncedRef<string[]>('hiddenAgents', readHiddenAgents, v => JSON.stringify(v), { deep: true })
 // Settings › Agents order: the first offered agent is the default everywhere.
 export const agentOrder = syncedRef<string[]>('agentOrder', readAgentOrder, v => JSON.stringify(v), { deep: true })

@@ -79,7 +79,8 @@ function ago(at: number) {
 </script>
 
 <template>
-  <section v-if="rows.length || api" class="quotas" :aria-label="t(quotaDisplay === 'used' ? 'Used quotas' : 'Remaining quotas')">
+  <QuotaCards v-if="quotaLayout === 'cards'" :rows="rows" :now="now" />
+  <section v-else-if="rows.length || api" class="quotas" :aria-label="t(quotaDisplay === 'used' ? 'Used quotas' : 'Remaining quotas')">
     <div v-if="api" class="quota-row quota-api" data-testid="quota-claude-api">
       <div class="quota-who" :title="kindLabel('claude')">
         <AgentAvatar agent="claude" />

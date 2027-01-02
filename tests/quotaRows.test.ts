@@ -7,7 +7,7 @@ import { hasCommands } from './helpers/commands'
 import type { Quotas } from '../shared/types'
 import { readClaude, mergeQuotas } from '../server/utils/quotas'
 import { localFs } from '../server/utils/fsx'
-import { claudeInstallCommand, claudeSetupOf, claudeSetupRows, claudeSuggestion, machineQuotaRows, quotaBlocks, quotaLeft, quotaRows, resetText, tabQuotaRows } from '../app/utils/quotas'
+import { claudeInstallCommand, claudeSetupOf, claudeSetupRows, claudeSuggestion, machineQuotaRows, quotaBlocks, quotaCardRows, quotaLeft, quotaRows, resetText, tabQuotaRows } from '../app/utils/quotas'
 
 // The install command passes settings.json to python3 (missing from node:22-alpine).
 const hasPython = hasCommands('python3')
@@ -83,6 +83,42 @@ describe('quota split (top / machines)', () => {
   it('remaining share: window reset since the reading = 100 %', () => {
     expect(quotaLeft(five(62.4), 1000)).toBe(38)
     expect(quotaLeft(five(62.4), 3000)).toBe(100)
+  })
+})
+
+describe('compact quota cards', () => {
+  const native = { five: five(60), week: null, at: 20 }
+  const reading = { five: null, week: { ...five(15), minutes: 10080 }, at: 30 }
+  it('shows the Google allowance when Gemini CLI is hidden, but not when omp is hidden', () => {
+    const month = { ...five(28), minutes: 43200 }
+    const q: Quotas = { claude: null, codex: null, omp: [{ agent: 'gemini', q: { five: null, week: null, month, at: 30 } }] }
+    expect(quotaRows(q, ['gemini'], 3000, 'cards').map(r => r.q.month)).toEqual([month])
+    expect(quotaRows(q, ['omp'], 3000, 'cards')).toEqual([])
+  })
+
+  it('cards merge selected accounts in provider order and omit short-only readings', () => {
+    const month = { ...five(22), minutes: 43200 }
+    const q: Quotas = {
+      claude: null, codex: reading,
+      claudeAccounts: [
+        { ...reading, key: 'claude:aaaa1111', machines: [{ key: '', label: 'Local' }, { key: 'b', label: 'Laptop' }] },
+        { ...native, key: 'claude:bbbb2222', machines: [{ key: 'c', label: 'Desktop' }] },
+      ],
+      omp: [
+        { agent: 'gemini', q: { five: null, week: null, month, at: 30 } },
+        { agent: 'glm', q: { ...reading, month } },
+        { agent: 'claude', account: 'claude:aaaa1111', q: { ...reading, at: 40 } },
+      ],
+    }
+    const cards = (keys: string[], hidden: string[] = []) => quotaCardRows(quotaRows(q, hidden, 3000, 'cards'),
+      keys.map(key => ({ quotas: machineQuotaRows(q, key, hidden) }))).map(r => [r.agent, r.q.at])
+    const expected = [['claude', 40], ['codex', 30], ['glm', 30], ['gemini', 30]]
+    expect(cards([''])).toEqual(expected)
+    expect(cards(['', 'b', 'c'])).toEqual(expected)
+    expect(cards(['c'])).toEqual(expected.slice(1))
+    expect(cards([''], ['claude'])).toEqual(expected.slice(1))
+    expect(cards([''], ['omp'])).toEqual([['claude', 30], ['codex', 30]])
+    expect(quotaRows(q).map(r => r.agent)).toEqual(['codex', 'glm'])
   })
 })
 

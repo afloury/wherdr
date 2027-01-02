@@ -12,7 +12,7 @@ import installer from '../../scripts/install-claude-statusline.sh?raw'
 
 // `account`, `name`: the account key and the user's name for it (machine rows).
 // `omp`: this reading comes from omp.
-export interface QuotaRow { key: string, agent: 'claude' | 'codex' | 'glm', q: Quota, account?: string, name?: string, omp?: boolean }
+export interface QuotaRow { key: string, agent: 'claude' | 'codex' | 'glm' | 'gemini', q: Quota, account?: string, name?: string, omp?: boolean }
 
 type OmpQuota = NonNullable<Quotas['omp']>[number]
 // A native row takes the whole verified reading only when strictly newer.
@@ -48,7 +48,7 @@ export function claudeApiShown(q: Quotas | null, key: string | null, hidden: rea
 }
 
 // Rows at the top of the home screen.
-export function quotaRows(q: Quotas | null, hidden: readonly string[] = [], now = Date.now()): QuotaRow[] {
+export function quotaRows(q: Quotas | null, hidden: readonly string[] = [], now = Date.now(), layout: 'classic' | 'cards' = 'classic'): QuotaRow[] {
   if (!q) return []
   const rows: QuotaRow[] = []
   const omp = q.omp && !hidden.includes('omp') ? q.omp : undefined
@@ -57,7 +57,7 @@ export function quotaRows(q: Quotas | null, hidden: readonly string[] = [], now 
   if (q.claude && !hidden.includes('claude') && !claudeSplit(q)) rows.push(newest({ key: 'claude', agent: 'claude', q: q.claude }, account('claude'), omp, now))
   if (q.codex && !hidden.includes('codex') && !((q.codexAccounts?.length || 0) > 0)) rows.push(newest({ key: 'codex', agent: 'codex', q: q.codex }, account('codex'), omp, now))
   omp?.forEach((o, i) => {
-    if (!o.account && !hidden.includes(o.agent)) rows.push({ key: `omp:${o.agent}:${i}`, agent: o.agent, q: o.q, omp: true })
+    if (!o.account && (o.agent === 'gemini' ? layout === 'cards' : !hidden.includes(o.agent))) rows.push({ key: `omp:${o.agent}:${i}`, agent: o.agent, q: o.q, omp: true })
   })
   return rows
 }
@@ -105,12 +105,28 @@ export function quotaBlocks(machines: readonly { key: string, name: string, quot
   return blocks.sort((a, b) => codexOnly(a) - codexOnly(b))
 }
 
+const order = { claude: 0, codex: 1, glm: 2, gemini: 3 }
+
 // A machine bar tab showing one machine: the shared rows and that machine's
 // own rows together, Claude first, then Codex.
 export function tabQuotaRows(top: readonly QuotaRow[], machine: readonly QuotaRow[]): QuotaRow[] {
   const rows = [...top, ...machine]
-  const order = { claude: 0, codex: 1, glm: 2 }
   return rows.sort((a, b) => order[a.agent] - order[b.agent])
+}
+
+// Cards span all selected machines, with no machine headers. Only a known
+// account (or the same machine row in multiple sessions) can be merged.
+export function quotaCardRows(top: readonly QuotaRow[], machines: readonly { quotas: readonly QuotaRow[] }[]): QuotaRow[] {
+  const rows = new Map<string, QuotaRow>()
+  function add(row: QuotaRow) {
+    const key = row.account ?? row.key
+    const current = rows.get(key)
+    if (!current || current.q.at < row.q.at) rows.set(key, row)
+  }
+  for (const row of top) add(row)
+  for (const machine of machines) for (const row of machine.quotas) add(row)
+  return [...rows.values()].filter(r => r.q.week ?? r.q.month)
+    .sort((a, b) => order[a.agent] - order[b.agent])
 }
 
 // Claude quota status line of a machine (key '' = local), as the server read it.
@@ -164,6 +180,41 @@ export { STALE_MS }
 export const windowStale = (w: QuotaWindow, at: number, now: number) =>
   Boolean(w.resetsAt && w.resetsAt <= now) || (w.minutes > 0 && now - at > w.minutes * 60000) || (w.used >= 100 && now - at > STALE_MS)
 
+export function quotaKnown(q: Quota, now: number) {
+  const w = q.week ?? q.month
+  return !!w && !w.fresh && now - q.at <= STALE_MS && !windowStale(w, q.at, now)
+}
+
+// Period ending at the reported reset, in days.
+export function quotaPeriodDays(w: QuotaWindow, period: 'week' | 'month'): number {
+  if (period === 'month' && w.resetsAt && (!w.minutes || w.minutes === 43200)) {
+    // ompQuotas substitutes 30 days when Gemini omits the duration. Count back
+    // one UTC calendar month, clamping the reset day to the previous month's end.
+    const start = new Date(w.resetsAt)
+    const day = start.getUTCDate()
+    start.setUTCDate(0)
+    start.setUTCDate(Math.min(day, start.getUTCDate()))
+    return (w.resetsAt - start.getTime()) / 86_400_000
+  }
+  return w.minutes / 1440 || (period === 'week' ? 7 : 0)
+}
+
+export function quotaPeriodPassed(w: QuotaWindow, now: number, period: 'week' | 'month'): number | null {
+  if (!w.resetsAt) return null
+  const duration = quotaPeriodDays(w, period) * 86_400_000
+  if (!(duration > 0)) return null
+  return Math.max(0, Math.min(100, (1 - (w.resetsAt - now) / duration) * 100))
+}
+
+// Spend the remaining share evenly until reset. A partial last day can
+// spend only what remains. Keep tiny positive budgets for the "<1%" label.
+export function quotaDailyBudget(w: QuotaWindow, at: number, now: number): number | null {
+  if (!w.resetsAt || w.fresh || now - at > STALE_MS || windowStale(w, at, now)) return null
+  const days = Math.max(1, (w.resetsAt - now) / 86_400_000)
+  const daily = Math.max(0, 100 - w.used) / days
+  return Math.round(daily) || daily
+}
+
 // "120 credits", "unlimited credits", "credits" (no balance given).
 export const creditsText = (c: QuotaCredits) =>
   c.unlimited ? 'unlimited credits' : c.balance === null ? 'credits' : `${c.balance.toLocaleString('en-US', { maximumFractionDigits: 2 })} credits`
@@ -171,11 +222,18 @@ export const creditsText = (c: QuotaCredits) =>
 // Reset time: the time alone within the next 24 h (even the
 // next day: "00:00" and not "Sun 00:00", which looks like the weekly one),
 // with the day beyond that. `null`: already reset; '': unknown.
-export function resetText(w: QuotaWindow, now: number, locale: string): string | null {
+export function resetText(w: QuotaWindow, now: number, locale: string, style: 'full' | 'card' = 'full'): string | null {
   if (!w.resetsAt) return ''
   if (w.resetsAt <= now) return null
   const d = new Date(w.resetsAt)
   const time = d.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })
+  if (style === 'card') {
+    const day = (date: Date) => Date.UTC(date.getFullYear(), date.getMonth(), date.getDate())
+    const days = (day(d) - day(new Date(now))) / 86400000
+    if (!days) return time
+    const date = d.toLocaleDateString(locale, days >= 7 ? { month: 'short', day: 'numeric' } : { weekday: 'short' })
+    return `${date} ${time}`
+  }
   return w.resetsAt - now < 86400000 ? time : `${d.toLocaleDateString(locale, { weekday: 'short' })} ${time}`
 }
 

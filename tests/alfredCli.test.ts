@@ -336,6 +336,17 @@ describe('runAlfredCommand', () => {
     await expect(run('project', 'add', 'OUT', '--machine', '', '--path', '/opt/x')).rejects.toThrow('path: a folder inside the home folder')
   })
 
+  it('proposes quota cards under Appearance › Quotas without changing the percentage mode', async () => {
+    const settingsFile = path.join(dir, 'settings.json')
+    await patchSettings({ quotaDisplay: 'used' }, { file: settingsFile })
+    await store.saveCoordinator({ ...(await store.coordinator(MAIN))!, turn: { kind: 'user', at: Date.now(), said: 'show quota cards' } })
+    await run('setting', 'set', 'quotaLayout', 'cards', '--propose')
+    const card = (await store.coordinator(MAIN))!.cards![0]!
+    expect(card).toMatchObject({ label: 'Appearance › Quotas', setting: { target: 'appearance.quotas' } })
+    await actOnCard({ store, settingsFile } as never, card.id, undefined)
+    expect(await readSettings(settingsFile)).toMatchObject({ quotaLayout: 'cards', quotaDisplay: 'used' })
+  })
+
   it('proposes a setting as a card the user applies or cancels, only in the user\'s turn', async () => {
     const turn = async (kind: 'user' | 'wake') => store.saveCoordinator({ ...(await store.coordinator(MAIN))!, turn: { kind, at: Date.now(), said: 'type the replies slower' } })
     expect(await run('setting', 'set', 'typewriterSpeed', 'slow')).toMatchObject({ dryRun: true, change: ['setting typewriterSpeed: (default) → "slow"'] })

@@ -344,6 +344,39 @@ it('points at a target: opens its tab, highlights it until a click, and says so 
   } finally { w.unmount() }
 })
 
+it('Appearance: quota layout syncs independently of the percentage shown', async () => {
+  const saved = { quotaLayout: localStorage.getItem('quotaLayout'), quotaDisplay: localStorage.getItem('quotaDisplay') }
+  settingsSync.receive({ quotaLayout: null, quotaDisplay: 'used' })
+  const posts: { settings: SettingsPatch }[] = []
+  const unregister = registerEndpoint('/api/settings', {
+    method: 'POST',
+    handler: async (e) => {
+      posts.push(await readBody(e))
+      return { settings: cleanSettings(Object.fromEntries(SYNCED_SETTINGS.map(k => [k, localStorage.getItem(k)]))) }
+    },
+  })
+  const w = await mountSuspended(SettingsView, { route: '/settings?section=appearance', global })
+  try {
+    const group = w.get('[data-ui-target="appearance.quotas"]')
+    const selected = () => group.findAll('[data-value][data-state="on"]').map(b => b.text())
+    expect(selected()).toEqual(['Classic', 'Used'])
+    await group.get('[data-value="cards"]').trigger('click')
+    expect(selected()).toEqual(['Cards', 'Used'])
+    expect(await settingsSync.flush()).toBe(true)
+    expect(posts.pop()!.settings).toMatchObject({ quotaLayout: 'cards' })
+    settingsSync.receive({ quotaDisplay: 'left' })
+    await nextTick()
+    expect(selected()).toEqual(['Cards', 'Remaining'])
+    settingsSync.receive({ quotaLayout: 'unknown' })
+    await nextTick()
+    expect(selected()).toEqual(['Classic', 'Remaining'])
+  } finally {
+    w.unmount()
+    settingsSync.receive(saved)
+    unregister()
+  }
+})
+
 it('Appearance: a long custom theme name sits beside its Edit button, ellipsized with the full name in a title', async () => {
   const label = 'My very long custom theme name'
   customThemes.value = [{ ...themeById('gruvbox')!, id: 'custom-long', label, group: 'custom' }]

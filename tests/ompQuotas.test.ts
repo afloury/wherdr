@@ -55,6 +55,36 @@ it('keeps only account windows and a fingerprint, never raw account data', async
   ])
 })
 
+it('reads only the Gemini monthly allowance, without account or model details', async () => {
+  stop = startOmpQuotas()
+  await vi.advanceTimersByTimeAsync(0)
+  const monthly = { id: 'monthly', amount: { usedFraction: 0.375 }, window: { resetsAt: 9000 }, modelUsages: [{ share: 0.8 }] }
+  execFile.mock.lastCall![3](null, JSON.stringify({ reports: [
+    report('google-ai-ultra', [limit('daily', 86400000), monthly]),
+    report('google', [monthly]),
+    report('google-ai-ultra', [{ ...monthly, amount: { usedFraction: 'unknown' } }, limit('monthly', 0)]),
+  ] }))
+  expect(ompReadings()).toEqual([
+    { agent: 'gemini', fingerprint: null, q: { at: 100, five: null, week: null, month: { used: 37.5, resetsAt: 9000, minutes: 43200 } } },
+  ])
+})
+
+it('keeps Gemini through failed or malformed checks but drops it on sign-out', async () => {
+  stop = startOmpQuotas()
+  await vi.advanceTimersByTimeAsync(0)
+  execFile.mock.lastCall![3](null, JSON.stringify({ reports: [
+    report('google-ai-ultra', [{ id: 'monthly', amount: { usedFraction: 0 }, window: { id: 'monthly' } }]),
+  ] }))
+  vi.advanceTimersByTime(600000)
+  execFile.mock.lastCall![3](new Error('timeout'))
+  vi.advanceTimersByTime(600000)
+  execFile.mock.lastCall![3](null, '{}')
+  expect(ompReadings()[0]?.q.month).toEqual({ used: 0, resetsAt: null, minutes: 43200 })
+  vi.advanceTimersByTime(600000)
+  execFile.mock.lastCall![3](null, '{"reports":[]}')
+  expect(ompReadings()).toEqual([])
+})
+
 it('retains each account across failures and older readings without mixing windows', async () => {
   stop = startOmpQuotas()
   await vi.advanceTimersByTimeAsync(0)
