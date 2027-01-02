@@ -59,8 +59,26 @@ export async function releaseIdle(deps: PmLaunchDeps, now = Date.now()) {
     idle.set(task.id, since)
     const due = releaseDue(since, now, talkOf(mine.map(r => r.terminal), now), mine.some(r => roomWanted(tasks, r.machine)), releaseIdleMs(limit))
     if (!due) continue
-    // Committed work is never left unpushed: pushed first, or its agents stay (tried again once idle for the limit again).
     const worker = taskWorker(mine, task)
+    const idleLimit = limit ?? DEFAULT_RELEASE_IDLE_MIN
+    if (worker && task.state === 'working' && task.step?.yourTurn?.reason === 'user' &&
+      terminals.some(t => t.address === worker.terminal && t.state !== 'finished')) {
+      const { task: fresh, plan } = await load(deps, task.id)
+      const { at, since } = task.step
+      // Approval or send-back may have moved the task while we read the workflow.
+      if (fresh.state !== 'working' || !waitsForUser(fresh) || fresh.step?.yourTurn?.reason !== 'user' ||
+        fresh.step.at !== at || fresh.step.since !== since) {
+        idle.delete(task.id)
+        continue
+      }
+      if (plan[at]?.keepWorker) {
+        idle.delete(task.id)
+        if (mine.some(r => r.role === 'reviewer'))
+          await endAgents(deps, fresh, 'released', ' to free memory', { idleLimit, keepWorker: true })
+        continue
+      }
+    }
+    // Committed work is never left unpushed: pushed first, or its agents stay (tried again once idle for the limit again).
     const push = worker ? await pushLeft(deps, worker) : {}
     if (push.error) {
       idle.set(task.id, now)
@@ -73,7 +91,7 @@ export async function releaseIdle(deps: PmLaunchDeps, now = Date.now()) {
     if (push.pushed) task = await store.logTask(task, 'engine', 'pushed the branch\'s unpushed commits before releasing its agents')
     const cut = due === 'cut' ? ', the 30 minutes kept after your last message cut short: a task waiting to start needs the memory' : ''
     const t = await store.logTask(task, 'engine', `released its agents: idle for ${releaseIdleText(limit)} while the task waits ${waitsInQueue(task) && !waitsForUser(task) ? 'in the merge queue' : 'for you'}${cut}; they start again when it needs them, or when you open the worker's conversation`)
-    await endAgents(deps, t, 'released', ' to free memory', { idleLimit: limit ?? DEFAULT_RELEASE_IDLE_MIN })
+    await endAgents(deps, t, 'released', ' to free memory', { idleLimit })
     released.push(task.id)
   }
   return released

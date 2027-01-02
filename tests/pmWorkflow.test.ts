@@ -36,6 +36,19 @@ describe('validateTemplate', () => {
     expect(validateTemplate(template())).toEqual([])
   })
 
+  it('accepts keepWorker only as a boolean on a manual user step', () => {
+    const errors = (step: object) => paths(validateTemplate({
+      id: 'feedback', taskTypes: { simple: { steps: [
+        { id: 'draft', holder: 'worker', ends: 'report' },
+        { id: 'signoff', ends: 'user', keepWorker: true, ...step },
+      ] } },
+    }))
+    expect(errors({})).toEqual([])
+    expect(errors({ holder: 'none', keepWorker: false })).toEqual([])
+    for (const step of [{ keepWorker: 'false' }, { ends: 'report', holder: 'worker' }, { holder: 'reviewer' }, { action: { kind: 'git.land' } }])
+      expect(errors(step)).toEqual(['taskTypes.simple.steps[1].keepWorker'])
+  })
+
   it('points at each field at fault', () => {
     const t = template() as any
     const steps = t.taskTypes.simple.steps

@@ -57,6 +57,7 @@ export interface Step {
   instructions?: string
   ends?: End // none: the step waits to start (to do) or is the last one (done)
   userLabel?: string // button text for ends: user
+  keepWorker?: boolean // manual user step: keep the worker until the user decides
   badge?: string // what the user has to do, shown on the card in Your turn
   evidence?: Evidence[]
   screenshots?: ShotMode // with evidence screenshots, defaults to 'after'
@@ -297,7 +298,7 @@ export function checkPrefs(p: unknown, path: string, errs: WorkflowError[], name
 }
 const AGENT_PREFS = ['agent', 'reviewAgent', 'fallbackAgent', 'reviewFallbackAgent']
 
-const STEP_KEYS = ['id', 'column', 'holder', 'instructions', 'ends', 'userLabel', 'badge', 'evidence', 'screenshots', 'recheck', 'timeout', 'sendBack', 'rounds', 'allowNoChange', 'action']
+const STEP_KEYS = ['id', 'column', 'holder', 'instructions', 'ends', 'userLabel', 'keepWorker', 'badge', 'evidence', 'screenshots', 'recheck', 'timeout', 'sendBack', 'rounds', 'allowNoChange', 'action']
 
 function checkStep(s: unknown, path: string, earlier: string[], errs: WorkflowError[]) {
   const err = (field: string, message: string) => errs.push({ path: field ? `${path}.${field}` : path, message })
@@ -309,6 +310,10 @@ function checkStep(s: unknown, path: string, earlier: string[], errs: WorkflowEr
   if (s.holder !== undefined && !HOLDERS.includes(s.holder as Holder)) err('holder', `must be one of ${HOLDERS.join(', ')}`)
   if (s.ends !== undefined && !ENDS.includes(s.ends as End)) err('ends', `must be one of ${ENDS.join(', ')}`)
   const agent = s.holder !== undefined && s.holder !== 'none'
+  if (s.keepWorker !== undefined) {
+    if (typeof s.keepWorker !== 'boolean') err('keepWorker', 'must be true or false')
+    else if (s.ends !== 'user' || agent || s.action !== undefined) err('keepWorker', 'only for a user step without an agent or action')
+  }
   if ((s.ends === 'report' || s.ends === 'verdict') && !agent) err('holder', `an agent must hold a step that ends with ${s.ends}`)
   if (s.evidence !== undefined && !(Array.isArray(s.evidence) && s.evidence.every(e => EVIDENCE.includes(e))))
     err('evidence', `must be a list of ${EVIDENCE.join(', ')}`)
