@@ -1,5 +1,7 @@
 // The board's data, and the user's button on a step that waits for them.
-import { boardColumns, cardOf, shownTexts, unseenMerge, type Board, type BoardMachine, type BoardProject, type Card } from '../../shared/pm/board'
+import { boardColumns, cardOf, goesWhenDone, shownTexts, unseenMerge, type Board, type BoardMachine, type BoardProject, type Card, type Waiter } from '../../shared/pm/board'
+import { afterIds, mergeAfterIds } from '../../shared/pm/advance'
+import { parseStatusBlock, prView } from '../../shared/statusBlock'
 import { SUMMARY_VERSION, summaryCard, summaryProject, type BoardSummary, type SummaryCards } from '../../shared/pm/boardSummary'
 import { initialState, landsOnYes, onEvent, planSteps, reviewedCommit, reworkSince, staleStep, stepSeen, waitsToMerge, type PlannedStep, type StepEvent } from '../../shared/pm/steps'
 import { endsMerged, taskGuards, type ActionResult } from '../../shared/pm/actions'
@@ -149,6 +151,29 @@ export async function boardSummary(store: PmStore, known: MachineInfo[] = [], na
     cards: (await listedCards(store, boardTasks(all).filter(t => !part || (part === 'done') === !!t.step?.done), known)).map(c => summaryCard(c, on)),
     archived: archivedPer(all),
   }
+}
+
+// Mark done needs only the dependency graph, in the same order as the board.
+export async function waitingForTask(store: Pick<PmStore, 'tasks'>, id: string) {
+  const tasks = boardTasks(boardOrder(await store.tasks()))
+  return goesWhenDone(id, tasks.map((t): Waiter => ({
+    id: t.id, phase: t.step?.done ? 'done' : 'todo', state: t.step, stopped: t.stopped,
+    after: t.after ? afterIds(t) : undefined, mergeAfter: t.mergeAfter ? mergeAfterIds(t) : undefined,
+  })))
+}
+
+// PR numbers are project-local. Build only candidate cards; prView picks the first exact match.
+export async function prStatus(store: PmStore, arg: string) {
+  const refs = parseStatusBlock(`status pr:${arg}`)
+  if (refs?.length !== 1 || refs[0]!.arg !== arg) return null
+  const [key, number] = arg.split('#') as [string, string]
+  const project = projectOf(await store.projects(), key)?.key ?? key.toUpperCase()
+  const needle = `/${number}`
+  const matches = (await store.tasks()).filter(t => t.project === project && !t.archived && (
+    t.links?.some(l => l.url.includes(needle)) || Object.values(t.step?.proofs ?? {}).some(p => p.link?.includes(needle))))
+  if (!matches.length) return null
+  const view = prView(await cardsOf(store, boardTasks(boardOrder(matches)), []), `${project}#${number}`)
+  return view && { ...view, title: `PR ${arg.toUpperCase()}` }
 }
 
 // GET /api/pm/archived: the archived tasks of these projects (all when none
