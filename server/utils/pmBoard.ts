@@ -6,7 +6,7 @@ import { endsMerged, taskGuards, type ActionResult } from '../../shared/pm/actio
 import type { MergeBy, Template } from '../../shared/pm/workflow'
 import { addShot, isImage, needsShots, POINTED_SHOTS, SEND_BACK_SHOTS, SEND_BACK_SHOTS_TEXT, SHOT_FILE_RE, SHOT_TOKEN_HEADER, SHOT_TYPES, shotUrl, type Shot } from '../../shared/pm/shots'
 import { randomUUID, timingSafeEqual } from 'node:crypto'
-import { hookGuards, linkedMerge, taskPlan, type Run, type Task } from '../../shared/pm/run'
+import { hookGuards, linkedMerge, startBase, taskPlan, type Run, type Task } from '../../shared/pm/run'
 import { taskWorker } from '../../shared/pm/attempts'
 import { waitedOn } from '../../shared/pm/stop'
 import { boardOrder } from '../../shared/pm/boardOrder'
@@ -320,7 +320,7 @@ async function stepActionOf(deps: CoreAdminDeps & { store: PmStore }, task: Task
     let result: ActionResult = run
       ? await runAction({ store, sh: actionShell(deps, runOn(deps, run), actBy === 'user' ? 'user' : undefined), limited: (until, long) => limitedFor(store, held, task.id, until, long).catch(() => {}) }, {
           task, shown: shownTaskId(p ? [p] : [], task.id), ...messageOf(p, task), step: act.step, attempt: act.attempt, action: act.action, by: actBy, guards: taskGuards(t, task.type, hookGuards(task)), worktree: run.worktree, branch: run.branch,
-          pr: linkedMerge(plan, cur), reviewed: reviewedCommit(plan, state), ...(approved && approvedAt ? { approved: approvedAt } : {}),
+          taskBase: startBase(t, task, p).base, pr: linkedMerge(plan, cur), reviewed: reviewedCommit(plan, state), ...(approved && approvedAt ? { approved: approvedAt } : {}),
           halted: async () => endedMeanwhile(await store.task(task.id)),
         }).catch((e: Error) => ({ ok: false, error: thrownReason(e) }))
       : { ok: false, error: 'No worktree: the task never started' }
@@ -340,13 +340,13 @@ async function stepActionOf(deps: CoreAdminDeps & { store: PmStore }, task: Task
     if (result.ok && early.length) result = { ...result, note: [result.note, `merged before ${early.join(', ')} ${early.length > 1 ? 'were' : 'was'} done: the merge order (merge after) was not kept`].filter(Boolean).join('. ') }
     const evidence = { ...(result.link ? { link: result.link } : {}), ...(result.commit ? { commit: result.commit } : {}), ...(result.report ? { report: result.report } : {}) }
     const catchUp = result.catchUp && result.commit ? { catchUp: { base: result.catchUp, head: result.commit } } : {}
-    const back = onEvent(plan, state, { kind: 'action-result', ok: result.ok, ...(result.later ? { later: true } : {}), ...(result.detail ? { detail: result.detail } : {}), ...(result.error ? { error: result.error } : {}), ...(result.toAgent ? { toAgent: true } : {}), by: actBy, ...(result.review ? { review: result.review } : {}), ...(result.unapproved ? { unapproved: result.unapproved } : {}), ...catchUp, evidence }, Date.now())
+    const back = onEvent(plan, state, { kind: 'action-result', ok: result.ok, ...(result.nothingToMerge ? { nothingToMerge: result.nothingToMerge } : {}), ...(result.later ? { later: true } : {}), ...(result.detail ? { detail: result.detail } : {}), ...(result.error ? { error: result.error } : {}), ...(result.toAgent ? { toAgent: true } : {}), by: actBy, ...(result.review ? { review: result.review } : {}), ...(result.unapproved ? { unapproved: result.unapproved } : {}), ...catchUp, evidence }, Date.now())
     state = { ...back.state, limited: undefined } // a long rate limit said on the card is over
     mergedInto = result.ok ? result.base : undefined
     // Try again on a failed action: its result in the log, even when it fails the same way.
     if (by === 'user' && cur.yourTurn?.reason === 'action') await store.logTask({ ...(await fresh()), step: state }, 'user', `${act.step}: tried again: ${result.ok ? 'done' : result.error ?? 'failed'}`)
     const log = back.effects.find(e => e.kind === 'log')
-    const auto = result.ok && approved && by === 'engine' ? `${landing ? 'landed' : 'merged'} by itself, as the user approved` : undefined
+    const auto = result.ok && !result.nothingToMerge && approved && by === 'engine' ? `${landing ? 'landed' : 'merged'} by itself, as the user approved` : undefined
     // A failed action always says why in the log, not only on the card.
     // A merge's wait past its limit (later, no longer acting) says why too.
     const failed = result.ok || (result.later && state.acting) ? '' : state.yourTurn?.error || result.error || `${act.action.kind} failed`
@@ -361,7 +361,7 @@ async function stepActionOf(deps: CoreAdminDeps & { store: PmStore }, task: Task
         : pressed ? await store.logTask({ ...(await fresh()), step: state }, 'user', pressed)
           : await store.saveTask({ ...(await fresh()), step: state })
     // Merged (by the engine, or on the Git host and confirmed): the task's remote branch goes, when safe.
-    const merged = result.ok && run && endsMerged(act.action.kind)
+    const merged = result.ok && !result.nothingToMerge && run && endsMerged(act.action.kind)
     const gone = merged && await dropMergedBranch(actionShell(deps, runOn(deps, run)), {
       worktree: run.worktree, branch: run.branch, guards: taskGuards(t, task.type, hookGuards(task)), bases: [p.base, act.action.target, act.action.base, t.taskTypes[task.type]?.start], on: p.deleteBranch !== false,
     }).catch((e: Error) => `kept the remote branch ${run.branch}: ${e.message}`)

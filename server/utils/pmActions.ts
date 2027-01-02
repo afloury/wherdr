@@ -35,6 +35,7 @@ export interface ActionJob {
   guards: ResolvedGuards
   worktree: string
   branch: string
+  taskBase?: string // compare against origin's default branch when unset
   pr?: string // github.merge: the PR its worker linked, when no github.pr step opened it (run.ts linkedMerge)
   allowed?: string[] // protected branches the task already reached through you
   reviewed?: string // a PR merge, a landing on a kept press: the commit the last review passed
@@ -146,9 +147,10 @@ async function runOnce(deps: ActionDeps, job: ActionJob, id: string): Promise<Ac
   const { store } = deps
   const base = { id, task: job.task.id, step: job.step, action: job.action }
   const last = await store.receipt(id)
-  if (last?.state === 'done') return last.result!
-  // A merge that waited for its checks or GitHub's lag: this pass looks again, as new.
-  const prev = last?.state === 'later' ? undefined : last
+  // A crash before advancing the step can leave new work behind. An empty
+  // branch, unlike a completed merge, must be checked again on replay.
+  if (last?.state === 'done' && !last.result?.nothingToMerge) return last.result!
+  const prev = last?.state === 'later' || last?.result?.nothingToMerge ? undefined : last
   if (last?.by) job = { ...job, by: last.by }
   const merge = isPrMerge(job.action.kind)
   const resumes = prev ? (prev.resumes ?? 0) + 1 : 0
@@ -176,7 +178,7 @@ async function runOnce(deps: ActionDeps, job: ActionJob, id: string): Promise<Ac
   try { return await finish(await running) } finally { merging.delete(running) }
 
   async function finish({ reached, ...result }: Done) {
-    if (result.ok) {
+    if (result.ok && !result.nothingToMerge) {
       const alert = await leakAlert(deps, job, result, reached ?? []).catch(() => undefined)
       if (alert) result = { ...result, alert: [result.alert, alert].filter(Boolean).join('. ') }
     }
@@ -215,6 +217,26 @@ async function run(deps: ActionDeps, script: string, args: string[], input?: str
       if (await halted?.()) return null
     }
   } finally { if (said) await deps.limited?.(undefined) }
+}
+
+// Called only after a successful PR lookup found no matching open or merged
+// PR. The mechanic probes once, the action uses its usual transient retries.
+export async function nothingToMerge(sh: Shell, worktree: string, branch: string, taskBase: string | undefined): Promise<ActionResult> {
+  const closed = await sh(SCRIPT.prClosed, [worktree, branch])
+  if (closed.code !== 0) return mergeCheckFailed(closed, 'could not check closed PRs')
+  const url = lastLine(closed.out)
+  if (url) return { ok: false, error: `merge: the PR was closed without being merged (${url}): reopen it, or open a new one` }
+  return emptyBranch(sh, worktree, branch, taskBase)
+}
+
+function mergeCheckFailed(r: ShellResult, why: string): ActionResult {
+  return { ok: false, error: `merge: ${r.code === null ? `${why}: timed out` : whyFailed(errorText(r)) || why}` }
+}
+
+async function emptyBranch(sh: Shell, worktree: string, branch: string, taskBase: string | undefined): Promise<ActionResult> {
+  const r = await sh(SCRIPT.emptyBranch, [worktree, branch, taskBase ?? ''])
+  if (r.code !== 0 || lastLine(r.out) !== 'empty') return mergeCheckFailed(r, 'could not verify the task branch')
+  return { ok: true, nothingToMerge: `${branch} has no commits beyond origin/${taskBase || 'HEAD'} and no PR of its own` }
 }
 
 // reached: the protected branch a guarded merge put the commit on.
@@ -257,8 +279,12 @@ async function perform(deps: ActionDeps, job: ActionJob, resumed = false): Promi
     }
     case 'github.pr': {
       const r = await run(deps, SCRIPT.pr, [wt, branch, a.base!, `${job.shown ?? job.task.id}: ${job.task.title}`], job.task.description || job.task.title)
-      if (r.code !== 0) return fail(r)
       const moved = /^branch (\S+)$/m.exec(r.out)?.[1]
+      if (r.code === CODE.CHECK_EMPTY) {
+        const empty = await nothingToMerge((sc, ar) => run(deps, sc, ar), wt, moved ?? branch, a.base)
+        return empty.ok && moved ? { ...empty, branch: moved } : empty
+      }
+      if (r.code !== 0) return fail(r)
       return { ok: true, link: lastLine(r.out), ...(moved ? { branch: moved, note: `${branch} already had a merged PR: its later commits go on ${moved}` } : {}) }
     }
     case 'github.merge': {
@@ -284,11 +310,7 @@ async function perform(deps: ActionDeps, job: ActionJob, resumed = false): Promi
         // a protected branch merged outside your gesture still raises the alert.
         if (pr?.merged) {
           const reached = mayMerge(job.guards, pr.baseRefName, job.by) ? [pr.baseRefName] : []
-          if (!pr.stray) return { ok: true, link: pr.url, commit: head.trim(), base: pr.baseRefName, reached, note: resumed ? 'merged before the restart' : 'already merged on GitHub' }
-          // Merged at a head without the task's commit: what GitHub merged is recorded, and what it left out is said.
-          const h = head.trim().slice(0, 7), m = pr.headRefOid.slice(0, 7)
-          return { ok: true, link: pr.url, commit: pr.headRefOid, base: pr.baseRefName, reached, note: `already merged on GitHub at ${m}, without the task's commit ${h}`,
-            alert: `${job.task.id}'s commit ${h} was not merged: its PR was merged on GitHub at ${m} without it. Its later commits need a new branch` }
+          return { ok: true, link: pr.url, commit: head.trim(), base: pr.baseRefName, reached, note: resumed ? 'merged before the restart' : 'already merged on GitHub' }
         }
         const refused = pr && guardAction(job.guards, a, { branch, by: job.by, base: pr.baseRefName })
         if (refused) return { ok: false, error: refused }
@@ -324,9 +346,8 @@ async function perform(deps: ActionDeps, job: ActionJob, resumed = false): Promi
           }
         }
         if (!pr) {
-          const c = await run(deps, SCRIPT.prClosed, [wt, branch])
-          const url = c.code === 0 ? lastLine(c.out) : ''
-          if (url) return { ok: false, error: `merge: the PR was closed without being merged (${url}): reopen it, or open a new one` }
+          if (job.pr) return { ok: false, error: `merge: the linked PR ${job.pr} is not open on ${branch} or merged with the task's commit` }
+          return nothingToMerge((sc, ar) => run(deps, sc, ar), wt, branch, job.taskBase)
         }
         // Conflicting or behind its base: no check runs on it, it needs a catch-up first.
         const stale = { DIRTY: 'conflicts with', BEHIND: 'is behind' }[pr?.mergeStateStatus ?? '']
@@ -363,7 +384,7 @@ async function bitbucketMerged(deps: ActionDeps, wt: string, branch: string, tar
   try { prs = (JSON.parse(lines.pop() || '{}') as { values?: BbPr[] }).values ?? [] }
   catch { return }
   for (const p of prs) {
-    const h = await run(deps, SCRIPT.holds, [wt, p.source.commit.hash])
+    const h = await run(deps, SCRIPT.holds, [wt, p.source.commit.hash, branch, target])
     if (h.code === 0) return { ok: true, commit: lastLine(h.out), link: p.links.html.href, note: 'merged on Bitbucket' }
   }
 }
@@ -390,15 +411,24 @@ async function bitbucketMerge(deps: ActionDeps, job: ActionJob, fail: (r: ShellR
     const h = await run(deps, SCRIPT.head, [wt])
     if (h.code !== 0) return fail(h)
     const head = lastLine(h.out)
-    const list = await api<{ values?: BbPr[] }>('GET', '/pullrequests?state=OPEN&state=MERGED&sort=-updated_on&pagelen=50', `q=source.branch.name="${branch}"`)
+    const list = await api<{ values?: BbPr[], next?: string }>('GET', '/pullrequests?state=OPEN&state=MERGED&state=DECLINED&state=SUPERSEDED&sort=-updated_on&pagelen=50', `q=source.branch.name="${branch}"`)
     if ('error' in list) return list.error!
     if (list.status !== 200) return refusal(list)
-    const prs = list.body.values ?? [], pr = prs.find(p => p.state === 'OPEN')
+    const prs = list.body.values
+    if (!Array.isArray(prs) || !head || prs.some(p => !p.source?.commit?.hash)) return { ok: false, error: 'merge: incomplete Bitbucket PR list' }
+    const pr = prs.find(p => p.state === 'OPEN')
     if (!pr) {
-      const done = prs.find(p => p.state === 'MERGED' && head.startsWith(p.source.commit.hash))
-      if (!done) return { ok: false, error: 'merge: no open PR for this task' }
-      const base = done.destination.branch.name
-      return { ok: true, link: done.links.html.href, commit: head, base, reached: mayMerge(job.guards, base, job.by) ? [base] : [], note: 'already merged on Bitbucket' }
+      for (const done of prs) {
+        if (done.state !== 'MERGED') continue
+        const held = await run(deps, SCRIPT.holds, [wt, done.source.commit.hash, branch, done.destination.branch.name])
+        if (held.code === CODE.NOT_MERGED) continue
+        if (held.code !== 0) return fail(held)
+        const base = done.destination.branch.name
+        return { ok: true, link: done.links.html.href, commit: lastLine(held.out), base, reached: mayMerge(job.guards, base, job.by) ? [base] : [], note: 'already merged on Bitbucket' }
+      }
+      if (list.body.next) return { ok: false, error: 'merge: incomplete Bitbucket PR list' }
+      if (prs.some(p => p.state !== 'MERGED')) return { ok: false, error: 'merge: no open PR for this task' }
+      return emptyBranch((sc, ar) => run(deps, sc, ar), wt, branch, job.taskBase)
     }
     const base = pr.destination.branch.name, link = pr.links.html.href
     const refused = guardAction(job.guards, a, { branch, by: job.by, base })
@@ -528,7 +558,7 @@ async function pollOnce(deps: Pick<ActionDeps, 'sh'>, job: Pick<ActionJob, 'acti
 
 // Only after a success: a failed action reached nothing new.
 async function leakAlert(deps: ActionDeps, job: ActionJob, result: ActionResult, merged: string[]) {
-  const r = await deps.sh(SCRIPT.contains, [job.worktree])
+  const r = await deps.sh(SCRIPT.contains, [job.worktree, result.commit ?? 'HEAD'])
   if (r.code !== 0) return
   const a = job.action
   // What this action itself reached went through its guard; verify-merged only

@@ -8,6 +8,7 @@ import type { Task } from './run'
 import type { BoardMachine } from './board'
 import type { PlannedStep } from './steps'
 import type { Stopped } from './stop'
+import { OWN_WORK } from './actions'
 import { canTakeUp } from './park'
 import { recovering } from './incident'
 import { privateName } from './carry'
@@ -92,7 +93,7 @@ exit 0`
 
 // The work not committed becomes one commit, the repository's own hooks included.
 // Prints \`left <path>\` per ignored file or folder, \`wip <sha>\` when it committed, then
-// \`start <sha>\` and \`taken <sha>\` (WORKTREE_SCRIPT's records) and \`head <sha>\`.
+// \`start <sha>\` and \`taken <sha>\` (WORKTREE_SCRIPT's records), \`pr <url>\` (SCRIPT.pr's) and \`head <sha>\`.
 // Refused, the changes are as they were, only unstaged. $3: the message, $4: the agents' temp folder,
 // $5…: new files left out (their names say they hold a key or a login: privateName).
 // The agent may have changed branch before it ended: checked again.
@@ -115,8 +116,12 @@ fi
 rest=$(git status --porcelain --ignore-submodules=none -- . "$@") || no "git status failed"
 [ -z "$rest" ] || { [ -z "$wip" ] || git reset -q "$wip^"; no "changes were left out of the commit (a hook, or a submodule)"; }
 [ -z "$wip" ] || echo "wip $wip"
-for k in start taken; do v=$(git config "branch.$b.wherdr$k") && echo "$k $v"; done
-echo "head $(git rev-parse "refs/heads/$b")"`
+for k in start pr taken; do v=$(git config "branch.$b.wherdr$k") && echo "$k $v"; done
+# The reflog stays here: its newest commit of the task goes along as the takeover tip.
+${OWN_WORK}
+h=$(git rev-parse "refs/heads/$b")
+if ! git config "branch.$b.wherdrtaken" >/dev/null && own_work; then echo "taken $c"; fi
+echo "head $h"`
 
 // All that pushing the commit $2 of the worktree $1 makes public: the messages and the added
 // lines of each commit that is not where the push goes, binary files too. What is there is asked
@@ -173,7 +178,7 @@ done
 git reset -q "$5" && echo undone`
 
 // The worktree on the target ($1 its clone, $2 the folder, $3 the branch, $4 the pushed
-// commit, $5 and $6 the source's wherdrstart and wherdrtaken). One already there (the task was
+// commit, $5, $6 and $7 the source's wherdrstart, wherdrtaken and wherdrpr). One already there (the task was
 // here before) or a local branch is only moved forward, to that very commit; its new files (keys the
 // move left there) stay, and git refuses a merge that would overwrite one. A worktree still at the commit
 // a move pushed from here (the branch rewritten elsewhere since: amend, rebase) is reset to it instead.
@@ -196,6 +201,7 @@ fi
 [ "$(git -C "$dir" rev-parse HEAD)" = "$sha" ] || no "its worktree there is not at the commit just pushed: $dir"
 [ -z "$5" ] || git -C "$repo" config "branch.$b.wherdrstart" "$5"
 [ -z "$6" ] || git -C "$repo" config "branch.$b.wherdrtaken" "$6"
+[ -z "$7" ] || git -C "$repo" config "branch.$b.wherdrpr" "$7"
 exit 0`
 
 // A failed move's worktree on the target: gone with its branch, unless something new is in it
@@ -206,7 +212,7 @@ exit 0`
 
 export function parseCommit(out: string) {
   const of = (k: string) => out.split('\n').filter(l => l.startsWith(`${k} `)).map(l => l.slice(k.length + 1))
-  return { left: of('left'), wip: of('wip')[0], start: of('start')[0] ?? '', taken: of('taken')[0] ?? '', head: of('head')[0] ?? '' }
+  return { left: of('left'), wip: of('wip')[0], start: of('start')[0] ?? '', taken: of('taken')[0] ?? '', pr: of('pr')[0] ?? '', head: of('head')[0] ?? '' }
 }
 
 // Paths only, the first ones: a large project ignores many (all of them: leftLines).

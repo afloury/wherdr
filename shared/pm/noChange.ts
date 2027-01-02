@@ -8,8 +8,8 @@
 import { LABEL } from './run'
 import type { Step, StepAction } from './workflow'
 
-// reason: the worker's one sentence; at: when it said it.
-export interface NoChange { reason: string, at: number }
+// The worker's claim, or the engine's proof that there is nothing to merge.
+export interface NoChange { reason: string, at: number, nothingToMerge?: true }
 // What the worker claims. ahead: the commits its branch has over its base, when
 // they could be counted; dirty: tracked files have uncommitted changes.
 export interface NoChangeClaim { reason: string, ahead?: number, dirty?: true }
@@ -35,12 +35,13 @@ export function noChangeRefusal(step: Pick<Step, 'id' | 'allowNoChange'>, c: NoC
 
 // The actions that work on the task's branch or PR: with nothing on the branch, their steps are skipped.
 export const BRANCH_ACTIONS: readonly StepAction['kind'][] = ['git.push', 'github.pr', 'github.merge', 'bitbucket.merge', 'git.land', 'git.verify-merged', 'pipeline.watch']
-// After a no-change report only the branch steps are skipped; every other step still runs.
+// With nothing to change or to merge, only the branch steps are skipped; every other step still runs.
 export const skippedByNoChange = (s: Pick<Step, 'action'>) => !!s.action && BRANCH_ACTIONS.includes(s.action.kind)
 
 // The task's log line and its card's status.
-export const noChangeText = (n: Pick<NoChange, 'reason'>) => `nothing to change: ${n.reason}`
+export const noChangeText = (n: Pick<NoChange, 'reason' | 'nothingToMerge'>) => `nothing to ${n.nothingToMerge ? 'merge' : 'change'}: ${n.reason}`
 
 // What the reviewer is told: there is a claim to check, no diff.
-export const noChangeReview = (n: NoChange) =>
-  `The worker changed nothing and says why: "${n.reason}". There is no diff and no PR to review: check that claim against the task and the code (its evidence is in report.md, beside this file). If it holds, pass. If something does need to change, report it as a major finding with its proof: the task goes back to the worker.`
+export const noChangeReview = (n: NoChange) => n.nothingToMerge
+  ? `The engine found ${noChangeText(n)}. Check the task against the code rather than looking for a PR. If work is still needed, report a major finding with its proof: the task goes back to the worker.`
+  : `The worker changed nothing and says why: "${n.reason}". There is no diff and no PR to review: check that claim against the task and the code (its evidence is in report.md, beside this file). If it holds, pass. If something does need to change, report it as a major finding with its proof: the task goes back to the worker.`

@@ -139,6 +139,8 @@ it('goes on there from its work not committed, the ignored file and a key left a
   expect(fs.existsSync(path.join(there, '.env'))).toBe(false)
   expect(fs.existsSync(path.join(hostTree, '.env'))).toBe(true)
   expect(git(there, 'config', `branch.${branch}.wherdrstart`)).toBe(git(hostTree, 'rev-parse', 'origin/main'))
+  // Its reflog stays behind: the proof that the branch has work of its own goes along.
+  expect(git(there, 'config', `branch.${branch}.wherdrtaken`)).toBe(git(hostTree, 'rev-parse', branch))
   const instructions = fs.readFileSync((await store.runs()).find(r => r.machine === 'b')!.instructions, 'utf8')
   expect(instructions).toContain('moved from host to machine-b')
   expect(instructions).toContain('(WIP), already pushed')

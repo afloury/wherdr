@@ -224,7 +224,7 @@ async function carry(deps: PmLaunchDeps, task: Task, move: Move, worker: Run, cl
     const home = await homeOf(deps, on), paths = taskPaths(home, task.id, worker.branch, pmDir())
     // Recorded first: a worktree made by a call whose answer is lost is this move's too (removed only when clean).
     if ((await exec(deps, on, '[ -e "$1" ]', [paths.worktree])).code === 1) await note({ made: { repo: clone, worktree: paths.worktree, head: work.head } })
-    await run(deps, on, MOVE_WORKTREE_SCRIPT, [clone, paths.worktree, worker.branch, work.head, work.start, work.taken], LONG)
+    await run(deps, on, MOVE_WORKTREE_SCRIPT, [clone, paths.worktree, worker.branch, work.head, work.start, work.taken, work.pr], LONG)
     step = 'copying its report'
     const was = runFiles(worker.instructions), now = runFiles(paths.instructions)
     for (const k of ['note', 'before', 'files'] as const) {
