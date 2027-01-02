@@ -158,8 +158,11 @@ A checkout goes only when all of this holds; otherwise it stays:
   a local database, a changed `.env`, or a file in `dist` or `out` keeps it.
 
 **Kept** lists each checkout that stayed and why. wherdr tries it again, for example after its pull
-request closes. To get a removed checkout back, run `git worktree add <path> <branch>` from the main
-checkout: taken up again within 30 days, the conversation says so, where its id is known.
+request closes. If you remove a checkout yourself, it leaves the list on the next retry without a
+notice when you resume the conversation.
+
+If wherdr removed the checkout, run `git worktree add <path> <branch>` from the main checkout to
+get it back. When wherdr knows the conversation id, it shows this command if you resume within 30 days.
 
 Claude, Codex and omp are covered when wherdr starts them; the others, and the project managers'
 own sessions, are not. For omp started
