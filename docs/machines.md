@@ -171,6 +171,9 @@ ln -s "$HOME/.cache/wherdr/session-cleanup/extension.mjs" "$HOME/.omp/agent/exte
 ```
 
 A command that does not go through the session's `PATH` (`/usr/bin/git`, for example) is not recorded.
+Nor is a checkout that was replaced while it was being created. On a Mac, where wherdr cannot tell,
+checkouts are not recorded in a repository with a `post-checkout` hook or its own hooks folder
+(`core.hooksPath`): they stay.
 
 ## Pause a machine for a project
 
