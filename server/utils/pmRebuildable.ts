@@ -14,17 +14,31 @@ export const terminalRuns = (run: Place, runs: Run[]) =>
 
 // A shell can cd away and still belong to this task; a remote aggregate list can omit timed-out machines.
 export async function rebuildableTerminalRefusal(deps: Pick<CoreAdminDeps, 'call'>, on: string | undefined, run: Place, related: Run[]) {
-  const unknown = 'could not check live terminals', live = 'a live terminal uses the worktree'
+  return pathTerminalRefusal(deps, on, run.worktree, related, run.task)
+}
+
+// A session has no single task to match. Check every associated task and
+// require usable folder information even for terminals without task labels.
+export async function pathTerminalRefusal(deps: Pick<CoreAdminDeps, 'call'>, on: string | undefined, path: string, related: Run[], task?: string, workspace?: string, root?: { terminal: string, tab: string, pid: number }) {
+  const unknown = 'could not check live terminals', live = task ? 'a live terminal uses the worktree' : 'A terminal or agent is using this folder'
   const list = await deps.call<CoreInventory>('terminal.list', { all: true }, 8000).catch(() => null)
   if (!Array.isArray(list?.terminals) || (on && !list.machines?.some(m => m.name === on && m.state === 'connected'))) return unknown
-  const dir = posix.resolve(run.worktree)
+  const dir = posix.resolve(path)
+  const tasks = new Set(task ? [task] : related.map(r => r.task))
   const inside = (cwd?: string) => cwd?.startsWith('/') && (posix.resolve(cwd) === dir || underRoot(posix.resolve(cwd), dir))
   const ended = (state?: string) => state === 'finished' || state === 'lost'
   const addresses = new Set(related.flatMap(r => r.terminal ? [posix.basename(r.terminal)] : []))
   const ids = new Set(related.map(r => r.id))
   for (const t of list.terminals) {
+    if (!task && !t.address) return unknown
     if (ended(t.state) || !(on ? t.address.startsWith(`${on}/`) : !t.address.includes('/'))) continue
-    if (addresses.has(posix.basename(t.address)) || ids.has(t.labels?.[LABEL.run] ?? '') || t.labels?.[LABEL.task] === run.task
+    if (!task && (!t.state || !t.cwd?.startsWith('/') || (t.foreground && !t.foreground.cwd?.startsWith('/')))) return unknown
+    if (root && workspace && t.state === 'live' && !t.agent && !t.status && !t.parent && !t.reason &&
+        t.labels?.['herdr.space'] === workspace && t.labels['herdr.tab'] === root.tab &&
+        !t.labels[LABEL.run] && !t.labels[LABEL.task] && t.cwd === dir && (!t.foreground || t.foreground.cwd === dir) &&
+        posix.basename(t.address) === root.terminal && (t.pid === undefined || t.pid === root.pid)) continue
+    if (workspace && t.labels?.['herdr.space'] === workspace) return live
+    if (addresses.has(posix.basename(t.address)) || ids.has(t.labels?.[LABEL.run] ?? '') || tasks.has(t.labels?.[LABEL.task] ?? '')
       || inside(t.cwd) || inside(t.foreground?.cwd)) return t.state ? live : unknown
   }
   if (!on) return
@@ -42,15 +56,9 @@ export const REBUILDABLE_REMOVING = 'wherdr-removing'
 export const REBUILDABLE_KEPT = 'Rebuildable folders kept: '
 export const REBUILDABLE_CUT_SHORT = 'could not finish removing'
 
-// argv: the clone, its kept worktree, the ref its HEAD must be on ('' for none,
-// * for any), and the configured rebuildable folders.
-// Output: one log line per removal or refusal, no output for missing folders.
-// A nonzero result (including halfway through) leaves the sweep able to retry.
-export const REBUILDABLE_REMOVE_SCRIPT = String.raw`repo=$1 dir=$2 head=$3
-shift 3 || exit 3
-[ "$#" -ne 0 ] || exit 0
-keep() { printf '${REBUILDABLE_KEPT}%s\n' "$1"; exit 3; }
-nl='
+// Both folder and whole-checkout cleanup pin a physical Git registration.
+// The caller supplies repo, dir, head (full ref or *) and keep(reason).
+export const CHECK_WORKTREE = String.raw`nl='
 '
 cr=$(printf '\r') tab=$(printf '\t')
 case "$repo$dir" in *"$nl"*|*"$cr"*|*"$tab"*) keep 'invalid worktree path' ;; esac
@@ -73,8 +81,9 @@ verify_tree() {
   [ ! -e "$admin/locked" ] && [ ! -L "$admin/locked" ] || keep 'the worktree is locked'
   [ "$head" = '*' ] || [ "$(git -C "$dir" symbolic-ref -q HEAD)" = "$head" ] || keep 'the worktree changed branch'
 }
-verify_tree
-platform=$(uname -s) || keep 'could not identify the system'
+verify_tree`
+
+export const MOUNTS_CLEAR = String.raw`platform=$(uname -s) || keep 'could not identify the system'
 # A mount at the worktree, between it and the folder, or below the folder is
 # unsafe. Read mountpoints, not device IDs: bind mounts can share a device.
 mounts_clear() {
@@ -100,7 +109,18 @@ mounts_clear() {
     }
     $seen && close $in or unknown();
   ' -- "$platform" "$dir" "$target"
-}
+}`
+
+// argv: the clone, its kept worktree, the ref its HEAD must be on ('' for none,
+// * for any), and the configured rebuildable folders.
+// Output: one log line per removal or refusal, no output for missing folders.
+// A nonzero result (including halfway through) leaves the sweep able to retry.
+export const REBUILDABLE_REMOVE_SCRIPT = String.raw`repo=$1 dir=$2 head=$3
+shift 3 || exit 3
+[ "$#" -ne 0 ] || exit 0
+keep() { printf '${REBUILDABLE_KEPT}%s\n' "$1"; exit 3; }
+${CHECK_WORKTREE}
+${MOUNTS_CLEAR}
 ${PATH_USERS}
 relative_folder() (
   case "$1" in /*|'~'*|*"$nl"*|*"$cr"*|*"$tab"*) exit 1 ;; esac

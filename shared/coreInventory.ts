@@ -3,6 +3,8 @@ import { cleanTitle } from './paneTitle'
 // Deliberately independent of legacy panes, desktop layouts and conversation IDs.
 export interface CoreTerminal {
   agent?: string | null
+  // The terminal's own process (absent from an inventory that does not report it).
+  pid?: number
   argv?: string[]
   foreground?: { pid?: number; argv: string[]; name?: string; cwd?: string } | null
   address: string

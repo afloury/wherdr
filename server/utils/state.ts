@@ -280,6 +280,12 @@ const scheduleCorePoll = corePolls.schedule
 /** Another poll soon, through the same debounce and gap as core's events. */
 export const wakeCorePoll = () => scheduleCorePoll()
 
+// A terminal ended: session cleanup reads its journal now rather than at its next tick.
+let sessionExit: (() => void) | undefined
+export function onSessionExit(callback?: () => void) {
+  sessionExit = callback
+}
+
 export function startPolling() {
   stopped = false
   // A send to Claude starts or ends: its "Sending…" changes on every open page now.
@@ -288,7 +294,10 @@ export function startPolling() {
   if (endpoint) {
     coreAlerts = createCoreAlerts({ settleMs: NOTIFY_SETTLE_MS, current: a => coreSession?.get(a), send: (a, k, since) => { notifyCorePane(a, k, since).catch(e => log('notification:', e.message)) } })
     coreSession = new CoreSession({ endpoint,
-      onEvent: (e, before, after) => coreAlerts?.onEvent(e, before, after),
+      onEvent: (e, before, after) => {
+        coreAlerts?.onEvent(e, before, after)
+        if (e.type === 'finished') sessionExit?.()
+      },
       onChange: (what) => { if (what !== 'terminal') staleCoreDocs(); scheduleCorePoll() },
       onStatus: scheduleCorePoll,
       statusTime: a => hcCall<{ status_ms?: number | null }>('terminal.get', { terminal: a }, 3000).then(t => t?.status_ms) })

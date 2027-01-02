@@ -21,6 +21,8 @@ import { reconcileRuns } from '../utils/pmLaunch'
 import { recoverMoves } from '../utils/pmMove'
 import { rewriteRoleFiles } from '../utils/pmCoordinator'
 import { sweepWorktrees } from '../utils/pmCleanup'
+import { sessionTick } from '../utils/sessionCleanup/service'
+import { onSessionExit } from '../utils/state'
 import { repairDoneTasks } from '../utils/pmStop'
 import { holdWakesOnLimit, wakeTick } from '../utils/pmWakes'
 import { followAsks, mechanicTick } from '../utils/pmMechanic'
@@ -103,7 +105,14 @@ export default defineNitroPlugin((nitroApp) => {
   const summaries = every('summaries', 60_000, () => summaryTick({ store: pmStore() }))
   const resumes = every('resume-at-reset', 30_000, () => resumeAtReset().tick(getState()))
   const orphans = every('orphans', 300_000, () => sweepOrphans({ ...coreAdminDeps(), store: pmStore() }))
+  // Nothing runs while session cleanup is off. omp sub-agents and sessions
+  // started outside wherdr have no terminal event of their own.
+  const readExits = () => sessionTick({ ...coreAdminDeps(), store: pmStore() })
+  onSessionExit(() => { void readExits().catch(() => {}) })
+  const sessions = every('session exits', 20_000, readExits)
   nitroApp.hooks.hook('close', async () => {
+    onSessionExit(undefined)
+    clearInterval(sessions)
     clearInterval(timer); clearInterval(wakes); clearInterval(mechanic); clearInterval(decisions); clearInterval(needsHuman); clearInterval(moves); clearInterval(automations); clearInterval(summaries); clearInterval(orphans); clearInterval(resumes)
     await mergesSettled(MERGE_WAIT_MS)
   })
