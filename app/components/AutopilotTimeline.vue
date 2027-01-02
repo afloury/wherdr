@@ -4,6 +4,7 @@
 // pace, then the same events listed, newest first, today then yesterday.
 import { DEFAULT_AUTOPILOT } from '#shared/pm/autopilot'
 import type { CoordinatorView } from '#shared/pm/coordinator'
+import { paceWait } from '#shared/pm/pace'
 import { WAKE_LABEL, type Wake } from '#shared/pm/wakes'
 
 const props = defineProps<{ c: CoordinatorView }>()
@@ -38,6 +39,10 @@ const time = (at: number) => new Date(at).toLocaleTimeString([], { hour: '2-digi
 const nextText = computed(() => props.c.nextWake && (props.c.nextWake < midnight.value + 86_400_000 ? time(props.c.nextWake) : new Date(props.c.nextWake).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' })))
 
 const pace = computed(() => props.c.pace)
+const quotaNow = useQuotaNow()
+const paceWaitText = computed(() => pace.value?.waitVerdict
+  ? paceWait(pace.value.waitVerdict, quotaNow.value, { locale: language })
+  : pace.value?.wait)
 const pct = (n: number | null) => `${Math.round(Math.min(100, Math.max(0, n ?? 0)))}%`
 </script>
 
@@ -55,12 +60,12 @@ const pct = (n: number | null) => `${Math.round(Math.min(100, Math.max(0, n ?? 0
     </div>
     <div class="tl-ticks mono-label" aria-hidden="true"><span v-for="h in [0, 6, 12, 18, 24]" :key="h">{{ String(h).padStart(2, '0') }}</span></div>
 
-    <div v-if="pace" class="tl-pace" :data-go="pace.wait ? undefined : ''" data-testid="autopilot-pace">
+    <div v-if="pace" class="tl-pace" :data-go="paceWaitText ? undefined : ''" data-testid="autopilot-pace">
       <span class="mono-label">{{ tl('Pace') }} · {{ pace.account }}</span>
       <span class="tl-gauge" aria-hidden="true"><i :style="{ width: pct(pace.used) }" /><b v-if="pace.limit !== null" :style="{ left: pct(pace.limit) }" /></span>
       <span class="mono-label tl-pace-text">
         <template v-if="pace.used !== null">{{ tl('week') }} {{ pct(pace.used) }}<template v-if="pace.limit !== null"> / {{ pace.label }} {{ pct(pace.limit) }}</template> · </template>
-        <b>{{ pace.wait ? tl(`waits: ${pace.wait}`) : tl('go') }}</b>
+        <b>{{ paceWaitText ? tl(`waits: ${paceWaitText}`) : tl('go') }}</b>
       </span>
     </div>
 

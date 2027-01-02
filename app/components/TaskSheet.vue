@@ -23,6 +23,7 @@
 // sheet's header, so the PR is always one tap away.
 import { branchLine, canStart, canStop, cardStatus, linkLabel, mergeWaits, prLink, prState, statusText, type Card, type Waiter } from '#shared/pm/board'
 import { canCheckGithub, type GhCheck } from '#shared/pm/ghCheck'
+import { resetTime } from '#shared/resetTime'
 import type { Pane } from '#shared/types'
 import type { MenuItem } from '~/composables/useUi'
 import { reviewSwitch } from '#shared/pm/run'
@@ -60,7 +61,11 @@ const switched = computed(() => reviewSwitch(props.card.log))
 const switchAt = computed(() => props.card.plan.findLastIndex((s, i) => s.holder === 'reviewer' && (done.value || i <= at.value)))
 // Where it stands before it has a PR (same files as another task, held, opening
 // the PR); once it has one, the PR's badge says it.
-const status = computed(() => { const s = !pr.value && cardStatus(props.card); return s ? { ...s, text: statusText(s, fmtDateTime, true) } : undefined })
+const quotaNow = useQuotaNow()
+const status = computed(() => {
+  const s = !pr.value && cardStatus(props.card)
+  return s ? { ...s, text: statusText(s, fmtDateTime, true, at => resetTime(at, quotaNow.value, language)) } : undefined
+})
 
 // Which branch merges into which, once it has a branch.
 const branch = computed(() => branchLine(props.card, props.projectBase))

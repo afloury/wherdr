@@ -8,6 +8,7 @@ import { jsonBody } from './gzipJson'
 import { createAuth, type ReqLike } from './auth'
 import { DATA_DIR, PASSKEY_USER, log } from './env'
 import { HerdrError } from './herdr'
+import { noteViewerTimeZone } from './viewerTimeZone'
 
 export const auth = createAuth({ dataDir: DATA_DIR, log, passkeyUser: PASSKEY_USER })
 
@@ -124,6 +125,8 @@ export function defineApi<T>(
           catch { throw new HerdrError('bad_json', 'Invalid JSON') }
         }
       }
+      const zone = getRequestHeader(event, 'x-wherdr-timezone')
+      if (zone && (!auth.isEnabled() || auth.isUnlocked(reqOf(event)))) noteViewerTimeZone(zone)
       const out = await fn(event, body)
       setResponseHeader(event, 'cache-control', 'no-store')
       // The lock routes set or clear the session cookie.

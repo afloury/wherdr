@@ -1,10 +1,11 @@
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { execFileSync } from 'node:child_process'
 import { DONE_CMD, READ_SEP, chainState, dueText, parseRead, proofsOf, runsNow, signalEvent, signalKept, type SignalRead } from '../shared/pm/advance'
 import { SIGNAL_READ_SCRIPT } from '../server/utils/pmAdvance'
+import { resetViewerTimeZoneForTests } from '../server/utils/viewerTimeZone'
 import { shortTmps } from '../server/utils/pmHome'
 // The temp folder script's answer: the first short name linked.
 const tmpOut = (argv: string[]) => (argv[2]!.includes('df -Pk /tmp') ? `tmp ${argv[6]}` : '')
@@ -13,6 +14,8 @@ import { company, github, vibe, common } from '../shared/pm/examples'
 import type { Template } from '../shared/pm/workflow'
 import type { Task } from '../shared/pm/run'
 import { taskHistory } from '../shared/pm/history'
+
+beforeEach(() => { resetViewerTimeZoneForTests(undefined) })
 
 const read = (more: Partial<SignalRead> = {}): SignalRead => ({ head: 'abc1234', diffLines: 12, note: '', verdict: '', ...more })
 const major = '{"findings":[{"id":"no-test","severity":"major","title":"No test","proof":"npm test: 0 tests"}]}'
@@ -312,7 +315,11 @@ describe('advanceTick (store and a fake herdr-core)', () => {
     finally { await fs.rm(dir, { recursive: true, force: true }) }
   })
 
-  it('a reviewer that hits its account limit mid-review: the fallback takes the review over from the start', async () => {
+  it.each([
+    { zone: undefined, until: 'Sat 20:15 UTC' },
+    { zone: 'Pacific/Auckland', until: '09:15 AM' },
+  ])('a reviewer that hits its account limit mid-review: the fallback takes over and logs the reset for $zone', async ({ zone, until }) => {
+    resetViewerTimeZoneForTests(zone)
     const { createPmStore } = await import('../server/utils/pmStore')
     const { advanceTick } = await import('../server/utils/pmAdvance')
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pm-advance-'))
@@ -327,7 +334,8 @@ describe('advanceTick (store and a fake herdr-core)', () => {
       await store.saveRun({ ...run, id: 'r1', role: 'worker', program: 'claude', model: 'sonnet', instructions: '/h/.wherdr/pm/tasks/CO-1/instructions.md', terminal: 'h/t1', startedAt: 1 })
       await store.saveRun({ ...run, id: 'r2', role: 'reviewer', program: 'codex', model: 'gpt-6.1-sol', instructions: '/h/.wherdr/pm/tasks/CO-1/review.md', terminal: 'h/t2', startedAt: 2 })
       await store.saveTask({ ...t, state: 'working', run: 'r2', step: { at, started: true, since: 5, told: 5, proofs: {}, rounds: {} } })
-      const install = await store.install(), now = Date.now(), resetsAt = now + 3_600_000
+      const install = await store.install(), now = Date.UTC(2027, 1, 13, 19, 15), resetsAt = now + 3_600_000
+      vi.useFakeTimers({ toFake: ['Date'], now })
       const labels = (id: string, role: string) => ({ 'wherdr.install': install, 'wherdr.task': t.id, 'wherdr.run': id, 'wherdr.role': role })
       const started: Record<string, unknown>[] = []
       const call = async (method: string, p: Record<string, unknown>) => {
@@ -343,10 +351,9 @@ describe('advanceTick (store and a fake herdr-core)', () => {
       const runs = await store.runs()
       expect(runs.find(r => r.id === 'r2')).toMatchObject({ state: 'ended', endedBy: 'lost' })
       expect(runs.find(r => r.role === 'reviewer' && r.id !== 'r2')).toMatchObject({ program: 'claude', model: 'sonnet' })
-      const until = new Date(resetsAt).toTimeString().slice(0, 5)
       expect((await store.task(t.id))!.log?.map(l => l.text)).toContain(`review: Codex out of quota until ${until}, reviewed by claude sonnet`)
     }
-    finally { await fs.rm(dir, { recursive: true, force: true }) }
+    finally { vi.useRealTimers(); await fs.rm(dir, { recursive: true, force: true }) }
   })
 
   it('a Codex reviewer idle on its usage-limit message, the reading empty: its review and the waiting ones go to the fallback', async () => {
@@ -381,6 +388,7 @@ describe('advanceTick (store and a fake herdr-core)', () => {
         if (method === 'terminal.run') return { address: `h/n${calls.length}` }
         return method === 'machine.exec' ? { code: 0, stdout: Buffer.from(tmpOut(p.argv as string[])).toString('base64') } : {}
       }
+      vi.useFakeTimers({ toFake: ['Date'], now: new Date(2027, 1, 13, 12) })
       // Codex's reading has no numbers: primary and secondary null.
       const quotas = async () => ({ claude: null, codex: { at: Date.now(), five: null, week: null }, accounts: [] })
       await advanceTick({ store, call, quotas, machines: () => [{ key: '', local: true, label: 'host' }], launchWatchMs: 0 } as unknown as Parameters<typeof advanceTick>[0])
@@ -388,9 +396,10 @@ describe('advanceTick (store and a fake herdr-core)', () => {
       expect((await store.runs()).find(r => r.id === 'r1')).toMatchObject({ state: 'ended', endedBy: 'lost' })
       const started = calls.filter(([m]) => m === 'terminal.run').map(([, p]) => p)
       expect(started.map(p => [p.cwd, p.line])).toEqual([...['/w1', '/w2'].map(w => [w, expect.stringContaining(`exec claude '--add-dir' '${shortTmps(w)[0]}' '--model' 'sonnet'`)])])
-      expect((await store.task('CO-2'))!.log?.map(l => l.text)).toContain('review: Codex out of quota until 23:59, reviewed by claude sonnet')
+      const until = new Date(2027, 1, 13, 23, 59).toLocaleString('en-GB', { timeZone: 'UTC', weekday: 'short', hour: '2-digit', minute: '2-digit' })
+      expect((await store.task('CO-2'))!.log?.map(l => l.text)).toContain(`review: Codex out of quota until ${until} UTC, reviewed by claude sonnet`)
     }
-    finally { SCREEN_OUT.clear(); await fs.rm(dir, { recursive: true, force: true }) }
+    finally { vi.useRealTimers(); SCREEN_OUT.clear(); await fs.rm(dir, { recursive: true, force: true }) }
   })
 
   it('a live fallback reviewer keeps a new round while the review agent is out, then ends once it has quota again', async () => {

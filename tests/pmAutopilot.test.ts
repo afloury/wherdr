@@ -311,13 +311,13 @@ it('puts the goal in a wake with one final period', () => {
 
 describe('the pace holds automatic starts only', () => {
   const ap = { ...DEFAULT_AUTOPILOT, on: true, perDay: 5, atOnce: 2 }
-  const wait: PaceVerdict = { go: false, reason: 'ahead', until: new Date(2026, 10, 6, 0, 0).getTime() }
+  const wait: PaceVerdict = { go: false, reason: 'ahead', until: Date.UTC(2026, 10, 6) }
   const todo = (n: number, more: Partial<Task> = {}) => task(n, { state: 'todo', ...more })
   const done = task(1, { step: { at: 3, started: true, done: true, proofs: {}, rounds: {} } })
   const start = (t: Task, wake: boolean, engine = false) => coordinatorStartRefusal(ap, t, [done, t], [], at(12), wake, { pace: wait, engine })
 
   it('refuses a wake\'s start and an automatic chain, after the task-count limits', () => {
-    expect(start(todo(2), true)).toMatch(/^Paced: ahead of the target line until Fri 00:00/)
+    expect(start(todo(2), true)).toMatch(/^Paced: ahead of the target line until Fri 00:00 UTC/)
     expect(start(todo(2, { after: 'CO-1', origin: 'coordinator' }), false, true)).toMatch(/^Paced:/)
     expect(start(todo(2, { after: 'CO-1', auto: 'nightly' }), false, true)).toMatch(/^Paced:/)
     expect(startRefusal({ ...ap, atOnce: 0 }, [], [], at(12), wait)).toMatch(/at once/)
@@ -359,7 +359,7 @@ describe('the pace holds automatic starts only', () => {
     const s = { program: 'claude', account, quota, policy: { ...DEFAULT_PACE, mode: 'free' as const }, verdict: { go: true } as PaceVerdict, today: 9 }
     expect(paceLine(s, now)).toBe('claude:ab12cd34 Pro work · free with reserve · week 41 % / limit 60 % · today +9 % · 5 h 30 % · go')
     expect(paceLine({ ...s, policy: DEFAULT_PACE }, now)).toBe('claude:ab12cd34 Pro work · free · week 41 % / limit 100 % · today +9 % · 5 h 30 % · go')
-    expect(paceLine({ ...s, policy: { ...DEFAULT_PACE, mode: 'workdays' }, verdict: wait }, now)).toMatch(/· working days · week 41 % \/ line \d+ % · .* · wait: ahead of the target line until Fri 00:00$/)
+    expect(paceLine({ ...s, policy: { ...DEFAULT_PACE, mode: 'workdays' }, verdict: wait }, now)).toMatch(/· working days · week 41 % \/ line \d+ % · .* · wait: ahead of the target line until Fri 00:00 UTC$/)
     expect(paceLine({ ...s, account: null, quota: null, verdict: { go: true, unknown: true }, today: null }, now)).toBe('claude · quota unknown (no reading of claude on this project\'s machine) · task-count limits only')
   })
 })

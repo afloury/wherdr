@@ -4,6 +4,7 @@ import { readBody } from 'h3'
 import PacingSettings from '~/components/PacingSettings.vue'
 import { DEFAULT_PACE, mergePolicy } from '#shared/pm/pacing'
 import type { PaceRow } from '#shared/pm/pace'
+import { resetTime } from '#shared/resetTime'
 import { segPick, segValue } from '../helpers/select'
 
 // A fake server: one Claude account ahead of its line, Codex never read.
@@ -45,6 +46,23 @@ registerEndpoint('/api/quotas/name', {
 
 let mounted: { unmount: () => void } | null = null
 afterEach(() => { mounted?.unmount(); mounted = null; reset(); hold = Promise.resolve(); quotaDisplay.value = 'left' })
+
+it('keeps the weekday, date and time together in reset, automatic wait and burn messages', async () => {
+  const until = now + 8 * 86_400_000
+  const row = rows[0]!
+  row.week!.resetsAt = until
+  row.verdict = { go: false, reason: 'ahead', until }
+  row.policy = { ...row.policy, mode: 'workdays', burn: { until } }
+  const w = await mountSuspended(PacingSettings, { props: { active: true } })
+  mounted = w
+  await vi.waitFor(() => expect(w.find('[data-testid="pace-more"]').exists()).toBe(true))
+  await w.get('[data-testid="pace-more"]').trigger('click')
+  const stamp = resetTime(until, now, 'en').replaceAll(' ', '\u00a0')
+  expect(w.get('.pace-meta').text()).toContain(`Reset ${stamp}`)
+  expect(w.get('[data-testid="pace-state"]').text()).toBe(`Auto: waiting (ahead of the line) until ${stamp}`)
+  expect(w.get('[data-testid="pace-burn-state"]').text()).toBe(`Burning until ${stamp}`)
+  expect(w.get('[data-testid="pace-burn-hint"]').text()).toBe(`Burning until ${stamp}`)
+})
 
 it('an account with credits keeps its bars and auto state; a program with no reading shows no auto state', async () => {
   rows[0] = { ...rows[0]!, credits: { unlimited: false, balance: 120 } }

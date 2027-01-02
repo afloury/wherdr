@@ -78,7 +78,7 @@ export async function watchAgents(deps: PmLaunchDeps, wake: (task: Task, why: st
       // Its agent is back (or not needed): the watchdog's status goes.
       // A hold the mechanic set (it cannot follow the task) is the mechanic's to clear.
       if (task.held && task.state === 'working' && !task.reviewWait && !isReadHold(task.held))
-        await store.updateTask(task.id, x => (x.state === 'working' && x.held === task.held && !x.reviewWait ? { ...x, held: undefined } : null))
+        await store.updateTask(task.id, x => (x.state === 'working' && x.held === task.held && !x.reviewWait ? { ...x, held: undefined, heldParts: undefined } : null))
       continue
     }
     watches.set(task.id, watch)
@@ -89,7 +89,7 @@ export async function watchAgents(deps: PmLaunchDeps, wake: (task: Task, why: st
       const fresh = (await store.task(task.id))!
       const woke = r.wake ? await wake(fresh, showIds(projects, `${task.id} (${task.title}): its ${role} is not running and could not be started again twice: ${why}. \`wherdr pm resume ${task.id}\` starts it once that is fixed.`)) : []
       const said = woke.length ? ` Woke ${woke.join(' and ')}.` : ''
-      if (fresh.state === 'working' && (fresh.held !== why || said)) await store.logTask({ ...fresh, held: why }, 'engine', `its ${role} is not running: ${why}.${said}`)
+      if (fresh.state === 'working' && (fresh.held !== why || said)) await store.logTask({ ...fresh, held: why, heldParts: undefined }, 'engine', `its ${role} is not running: ${why}.${said}`)
     }
     const machineWhy = machineWait(deps, p!, (run || worker)!.machine)
     if (machineWhy) { await fail(machineWhy); continue }

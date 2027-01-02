@@ -192,8 +192,8 @@ function limitHit(ap: Autopilot, tasks: Task[], runs: Run[], now: number, holds?
 // Why the autopilot may not start one more task now, or undefined. `pace`:
 // the verdict of the worker's account, given only for automatic work; while
 // its account burns, tasks at once are Auto (the machines' room decides).
-export function startRefusal(ap: Autopilot, tasks: Task[], runs: Run[], now: number, pace?: PaceVerdict, holds?: SlotOf): string | undefined {
-  return limitHit(pace?.go && pace.burning ? { ...ap, atOnce: null } : ap, tasks, runs, now, holds)?.refusal ?? paceRefusal(pace)
+export function startRefusal(ap: Autopilot, tasks: Task[], runs: Run[], now: number, pace?: PaceVerdict, holds?: SlotOf, timeZone?: string): string | undefined {
+  return limitHit(pace?.go && pace.burning ? { ...ap, atOnce: null } : ap, tasks, runs, now, holds)?.refusal ?? paceRefusal(pace, now, timeZone)
 }
 
 // A start the user asked for goes past the autopilot's limits: the word its
@@ -219,7 +219,7 @@ export const WAKE_RETRIES = 2
 // (pacedStart); `engine`: the engine starts it, after its chain. `every`: all
 // projects' tasks, which its chain is read against (a task of a project its
 // coordinator reaches may be one: WHR-724); else `tasks`, the limits' own.
-export function coordinatorStartRefusal(ap: Autopilot | undefined, task: Task, tasks: Task[], runs: Run[], now: number, wake: boolean, { pace, engine, holds, every }: { pace?: PaceVerdict, engine?: boolean, holds?: SlotOf, every?: Task[] } = {}): string | undefined {
+export function coordinatorStartRefusal(ap: Autopilot | undefined, task: Task, tasks: Task[], runs: Run[], now: number, wake: boolean, { pace, engine, holds, every, timeZone }: { pace?: PaceVerdict, engine?: boolean, holds?: SlotOf, every?: Task[], timeZone?: string } = {}): string | undefined {
   if (task.kind === 'feature') return `${task.id} is a feature: it runs no agent`
   if (task.hook?.setAside && !task.step?.started) return `${task.id} was set aside by the webhook check (${task.hook.setAside}): only the user starts it`
   if (task.hook?.userStart && !task.step?.started) return `${task.id} came from a webhook that does not start tasks automatically: only the user starts it`
@@ -236,17 +236,17 @@ export function coordinatorStartRefusal(ap: Autopilot | undefined, task: Task, t
   if (task.origin === 'webhook' && limitsLeft(NO_LIMITS, tasks.filter(x => x.origin === 'webhook'), runs, now).started >= HOOK_STARTS_PER_DAY)
     return `Today's limit for webhook tasks is reached (${HOOK_STARTS_PER_DAY} started)`
   const paced = pacedStart(task, engine ? 'engine' : 'wake')
-  return startRefusal(ap ?? DEFAULT_AUTOPILOT, tasks, runs, now, paced ? pace : undefined, holds)
+  return startRefusal(ap ?? DEFAULT_AUTOPILOT, tasks, runs, now, paced ? pace : undefined, holds, timeZone)
 }
 
 // What keeping the board busy starts next in a project (its tasks): the
 // next to-do task, or why none starts now (off, nothing to do, a limit, the
 // hours, the pace). Room on a machine is placement's, checked by the engine.
-export function busyNext(ap: Autopilot | undefined, tasks: Task[], runs: Run[], now: number, { pace, holds }: { pace?: PaceVerdict, holds?: SlotOf } = {}): { task: Task } | { why: string } {
+export function busyNext(ap: Autopilot | undefined, tasks: Task[], runs: Run[], now: number, { pace, holds, timeZone }: { pace?: PaceVerdict, holds?: SlotOf, timeZone?: string } = {}): { task: Task } | { why: string } {
   if (!keepsBusy(ap)) return { why: ap?.on ? 'Keep the board busy is off' : 'The autopilot is off' }
   const task = busyQueue(tasks)[0]
   if (!task) return { why: 'No task to do' }
-  const why = coordinatorStartRefusal(ap, task, tasks, runs, now, true, { pace, holds })
+  const why = coordinatorStartRefusal(ap, task, tasks, runs, now, true, { pace, holds, timeZone })
   return why ? { why } : { task }
 }
 

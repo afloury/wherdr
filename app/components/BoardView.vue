@@ -12,6 +12,7 @@ import { endsItself, type Task } from '#shared/pm/run'
 import { RESUMES } from '#shared/pm/stop'
 import { cardTime } from '#shared/pm/times'
 import { shownTaskId, storedTaskId } from '#shared/pm/projectKey'
+import { resetTime } from '#shared/resetTime'
 import type { Pane } from '#shared/types'
 import { projectOption } from '~/utils/projectOption'
 import type { FunctionalComponent } from 'vue'
@@ -130,7 +131,11 @@ const laneLabel = (id: string) => (columns.value && id !== 'your-turn' ? id : t(
 // The card's branch line, only for a task that goes elsewhere than its project's working branch.
 const baseOf = (c: Pick<Card, 'project'>) => data.value?.projects.find(p => p.key === c.project)?.base
 const branchOf = (c: SummaryCard) => { const b = baseOf(c), l = c.line; return b && l && l.base !== b ? l : undefined }
-const statusOf = (c: SummaryCard) => { const s = c.status; return s && { ...s, text: statusText(s, at => fmtWhen(new Date(at).toISOString())) } }
+const quotaNow = useQuotaNow()
+const statusOf = (c: SummaryCard) => {
+  const s = c.status
+  return s && { ...s, text: statusText(s, at => fmtWhen(new Date(at).toISOString()), false, at => resetTime(at, quotaNow.value, language)) }
+}
 const showStep = (c: SummaryCard, lane: string) => c.step && (!columns.value || lane === 'your-turn')
 // '12 min in review' while it works (the step in it), '42 min' from start to done.
 const timeOf = (c: SummaryCard) => cardTime(c, Date.now())

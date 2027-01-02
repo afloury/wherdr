@@ -23,7 +23,7 @@ import { askRun, limitOf, readAccounts, type CoreTerminal, type IncidentDeps } f
 import { exec, startTask, type PmLaunchDeps } from './pmLaunch'
 import { killTerminal } from './pmProcs'
 import { keptSession, lostNote } from './pmSession'
-import { paceOf, placeFor } from './pmPlace'
+import { holdPartsOf, paceOf, placeFor, savePlacementHold } from './pmPlace'
 import { forgetMemory } from './pmMemory'
 import { keptHolds, resumedByCore, type KeptTerminal } from '../../shared/pm/programResume'
 import { LABEL } from '../../shared/pm/run'
@@ -66,7 +66,7 @@ export async function foundAgain(deps: PmLaunchDeps, terminals: CoreTerminal[], 
       const fact = `${run.task} ${run.role}: still there after all, its terminal is live at ${new Date(now).toISOString()}`
       if (run.state === 'ended') {
         await store.saveRun({ ...run, terminal: x.address, state: 'running', endedBy: undefined })
-        await store.saveTask({ ...task, state: 'working', waiting: undefined, held: undefined, recovery: undefined })
+        await store.saveTask({ ...task, state: 'working', waiting: undefined, held: undefined, heldParts: undefined, recovery: undefined })
       }
       await store.incidentBack(i.id, run.id, fact)
       await store.logTask((await store.task(run.task))!, 'engine', `incident ${i.id} closed: its ${run.role} was there all along, not started again`)
@@ -194,7 +194,7 @@ export async function resumeInterrupted(deps: IncidentDeps, now = Date.now()) {
     const back = holds === 'agent' ? kept : undefined
     if (back && worker) {
       await store.saveRun({ ...worker, terminal: back.address, state: 'running', endedBy: undefined })
-      const going = await store.saveTask({ ...t, state: 'working', waiting: undefined, held: undefined, run: worker.id, recovery: { ...r, waits: undefined, resumedAt: now } })
+      const going = await store.saveTask({ ...t, state: 'working', waiting: undefined, held: undefined, heldParts: undefined, run: worker.id, recovery: { ...r, waits: undefined, resumedAt: now } })
       await store.logTask(going, 'engine', `herdr-core resumed its worker after incident ${r.incident}: not started again`)
       resumed.push(t.id)
       continue
@@ -215,13 +215,18 @@ export async function resumeInterrupted(deps: IncidentDeps, now = Date.now()) {
       if (stuck.terminal) await killTerminal(deps, stuck.terminal).catch(() => {})
       await store.saveRun({ ...stuck, state: 'ended', endedBy: 'exit' })
     }
-    const placed = await placeFor(deps, t, { waits: (await paceOf(store, p, t, now)).waits })
-    if ('hold' in placed) { if (t.held !== placed.hold) await store.logTask({ ...t, held: placed.hold }, 'engine', `resumes once there is room: ${placed.hold}`); continue }
+    const pace = await paceOf(store, p, t, now)
+    const placed = await placeFor(deps, t, { waits: pace.waits })
+    if ('hold' in placed) {
+      const heldParts = holdPartsOf(placed.hold, pace.waits, pace.waitParts)
+      await savePlacementHold(store, t, placed.hold, heldParts, `resumes once there is room: ${placed.hold}`)
+      continue
+    }
     machines.add(placed.machine)
     busy.add(r.incident)
     forgetMemory(placed.machine)
     // Not waiting any more: a failed start is the user's, never tried again in a loop.
-    const fresh = await store.saveTask({ ...t, held: undefined, recovery: { ...r, waits: undefined, resumedAt: now } })
+    const fresh = await store.saveTask({ ...t, held: undefined, heldParts: undefined, recovery: { ...r, waits: undefined, resumedAt: now } })
     if (!r.run || !worker) {
       const res = await startTask(deps, t.id, { on: placed.machine }).catch((e: Error) => (e instanceof HerdrError && e.code === 'busy' ? null : store.saveTask({ ...fresh, state: 'waiting', waiting: e.message })))
       if (!res) continue

@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPmStore } from '../server/utils/pmStore'
 import { startTask, type PmLaunchDeps } from '../server/utils/pmLaunch'
 import { advanceTick } from '../server/utils/pmAdvance'
+import { resetViewerTimeZoneForTests } from '../server/utils/viewerTimeZone'
 import { wherdr } from '../shared/pm/examples'
 import { modelRefusal, taskAgents, workerFallback, type Task } from '../shared/pm/run'
 import { switchAgent } from '../server/utils/pmSwitch'
@@ -77,11 +78,16 @@ describe('the worker fallback on the server', () => {
     return { store, deps, limited, started, log, files }
   }
 
-  it('the worker\'s account out at the start: the fallback starts instead, the log says why', async () => {
-    const { deps, started, log } = await setup(FALLBACK, true)
-    expect(await startTask(deps, 'WH-1')).toMatchObject({ state: 'working' })
-    expect(started()).toEqual(['codex'])
-    expect(await log()).toContainEqual(expect.stringMatching(/^Claude out of quota until \d\d:\d\d: the fallback worker starts instead \(codex gpt-6\.1-sol\)$/))
+  it('the worker\'s account out at the start: the log gives the reset in UTC before a device reports its zone', async () => {
+    resetViewerTimeZoneForTests()
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.UTC(2026, 5, 15, 23, 20) })
+    try {
+      const { deps, started, log } = await setup(FALLBACK, true)
+      expect(await startTask(deps, 'WH-1')).toMatchObject({ state: 'working' })
+      expect(started()).toEqual(['codex'])
+      expect(await log()).toContain('Claude out of quota until Tue 00:20 UTC: the fallback worker starts instead (codex gpt-6.1-sol)')
+    }
+    finally { vi.useRealTimers() }
   })
 
   it('a worker on its usage limit mid-step: ended, the fallback takes the step over once, in the same worktree', async () => {

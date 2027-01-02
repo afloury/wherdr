@@ -2,6 +2,7 @@
 // its current step; its live indicator is the herdr-core state of the agent
 // that holds that step (none for holder: none); anything waiting for the user
 // puts it in Your turn, whatever its step, with a badge saying what to do.
+import { formatResetParts, type ResetParts } from '../resetTime'
 import { actionField, type Holder } from './workflow'
 import { caughtUpSettled, stepLabels, waitsToMerge, type PlannedStep, type StepState } from './steps'
 import { askText, endsItself, followsPr, type PermissionAsk, type Run, type SpecNote, type Task, type TaskLink, type WaitKind } from './run'
@@ -66,7 +67,8 @@ export interface Card {
   prNow?: string // its PR as the engine last read it (prNow)
   branch?: string // its working branch, once an agent worked on it
   pr?: { base: string, commits?: number } // its PR's base and commit count, as the engine last read them
-  held?: string // waits for memory on its machine
+  held?: string // why the start or merge waits
+  heldParts?: ResetParts
   ownInstall?: string // its worktree setup installed its own: why the clone's could not be shared (Task.ownInstall), until it is done
   sameFiles?: string // to do behind this started task, which touches its files (files.ts)
   machine?: string // the machine it went to, named, when its project allows several
@@ -192,7 +194,10 @@ export function cardOf(task: Task, plan: PlannedStep[], runs: Run[], now = Date.
     ...(!task.stopped && loginStopped(task) ? { loginStop: task.recovery!.label } : {}),
     ...(task.state === 'waiting' && task.waitKind ? { asks: { kind: task.waitKind, text: askText(task), ...askedOf(task), ...(task.waitKind === 'permission' ? task.perm : {}) } } : {}),
     // Waiting for the engine to resume it after an incident, or for its agent to start again (watchdog.ts): shown as a wait, not the user's turn.
-    ...(move ? { held: movingText(move) } : task.held && (task.state === 'todo' || task.state === 'working') ? { held: task.held } : recovering(task) ? { held: task.held || task.waiting || 'Waiting' } : s?.mergeWait && s.acting && !s.done ? { held: s.mergeWait } : {}),
+    ...(move ? { held: movingText(move) }
+      : task.held && (task.state === 'todo' || task.state === 'working' || recovering(task)) ? { held: task.held, heldParts: task.heldParts }
+        : recovering(task) ? { held: task.waiting || 'Waiting' }
+          : s?.mergeWait && s.acting && !s.done ? { held: s.mergeWait } : {}),
     ...(task.sameFiles && task.state === 'todo' ? { sameFiles: task.sameFiles } : {}),
     ...(task.ownInstall && !s?.done ? { ownInstall: task.ownInstall } : {}),
     ...(task.report ? { report: task.report } : {}),
@@ -374,12 +379,13 @@ export function prState(c: Pick<Card, 'plan' | 'state' | 'prNow' | 'queueOut'>):
 }
 
 // approved: when the user approved the merge (it merges by itself), said before the text.
-export interface CardStatus { text: string, tone: 'wait' | 'bad' | 'ok', at?: number, approved?: number }
+export interface CardStatus { text: string, tone: 'wait' | 'bad' | 'ok', at?: number, approved?: number, parts?: ResetParts }
 
 // The status line: the approval first (its date on the sheet), then the text and its time.
-export function statusText(s: CardStatus, when: (at: number) => string, dated = false): string {
+export function statusText(s: CardStatus, when: (at: number) => string, dated = false, reset?: (at: number) => string): string {
   const approval = s.approved === undefined ? '' : `Approved${dated ? ` on ${when(s.approved)}` : ''}, merges by itself`
-  return [approval, s.at ? `${s.text} ${when(s.at)}` : s.text].filter(Boolean).join(' · ')
+  const text = s.parts && reset ? formatResetParts(s.parts, reset) : s.text
+  return [approval, s.at ? `${text} ${when(s.at)}` : text].filter(Boolean).join(' · ')
 }
 const MERGES = MERGE_KINDS
 export const CATCHING_UP = 'bringing the PR up to date, then merging: no need to press again'
@@ -406,7 +412,7 @@ const ofPr = (pr: string): CardStatus => (pr === 'merged'
 // and what the engine last read of its PR. None before a PR, or once stopped.
 // A done task merged by a step: 'merged', at the time it was done. One whose
 // worker found nothing to change: that, with the reason.
-export function cardStatus(c: Pick<Card, 'plan' | 'state' | 'stopped' | 'prNow' | 'held' | 'queue' | 'queueOut' | 'sameFiles'> & { log?: Card['log'] }): CardStatus | undefined {
+export function cardStatus(c: Pick<Card, 'plan' | 'state' | 'stopped' | 'prNow' | 'held' | 'heldParts' | 'queue' | 'queueOut' | 'sameFiles'> & { log?: Card['log'] }): CardStatus | undefined {
   const s = c.state
   // A GitHub rate limit waited out: a long one on a merge, or the engine's PR
   // read (WHR-854); it goes on by itself (before any hold, which it outlasts).
@@ -414,7 +420,7 @@ export function cardStatus(c: Pick<Card, 'plan' | 'state' | 'stopped' | 'prNow' 
     const d = new Date(s.limited), hh = (n: number) => String(n).padStart(2, '0')
     return { text: `Waiting for GitHub's limit, retries at ${hh(d.getHours())}:${hh(d.getMinutes())}`, tone: 'wait' }
   }
-  if (c.held) return { text: c.held, tone: 'wait' }
+  if (c.held) return { text: c.held, tone: 'wait', ...(c.heldParts ? { parts: c.heldParts } : {}) }
   if (c.sameFiles) return { text: sameFilesText(c.sameFiles), tone: 'wait' }
   if (!s?.started || c.stopped) return
   if (s.noChange) return { text: noChangeText(s.noChange), tone: s.done ? 'ok' : 'wait' }

@@ -64,7 +64,8 @@ import { readQuotas } from './quotas'
 import { quotaByKey, reviewAccount, reviewQueueLines, runningReviews } from '../../shared/pm/reviewQueue'
 import { forgetMemory } from './pmMemory'
 import { projectEstimates } from './pmPeaks'
-import { goesTo, machineLines, paceOf, pilotOf, placeFor, slotsOf } from './pmPlace'
+import { goesTo, holdPartsOf, machineLines, paceOf, pilotOf, placeFor, slotsOf } from './pmPlace'
+import { viewerTimeZone } from './viewerTimeZone'
 import { STRATEGY_LABELS } from '../../shared/pm/placement'
 import { projectPace } from './pmPace'
 import { sameFilesText } from '../../shared/pm/files'
@@ -397,13 +398,13 @@ async function command(deps: Deps, token: unknown, body: CliBody, visit: { on?: 
       const ap = pilot ?? DEFAULT_AUTOPILOT
       const mine = await mineOf()
       const now = Date.now()
-      const line = async (k: string) => { const pace = await projectPace(store, k, undefined, now, true); return pace ? paceLine(pace, now) : 'unknown: the project has no template or no worker program' }
+      const line = async (k: string) => { const pace = await projectPace(store, k, undefined, now, true); return pace ? paceLine(pace, now, viewerTimeZone()) : 'unknown: the project has no template or no worker program' }
       const lines = (x: Project) => machineLines(deps, x).catch(() => ['machines unknown'])
       // Keep the board busy: on or off, and what the engine starts next (or why nothing).
       const busy = async (x: Project) => {
         const { ap: xap, all: tasks, held: xs, holds } = await pilotOf(store, projects, x.key)
         const head = busyQueue(tasks)[0], pace = head ? await paceOf(store, xs.find(z => z.key === head.project)!, head, now).catch(() => undefined) : undefined
-        const n = busyNext(xap, tasks, await store.runs(), now, { pace: pace?.verdict, holds })
+        const n = busyNext(xap, tasks, await store.runs(), now, { pace: pace?.verdict, holds, timeZone: viewerTimeZone() })
         return { on: keepsBusy(xap), next: 'task' in n ? `${n.task.id} (${n.task.title}), once a machine has room` : n.why }
       }
       // Each reviewer account with reviews running or waiting: its use and its queue.
@@ -526,14 +527,17 @@ async function command(deps: Deps, token: unknown, body: CliBody, visit: { on?: 
       const pace = pacedStart(task, wake ? 'wake' : 'user') ? await paceOf(store, p!, task, now) : undefined
       const runs = await store.runs(), holds = await slotsOf(store, held)
       const why = (task.stopped ? resumeRefusal(task, 'continue', who, undefined) : undefined)
-        ?? coordinatorStartRefusal(pilot, task, mine, runs, now, wake, { pace: pace?.verdict, holds, every: await store.tasks() })
+        ?? coordinatorStartRefusal(pilot, task, mine, runs, now, wake, { pace: pace?.verdict, holds, every: await store.tasks(), timeZone: viewerTimeZone() })
       if (why) throw new HerdrError('refused', why)
       // The user's start goes past the autopilot's limits, and says so.
       const past = wake ? undefined : pastLimit(pilot, mine, runs, now, holds)
       // No room on any allowed machine: a wake's start waits for it (the engine starts it then); the user's goes, with a word.
       const { on, short } = goesTo(await placeFor(deps, task, { asked: placed?.machine, waits: pace?.waits }))
       // A failed task a wake starts again goes back to do, where the engine starts held tasks.
-      if (short && wake && !task.stopped) return { task: await store.logTask({ ...task, state: 'todo', waiting: undefined, waitKind: undefined, autopilot: true, held: short }, by, short), held: `${short}. It starts by itself once there is room` }
+      if (short && wake && !task.stopped) {
+        const heldParts = holdPartsOf(short, pace?.waits, pace?.waitParts)
+        return { task: await store.logTask({ ...task, state: 'todo', waiting: undefined, waitKind: undefined, autopilot: true, held: short, heldParts }, by, short), held: `${short}. It starts by itself once there is room` }
+      }
       // Started in a wake: the autopilot's own task, which it may stop in a wake.
       if (wake && !task.autopilot) await store.saveTask({ ...(await store.task(task.id) ?? task), autopilot: true })
       const said = { ...(short ? { memory: `${short}: started anyway, as the user asked` } : {}), ...(past ? { note: `started; ${past}` } : {}) }
@@ -847,7 +851,7 @@ export async function coordinatorsView(store: PmStore): Promise<CoordinatorView[
             ...(next ? { nextWake: next } : {}),
             wakes: wakes.filter(w => w.coordinator === p.key && w.createdAt >= since).sort((a, b) => b.createdAt - a.createdAt),
             skips: (c?.skips ?? []).filter(x => x.at >= since), started: startsSince(projects, mine, since),
-            ...await projectPace(store, p.key, undefined, now).then(s => (s ? { pace: paceGauge(s, now) } : {}), () => ({})),
+            ...await projectPace(store, p.key, undefined, now).then(s => (s ? { pace: paceGauge(s, now, viewerTimeZone()) } : {}), () => ({})),
           }),
       project: p.key, name: p.name, ...('coordinatorName' in p && p.coordinatorName ? { coordinatorName: p.coordinatorName } : {}), ...('machine' in p ? { machines: allowedMachines(p) } : {}), ...(paused.length ? { paused } : {}), ...(busy.length ? { busy } : {}), ...('git' in p && p.git === false ? { git: false as const } : {}), ...(c?.agent ? { agent: agentOf(c.agent) ?? FALLBACK } : {}), ...('from' in p && p.from ? { template: p.from.template } : {}),
       ...(c?.ran ? { ran: agentOf(c.ran) ?? FALLBACK } : {}), ...(c?.terminal ? { terminal: c.terminal } : {}),

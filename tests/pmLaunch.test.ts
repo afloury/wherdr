@@ -409,8 +409,12 @@ describe('startTask', () => {
   })
 
   it('a missing program: waiting with the reason, no terminal', async () => {
-    const { deps, runs, machine } = await setup({ installed: [] })
+    const { store, deps, runs, machine } = await setup({ installed: [] })
+    await store.updateTask('WEB-1', t => ({ ...t, held: 'Paced until 09:00', heldParts: ['Paced until ', Date.UTC(2026, 5, 4, 9)] }))
     expect(await startTask(deps, 'WEB-1')).toMatchObject({ state: 'waiting', waiting: `claude is not installed on ${machine}` })
+    const task = (await store.task('WEB-1'))!
+    expect(task.held).toBeUndefined()
+    expect(task.heldParts).toBeUndefined()
     expect(runs).toHaveLength(0)
   })
 

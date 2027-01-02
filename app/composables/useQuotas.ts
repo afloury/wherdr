@@ -9,6 +9,27 @@ import { keepIfSame } from '~/utils/keepIfSame'
 
 export const quotaNow = ref(Date.now())
 
+// One clock for all visible quota strips and pace messages. Catch up on
+// return even if the page slept through midnight without a new reading.
+let clockUsers = 0
+let stopClock: () => void
+const tick = () => { quotaNow.value = Date.now() }
+export function useQuotaNow() {
+  tick()
+  onMounted(() => {
+    watch(pageVisible, (visible, _, onCleanup) => {
+      if (!visible) return
+      if (++clockUsers === 1) {
+        tick()
+        const timer = setInterval(tick, 30_000)
+        stopClock = () => clearInterval(timer)
+      }
+      onCleanup(() => { if (--clockUsers === 0) stopClock() })
+    }, { immediate: true })
+  })
+  return quotaNow
+}
+
 export async function reloadQuotas() {
   // A failure: retry on the next round.
   await homeRead<Quotas>('quotas', '/api/quotas', (q) => {

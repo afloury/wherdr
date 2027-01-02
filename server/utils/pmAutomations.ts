@@ -10,7 +10,8 @@ import { tellCardOutcome } from './cardOutcome'
 import { MAIN } from '../../shared/pm/coordinator'
 import { paceWait } from '../../shared/pm/pace'
 import { forgetMemory } from './pmMemory'
-import { goesTo, paceOf, placeFor } from './pmPlace'
+import { goesTo, holdPartsOf, paceOf, placeFor } from './pmPlace'
+import { viewerTimeZone } from './viewerTimeZone'
 import { startTask, type PmLaunchDeps } from './pmLaunch'
 
 // Adds the firing's task and starts it; a refusal stays on the firing.
@@ -20,12 +21,15 @@ async function fire(deps: PmLaunchDeps, p: Project, a: Automation, f: Omit<Firin
   // A schedule or an event is automatic work: held by the worker account's pace,
   // the slot counted as fired (no catch-up, no retry loop). The user's "run now" never is.
   const pace = f.by !== 'user' ? await paceOf(deps.store, p, { type: a.type || Object.keys(t.taskTypes)[0]! }, f.at) : undefined
-  if (pace?.verdict && !pace.verdict.go) return { ...f, error: `paced: ${paceWait(pace.verdict)}` }
+  if (pace?.verdict && !pace.verdict.go) return { ...f, error: `paced: ${paceWait(pace.verdict, f.at, viewerTimeZone())}` }
   try {
     const task = await deps.store.addTask(firingTask(a, p.key, Object.keys(t.taskTypes)[0]!, f.at, f.cause))
     // No room on any allowed machine: the task is added and waits for it (the engine starts it then). "Run now" goes.
     const { on, short: held } = goesTo(await placeFor(deps, task, { waits: pace?.waits }))
-    if (held && f.by !== 'user') return { ...f, task: (await deps.store.logTask({ ...task, held }, 'engine', held)).id, error: held, held: true }
+    if (held && f.by !== 'user') {
+      const heldParts = holdPartsOf(held, pace?.waits, pace?.waitParts)
+      return { ...f, task: (await deps.store.logTask({ ...task, held, heldParts }, 'engine', held)).id, error: held, held: true }
+    }
     if (on !== undefined) forgetMemory(on)
     const started = await startTask(deps, task.id, on !== undefined ? { on } : {}).catch((e: Error) => ({ ...task, state: 'waiting' as const, waiting: e.message }))
     return { ...f, task: task.id, ...(started.state === 'waiting' ? { error: started.waiting ?? 'Not started' } : {}) }

@@ -68,7 +68,7 @@ describe('released agents start again', () => {
 
   it('clearing its own hold keeps what was written on the task since the pass read it', async () => {
     const { store, deps } = await setup()
-    await store.updateTask('WH-1', t => ({ ...t, held: 'Machine offline' }))
+    await store.updateTask('WH-1', t => ({ ...t, held: 'Paced until 09:00', heldParts: ['Paced until ', Date.UTC(2026, 5, 4, 9)] }))
     const workflow = async (key: string) => {
       const seen = await store.workflow(key)
       await store.updateTask('WH-1', t => ({ ...t, tags: ['new'] }))
@@ -77,6 +77,7 @@ describe('released agents start again', () => {
     await watchAgents({ ...deps, store: { ...store, workflow } }, async () => [])
     const t = (await store.task('WH-1'))!
     expect(t.held).toBeUndefined()
+    expect(t.heldParts).toBeUndefined()
     expect(t.tags).toEqual(['new'])
   })
 

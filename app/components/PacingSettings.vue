@@ -7,6 +7,7 @@
 import type { PaceRow } from '#shared/pm/pace'
 import { burning, type PaceMode, type PacePolicy, type PaceReason } from '#shared/pm/pacing'
 import { defaultAccountName } from '#shared/quotaAccount'
+import { resetTime } from '#shared/resetTime'
 import { creditsText } from '~/utils/quotas'
 
 const props = defineProps<{ active: boolean }>()
@@ -104,7 +105,9 @@ const shown = (usedPct: number) => used.value ? usedPct : 100 - usedPct
 const amount = (usedPct: number) => used.value ? tl(`${pct(usedPct)} used`, `${pct(usedPct)} utilisés`) : tl(`${pct(100 - usedPct)} left`, `${pct(100 - usedPct)} restants`)
 const barStyle = (usedPct: number) => ({ width: `${Math.min(100, Math.max(0, shown(usedPct)))}%` })
 const tickStyle = (usedPct: number) => ({ left: `${Math.min(100, Math.max(0, shown(usedPct)))}%` })
-const when = (ms: number) => new Date(ms).toLocaleString(language, { weekday: 'short', hour: '2-digit', minute: '2-digit' })
+const now = useQuotaNow()
+// No-break spaces: keep weekday, date and time together, burn messages included.
+const when = (ms: number) => resetTime(ms, now.value, language).replaceAll(' ', '\u00a0')
 const limitLabel = (r: PaceRow) => r.week?.label === 'line' ? tl('line', 'ligne') : tl('limit', 'limite')
 function reasonText(reason: PaceReason) {
   const text: Record<PaceReason, [string, string]> = {
