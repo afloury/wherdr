@@ -280,7 +280,7 @@ describe('chained tasks', () => {
 })
 
 describe('advanceTick (store and a fake herdr-core)', () => {
-  async function rewrittenReport(before: string, current: string, failedWrites = 0) {
+  async function rewrittenReport(before: string, current: string, onRead?: (store: ReturnType<typeof createPmStore>, report: string) => Promise<unknown>) {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pm-advance-'))
     onTestFinished(() => fs.rm(dir, { recursive: true, force: true }))
     // The test temp folder can itself be inside a dirty checkout.
@@ -290,7 +290,8 @@ describe('advanceTick (store and a fake herdr-core)', () => {
     await store.saveTemplate(common)
     await store.addProject({ key: 'CO', machine: '', path: dir, template: 'common' }, async (_m, p) => p)
     const t = await store.addTask({ project: 'CO', title: 'Study', type: 'study' })
-    const report = path.join(dir, 'report.md')
+    const report = path.join(dir, 'report.md'), bin = path.join(dir, 'bin')
+    await fs.mkdir(bin)
     await fs.writeFile(path.join(dir, 'report.before.md'), before)
     await fs.writeFile(report, current)
     await store.saveRun({ id: 'r1', task: t.id, role: 'worker', program: 'claude', model: 'sonnet', machine: '', worktree: dir, branch: 'task/CO-1', instructions: path.join(dir, 'instructions.md'), terminal: 'h/t1', attempt: 1, state: 'running', startedAt: 1 })
@@ -301,19 +302,18 @@ describe('advanceTick (store and a fake herdr-core)', () => {
       if (method === 'terminal.label') Object.assign(labels, p.labels)
       if (method !== 'machine.exec') return {}
       const [cmd, ...args] = p.argv as string[]
-      if (failedWrites && args.includes(report) && !args.includes(SIGNAL_READ_SCRIPT)) {
-        failedWrites--
-        return { code: 1, stderr: Buffer.from('No space left on device').toString('base64'), stdout: '' }
-      }
-      const r = spawnSync(cmd!, args, { cwd: dir, input: typeof p.input === 'string' ? Buffer.from(p.input, 'base64') : undefined })
+      // Linux's limit on one argument, its final NUL included, applied on every system.
+      if (args.some(a => Buffer.byteLength(a) >= 128 * 1024)) throw new Error('Argument list too long')
+      const r = spawnSync(cmd!, args, { cwd: dir, env: { ...process.env, PATH: `${bin}:${process.env.PATH}` }, input: typeof p.input === 'string' ? Buffer.from(p.input, 'base64') : undefined })
       if (r.error) throw r.error
+      if (args.includes(SIGNAL_READ_SCRIPT)) { await onRead?.(store, report); onRead = undefined }
       return { code: r.status, stdout: r.stdout.toString('base64'), stderr: r.stderr.toString('base64') }
     }
     const tick = async () => {
       await advanceTick({ store, call, machines: () => [{ key: '', local: true, label: 'host' }] } as unknown as Parameters<typeof advanceTick>[0])
       return (await store.task(t.id))!
     }
-    return { tick, labels, report }
+    return { tick, labels, report, bin, dir }
   }
 
   it('finishes a study when the rewritten report and earlier round together exceed 128 KiB', async () => {
@@ -326,16 +326,36 @@ describe('advanceTick (store and a fake herdr-core)', () => {
   })
 
   it('keeps done and logs a failed report restoration once until the write succeeds', async () => {
-    const { tick, labels, report } = await rewrittenReport('First round', 'Second round', 2)
+    const { tick, labels, report, bin, dir } = await rewrittenReport('First round', 'Second round')
+    // As GNU mv says it: with the temporary file's random name.
+    await fs.writeFile(path.join(bin, 'mv'), `#!/bin/sh\necho "mv: cannot move '$2' to '$3': No space left on device" >&2\nexit 1\n`, { mode: 0o755 })
     await tick()
     const pending = await tick()
     expect(labels['wherdr.report']).toBe('done')
     expect(pending.state).toBe('working')
     expect(pending.log?.filter(l => l.text.includes('No space left on device'))).toHaveLength(1)
+    expect(pending.log!.at(-1)!.text).toContain(`cannot move '${report}' to '${report}'`)
+    expect(await fs.readFile(report, 'utf8')).toBe('Second round')
+    expect(await fs.readFile(path.join(dir, 'report.before.md'), 'utf8')).toBe('First round')
+    expect((await fs.readdir(dir)).filter(f => f.startsWith('report.md.'))).toEqual([])
+    await fs.rm(path.join(bin, 'mv'))
     const finished = await tick()
     expect(finished.step!.done, finished.log?.at(-1)?.text).toBe(true)
     expect(labels['wherdr.report']).toBe('')
     expect(await fs.readFile(report, 'utf8')).toBe('First round\n\nSecond round\n')
+  })
+
+  it.each([
+    ['the task changed', 'Second round', async (store: ReturnType<typeof createPmStore>) => store.updateTask('CO-1', t => ({ ...t, step: { ...t.step!, rounds: { review: 1 } } }))],
+    ['the worker wrote its report again', 'Second round, edited', async (_: unknown, report: string) => fs.writeFile(report, 'Second round, edited')],
+  ])('logs nothing when %s while its signal was read, and finishes at the next pass', async (_, current, onRead) => {
+    const { tick, labels, report } = await rewrittenReport('First round', 'Second round', onRead)
+    const pending = await tick()
+    expect(labels['wherdr.report']).toBe('done')
+    expect(pending.step!.done).toBeFalsy()
+    expect((pending.log ?? []).filter(l => l.text.includes('hit an error'))).toEqual([])
+    expect((await tick()).step!.done).toBe(true)
+    expect(await fs.readFile(report, 'utf8')).toBe(`First round\n\n${current}\n`)
   })
 
   it('a task stopped at its review, started again, gets its reviewer again, never a new worker', async () => {

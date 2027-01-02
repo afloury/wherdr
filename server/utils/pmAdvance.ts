@@ -8,6 +8,7 @@ import { opencodeLike } from '../../shared/agentKind'
 import { namedAgents } from './settings'
 import { agentsMissing } from '../../shared/pm/namedAgents'
 import { randomUUID } from 'node:crypto'
+import path from 'node:path'
 import { DONE_CMD, READ_SEP, appendLine, dueText, parseRead, reviewFile, runFiles, runsNow, signalEvent, signalKept, type SignalRead } from '../../shared/pm/advance'
 import { landed, onEvent, type PlannedStep } from '../../shared/pm/steps'
 import { followedBranch } from '../../shared/pm/branchName'
@@ -50,9 +51,10 @@ import { blockedOn } from './pmPark'
 import { movingNow } from '../../shared/pm/move'
 
 // The task's commit, its diff size since the branch started, the worker's note, the verdict file,
-// its branch, then its own commits (no merges) and files per line count since its fork from the base ($5), the report file before this round, then the uncommitted changes.
+// its branch, then its own commits (no merges) and files per line count since its fork from the base ($5), the report file before this round, the uncommitted changes, then the report file's checksum (taken before its content: an edit in between shows).
 // $7 is the separator, drawn at random for each read (newSeparator): no file's content can contain it.
 export const SIGNAL_READ_SCRIPT = `wt=$1 b=$2 base=$5 sep=$7
+sum=$(cksum 2>/dev/null < "$3")
 git -C "$wt" rev-parse -q --verify HEAD; echo "$sep"
 s=$(git -C "$wt" config "branch.$b.wherdrstart")
 git -C "$wt" diff --numstat \${s:+"$s"} HEAD 2>/dev/null | awk '{n+=$1+$2} END {print n+0}'; echo "$sep"
@@ -65,7 +67,16 @@ m=
 git -C "$wt" log --no-merges --format='%at %s' \${m:+"$m..HEAD"} 2>/dev/null | cksum; echo "$sep"
 git -C "$wt" diff --numstat \${m:+"$m"} HEAD 2>/dev/null; echo "$sep"
 cat "$6" 2>/dev/null; echo; echo "$sep"
-git -C "$wt" status --porcelain --untracked-files=no 2>/dev/null; :`
+git -C "$wt" status --porcelain --untracked-files=no 2>/dev/null; echo "$sep"
+echo "$sum"`
+// The report file ($1) replaced by stdin, whole or not at all; exit 75: it is no longer the one read (its checksum, $2).
+const REPORT_WRITE_SCRIPT = `tmp=$(mktemp "$1.XXXXXX") || exit 1
+trap 'rm -f "$tmp"' EXIT
+cat > "$tmp" || exit 1
+[ "$(cksum 2>/dev/null < "$1")" = "$2" ] || exit 75
+mv -f "$tmp" "$1"`
+// Not an error: what was read changed meanwhile, the signal stays for the next pass.
+class NextPass extends Error {}
 // The commits the worker's branch has over its base ($3): its worktree's HEAD, the task's branch ($2) and the one a report would follow ($4),
 // here and on origin as it is now, less one base: origin's $3 (none set: its default branch); the local $3 when origin has none;
 // with no origin and no base, the branch's start. Fails when origin cannot be read or no base is known.
@@ -172,7 +183,7 @@ export async function advanceTick(deps: PmLaunchDeps, now = Date.now()) {
       await signal(deps, run, now, said === 'done' ? undefined : said)
       await clearSignal(deps, run.terminal!)
     } catch (e) {
-      await noteTaskError(store, run.task, e)
+      if (!(e instanceof NextPass)) await noteTaskError(store, run.task, e)
     }
   }
   const limited = await readLimits(deps, alive, now).catch(() => new Set<string>())
@@ -185,7 +196,7 @@ async function signal(deps: PmLaunchDeps, run: Run, now: number, noChange?: stri
   const c = await context(deps, run.task)
   // Stopped: its agent's report moves nothing (it is taken up again by the user or the coordinator).
   if (!c || c.task.step!.done || c.task.stopped) return
-  if (movingNow(c.task)) throw new Error('it is moving') // its report is kept for after the move
+  if (movingNow(c.task)) throw new NextPass('it is moving') // its report is kept for after the move
   const step = c.plan[c.task.step!.at]
   const files = runFiles(taskWorker(await deps.store.runs(), c.task)?.instructions ?? run.instructions)
   const sep = `${READ_SEP}-${randomUUID()}`
@@ -194,10 +205,11 @@ async function signal(deps: PmLaunchDeps, run: Run, now: number, noChange?: stri
   // Send the combined report on stdin (it can exceed the argument limit).
   // Keep the worker's new round intact for the next tick if the write fails.
   if (read.rewrote && run.role === 'worker') {
-    const write = await exec(deps, c.on, `tmp=$(mktemp "$1.XXXXXX") || exit 1
-trap 'rm -f "$tmp"' EXIT
-cat > "$tmp" && mv -f "$tmp" "$1"`, [files.note], `${read.whole}\n`)
-    if (write.code !== 0) throw new Error(`Could not restore the worker's report: ${write.err || (write.timedOut ? 'timed out' : `exit ${write.code}`)}`)
+    const write = await exec(deps, c.on, REPORT_WRITE_SCRIPT, [files.note, read.sum ?? ''], `${read.whole}\n`)
+    if (write.code === 75) throw new NextPass('the report changed while it was read')
+    // The temporary file's random name left out: the same error reads the same at each pass, and is logged once.
+    const name = path.basename(files.note), err = write.err.replace(new RegExp(`${name.replace(/\W/g, '\\$&')}\\.\\w{6}`, 'g'), name)
+    if (write.code !== 0) throw new Error(`Could not restore the worker's report: ${err || (write.timedOut ? 'timed out' : `exit ${write.code}`)}`)
   }
   const tell = (text: string) => deps.call('terminal.send', { terminal: run.terminal, text: showIds([c.p], text) }, 30000)
   const claim = noChange === undefined ? undefined : await noChangeClaim(deps, c, run, read, noChange)
@@ -258,7 +270,7 @@ async function noChangeClaim(deps: PmLaunchDeps, c: Ctx, run: Run, read: SignalR
 const sameTurn = (fresh: Task, read: Task) => !movingNow(fresh) && JSON.stringify(fresh.step) === JSON.stringify(read.step)
   && fresh.state === read.state && fresh.stopped?.at === read.stopped?.at && fresh.run === read.run
 // Not written (the task moved meanwhile): the signal stays for the next pass, which reads the task again.
-const unmoved = (saved: Task | null) => { if (!saved) throw new Error('the task changed while its signal was read') }
+const unmoved = (saved: Task | null) => { if (!saved) throw new NextPass('the task changed while its signal was read') }
 
 // The worker pushed another branch than the task's: the engine pushes, opens
 // PRs and checks merges on that one from now on, never on the old one.
