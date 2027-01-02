@@ -119,9 +119,11 @@ function destination(path) {
   } while (!fs.lstatSync(dir, {throwIfNoEntry:false}))
   if (!missing.some(name => name === '.' || name === '..')) return join(physical(dir), ...missing)
 }
-// While a post-checkout hook runs, anyone can put another checkout in the place
-// of the new one. Linux reports each registration created, removed or renamed,
-// in order: a name seen once was created by the command and never replaced.
+// Until the record is written, anyone can put another checkout in the place of
+// the new one: during a post-checkout hook, or right after Git ends. Linux
+// reports each registration created, removed or renamed, in order: a name seen
+// once was created by the command and never replaced. Other systems merge these
+// reports, and two lists of names cannot tell a replacement: nothing is recorded.
 // Node watches every folder through one queue, so once a file written in the
 // session's folder is reported, so is all that came before it.
 function watch(db) {
@@ -146,19 +148,6 @@ function watch(db) {
     return seen
   }
 }
-// macOS merges these reports. Without a hook, nothing runs between Git's own
-// work, which locks the registration, and its end: only then compare the names.
-function compare(db, cwd) {
-  const list = () => {
-    try { return fs.readdirSync(join(db,'worktrees')) } catch (e) { if (e.code === 'ENOENT') return []; throw e }
-  }
-  const settings = git(cwd,'config','--list','--name-only').toLowerCase().split('\n')
-  if (args.some(arg => arg.startsWith('-c') || arg.startsWith('--config-env')) ||
-      settings.some(key => key === 'core.hookspath' || key.startsWith('hook.')) ||
-      fs.lstatSync(join(db,'hooks/post-checkout'), {throwIfNoEntry:false})) return
-  const names = new Set(list())
-  return async () => list().filter(name => !names.has(name))
-}
 // Git names a registration after its folder, adding a number when that is taken.
 async function original(proof, path, admin) {
   const plain = name => name.replace(/[^A-Za-z0-9]+/g, '-')
@@ -167,10 +156,10 @@ async function original(proof, path, admin) {
   return changed.length === 1 && changed[0] === basename(admin)
 }
 function evidence(generation, cwd, requested) {
+  if (process.platform !== 'linux') return
   const db = common(cwd), path = requested && destination(requested)
   if ((requested && !path) || (path && process.env.WHERDR_OUTER_TREE === path)) return
-  const changes = process.platform === 'linux' ? watch(db) : compare(db, cwd)
-  return changes && {generation, common:db, changes, requested, path}
+  return {generation, common:db, changes:watch(db), requested, path}
 }
 // Do not infer the destination from a repository diff. Only interpret known
 // options, and only accept a genuinely missing path (not even an empty dir).

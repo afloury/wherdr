@@ -26,6 +26,8 @@ function run(command: string, ...args: string[]) {
   if (result.status !== 0) throw new Error(result.stderr || String(result.error))
   return result.stdout
 }
+// Only Linux can prove that a checkout was never replaced: elsewhere none is recorded.
+const linux = it.runIf(process.platform === 'linux')
 function executable(name: string, body: string) {
   fs.writeFileSync(join(home, 'tools', name), '#!/bin/sh\nset -e\n' + body, { mode: 0o700 })
 }
@@ -50,7 +52,7 @@ beforeEach(() => {
 })
 afterEach(() => fs.rmSync(home, { recursive: true, force: true }))
 
-it('records the exact directory and Git registration for a successful add', () => {
+linux('records the exact directory and Git registration for a successful add', () => {
   const path = join(home, 'checkout with spaces')
   run('git', '-C', home, '-C', 'repo', 'worktree', 'add', '-q', '-b', 'feature/a', '../checkout with spaces')
   const admin = run('git', '-C', path, 'rev-parse', '--absolute-git-dir').trimEnd()
@@ -61,7 +63,7 @@ it('records the exact directory and Git registration for a successful add', () =
   expect(receipts()).toEqual([{ id: expect.any(String), owner, repo, path, branch: 'feature/a', identity }])
 })
 
-it('records a checkout made through a linked parent at its real path', () => {
+linux('records a checkout made through a linked parent at its real path', () => {
   const real = join(home, 'real')
   fs.mkdirSync(real)
   fs.symlinkSync(real, join(home, 'alias'))
@@ -71,7 +73,7 @@ it('records a checkout made through a linked parent at its real path', () => {
   expect(receipts()).toEqual([expect.objectContaining({ path: join(real, 'new/side'), branch: 'in-temp' })])
 })
 
-it('records each of two checkouts with the same folder name, and names Git has to change', () => {
+linux('records each of two checkouts with the same folder name, and names Git has to change', () => {
   run('git', 'worktree', 'add', '-qd', '../one/side')
   run('git', 'worktree', 'add', '-qd', '../two/side')
   run('git', 'worktree', 'add', '-qd', '../~a..b é.lock')
@@ -118,27 +120,40 @@ echo > "${home}/ready"; read -r _ < "${home}/go"\n`, { mode: 0o700 })
   expect(fs.readdirSync(join(root, 'owners', owner))).toEqual(['owner.json'])
 })
 
-it('records a checkout whose hook leaves it in place', () => {
+// No hook: Git has ended and released its lock, and the record is not written yet.
+it.each(['mine', 'other'])('records nothing when another process replaces the checkout right after Git ends, on branch %s', async branch => {
+  const real = run('sh', '-c', 'PATH=${PATH#*:}; command -v git').trim()
+  run('git', 'branch', 'other')
+  run('mkfifo', join(home, 'ready'), join(home, 'go'))
+  executable('git', `"${real}" "$@"
+case "$WHERDR_SESSION_OWNER:$*" in ?*:'worktree add '*) echo > "${home}/ready"; read -r _ < "${home}/go";; esac\n`)
+  const child = spawn('git', ['worktree', 'add', '-q', '-b', 'mine', '../side'], { cwd: repo, env })
+  const closed = once(child, 'close')
+  run('cat', join(home, 'ready'))
+  execFileSync('sh', ['-ec', `"${real}" worktree remove ../side\n"${real}" worktree add -q ../side ${branch}`], { cwd: repo, env: { ...env, WHERDR_SESSION_OWNER: '' } })
+  fs.writeFileSync(join(home, 'go'), '\n')
+  expect(await closed).toEqual([0, null])
+  expect(receipts()).toEqual([])
+  expect(run('git', '-C', '../side', 'branch', '--show-current').trim()).toBe(branch)
+  expect(fs.existsSync(join(repo, '.git/worktrees/side/wherdr-owner'))).toBe(false)
+})
+
+linux('records a checkout whose hook leaves it in place', () => {
   fs.writeFileSync(join(repo, '.git/hooks/post-checkout'), '#!/bin/sh\necho installed > "$PWD/.installed"\n', { mode: 0o700 })
   run('git', 'worktree', 'add', '-qd', '../side')
   expect(receipts()).toEqual([expect.objectContaining({ path: join(home, 'side') })])
 })
 
-it('records elsewhere than on Linux only when no hook can run', () => {
+it('records nothing where a replacement cannot be told, not even without a hook', () => {
   const file = join(root, 'record.cjs')
-  fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace("process.platform === 'linux'", 'false'))
+  fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace("process.platform !== 'linux'", 'true'))
   run('git', 'worktree', 'add', '-qd', '../plain')
-  expect(receipts()).toEqual([expect.objectContaining({ path: join(home, 'plain') })])
-  run('git', '-c', 'core.hooksPath=/elsewhere', 'worktree', 'add', '-qd', '../option')
-  run('git', 'config', 'core.hooksPath', '.husky')
-  run('git', 'worktree', 'add', '-qd', '../configured')
-  run('git', 'config', '--unset', 'core.hooksPath')
-  fs.writeFileSync(join(repo, '.git/hooks/post-checkout'), '#!/bin/sh\n', { mode: 0o700 })
-  run('git', 'worktree', 'add', '-qd', '../hook')
-  expect(receipts()).toHaveLength(1)
+  expect(fs.existsSync(join(home, 'plain/.git'))).toBe(true)
+  expect(receipts()).toEqual([])
+  expect(fs.existsSync(join(repo, '.git/worktrees/plain/wherdr-owner'))).toBe(false)
 })
 
-it.each(['tab\there', 'escape\u001b'])('does not record a folder name the journal cannot hold: %j', name => {
+linux.each(['tab\there', 'escape\u001b'])('does not record a folder name the journal cannot hold: %j', name => {
   run('git', 'worktree', 'add', '-qd', `../${name}`)
   expect(fs.existsSync(join(home, name))).toBe(true)
   const result = spawnSync('git', ['worktree', 'add', '-qd', 'inside'], { cwd: join(home, name), env })
@@ -148,7 +163,7 @@ it.each(['tab\there', 'escape\u001b'])('does not record a folder name the journa
   expect(receipts()).toHaveLength(1)
 })
 
-it('attributes scripts and npm lifecycle hooks to their own inherited session or subagent', () => {
+linux('attributes scripts and npm lifecycle hooks to their own inherited session or subagent', () => {
   executable('create', 'git worktree add -qd ../script HEAD')
   run('create')
   const child = makeOwner(owner)
@@ -204,13 +219,13 @@ it('still creates a checkout silently with a broken recorder', () => {
   expect(receipts()).toEqual([])
 })
 
-it('records an OMP add only once when it delegates to Git', () => {
+linux('records an OMP add only once when it delegates to Git', () => {
   executable('omp', 'exec git "$@"')
   run('omp', 'worktree', 'add', '-b', 'managed', '../managed')
   expect(receipts()).toEqual([expect.objectContaining({ path: join(home, 'managed'), branch: 'managed' })])
 })
 
-it('binds Herdr creation to the returned workspace, preserving output and rejecting incomplete evidence', () => {
+linux('binds Herdr creation to the returned workspace, preserving output and rejecting incomplete evidence', () => {
   executable('herdr', 'git worktree add -q -b "$4" "$6"; printf "%s\\n" "$REPLY_JSON"')
   for (const branch of ['linked', 'partial']) {
     const path = join(home, branch)

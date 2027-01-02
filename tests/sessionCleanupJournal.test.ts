@@ -22,7 +22,8 @@ function fixture() {
   return { home, root, generation, env, sh, install, list }
 }
 
-it('ships executable helpers, retains ownership on reinstall, and retires only the named receipt', () => {
+// Checkouts are recorded on Linux only.
+it.runIf(process.platform === 'linux')('ships executable helpers, retains ownership on reinstall, and retires only the named receipt', () => {
   const { home, root, generation, sh, install, list } = fixture()
   install()
   const owner = sh(`node "$1/launch.mjs" "$2" claude '' '' demo`, [root, String(process.pid)])
