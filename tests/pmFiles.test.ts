@@ -4,8 +4,10 @@ import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { beyond, fileConflict, overlap, parseFiles, pastAgents } from '../shared/pm/files'
-import { FILES_SCRIPT, parseFilesRead, releaseReason } from '../server/utils/pmFiles'
-import type { Task } from '../shared/pm/run'
+import { FILES_SCRIPT, parseFilesRead, releaseReason, syncFiles } from '../server/utils/pmFiles'
+import type { PmLaunchDeps } from '../server/utils/pmLaunch'
+import { createPmStore } from '../server/utils/pmStore'
+import type { Run, Task } from '../shared/pm/run'
 
 const task = (id: string, over: Partial<Task> = {}): Task => ({ id, project: 'WEB', title: 'T', description: '', type: 'simple', state: 'working', createdAt: 0, ...over })
 const started = { at: 1, started: true, since: 1, proofs: {}, rounds: {} }
@@ -118,6 +120,35 @@ describe('declared files', () => {
       expect(() => read('')).toThrow()
     }
     finally { fs.rmSync(root, { recursive: true, force: true }) }
+  })
+
+  it('what is recorded while the worktree is read is kept, the files updated all the same', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pm-files-'))
+    try {
+      const store = createPmStore(dir)
+      await store.setEnabled(true)
+      await store.saveTask(task('WEB-1', { step: started, run: 'r1', base: 'main', files: ['app'] }))
+      await store.saveRun({ id: 'r1', task: 'WEB-1', role: 'worker', state: 'working', machine: 'm1', worktree: '/w', branch: 'task/WEB-1', instructions: '/t/WEB-1/instructions.md', startedAt: 1 } as Run)
+      let change = (t: Task): Task => ({ ...t, title: 'New title', stopped: { by: 'user', at: 5 } })
+      const call = async () => {
+        await store.updateTask('WEB-1', change, { by: 'user', text: 'changed' })
+        return { code: 0, stdout: Buffer.from('\n--wherdr-files--\napp/x.vue\ndocs/a.md\n').toString('base64') }
+      }
+      const deps = { store, call, machines: () => [{ key: 'm1', label: 'm1', local: false, status: 'online' }] } as unknown as PmLaunchDeps
+      await syncFiles(deps, 1e9)
+      const t = (await store.task('WEB-1'))!
+      expect(t).toMatchObject({ title: 'New title', stopped: { by: 'user', at: 5 }, files: ['app'], changed: ['app/x.vue', 'docs/a.md'] })
+      expect(t.log!.map(l => l.text)).toEqual(['changed', 'changed files beyond the declared ones: docs/a.md'])
+
+      // Its files declared anew meanwhile: kept, and read again at the next tick.
+      await store.updateTask('WEB-1', x => ({ ...x, changed: [] }))
+      change = x => ({ ...x, files: ['docs'] })
+      await syncFiles(deps, 2e9)
+      expect(await store.task('WEB-1')).toMatchObject({ files: ['docs'], changed: [] })
+      await syncFiles(deps, 2e9 + 1)
+      expect(await store.task('WEB-1')).toMatchObject({ files: ['docs'], changed: ['app/x.vue', 'docs/a.md'] })
+    }
+    finally { fs.rmSync(dir, { recursive: true, force: true }) }
   })
 
   it('says why a waiting task is released', () => {
