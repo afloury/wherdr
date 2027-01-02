@@ -35,9 +35,7 @@ child.on('close', (code, signal) => {
     process.kill(process.pid, signal)
   } else if (code >= 0) {
     process.exitCode = code
-    if (code === 0 && proof) {
-      try { recorder.save(proof, output) } catch { /* Do not change the command result. */ }
-    }
+    if (code === 0 && proof) recorder.save(proof, output).catch(() => { /* Do not change the command result. */ })
   }
 })`
 
@@ -121,24 +119,58 @@ function destination(path) {
   } while (!fs.lstatSync(dir, {throwIfNoEntry:false}))
   if (!missing.some(name => name === '.' || name === '..')) return join(physical(dir), ...missing)
 }
-function registrations(db) {
-  try { return fs.readdirSync(join(db,'worktrees')) } catch (e) { if (e.code === 'ENOENT') return []; throw e }
+// While a post-checkout hook runs, anyone can put another checkout in the place
+// of the new one. Linux reports each registration created, removed or renamed,
+// in order: a name seen once was created by the command and never replaced.
+// Node watches every folder through one queue, so once a file written in the
+// session's folder is reported, so is all that came before it.
+function watch(db) {
+  const dir = join(db,'worktrees'), seen = []
+  // As Git does for a first checkout: a folder has to exist to be watched.
+  fs.mkdirSync(dir, {recursive:true})
+  // Left open, so that no other folder can take its identity.
+  fs.openSync(dir, fs.constants.O_RDONLY | fs.constants.O_DIRECTORY)
+  const watched = identity(dir)
+  let failed = false, reported
+  const follow = (path, listener) => fs.watch(path, {persistent:false}, listener).on('error', () => { failed = true })
+  follow(dir, (event, name) => { if (event === 'rename') seen.push(name) })
+  follow(folder, (_, name) => reported?.(name))
+  return async () => {
+    const mark = '.' + randomUUID()
+    await new Promise((done, fail) => {
+      const timer = setTimeout(fail, 2000, Error('not reported'))
+      reported = name => { if (name === mark) { clearTimeout(timer); done() } }
+      fs.writeFileSync(join(folder, mark), '', {mode:0o600,flag:'wx'})
+    }).finally(() => fs.rmSync(join(folder, mark), {force:true}))
+    if (failed || identity(dir) !== watched) throw Error('not watched')
+    return seen
+  }
 }
-// A hook can put another checkout in the place of the one being created. Git
-// names a registration after its folder, adding a number when that is taken:
-// only the one new registration with that name is the command's. Else none is.
-// One that the command's own hook made there instead is the session's too.
-function registered(proof, path, admin) {
+// macOS merges these reports. Without a hook, nothing runs between Git's own
+// work, which locks the registration, and its end: only then compare the names.
+function compare(db, cwd) {
+  const list = () => {
+    try { return fs.readdirSync(join(db,'worktrees')) } catch (e) { if (e.code === 'ENOENT') return []; throw e }
+  }
+  const settings = git(cwd,'config','--list','--name-only').toLowerCase().split('\n')
+  if (args.some(arg => arg.startsWith('-c') || arg.startsWith('--config-env')) ||
+      settings.some(key => key === 'core.hookspath' || key.startsWith('hook.')) ||
+      fs.lstatSync(join(db,'hooks/post-checkout'), {throwIfNoEntry:false})) return
+  const names = new Set(list())
+  return async () => list().filter(name => !names.has(name))
+}
+// Git names a registration after its folder, adding a number when that is taken.
+async function original(proof, path, admin) {
   const plain = name => name.replace(/[^A-Za-z0-9]+/g, '-')
   const name = plain(basename(path).replace(/(?:\.lock)+$/, ''))
-  const created = registrations(proof.common).filter(entry => !proof.names.has(entry) &&
-    plain(entry).startsWith(name) && /^\d*$/.test(plain(entry).slice(name.length)))
-  return created.length === 1 && created[0] === basename(admin) && !proof.ids.has(identity(admin))
+  const changed = (await proof.changes()).filter(entry => plain(entry).startsWith(name) && /^\d*$/.test(plain(entry).slice(name.length)))
+  return changed.length === 1 && changed[0] === basename(admin)
 }
 function evidence(generation, cwd, requested) {
-  const db = common(cwd), names = new Set(registrations(db))
-  const ids = new Set([...names].map(name => identity(join(db,'worktrees',name))))
-  return {generation, common:db, names, ids, requested, path:requested && destination(requested)}
+  const db = common(cwd), path = requested && destination(requested)
+  if ((requested && !path) || (path && process.env.WHERDR_OUTER_TREE === path)) return
+  const changes = process.platform === 'linux' ? watch(db) : compare(db, cwd)
+  return changes && {generation, common:db, changes, requested, path}
 }
 // Do not infer the destination from a repository diff. Only interpret known
 // options, and only accept a genuinely missing path (not even an empty dir).
@@ -153,8 +185,7 @@ function before() {
     }
     const path = option('--path')
     if (path !== undefined && !isAbsolute(path)) return
-    const proof = evidence(generation, physical(absolute(process.cwd(), option('--cwd') ?? '.')), path)
-    return path === undefined || proof.path ? proof : undefined
+    return evidence(generation, physical(absolute(process.cwd(), option('--cwd') ?? '.')), path)
   }
   let cwd = process.cwd(), i = 0
   if (tool === 'git') {
@@ -178,11 +209,9 @@ function before() {
     else if (/^-[qf]*[bB]$/.test(arg) || ['--reason','--branch','--force-branch'].includes(arg)) i++
     else if (!/^(?:-[qf]*[bB].+|-[dqf]+|--(?:detach|quiet|force|lock|json|orphan|(?:no-)?(?:checkout|track|guess-remote|relative-paths))|--(?:branch|force-branch|reason|track)=.+)$/.test(arg)) return
   }
-  if (!dest) return
-  const proof = evidence(generation, cwd, absolute(cwd, dest))
-  return proof.path && process.env.WHERDR_OUTER_TREE !== proof.path ? proof : undefined
+  if (dest) return evidence(generation, cwd, absolute(cwd, dest))
 }
-function save(proof, output) {
+async function save(proof, output) {
   let {path, requested} = proof, workspace, created, rootPane
   if (tool === 'herdr') {
     const result = JSON.parse(output).result
@@ -210,7 +239,7 @@ function save(proof, output) {
   const db = common(path), repo = dirname(db)
   if (db !== join(repo,'.git') || proof.common !== db || path === repo || [repo,path].some(p => unsupported.test(p))) return
   const admin = git(path,'rev-parse','--absolute-git-dir').slice(0,-1)
-  if (dirname(admin) !== join(db,'worktrees') || physical(admin) !== admin || !registered(proof, path, admin)) return
+  if (dirname(admin) !== join(db,'worktrees') || physical(admin) !== admin || !await original(proof, path, admin)) return
   const adminId = identity(admin)
   const entries = git(repo,'worktree','list','--porcelain','-z').split('\0\0')
   const trees = entries.filter(entry => entry.startsWith('worktree ' + path + '\0'))
@@ -224,6 +253,8 @@ function save(proof, output) {
   // A later checkout at the same path can reuse both inode numbers. Git
   // removes this witness with the registration, never with a branch switch.
   fs.writeFileSync(join(admin,'wherdr-owner'),owner + ':' + id,{mode:0o600,flag:'wx'})
+  // Still the same one now that it carries the witness: a replacement has none.
+  if (!await original(proof, path, admin) || dirId !== identity(path) || adminId !== identity(admin)) return
   fs.writeFileSync(file + '.tmp', JSON.stringify(receipt), {mode:0o600,flag:'wx'})
   fs.renameSync(file + '.tmp', file)
 }
