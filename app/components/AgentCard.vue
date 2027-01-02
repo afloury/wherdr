@@ -36,8 +36,14 @@ const space = computed(() => (props.row && props.row.kind === 'space' ? props.ro
 const statePane = computed(() => props.pane)
 // Its machine offline: "Offline · mac-mini" in place of its last state and activity, a muted square.
 const offline = computed(() => paneOfflineLabel(statePane.value))
-const stateKey = (p: Pane) => (paneOfflineLabel(p) ? 'offline' : statusKey(p))
-const stateText = (p: Pane) => paneOfflineLabel(p) || statusLabel(p)
+const stateKey = (p: Pane) => {
+  const triage = paneTriage(p)
+  return triage ? triage.held ? 'waiting' : 'blocked' : paneOfflineLabel(p) ? 'offline' : statusKey(p)
+}
+const stateText = (p: Pane) => {
+  const triage = paneTriage(p)
+  return triage ? t(triage.held ? 'Waiting' : 'Your turn') : paneOfflineLabel(p) || statusLabel(p)
+}
 const cardStatus = computed(() => stateKey(statePane.value))
 // One line (avatar, title, tab dots or pane count, state dot);
 // while the agent waits for an answer, its question and one-tap answers open below.
@@ -59,7 +65,7 @@ const task = computed(() => (isIndividualAgentRow(props.row) ? taskAgentOf(props
 const badge = computed(() => (task.value ? { text: task.value.shown, color: paneBadge({ ...props.pane, task: task.value.task })?.color } : null))
 const title = computed(() => isIndividualAgentRow(props.row) ? paneTaskTitle(props.pane, !badge.value) || individualAgentTitle(props.pane) : homeTitle(props.pane, ws.value))
 const roleTitleOf = (role: AgentRole) => ({ 'dev': tl('Working on the task'), 'review': tl('Reviewing'), 'fix': tl('Fixing what was sent back'), 'catch-up': tl('Merging the base branch') })[role]
-const age = computed(() => (task.value ? stateDuration(props.pane.since, taskAgentsNow.value) : ''))
+const age = computed(() => (task.value ? stateDuration(paneTriage(props.pane)?.since ?? props.pane.since, taskAgentsNow.value) : ''))
 // A task's row: one line per agent under the title, 'ROLE · machine · last message'.
 const grouped = computed(() => !!task.value && (props.agents?.length ?? 0) > 1)
 const agentLines = computed(() => !task.value ? [] : (grouped.value ? props.agents! : [{ pane: props.pane, machine: props.machineBadge }]).map(({ pane: p, machine }) => {
@@ -67,7 +73,9 @@ const agentLines = computed(() => !task.value ? [] : (grouped.value ? props.agen
   // The lead's message is already below when its answers show.
   const message = p.id === props.pane.id ? (more.value ? '' : preview.value) : p.preview
   const off = paneOfflineLabel(p)
-  return { pane: p, role: agent?.role, reserve: agent?.reserve, rest: off || [machine, message && verdictLine(message)].filter(Boolean).join(' · ') }
+  const triage = paneTriage(p)
+  const rest = triage ? [off || machine, tl(triage.reason)].filter(Boolean).join(' · ') : off || [machine, message && verdictLine(message)].filter(Boolean).join(' · ')
+  return { pane: p, role: agent?.role, reserve: agent?.reserve, rest, triage }
 }))
 // A reviewer's verdict JSON, as a short line: 'Passed, 0 findings', '2 findings: 1 major, 1 minor'.
 function verdictLine(text: string): string {
@@ -273,7 +281,7 @@ onUnmounted(list.unmount)
       <span v-else-if="statePane.usageLimit" class="card-tag quota-limit" :title="limitText" data-testid="card-limit">{{ tl('Limit') }}</span>
       <span v-if="compactDots.length" class="card-tab-dots" :title="counts" :aria-label="tl('Tab states', 'États des onglets')"><i v-for="(d, i) in compactDots" :key="i" :class="d" /></span>
       <span v-else-if="compact.panes" class="card-panes" :title="counts">{{ compact.panes }}</span>
-      <span v-if="age && !offline" class="card-age" :title="tl(`${statusLabel(statePane)} for ${age}`)">{{ age }}</span>
+      <span v-if="age && !offline" class="card-age" :title="tl(`${stateText(statePane)} for ${age}`)">{{ age }}</span>
       <div
         v-for="l in agentLines" :key="l.pane.id" class="task-agent-line" :class="{ reserve: l.reserve, link: grouped }" data-testid="task-agent-line"
         :role="grouped ? 'button' : undefined" :tabindex="grouped ? 0 : undefined"
@@ -281,7 +289,7 @@ onUnmounted(list.unmount)
       >
         <span class="card-state" :class="stateKey(l.pane)" :title="stateText(l.pane)" role="img" :aria-label="stateText(l.pane)"><i /></span>
         <AgentAvatar v-if="l.pane.agent" :agent="l.pane.agent" />
-        <span class="task-agent-text"><b v-if="l.role" class="task-role" :class="l.role" :title="l.reserve ? tl('Reviewer kept for the next round') : roleTitleOf(l.role)" data-testid="agent-role">{{ tl(l.role) }}</b><template v-if="l.role && l.rest"> · </template>{{ l.rest }}</span>
+        <span class="task-agent-text" :class="{ triage: l.triage }"><b v-if="l.role" class="task-role" :class="l.role" :title="l.reserve ? tl('Reviewer kept for the next round') : roleTitleOf(l.role)" data-testid="agent-role">{{ tl(l.role) }}</b><template v-if="l.role && l.rest"> · </template>{{ l.rest }}</span>
       </div>
       <span v-if="activityLine" class="home-task-line" :title="activityLine">{{ activityLine }}</span>
       <OmpContext v-if="statePane.agent === 'omp'" :pane="statePane" variant="bar" />
@@ -329,6 +337,7 @@ onUnmounted(list.unmount)
 .task-agent-line.link { cursor: pointer; }
 .task-agent-line.link:hover .task-agent-text { color: var(--text-2); }
 .task-agent-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-agent-text.triage { white-space: normal; overflow-wrap: anywhere; }
 .task-agent-line .avatar { flex: none; width: 14px; height: 14px; font-size: 8px; }
 .task-agent-line .avatar :deep(.iconify) { width: 11px; height: 11px; }
 .task-role { font: 500 9.5px/1 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--text-2); }

@@ -90,7 +90,7 @@ const total = computed(() => { const ms = props.card.times && totalTime(props.ca
 // A step the coordinator rechecks: when its next recheck is due.
 const recheck = computed(() => { const n = nextRecheck(props.card.state); return n === 'user' ? tl('Next recheck: when you write to the coordinator or act on the task') : n ? `${tl('Next recheck')} ${n - Date.now() < 43_200_000 ? fmtTime(n) : fmtDateTime(n)}` : '' })
 
-const todo = computed(() => taskTodo(props.card))
+const todo = computed(() => props.card.triageHeld ? undefined : taskTodo(props.card))
 const descHtml = computed(() => (props.card.description ? md(props.card.description, { plain: true }) : ''))
 function onDescClick(e: MouseEvent) {
   const btn = (e.target as HTMLElement).closest?.('.code-copy') as HTMLElement | null
@@ -168,7 +168,8 @@ const remove = () => run(async () => { const yes = await removeTaskApi(props.car
     <div v-else class="task-sheet" data-testid="task-sheet">
       <div class="task-sheet-top">
         <TaskReplied v-if="card.replied" :replied="card.replied" />
-        <p v-if="status" class="task-status" :class="status.tone" data-testid="task-status">{{ tl(status.text) }}</p>
+        <p v-if="card.triage" class="task-status" data-testid="task-triage"><strong>{{ tl(card.triage) }}</strong></p>
+        <p v-if="!card.triageHeld && status" class="task-status" :class="status.tone" data-testid="task-status">{{ tl(status.text) }}</p>
         <div v-if="branch || pr" ref="branchRow" class="task-branch-row" data-testid="task-branch-row">
           <BranchLine v-if="branch" :line="branch" />
           <a v-if="pr" :href="pr.url" target="_blank" rel="noopener" class="board-chip task-pr" data-testid="task-pr">{{ linkLabel(pr) }}<span v-if="prSays" class="task-pr-state" :data-state="prSays" data-testid="task-pr-state">{{ tl(prSays) }}</span> <UIcon name="i-lucide-arrow-up-right" aria-hidden="true" /></a>
@@ -179,7 +180,7 @@ const remove = () => run(async () => { const yes = await removeTaskApi(props.car
         <div class="task-sheet-actions">
           <StepButton v-if="stepAbove" :card="card" :busy="busy" :loading="pressing" @press="press" />
           <UButton v-if="!todo && canStart(card) && !waitsFor?.length" color="primary" size="xl" icon="i-lucide-play" :loading="busy" data-testid="task-start" @click="start">{{ card.sameFiles ? tl('Start anyway') : tl('Start', 'Lancer') }}</UButton>
-          <UButton v-if="failedAction && tab !== 'todo'" :color="fixFirst(card, todo) ? 'neutral' : 'primary'" :variant="fixFirst(card, todo) ? 'outline' : 'solid'" size="xl" icon="i-lucide-rotate-ccw" :loading="busy" data-testid="task-retry" @click="press">{{ tl('Try again', 'Réessayer') }}</UButton>
+          <UButton v-if="!card.triageHeld && failedAction && tab !== 'todo'" :color="fixFirst(card, todo) ? 'neutral' : 'primary'" :variant="fixFirst(card, todo) ? 'outline' : 'solid'" size="xl" icon="i-lucide-rotate-ccw" :loading="busy" data-testid="task-retry" @click="press">{{ tl('Try again', 'Réessayer') }}</UButton>
           <AgentButton v-if="!card.archived" :card="card" :primary="todo === 'ask'" />
           <UButton v-if="card.parked?.room && !card.stopped" color="primary" size="xl" icon="i-lucide-play" :loading="busy" :title="tl(`Paused for room on ${card.parked.room}: ${card.parked.need}`)" data-testid="task-room-resume" @click="resume('continue')">{{ tl('Resume now') }}</UButton>
           <UButton v-if="endings.includes('stop') && !confirmStop" color="error" variant="outline" size="xl" icon="i-lucide-square" data-testid="task-stop" @click="confirmStop = true">{{ tl('Stop', 'Arrêter') }}</UButton>

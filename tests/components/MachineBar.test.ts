@@ -8,7 +8,8 @@ import { desk, eventsOpen, herdrState, hostLabel } from '~/composables/useHerdr'
 import { machineBarHidden, machineBarOn, machineBarOrder, machineBarSaved, machineBarStyle, machineGroups } from '~/composables/useMachineBar'
 import { BAR_ALL } from '~/utils/machineBar'
 import type { MachineInfo, Pane } from '#shared/types'
-import type { TaskAgent } from '#shared/pm/taskAgents'
+import { taskAgents as projectAgents, type TaskAgent } from '#shared/pm/taskAgents'
+import type { Task } from '#shared/pm/run'
 import { taskAgents } from '~/composables/useTaskAgents'
 import { homeListReady } from '~/composables/useHomeLoad'
 
@@ -131,6 +132,40 @@ describe('the machine bar on the home list', () => {
     const row = w.find('.state-group.blocked .card')
     expect(row.find('.card-title').text()).toBe('Fix the login')
     expect(row.findAll('[data-testid="task-agent-line"]').map(l => l.text())).toEqual(['fix · Server', 'review · Laptop'])
+  })
+
+  it('shows a coordinator wait with or without a terminal, until work resumes or the task needs the user', async () => {
+    const now = Date.now()
+    const task = (id: string, machine: string): Task => ({
+      id, project: 'CO', machine, title: `Task ${id}`, description: '', type: 'simple', state: 'working', createdAt: now,
+      step: { at: 1, started: true, proofs: {}, rounds: {}, yourTurn: { reason: 'timeout', badge: 'Check work' } },
+      triage: { id, owner: 'CO', key: 'work', step: 'work', since: now, reason: 'Check work' },
+    })
+    const live = task('CO-1', ''), ended = task('CO-2', 'laptop')
+    const refresh = (at: number) => {
+      taskAnswer = { ...projectAgents([live, ended], [], () => [], id => id, at), t1: { task: live.id, shown: live.id, title: live.title, role: 'dev' } }
+      taskAgents.value = taskAnswer
+    }
+    const worker = { ...pane('w1:p1', ''), coreAddress: 't1' }
+    herdrState.value = { ...herdrState.value, panes: [worker] }
+    refresh(now)
+    const w = await mountHome()
+    const reason = 'Waiting for the coordinator: Check work'
+    expect(w.get('.state-group.waiting [data-pane="w1:p1"]').text()).toContain(reason)
+    expect(w.get('.state-group.waiting [data-task="CO-2"]').text()).toContain(reason)
+    expect(w.find('[data-task="CO-1"]').exists()).toBe(false)
+    await w.get('[data-bar-id=""]').trigger('click')
+    expect(w.find('[data-task="CO-2"]').exists()).toBe(false)
+    await w.get('[data-bar-id="*"]').trigger('click')
+    herdrState.value = { ...herdrState.value, panes: [{ ...worker, status: 'working' }] }
+    await flushPromises()
+    expect(w.get('.state-group.working [data-pane="w1:p1"]').text()).not.toContain(reason)
+    live.triage!.released = 'Please choose a deployment target.'
+    herdrState.value = { ...herdrState.value, panes: [worker] }
+    refresh(now + 15 * 60_000)
+    await flushPromises()
+    expect(w.get('.state-group.blocked [data-pane="w1:p1"]').text()).toContain(live.triage!.released)
+    expect(w.get('.state-group.blocked [data-task="CO-2"]').text()).toContain('did not answer')
   })
 
   it('filters state groups by a machine group, including an empty group', async () => {

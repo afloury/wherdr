@@ -10,6 +10,7 @@
 import { durationMs, type PlannedStep } from './steps'
 import type { Task } from './run'
 import { recovering } from './incident'
+import { triageOf } from './triage'
 
 // Red CI sent to the agent, still red on that same commit, no other engine move.
 export const RED_CI_WAIT_MS = 10 * 60_000
@@ -72,7 +73,7 @@ export function backToWork(task: Task, plan: PlannedStep[], now: number): Task |
     // Idle since before: counted from now, or the stall would be handed over at once.
     ...(task.idle !== undefined ? { idle: now } : {}),
     ...(timeout ? { step: { ...s, yourTurn: undefined, deadline: now + durationMs(step.timeout!) } } : {}),
-    ...(task.stall ? { stall: { ...task.stall, since: now } } : {}),
+    ...(task.stall ? { stall: triageOf(task, now) ? undefined : { ...task.stall, since: now } } : {}),
     ...(stalls ? { stalls } : {}),
   }
 }

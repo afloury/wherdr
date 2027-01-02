@@ -10,8 +10,8 @@ import type { ChipState, FeatureView } from '#shared/pm/featureCard'
 defineProps<{ card: Card | SummaryCard, view: FeatureView }>() // the board's summary card, or a whole one
 const emit = defineEmits<{ open: [id: string] }>()
 // The state square's look (docs/design.md) and its words.
-const LOOK: Record<ChipState, string> = { todo: 'inactive', working: 'working', waiting: 'blocked', done: 'done', closed: 'done', abandoned: 'unknown' }
-const SAID: Record<ChipState, string> = { todo: 'To do', working: 'Working', waiting: 'Waits for you', done: 'Merged', closed: 'Closed', abandoned: 'Abandoned' }
+const LOOK: Record<ChipState, string> = { todo: 'inactive', working: 'working', coordinator: 'waiting', waiting: 'blocked', done: 'done', closed: 'done', abandoned: 'unknown' }
+const SAID: Record<ChipState, string> = { todo: 'To do', working: 'Working', coordinator: 'Waiting for the coordinator', waiting: 'Waits for you', done: 'Merged', closed: 'Closed', abandoned: 'Abandoned' }
 </script>
 
 <template>
@@ -22,6 +22,7 @@ const SAID: Record<ChipState, string> = { todo: 'To do', working: 'Working', wai
       <ProjectBadge :text="card.shown" :color="card.color" copy /> · <span data-testid="feature-progress">{{ view.merged }}/{{ view.chips.length }} {{ tl('merged') }}</span>
     </small>
     <span v-if="card.yourTurn" class="board-badge" data-testid="board-badge">{{ card.yourTurn }}</span>
+    <small v-if="card.triageHeld && card.triage" class="muted wrap-anywhere">{{ tl(card.triage) }}</small>
     <span v-if="view.chips.length" class="feature-chips">
       <button
         v-for="s in view.chips" :key="s.id" type="button" class="board-chip feature-chip" :data-state="s.state"

@@ -31,6 +31,7 @@ export interface Decision {
   recommend?: Choice
   label?: string // step, or an overdue step that waits for the user: its button
   failed?: true // step: an action that failed
+  triage?: string // the handoff whose notification is claimed on the task
   at: number
 }
 // The notification type of each (shared/notificationRules.ts).
@@ -39,7 +40,7 @@ export const decisionEvent = (d: Pick<Decision, 'group' | 'failed'>): Notificati
 
 export interface DecisionsInput {
   cards: Card[]
-  tasks: Pick<Task, 'id' | 'state' | 'waiting' | 'waitKind' | 'waitAt' | 'perm' | 'stopped'>[]
+  tasks: Pick<Task, 'id' | 'state' | 'waiting' | 'waitKind' | 'waitAt' | 'perm' | 'stopped' | 'triage'>[]
   coordinators: { project: string, name: string, coordinatorName?: string, proposal?: { at: number, said?: string } }[]
   wakes: Wake[]
   asks?: string[] // the projects whose coordinator is woken for an agent's question (its autopilot on, running, in its hours)
@@ -82,7 +83,15 @@ export function decisionsOf({ cards, tasks, coordinators, wakes, asks = [], now 
     if (t?.state === 'waiting' && t.waitKind && !heldBack(t, asks.includes(c.project), now))
       out.push({ ...base, id: `agent:${c.id}:${t.waitKind}:${t.waitAt ?? 0}`, group: 'agent', kind: t.waitKind, text: t.waiting?.split('\n')[0] || KIND_TEXT[t.waitKind] })
     const y = c.state?.yourTurn
-    if (!y || c.state?.done) continue
+    if (c.triageHeld || c.state?.done) continue
+    if (c.triage && (y || c.yourTurn)) {
+      const triage = t?.triage?.id
+      const handoff = { ...base, id: `triage:${c.id}:${triage ?? c.step}`, triage, text: c.triage }
+      if (y?.reason === 'timeout') out.push({ ...handoff, group: 'overdue', ...(c.userLabel ? { label: c.userLabel } : {}) })
+      else out.push({ ...handoff, group: 'step', failed: true, ...(y ? { label: c.userLabel || 'Try again' } : {}) })
+      continue
+    }
+    if (!y) continue
     const id = `${y.reason}:${c.id}:${c.step}:${y.badge}`
     if (y.reason === 'rounds' && y.advice) {
       const { options, recommend } = adviceChoices(y.advice)

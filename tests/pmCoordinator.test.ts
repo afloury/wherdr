@@ -91,6 +91,58 @@ describe('the token', () => {
   })
 })
 
+describe('handoff to the user', () => {
+  const reason = 'Please choose which build to keep.'
+  const timeout = () => state(1, { yourTurn: { reason: 'timeout', badge: 'Check work: over 3h' } })
+  beforeEach(() => { vi.stubEnv('WHERDR_COORDINATOR_FIRST', '1') })
+
+  it('requires a task and one short line', () => {
+    for (const args of [[], ['not-a-task', reason], ['CO-1', reason, 'extra'], ...['', '  ', 'first\nsecond', 'a'.repeat(301)].map(text => ['CO-1', text])])
+      expect(parseCommand(['handoff', ...args])).toMatchObject({ error: expect.stringContaining('one sentence') })
+    expect(parseCommand(['handoff', 'CO-1', ` ${reason} `])).toEqual({ name: 'handoff', task: 'CO-1', reason })
+  })
+
+  it('does not advertise or accept handoff without coordinator-first routing', async () => {
+    vi.stubEnv('WHERDR_COORDINATOR_FIRST', undefined)
+    expect((await cli(['help'])).commands).not.toContainEqual(expect.stringContaining('pm handoff'))
+    const task = await store.addTask({ project: 'CO', title: 'Build', type: 'feature' })
+    await store.saveTask({ ...task, state: 'working', step: timeout() })
+    expect(await cli(['show', task.id])).toMatchObject({ task: { yourTurn: 'Check work: over 3h' } })
+    await refused(cli(['handoff', task.id, reason]), 'unknown command')
+  })
+
+  it('only the owner may release a current failure, once, without advancing the step', async () => {
+    expect((await cli(['help'])).commands).toContainEqual(expect.stringContaining('pm handoff'))
+    const task = await store.addTask({ project: 'CO', title: 'Build', type: 'feature' })
+    const args = ['handoff', task.id, reason]
+    await refused(cli(args), 'No current failure')
+    await store.saveTask({ ...task, state: 'working', step: timeout() })
+    const listed = (await cli(['list']) as { tasks: { yourTurn?: string, coordinatorLookingInto?: string }[] }).tasks[0]!
+    expect(listed.yourTurn).toBeUndefined()
+    expect(listed.coordinatorLookingInto).toContain('Check work')
+    await refused(cli(args, undefined, 'f'.repeat(64)), 'Unknown coordinator token')
+    await refused(cli(args, undefined, await issueToken(store, MAIN)), 'own coordinator')
+    await store.updateProject('ST', { reach: [{ project: 'CO', level: 'act' }] })
+    await refused(cli(args, undefined, await issueToken(store, 'ST')), 'stays with its own coordinator')
+    await noteTurn(store, 'CO', 'wake')
+    await cli(args)
+    await refused(cli(['handoff', task.id, 'Replace the reason.']), 'No current failure')
+    expect(await cli(['show', task.id])).toMatchObject({ task: { yourTurn: reason } })
+    const saved = (await store.task(task.id))!
+    expect(saved).toMatchObject({ step: timeout(), triage: { released: reason } })
+    expect(saved.log!.at(-1)).toMatchObject({ by: 'coordinator CO', text: expect.stringContaining(reason) })
+  })
+
+  it('rejects a late answer even before the next engine tick', async () => {
+    const task = await store.addTask({ project: 'CO', title: 'Build', type: 'feature' })
+    await store.saveTask({ ...task, state: 'working', step: timeout() })
+    const since = (await store.task(task.id))!.triage!.since
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(since + 15 * 60_000)
+    try { await refused(cli(['handoff', task.id, reason]), 'No current failure') }
+    finally { clock.mockRestore() }
+  })
+})
+
 describe('other projects (WHR-311)', () => {
   const reach = (level: 'read' | 'act') => store.updateProject('CO', { reach: [{ project: 'ST', level }] })
 
@@ -167,6 +219,16 @@ describe('workspaces (WHR-314)', () => {
     await fs.writeFile(store.files.projects, JSON.stringify(raw))
     token = await issueToken(store, 'WS')
     await noteTurn(store, 'WS', 'user', 'go')
+  })
+
+  it('the workspace coordinator may hand a member’s failure to the user', async () => {
+    vi.stubEnv('WHERDR_COORDINATOR_FIRST', '1')
+    await store.saveWorkflow('WS', company)
+    const task = await store.addTask({ project: 'PA', title: 'Build', type: 'feature' })
+    await store.saveTask({ ...task, state: 'working', step: state(1, { yourTurn: { reason: 'timeout', badge: 'Check work: over 3h' } }) })
+    await noteTurn(store, 'WS', 'wake')
+    await cli(['handoff', task.id, 'Please choose the build.'])
+    expect((await store.task(task.id))!.triage).toMatchObject({ owner: 'WS', released: 'Please choose the build.' })
   })
 
   it('autopilot show gives each member its own idle release limit', async () => {

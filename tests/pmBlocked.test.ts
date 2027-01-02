@@ -5,6 +5,7 @@ import { awaitsHolder, backToWork, failingTests, HANDLE_AFTER_MS, IDLE_WAIT_MS, 
 import { DEFAULT_AUTOPILOT, autopilotEvents } from '../shared/pm/autopilot'
 import { cardOf, handleLabel, toHandle } from '../shared/pm/board'
 import { ciOf } from '../shared/pm/mechanic'
+import { healthSummary, STUCK_LONG_MS } from '../shared/pm/health'
 import type { Task } from '../shared/pm/run'
 
 // github / simple: todo, work, pr (github.pr), review, merge (github.merge), done.
@@ -115,6 +116,34 @@ it('the failing tests are read from gh run view --log-failed', () => {
     'test\tRun tests\t2026-11-09T01:02:05.0000000Z ✓ tests/c.test.ts > fine',
   ].join('\n')
   expect(failingTests(log)).toEqual(['tests/a.test.ts > adds', 'tests/b.test.ts > keeps'])
+})
+
+it('leaves stalled work to the engine, then reports a handoff once without another stuck wake', () => {
+  const ap = { ...DEFAULT_AUTOPILOT, events: ['stuck' as const] }
+  const now = STUCK_LONG_MS + 1
+  const stall = { cause: 'red:abc', reason: 'CI red', since: 1 }
+  const stalled = task(at(4), { stall })
+  const triage = { id: 'try1', owner: 'CO', key: stall.cause, since: now, reason: stall.reason, step: 'merge' }
+  const held = { ...stalled, triage }
+  const released = { ...stalled, triage: { ...triage, released: 'Needs a decision.' } }
+  for (const t of [stalled, held, released]) {
+    const events = autopilotEvents(ap, [t], { 'CO-1': 'working' }, undefined, true)
+    expect(events.reasons).toEqual([])
+    expect(events.seen[t.id]).toBe('stalled')
+  }
+  expect(healthSummary([held], {}, now, [])).toEqual([])
+  expect(healthSummary([released], {}, now, []).slice(0, -1)).toEqual(['Waiting for the user: CO-1 (T): Needs a decision.'])
+  expect(backToWork(held, plan, now)!.stall).toBeUndefined()
+})
+
+it('a held or released failed action does not send another autopilot wake', () => {
+  const ap = { ...DEFAULT_AUTOPILOT, events: ['stuck' as const] }
+  const triage = { id: 'try1', owner: 'CO', key: '4:1000:action', since: 1000, reason: 'head moved', step: 'merge' }
+  const failed = task(at(4, { yourTurn: { reason: 'action', badge: 'merge: head moved' } }), { triage })
+  expect(autopilotEvents(ap, [failed], { 'CO-1': 'working' }, undefined, true).reasons).toEqual([])
+  expect(healthSummary([failed], {}, 1000, [])).toEqual([])
+  const released = { ...failed, triage: { ...triage, released: 'Needs a decision' } }
+  expect(autopilotEvents(ap, [released], { 'CO-1': 'working' }, undefined, true).reasons).toEqual([])
 })
 
 it('an action refused wakes the coordinator as stuck with its reason; a stall too, once, while the engine still tries', () => {

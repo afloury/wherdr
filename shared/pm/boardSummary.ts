@@ -35,6 +35,8 @@ export interface SummaryCard {
   holder: Card['holder']
   waitsOnYou: boolean
   yourTurn?: string
+  triage?: string
+  triageHeld?: boolean
   hidden?: Card['hidden']
   needsHuman?: Card['needsHuman']
   needsPerson?: true // what needs a person whatever its agent does (a *Needs you now* item, a question, a red CI)
@@ -94,6 +96,7 @@ export function summaryCard(c: Card, enabled = true): SummaryCard {
     column: c.column, phase: c.phase, ...(c.step ? { step: c.step } : {}), holder: c.holder,
     waitsOnYou: enabled && waitsOnYou(c),
     ...(c.yourTurn ? { yourTurn: c.yourTurn } : {}), ...(c.hidden ? { hidden: c.hidden } : {}),
+    ...(c.triage ? { triage: c.triage, ...(c.triageHeld ? { triageHeld: true } : {}) } : {}),
     ...(c.needsHuman ? { needsHuman: c.needsHuman } : {}), ...(needsPerson(c) ? { needsPerson: true as const } : {}),
     ...(c.userLabel ? { userLabel: c.userLabel } : {}),
     ...(c.asks ? { asks: { kind: c.asks.kind, text: c.asks.text, ...(c.asks.until !== undefined ? { until: c.asks.until } : {}) } } : {}),

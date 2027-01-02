@@ -2537,6 +2537,36 @@ up, is written to the task's **History**. Any other failure (a refused merge, a
 check that waits for you) goes to *Tasks to review*, and wakes the coordinator
 only when its *Task stuck* event is on.
 
+### Let the coordinator try first
+
+By default, a failed action goes straight to **Tasks to review**. To give the
+coordinator a chance to fix it first, start the wherdr server with
+`WHERDR_COORDINATOR_FIRST=1`. This applies to new failures, not decisions
+already waiting for you.
+
+When a step fails, times out or runs out of automatic fixes, the project's
+coordinator (the workspace's for a member) gets one *Engine* wake with the
+cause and what was tried. The task stays out of **Your turn**, **Tasks to
+review** and their notifications while the coordinator looks into it. The
+usual limits on what a wake can do still apply.
+
+- The coordinator gets one chance per visit to a step. A different error or
+  another failed build doesn't restart the clock. If the step recovers and
+  then fails again during that visit, it goes straight to you. Returning to
+  the step after a send-back starts a new visit.
+- A coordinator checking a step can still use the step's full time limit.
+  A reminder after 20 quiet minutes doesn't stop the task or start this clock.
+- The coordinator can ask you sooner with
+  `wherdr pm handoff <task> "Please choose a target branch."` You see its reason.
+- After **15 minutes**, the task goes to you with a notification. Acknowledging
+  the wake, an automatic retry or restarting wherdr doesn't reset that clock.
+  If there's no coordinator or it can't be reached, you don't have to wait.
+
+Approvals, protected merges, questions for you, permission requests and sign-ins
+keep their usual timing. For a [stalled task](#a-stalled-task), the 15 minutes
+start when the engine gives up after the nudge and restart, replacing the
+usual 30-minute cutoff.
+
 ### A stalled task
 
 A working task is **stalled** when nothing moves: its CI is still red 10 minutes

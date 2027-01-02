@@ -5,6 +5,7 @@
 // from their first agent run.
 import type { PlannedStep } from './steps'
 import type { Run, Task } from './run'
+import { triageOf } from './triage'
 
 // From `at` on, the task was in step `step` (its index); you: waiting for the user, and `cause` why;
 // done: finished, and `end` how. A mark written before these existed has neither.
@@ -32,7 +33,9 @@ export function withMark(t: Task, marks: Mark[] | undefined, now: number): Task 
   const s = t.step
   const list = marks ?? []
   if (!s?.started) return list.length ? { ...t, marks: list } : t
-  const cause = s.done ? undefined : waitCause(t)
+  // Only the handoff to the user counts as time waiting for them.
+  const triage = triageOf(t, now)
+  const cause = s.done || (triage && !triage.released) ? undefined : waitCause(t) ?? (triage?.released ? 'waiting' : undefined)
   const m: Mark = {
     at: now, step: s.at,
     ...(s.done ? { done: true as const, end: s.abandoned ? 'abandoned' as const : s.markedDone ? 'marked' as const : s.noChange ? 'no-change' as const : 'landed' as const } : cause ? { you: true as const, cause } : {}),

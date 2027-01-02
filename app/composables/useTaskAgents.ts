@@ -21,6 +21,15 @@ export function loadTaskAgents() {
 // By its address, else by its task and role labels (a re-attached or resumed terminal).
 export const taskAgentOf = (p?: Pane | null) => (p?.coreAddress && taskAgents.value[p.coreAddress])
   || (p?.task && p.role ? taskAgents.value[labelKey(p.task, p.role)] : undefined)
+// Triage follows the task across terminal restarts. A live question or work
+// already resumed on the pane takes precedence over the last board read.
+export function paneTriage(p: Pane) {
+  const task = taskAgentOf(p)?.task
+  if (!task) return
+  const triage = taskAgents.value[labelKey(task, 'triage')]?.triage
+  if (!triage || p.status === 'blocked' || (!paneStale(p) && (p.status === 'working' || p.prompt || p.pendingPrompt || p.wait || p.screen?.kind === 'trust' || p.screen?.kind === 'login'))) return
+  return triage
+}
 // The pane's task title (without its key when a badge shows it), '' for a renamed pane or one that is no task's.
 export const paneTaskTitle = (p?: Pane | null, withKey = true) => (p ? taskAgentTitle(p, taskAgentOf(p), withKey) : '')
 

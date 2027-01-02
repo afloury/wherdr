@@ -19,6 +19,7 @@ import { weightOf, weightText, weightsLine } from '../../shared/pm/weight'
 import { EXAMPLES } from '../../shared/pm/examples'
 import { AUTOPILOT_STARTED, UNCONFIRMED, DEFAULT_AUTOPILOT, LOOK_PER_DAY, USER_ONLY, addRefusal, bump, busyNext, busyQueue, keepsBusy, coordinatorStartRefusal, countFix, limitsLeft, pastLimit, lookAddRefusal, routinesOf, scheduledWake, tellRefusal, today, type Autopilot } from '../../shared/pm/autopilot'
 import { ackWakes, sinceYesterday } from '../../shared/pm/wakes'
+import { triageOf } from '../../shared/pm/triage'
 import { nextWakeAt } from '../../shared/pm/flow'
 import { incidentView, isOpen, type Incident } from '../../shared/pm/incident'
 import { automationLine, proposalLine, proposeAutomation } from '../../shared/pm/automations'
@@ -158,9 +159,11 @@ export async function userMessageTo(store: PmStore, terminal: string | undefined
 // The branch tasks start from, open their PR to and merge into when a step names none.
 const workingBranch = (p?: Project) => p?.base || 'not set: tasks start from the repository\'s current branch, and a step without a branch has none'
 const planOf = (t: Template, task: Task, p?: Project) => taskPlan(t, task, p)
+const coordinatorFirst = () => process.env.WHERDR_COORDINATOR_FIRST === '1'
 const summary = (t: Template | null, task: Task, p?: Project) => {
   const step = t ? currentStep(planOf(t, task, p), task.step ?? initialState()) : undefined
-  return { id: p ? shownTaskId([p], task.id) : task.id, title: task.title, type: task.type, state: task.step?.abandoned ? 'abandoned' : task.step?.done ? 'done' : task.stopped ? 'stopped' : task.state, ...(task.stopped ? { stopped: task.stopped } : {}), step: step?.id, holder: step?.holder, yourTurn: task.step?.yourTurn?.badge, tags: task.tags, links: task.links, ...(task.after ? { after: task.after } : {}), ...(task.parked ? { parked: { on: task.parked.on, need: task.parked.need } } : {}), ...(task.mergeAfter ? { mergeAfter: task.mergeAfter } : {}), ...(task.files ? { files: task.files } : {}), ...(task.sameFiles ? { sameFiles: task.sameFiles } : {}), ...(task.plan?.file ? { planFile: task.plan.file } : {}), ...(task.refs ? { refs: task.refs } : {}), ...(task.planTick ? { planTick: task.planTick } : {}) }
+  const triage = coordinatorFirst() ? triageOf(task) : undefined
+  return { id: p ? shownTaskId([p], task.id) : task.id, title: task.title, type: task.type, state: task.step?.abandoned ? 'abandoned' : task.step?.done ? 'done' : task.stopped ? 'stopped' : task.state, ...(task.stopped ? { stopped: task.stopped } : {}), step: step?.id, holder: step?.holder, yourTurn: triage ? triage.released : task.step?.yourTurn?.badge, ...(triage && !triage.released ? { coordinatorLookingInto: triage.reason } : {}), tags: task.tags, links: task.links, ...(task.after ? { after: task.after } : {}), ...(task.parked ? { parked: { on: task.parked.on, need: task.parked.need } } : {}), ...(task.mergeAfter ? { mergeAfter: task.mergeAfter } : {}), ...(task.files ? { files: task.files } : {}), ...(task.sameFiles ? { sameFiles: task.sameFiles } : {}), ...(task.plan?.file ? { planFile: task.plan.file } : {}), ...(task.refs ? { refs: task.refs } : {}), ...(task.planTick ? { planTick: task.planTick } : {}) }
 }
 
 // The reasoning effort of a task's worker and reviewer, when one is set: its
@@ -213,7 +216,7 @@ async function command(deps: Deps, token: unknown, body: CliBody, visit: { on?: 
   const words = Array.isArray(body.argv) ? body.argv.filter(a => typeof a === 'string' && !a.startsWith('--')) : []
   const userOnly = USER_ONLY[words.slice(0, 2).join(' ')] ?? USER_ONLY[words[0] ?? '']
   if (userOnly) throw new HerdrError('refused', userOnly)
-  const cmd = parseCommand(body.argv)
+  const cmd = parseCommand(body.argv, coordinatorFirst())
   if ('error' in cmd) throw new HerdrError('bad_input', cmd.error)
   const projects = await store.projects()
   // A project named by any of its keys (WD, or WHR before its rename).
@@ -264,7 +267,7 @@ async function command(deps: Deps, token: unknown, body: CliBody, visit: { on?: 
   if (main && turn !== 'user' && (cmd.name === 'task start' || cmd.name === 'task add')) throw new HerdrError('refused', `Alfred runs ${cmd.name} only on a request from the user, sent from wherdr: each project's coordinator runs its own autopilot`)
 
   switch (cmd.name) {
-    case 'help': return { commands: commandList(t) }
+    case 'help': return { commands: commandList(t, !main && coordinatorFirst()) }
     case 'map show': case 'map list': case 'map set': case 'map remove': return runMap(deps, pk ? projects.find(x => x.key === pk) : undefined, projects, cmd)
     case 'repo adopt': {
       const adopted = await adoptRepo(deps, pk ? projects.find(x => x.key === pk) : undefined, projects, cmd, main ? ALFRED : by)
@@ -385,6 +388,17 @@ async function command(deps: Deps, token: unknown, body: CliBody, visit: { on?: 
       // Its own log line is no news: the backoff does not start over for it.
       const seen = logged.step?.news, at = logged.log?.at(-1)?.at ?? 0
       return { task: seen && at > seen.at ? await store.saveTask({ ...logged, step: { ...logged.step!, news: { ...seen, at } } }) : logged }
+    }
+    case 'handoff': {
+      if (main || pk !== scope) throw new HerdrError('refused', 'Only the task’s own coordinator can hand it to the user')
+      const selected = await taskOf(cmd.task)
+      const task = await store.updateTask(selected.id, current => {
+        const hold = triageOf(current)
+        if (!hold || hold.released || hold.owner !== scope || hold.id !== selected.triage?.id || current.project !== selected.project) return null
+        return { ...current, triage: { ...hold, released: cmd.reason } }
+      }, { by, text: `handed to the user: ${cmd.reason}` })
+      if (!task) throw new HerdrError('refused', 'No current failure held for you on this task')
+      return { task }
     }
     case 'ack': {
       const r = ackWakes(await store.wakes(), scope, cmd.wakes, Date.now())
@@ -887,7 +901,7 @@ export async function writeRoleFiles(deps: Deps, key: string) {
       return r.code === 0 && r.out ? { file, text: r.out } : undefined
     }))).filter(r => !!r),
   } : {}
-  for (const [file, text] of Object.entries(roleFiles(p, t, EXAMPLES, m.local ? docsDir() : undefined, k => { const x = projects.find(y => y.key === k); return x && shownKey(x) }, ws)))
+  for (const [file, text] of Object.entries(roleFiles(p, t, EXAMPLES, m.local ? docsDir() : undefined, k => { const x = projects.find(y => y.key === k); return x && shownKey(x) }, ws, coordinatorFirst())))
     if ((await exec(deps, on, WRITE_SCRIPT, [`${folder}/${file}`], text)).code !== 0) throw new HerdrError('core', `Could not write ${file}`)
   for (const [file, text] of Object.entries(OWN_ROLE_FILES))
     if ((await exec(deps, on, CREATE_SCRIPT, [`${folder}/${file}`], text)).code !== 0) throw new HerdrError('core', `Could not create ${file}`)

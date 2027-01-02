@@ -95,7 +95,7 @@ watch(taskSheetTick, load) // an action in a task's sheet, also read by Tasks to
 // An agent asking a question or a permission puts its card in Your turn too.
 type Lite = Pick<Card, 'holder' | 'terminal' | 'yourTurn'> & { state?: { done?: boolean }, updating?: true }
 const waitsForYou = (c: Lite) => { const p = paneOf(c); return !!p && hasAgent(c) && statusKey(p) === 'blocked' }
-const agentTurn = <C extends Lite>(c: C): C => (!c.yourTurn && waitsForYou(c) ? { ...c, yourTurn: tl('Answer the agent', 'Réponds à l’agent'), updating: undefined } : c)
+const agentTurn = <C extends Lite>(c: C): C => (!c.yourTurn && waitsForYou(c) ? { ...c, triage: undefined, triageHeld: undefined, yourTurn: tl('Answer the agent', 'Réponds à l’agent'), updating: undefined } : c)
 const fullCards = computed(() => (data.value?.cards ?? [])
   .filter(c => shownProject(c.project) && (!tag.value || c.tags.includes(tag.value)))
   .map(agentTurn))
@@ -103,7 +103,11 @@ const fullCards = computed(() => (data.value?.cards ?? [])
 // agent, not Your turn, until it is idle again, unless it needs a person (needsPerson). Only what the
 // lanes show: the task keeps its step, and its sheet keeps the full card (fullCards).
 const shownCards = computed(() => fullCards.value
-  .map(c => (c.yourTurn && !c.hidden && taskAgentWorking(c.id) && !c.needsPerson ? { ...c, yourTurn: undefined } : c)))
+  .map((c) => {
+    if (c.triageHeld && (paneOf(c)?.status === 'working' || taskAgentWorking(c.id)))
+      return { ...c, triageHeld: undefined, triage: undefined, mergeStuck: undefined, stall: undefined }
+    return c.yourTurn && !c.hidden && taskAgentWorking(c.id) && !c.needsPerson ? { ...c, yourTurn: undefined, triage: undefined } : c
+  }))
 // Each feature placed by its sub-tasks; with a workspace picked, its sub-tasks
 // fold into its card unless the switch shows them in their columns too.
 const unfold = ref(false)
@@ -120,12 +124,12 @@ const machinesLink = computed(() => (project.value ? `/settings?section=projects
 const columns = computed(() => (project.value && !workspace.value ? data.value?.projects.find(p => p.key === project.value)?.columns ?? [] : null))
 // Your turn's call, as turnText words it (the server's when it differs from yourTurn).
 const turnOf = (c: SummaryCard) => c.yourTurn && (c.turn ?? c.yourTurn)
-const lanes = computed(() => boardLanes(cards.value, columns.value, c => (!!turnOf(c) || c.mergeStuck !== undefined) && !c.updating && !endsItself(c.asks)))
+const lanes = computed(() => boardLanes(cards.value, columns.value, c => (!!c.triage || !!turnOf(c) || c.mergeStuck !== undefined) && !c.updating && !endsItself(c.asks)))
 // Before the first read: lanes of shapes, not empty lanes counting 0 (nor the
 // default lanes before a project's own columns); none for a short read.
 const skeleton = useDelayedFlag(computed(() => !data.value && !error.value))
-const PHASE_LABEL: Record<string, string> = { 'your-turn': 'Your turn', 'todo': 'To do', 'working': 'Working', 'done': 'Done' }
-const laneLabel = (id: string) => (columns.value && id !== 'your-turn' ? id : t(PHASE_LABEL[id]!))
+const PHASE_LABEL: Record<string, string> = { 'your-turn': 'Your turn', 'waiting': 'Waiting', 'todo': 'To do', 'working': 'Working', 'done': 'Done' }
+const laneLabel = (id: string) => (columns.value && id !== 'your-turn' && id !== 'waiting' ? id : t(PHASE_LABEL[id]!))
 // Where its PR and merge stand, one line: 'PR open · waiting for checks (smoke)', 'merged 14:05'.
 // The card's branch line, only for a task that goes elsewhere than its project's working branch.
 const baseOf = (c: Pick<Card, 'project'>) => data.value?.projects.find(p => p.key === c.project)?.base
@@ -139,6 +143,7 @@ const timeOf = (c: SummaryCard) => cardTime(c, Date.now())
 const hasAgent = (c: Lite) => c.holder !== 'none' && !c.state?.done
 const paneOf = (c: Pick<Card, 'terminal'>): Pane | undefined => (c.terminal ? herdrState.value?.panes.find(p => p.coreAddress === c.terminal) : undefined)
 const live = (c: SummaryCard) => {
+  if (c.triageHeld) return { key: 'waiting', label: t('Waiting') }
   const p = paneOf(c)
   return p ? { key: statusKey(p), label: `${t(c.holder === 'reviewer' ? 'Reviewer' : 'Worker')}: ${statusLabel(p)}` } : { key: 'inactive', label: tl('No agent running', 'Aucun agent lancé') }
 }
@@ -319,24 +324,24 @@ onBeforeUnmount(() => { headerSize?.disconnect(); headerKids?.disconnect() })
         <component :is="menuShell(c.id)" v-else :disabled="sheetMenus" :items="cardMenu.dropdown(() => menuOf(c))" :press-open-delay="700" :ui="{ content: 'hw-dropdown' }" @update:open="cardMenu.opened">
         <button type="button" class="board-card" data-testid="board-card" :data-task="c.id" v-on="cardMenu.on(() => menuOf(c), c.title)" @click="tap(c)">
           <span class="board-card-head">
-            <span v-if="hasAgent(c)" class="card-state" :class="live(c).key" role="img" :aria-label="live(c).label" :title="live(c).label" data-testid="holder-state"><i /></span>
+            <span v-if="c.triageHeld || hasAgent(c)" class="card-state" :class="live(c).key" role="img" :aria-label="live(c).label" :title="live(c).label" data-testid="holder-state"><i /></span>
             <b>{{ c.title }}</b>
           </span>
           <small class="mono-label board-card-id"><ProjectBadge :text="c.shown" :color="c.color" copy /><template v-if="c.machine"> · <span data-testid="board-machine">{{ c.machine }}</span></template><template v-if="timeOf(c)"> · <span data-testid="board-time">{{ timeOf(c) }}</span></template><template v-else-if="showStep(c, l.id)"> · {{ c.step }}</template></small>
-          <small v-if="statusOf(c)" class="board-status" :class="statusOf(c)!.tone" :title="tl(statusOf(c)!.text)" data-testid="board-status">{{ tl(statusOf(c)!.text) }}</small>
+          <small v-if="c.triage" class="board-triage" data-testid="board-triage">{{ tl(c.triage) }}</small>
+          <small v-if="!c.triageHeld && statusOf(c)" class="board-status" :class="statusOf(c)!.tone" :title="tl(statusOf(c)!.text)" data-testid="board-status">{{ tl(statusOf(c)!.text) }}</small>
           <BranchLine v-if="branchOf(c)" :line="branchOf(c)!" compact />
           <!-- A merge stuck on its worker (even in Your turn): no spinner, the sheet's Start the worker. -->
-          <span v-if="c.mergeStuck" class="board-badge" :title="tl(c.mergeStuck)" data-testid="board-merge-stuck"><UIcon name="i-lucide-triangle-alert" aria-hidden="true" />{{ tl('Merge waits for its worker') }}</span>
+          <span v-if="!c.triageHeld && c.mergeStuck" class="board-badge" :title="tl(c.mergeStuck)" data-testid="board-merge-stuck"><UIcon name="i-lucide-triangle-alert" aria-hidden="true" />{{ tl('Merge waits for its worker') }}</span>
           <span v-else-if="turnOf(c)" class="board-badge board-turn" data-testid="board-badge">{{ turnOf(c) }}</span>
           <EndsItself v-if="c.asks?.until !== undefined" :until="c.asks.until" class="board-status wait" />
           <!-- An accepted merge on its way: Merging until it ends, what it waits for on the status line above (none while its checks are red). -->
-          <span v-else-if="c.merging" class="board-badge board-merging" role="status" :aria-label="`${tl('Merging')}: ${c.merging}`" data-testid="board-merging"><UIcon name="i-lucide-loader-circle" class="spin" aria-hidden="true" />{{ tl('Merging') }}</span>
+          <span v-else-if="!c.triageHeld && c.merging" class="board-badge board-merging" role="status" :aria-label="`${tl('Merging')}: ${c.merging}`" data-testid="board-merging"><UIcon name="i-lucide-loader-circle" class="spin" aria-hidden="true" />{{ tl('Merging') }}</span>
           <small v-if="c.report" class="board-status wait" :title="c.report.text" data-testid="board-report">{{ tl('Problem reported') }} {{ fmtTime(c.report.at) }}</small>
           <small v-else-if="c.parked?.room" class="muted" :title="c.parked.need" data-testid="board-parked">{{ tl(`Paused: waiting for room on ${c.parked.room}`) }}</small>
           <small v-else-if="c.parked" class="muted" :title="c.parked.need" data-testid="board-parked">{{ tl('Waits for', 'Attend') }} {{ shownTaskId(data?.projects ?? [], c.parked.on) }}: {{ c.parked.need }}</small>
           <small v-else-if="waiting(c).length" class="muted" data-testid="board-waits">{{ tl('Waits for', 'Attend') }} <TaskIds :ids="waiting(c)" :project="c.project" /></small>
-          <!-- Stalled, the machine may still fix it: a warning only; after 30 min it is Your turn. -->
-          <small v-if="c.stall && !c.yourTurn" class="board-stall" :title="c.stall.reason" data-testid="board-stall"><UIcon name="i-lucide-triangle-alert" aria-hidden="true" />{{ t(c.stall.reason) }}</small>
+          <small v-if="c.stall && !c.yourTurn && !c.triageHeld" class="board-stall" :title="c.stall.reason" data-testid="board-stall"><UIcon name="i-lucide-triangle-alert" aria-hidden="true" />{{ t(c.stall.reason) }}</small>
           <span v-if="c.tags.length || c.links.length || c.ownInstall" class="board-tags">
             <span v-if="c.ownInstall" class="board-chip board-chip-warn" :title="tl(`Own install: ${c.ownInstall}`)" data-testid="board-own-install"><UIcon name="i-lucide-package" aria-hidden="true" />{{ tl('Own install') }}</span>
             <span v-for="tag in c.tags.slice(0, 2)" :key="tag" class="board-chip">{{ tag }}</span>
@@ -423,6 +428,7 @@ onBeforeUnmount(() => { headerSize?.disconnect(); headerKids?.disconnect() })
 .board-skel-line.small { height: 11px; margin: 4px 0 2px; }
 .board-card-head { display: flex; align-items: center; gap: 8px; }
 .board-status { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--muted); }
+.board-triage { min-width: 0; overflow-wrap: anywhere; color: var(--text-2); font-size: 13px; }
 /* A long command asked for: its start, the whole on the sheet. */
 .board-turn { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; }
 .board-status.wait { color: var(--working); }

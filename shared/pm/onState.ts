@@ -44,6 +44,12 @@ export function cleanOnState(raw: unknown, errors: WorkflowError[]): OnStateChan
   return command && events.length ? { command, events, ...(o.repeatWaits ? { repeatWaits: true as const } : {}) } : ''
 }
 
+// Compare the persisted states: the deadline may already have passed for
+// both snapshots when the engine first records the handoff.
+const ownerWait = (t: Task) => t.triage && !t.triage.resolved
+  ? !!t.triage.released && t.step?.yourTurn?.reason !== 'action'
+  : waitsForUser(t)
+
 // Which wait for its owner a started task is in, none when it is not: the step instance (`since`, which a workflow edit
 // that only renumbers the steps keeps and a step entered again, replaced or sent back to renews). What it waits for is
 // not part of it: a wait whose cause changes while the task keeps waiting is the same wait. Two gates entered in the
@@ -51,7 +57,7 @@ export function cleanOnState(raw: unknown, errors: WorkflowError[]): OnStateChan
 // and a failed action are not waits of the owner here (they are told as stopped and failed).
 function waitKey(t: Task | null | undefined): string | undefined {
   const s = t?.step
-  if (!t || !s?.started || s.done || t.stopped || s.yourTurn?.reason === 'action' || !waitsForUser(t)) return
+  if (!t || !s?.started || s.done || t.stopped || s.yourTurn?.reason === 'action' || !ownerWait(t)) return
   return `since ${s.since ?? 0}`
 }
 
@@ -76,7 +82,7 @@ export function stateChanges(before: Task | null | undefined, after: Task, repea
   if (ended && !s?.abandoned && !fired('done')) out.push('done')
   else if (after.stopped && !was?.stopped && !fired('failed')) out.push('stopped')
   else if (failedNow && !fired('failed')) out.push('failed')
-  else if (!s?.done && (repeatWaits && s?.started ? waitBegins(was, after) : waitsForUser(after) && !(was && waitsForUser(was)) && !fired('waits'))) out.push('waits')
+  else if (!s?.done && (repeatWaits && s?.started ? waitBegins(was, after) : ownerWait(after) && !(was && ownerWait(was)) && !fired('waits'))) out.push('waits')
   return out
 }
 // The event a state name is picked under.

@@ -67,6 +67,25 @@ const q = (id: string) => document.querySelector<HTMLElement>(`[data-testid="${i
 const shown = () => sheet()?.querySelector('[data-testid="review-item"]')?.getAttribute('data-task') ?? (q('review-done') ? 'done' : null)
 const progress = () => q('review-progress')?.textContent
 
+it('counts only the released failure and keeps the explanation beside its retry action', async () => {
+  const badge = 'Failed to publish'
+  const state = { at: 2, started: true, proofs: {}, rounds: {}, yourTurn: { reason: 'action' as const, badge } }
+  const explanation = 'Please choose the publication target.'
+  cards = [
+    card('HO-1', 'home', { state, yourTurn: undefined, triageHeld: true, triage: `Waiting for the coordinator: ${badge}` }),
+    card('HO-2', 'home', { state, yourTurn: badge, triage: explanation }),
+  ]
+  const w = await mountSuspended(Home)
+  try {
+    await expect.poll(() => w.find('[data-testid="review-count"]').exists() && w.get('[data-testid="review-count"]').text()).toBe('1')
+    await w.get('[data-testid="review-open"]').trigger('click')
+    await expect.poll(shown).toBe('HO-2')
+    expect(progress()).toBe('1 of 1')
+    expect(q('task-triage')?.textContent).toContain(explanation)
+    expect(q('todo-retry')).not.toBeNull()
+  } finally { w.unmount() }
+})
+
 it('counts what waits on Home and reviews it one by one: Approve, Reject, the others\' own answers, previous, next and the keys', async () => {
   cards = [card('HO-1', 'home'), card('HO-2', 'home', { tldr: undefined, state: { at: 2, started: true, proofs: {}, rounds: {}, yourTurn: { reason: 'user', badge: 'Merge' } } }),
     card('HO-3', 'home', { yourTurn: 'Merge refused: conflict', state: { at: 2, started: true, proofs: {}, rounds: {}, yourTurn: { reason: 'action', badge: 'Merge refused: conflict' } } })]

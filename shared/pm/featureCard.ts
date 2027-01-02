@@ -5,10 +5,10 @@ import type { Card, Phase } from './board'
 import type { StepState } from './steps'
 
 // What a feature's card reads of its sub-tasks: a whole card or the board's summary card.
-type Sub = Pick<Card, 'id' | 'shown' | 'color' | 'step' | 'phase' | 'yourTurn' | 'stopped' | 'feature' | 'after' | 'mergeAfter' | 'kind' | 'closed'> & { asks?: unknown, state?: Partial<Pick<StepState, 'abandoned' | 'markedDone' | 'noChange'>> }
+type Sub = Pick<Card, 'id' | 'shown' | 'color' | 'step' | 'phase' | 'yourTurn' | 'triage' | 'triageHeld' | 'stopped' | 'feature' | 'after' | 'mergeAfter' | 'kind' | 'closed'> & { asks?: unknown, state?: Partial<Pick<StepState, 'abandoned' | 'markedDone' | 'noChange'>> }
 
 // closed: marked done where it stood (Mark done), or ended with nothing to change: finished, not merged.
-export type ChipState = 'todo' | 'working' | 'waiting' | 'done' | 'closed' | 'abandoned'
+export type ChipState = 'todo' | 'working' | 'coordinator' | 'waiting' | 'done' | 'closed' | 'abandoned'
 export interface FeatureChip { id: string, shown: string, color?: string, step?: string, state: ChipState }
 export interface FeatureView {
   chips: FeatureChip[]
@@ -17,7 +17,7 @@ export interface FeatureView {
 }
 
 export const chipState = (c: Sub): ChipState => (c.state?.abandoned ? 'abandoned' : c.state?.markedDone || (c.phase === 'done' && c.state?.noChange) ? 'closed' : c.phase === 'done' ? 'done'
-  : c.yourTurn || c.stopped || c.asks ? 'waiting' : c.phase === 'working' ? 'working' : 'todo')
+  : c.triageHeld ? 'coordinator' : c.yourTurn || c.stopped || c.asks ? 'waiting' : c.phase === 'working' ? 'working' : 'todo')
 const open = (s: ChipState) => s !== 'done' && s !== 'closed' && s !== 'abandoned'
 
 export function featureView(f: Pick<Card, 'id'>, cards: Sub[]): FeatureView {
@@ -42,7 +42,9 @@ export function featureCard<C extends Sub>(f: C, cards: Sub[]): C {
   if (f.closed) return { ...f, phase: 'done' as Phase } as C
   const turn = subs.find((_, i) => states[i] === 'waiting')
   const phase: Phase = states.some(s => s !== 'todo') ? 'working' : 'todo'
-  return { ...f, phase, ...(turn ? { yourTurn: `${turn.shown}: ${turn.yourTurn ?? 'waits for you'}` } : {}) }
+  const held = !turn && !states.includes('working') && subs.find(c => c.triageHeld)
+  return { ...f, phase, ...(turn ? { yourTurn: `${turn.shown}: ${turn.triage ?? turn.yourTurn ?? 'waits for you'}` } : {}),
+    ...(held ? { triageHeld: true as const, triage: `${held.shown}: ${held.triage}` } : {}) }
 }
 
 // The board's cards with each feature placed by its sub-tasks; folded, the

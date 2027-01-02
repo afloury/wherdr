@@ -85,7 +85,7 @@ const fixing = ref<Record<string, string>>({})
 // off the list with the wait it was ended on, until a read shows it left that wait; a new wait
 // (the agent's next permission, a later failure, something new on a dismissed one) brings it back.
 const passed = ref<Record<string, string>>({})
-const pressedOn = (c: Card) => [c.yourTurn ?? '', c.asks?.text ?? '', c.needsHuman?.at ?? '', c.state?.unseen?.at ?? ''].join('|')
+const pressedOn = (c: Card) => [c.yourTurn ?? '', c.triage ?? '', c.asks?.text ?? '', c.needsHuman?.at ?? '', c.state?.unseen?.at ?? ''].join('|')
 const stillPassed = (c: Card | undefined) => !!c && reviewWaits(c) && passed.value[c.id] === pressedOn(c)
 // Pressed and not confirmed yet: the ones a read showed out of their wait meanwhile (a failure
 // arriving during the confirmation is then a new wait, never hidden).
@@ -399,6 +399,7 @@ function onKey(e: KeyboardEvent) {
           <a v-if="/^https?:\/\//.test(card.needsHuman.url ?? '')" :href="card.needsHuman.url" target="_blank" rel="noopener" data-testid="review-needs-url">{{ card.needsHuman.url }}</a>
         </p>
         <div class="review-scroll">
+        <p v-if="!gone && card.triage" class="wrap-anywhere" data-testid="task-triage"><strong>{{ tl(card.triage) }}</strong></p>
         <TaskReplied v-if="card.replied" :replied="card.replied" />
         <template v-if="approves || unseen">
           <p v-if="unseen" class="review-unseen" role="status" data-testid="review-unseen"><UIcon name="i-lucide-git-merge" />{{ tl(UNSEEN) }}</p>
