@@ -87,6 +87,10 @@ it('dates Your turn from an approval request, not the unchanged idle pane', asyn
   await store.saveTask(approval)
   try {
     expect(await taskHomeStatus(deps(), approval)).toEqual({ group: 'Your turn', reason: 'User action needed', since: 5000 })
+    for (const status of ['blocked', 'working'] as const) {
+      const live = { ...deps(), panes: () => [pane(5, status)] }
+      expect(await taskHomeStatus(live, approval)).toMatchObject({ group: status === 'working' ? 'Working' : 'Your turn', since })
+    }
   } finally { await store.saveTask(task(5)) }
 })
 

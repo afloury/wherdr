@@ -36,12 +36,12 @@ export function waitReason(wait: AgentWait) {
 
 // A task intervention can start without any change to the underlying terminal.
 export function homePaneState(p: Pane, agent?: TaskAgent): { group: CountGroup, since?: number, wait?: AgentWait } {
-  if (agent?.intervention && p.status !== 'blocked')
-    return { group: 'blocked', since: agent.interventionSince }
   const group = paneGroup(p)
+  if (group === 'working' || group === 'blocked') return { group, since: p.since }
+  if (agent?.intervention) return { group: 'blocked', since: agent.interventionSince }
   if (group === 'ready' && agent?.waiting)
     return { group: 'waiting', since: agent.waiting.since, wait: agent.waiting }
-  return { group: group === 'unknown' ? 'ready' : group, since: p.since }
+  return { group: 'ready', since: p.since }
 }
 
 // Waiting comes between Working and Ready; otherwise retain core's unread-first order.

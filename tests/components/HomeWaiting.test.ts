@@ -39,6 +39,9 @@ it('names the tasks holding a merge and dates Your turn from the request, not th
   await nextTick()
   expect(w.find('.waiting [data-pane="w1:p5"]').text()).toContain('Waiting for CO-2, CO-3')
   expect(w.find('.blocked [data-pane="w1:p6"] .card-age').text()).toBe('12 min')
+  publish('idle', 'done', 'working', 'idle', 'idle', 'working')
+  await nextTick()
+  expect(w.find('.working [data-pane="w1:p6"]').exists()).toBe(true)
 })
 
 it('lists a task\'s resting agent that waits for CI or a review under Waiting, with the reason and how long', async () => {

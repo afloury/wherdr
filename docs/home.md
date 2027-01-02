@@ -11,7 +11,7 @@
   `herdr.tab` labels, else by the tab of the machine's herdr-app layout that holds them (space
   and tab names and the tab order come from it). Other terminals are grouped by machine and
   folder. Details in [herdr-core › Inventory](core.md#inventory).
-- **States**: three only: **Your turn** (blocked: a question or a permission), **Working** and
+- **States**: three by default: **Your turn** (blocked: a question or a permission), **Working** and
   **Ready** (idle or done; an agent that reports no status also counts as Ready, as in v2.5).
   A space with several terminals follows its most urgent one. Three counters at the top (your
   turn, working, ready) count what the tab lists: the same rows as the headings, plus Alfred and
@@ -23,8 +23,12 @@
   from 60 %, rose from 85 %; paler when it is the last reading); the figures are in the
   conversation header. omp's own status line, gauge and welcome screen never stand as the card's
   preview.
-- **Waiting group**: off by default, in Settings › Appearance › Home screen. On, a task's resting
-  agent whose PR waits for its checks or for a review GitHub requires, or whose review waits for
+- **Waiting group**: off by default, in Settings › Appearance › Home screen. Turn it on to
+  group resting agents by what their task needs. If a task needs your approval, a step has
+  timed out, a stall has been escalated to you or the task is marked *needs-human*, its
+  resting agent appears under **Your turn** instead of **Ready**. An active agent stays
+  **Working** even if its task needs your attention.
+  A resting agent whose PR waits for its checks or for a review GitHub requires, or whose review waits for
   its reviewer account, is under **Waiting**, between Working and Ready, with the reason
   (*CI checks pending*, *Review pending*) and how long it has waited; a fourth counter counts them.
   A check or review wait ends if a check fails or the engine has not confirmed the wait for
@@ -99,10 +103,17 @@ Run `wherdr pm show --status` for your group, reason and start time. Coordinator
 
 Answer questions about wherdr from `wherdr pm docs` (the running version), then `wherdr pm docs <page>#<section>` and its “Needs” sections, never from a repository copy or memory.
 
-For example, `wherdr pm show WEB-7 --status` reports the task's Home row, not its
-board column. It returns `group`, `reason` and `since` (milliseconds since the Unix
-epoch, or `null` if unknown). With no card, `group` and `since` are `null`.
-The command reports **Waiting** even if you leave the Waiting group off.
+`wherdr pm show WEB-7 --status` reports the agent's group, not the task's board column.
+It returns `group`, `reason` and `since` (milliseconds since the Unix epoch, or `null`
+if unknown). With no card, `group` and `since` are `null`.
+
+The command always groups agents as if **Waiting group** were on. For example:
+
+| WEB-7 | Home (off, default) | Home (on) | `--status` |
+| --- | --- | --- | --- |
+| Agent resting, task needs your approval | Ready | Your turn | Your turn |
+| Agent resting, PR waiting for checks | Ready | Waiting | Waiting |
+| Agent working, task still needs approval | Working | Working | Working |
 
 Workers and reviewers can read only their own task's status and the running docs,
 only while their run is active and their machine can reach wherdr.
