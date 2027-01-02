@@ -3,7 +3,7 @@
 // that holds that step (none for holder: none); anything waiting for the user
 // puts it in Your turn, whatever its step, with a badge saying what to do.
 import { actionField, type Holder } from './workflow'
-import { caughtUpSettled, stepLabels, waitsToMerge, type PlannedStep, type StepState } from './steps'
+import { CUT_WAIT, caughtUpSettled, stepLabels, waitsToMerge, type PlannedStep, type StepState } from './steps'
 import { askText, endsItself, followsPr, type PermissionAsk, type Run, type SpecNote, type Task, type TaskLink, type WaitKind } from './run'
 import { taskRun, taskWorker } from './attempts'
 import { notStarted, type Stopped } from './stop'
@@ -421,6 +421,7 @@ export function cardStatus(c: Pick<Card, 'plan' | 'state' | 'stopped' | 'prNow' 
   if (s.done) {
     return mergedByStep(c.plan, s) ? { text: 'merged', tone: 'ok', ...(s.since ? { at: s.since } : {}) } : undefined
   }
+  if (s.cut) return { text: CUT_WAIT, tone: 'wait' }
   // Red checks at the merge step: the worker fixes them, or waits to (why); never "merges by itself" meanwhile.
   const red = redAtMerge(c)
   if (red) return !s.agent ? bad(red) : s.agent.waits ? bad(`${red}: waits for its worker, ${waitsShort(s.agent.waits)}`) : { text: `${red}: fixing: the worker is on it`, tone: 'wait' }

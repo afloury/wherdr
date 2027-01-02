@@ -6,7 +6,7 @@
 // runs the step again, looks again after 2N, 4N…, and wakes the coordinator
 // once per task and step. Pure.
 import type { Task } from './run'
-import type { PlannedStep, StepState } from './steps'
+import { CUT_WAIT, type PlannedStep, type StepState } from './steps'
 
 export const SENTINEL_MS = 20 * 60_000
 // Its own log lines start so; they are no progress.
@@ -25,7 +25,7 @@ export function statedReason(task: Task, plan: PlannedStep[]): string | undefine
   const s = task.step
   if (task.state !== 'working') return task.waiting || task.state
   if (task.stopped) return 'stopped'
-  const why = (task.parked && `waits for ${task.parked.on}`) || task.held || task.queueOut || task.reviewWait || task.machineWait || s?.mergeWait || s?.yourTurn?.badge || s?.agent?.waits
+  const why = (task.parked && `waits for ${task.parked.on}`) || task.held || task.queueOut || task.reviewWait || task.machineWait || s?.mergeWait || (s?.cut && CUT_WAIT) || s?.yourTurn?.badge || s?.agent?.waits
   if (why) return why
   if ((task.queue ?? 1) > 1) return 'waits for its turn in the merge queue'
   if (task.ci?.running) return 'its checks run'
