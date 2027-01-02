@@ -16,7 +16,7 @@ import type { WorkReport } from './history'
 import { timesOf, type Times } from './times'
 import { sameFilesText } from './files'
 import { ordinal } from './mergeQueue'
-import { cardTurnLine, visibleGate } from './turn'
+import { cardTurn, visibleGate } from './turn'
 import { agentCatchingUp, refusalSaid, turnText, type Told } from './refusal'
 import { AGENT_ENDED, retriesAction, waitsShort, wasReleased } from './release'
 import { loginStopped, recovering } from './incident'
@@ -259,9 +259,10 @@ export const toHandle = (cards: Card[]): ToHandle[] => cards.filter(c => waitsOn
 // Your turn, what to do and its short action; else where it stands and its column.
 export function taskRow(c: Card): ToHandle {
   // A stalled row already pairs its cause with Unblock.
-  const turn = c.stall && !c.state?.yourTurn ? c.yourTurn?.split('\n')[0] : cardTurnLine(c, turnText(c))
+  const copy = cardTurn(c, turnText(c))
+  const turn = c.stall && !c.state?.yourTurn ? c.yourTurn?.split('\n')[0] : copy?.line
   const action = turn ?? (unseenMerge(c) ? UNSEEN : c.stopped ? `Stopped: ${c.stopped.why}` : c.held || c.sameFiles || (c.phase === 'done' ? 'Finished' : c.phase === 'todo' ? 'Not started yet' : c.holder === 'reviewer' ? 'Being reviewed' : 'Being worked on'))
-  return { id: c.id, shown: c.shown, project: c.project, ...(c.color ? { color: c.color } : {}), title: c.title, action, label: turn ? handleLabel(c) : c.column, ...(c.needsHuman ? { needsHuman: c.needsHuman } : {}), ...(needsPerson(c) ? { needsPerson: true as const } : {}), ...(asker(c) ? { terminal: asker(c) } : {}) }
+  return { id: c.id, shown: c.shown, project: c.project, ...(c.color ? { color: c.color } : {}), title: c.title, action, label: turn ? copy?.label ?? handleLabel(c) : c.column, ...(c.needsHuman ? { needsHuman: c.needsHuman } : {}), ...(needsPerson(c) ? { needsPerson: true as const } : {}), ...(asker(c) ? { terminal: asker(c) } : {}) }
 }
 // The agent a task waits on, when what it waits for is that agent's question or permission.
 export const asker = (c: Pick<Card, 'asks' | 'stopped' | 'terminal'>) => (c.asks && !c.stopped ? c.terminal : undefined)
@@ -390,7 +391,12 @@ export function redAtMerge(c: Pick<Card, 'plan' | 'state' | 'prNow' | 'queueOut'
   return red && `C${red.slice(1)}`
 }
 // A refused action in plain words; waiting, not bad, once the agent took it on.
-const refused = (error: string, told?: Told): CardStatus => {
+// A compact card can explain the refusal in its turn line. Keep unrelated
+// status (holds, checks, queue position), never raw output in its place.
+type CompactRefusal = 'explained' | 'unknown'
+const refused = (error: string, compact?: CompactRefusal, told?: Told): CardStatus | undefined => {
+  if (compact === 'explained') return
+  if (compact === 'unknown') return bad('See task details for the error')
   const said = refusalSaid(error, told)
   return { text: said.short, tone: told ? 'wait' : 'bad' }
 }
@@ -402,7 +408,7 @@ const ofPr = (pr: string): CardStatus => (pr === 'merged'
 // and what the engine last read of its PR. None before a PR, or once stopped.
 // A done task merged by a step: 'merged', at the time it was done. One whose
 // worker found nothing to change: that, with the reason.
-export function cardStatus(c: Pick<Card, 'plan' | 'state' | 'stopped' | 'prNow' | 'held' | 'queue' | 'queueOut' | 'sameFiles'> & { log?: Card['log'] }): CardStatus | undefined {
+export function cardStatus(c: Pick<Card, 'plan' | 'state' | 'stopped' | 'prNow' | 'held' | 'queue' | 'queueOut' | 'sameFiles'> & { log?: Card['log'] }, compact?: CompactRefusal): CardStatus | undefined {
   const s = c.state
   // A GitHub rate limit waited out: a long one on a merge, or the engine's PR
   // read (WHR-854); it goes on by itself (before any hold, which it outlasts).
@@ -432,13 +438,13 @@ export function cardStatus(c: Pick<Card, 'plan' | 'state' | 'stopped' | 'prNow' 
   const kind = c.plan[s.at]?.action?.kind
   const failed = s.yourTurn?.reason === 'action' ? s.yourTurn.error ?? '' : undefined
   if (kind === 'pipeline.watch' && s.acting) return { text: s.watch?.warning ?? 'watching the pipeline', tone: 'wait' }
-  if (kind === 'github.pr') return s.acting ? { text: 'opening the PR', tone: 'wait' } : failed !== undefined ? refused(failed) : undefined
+  if (kind === 'github.pr') return s.acting ? { text: 'opening the PR', tone: 'wait' } : failed !== undefined ? refused(failed, compact) : undefined
   const opened = followsPr(c.plan, s) ? c.prNow : undefined
   // Mergeable on GitHub, but a review is still ahead (or under way): not ready to merge yet.
   const pr = opened === 'ready to merge' && c.plan.slice(s.at).some(p => p.ends === 'verdict') ? 'review pending' : opened
   const approval = s.approved && !s.acting ? { approved: s.approved.at } : {}
   if (c.queue && !pr?.startsWith('checks failed')) return { text: `${ordinal(c.queue)} in merge queue`, tone: 'wait', ...approval }
-  if (failed !== undefined) return pr?.startsWith('checks failed') ? ofPr(pr) : refused(failed, agentCatchingUp(c))
+  if (failed !== undefined) return pr?.startsWith('checks failed') ? ofPr(pr) : refused(failed, compact, agentCatchingUp(c))
   // A merge waiting for the user, updated with its base; once approved, it merges by itself.
   if (s.catchUp) return { text: `updating with ${s.catchUp.base}`, tone: 'wait', ...approval }
   if (updating) return { text: updating, tone: 'wait', ...approval }

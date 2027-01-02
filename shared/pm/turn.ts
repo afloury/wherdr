@@ -4,9 +4,10 @@ import type { Card } from './board'
 import type { Task, WaitKind } from './run'
 import { caughtUpSettled, unmergedCommit, type PlannedStep, type YourTurn } from './steps'
 import { MERGE_REFUSED } from './mergeQueue'
-import { agentCatchingUp, knownRefusal, MODEL_REFUSED } from './refusal'
+import { agentCatchingUp, compactEngineAction, knownRefusal, MODEL_REFUSED } from './refusal'
 
 export type Turn = { kind: 'step', badge: string, button: string }
+  | { kind: 'engine', line: string, label: string }
   | { kind: WaitKind | 'approval' | 'payment' | 'human' | 'rounds' | 'action' | 'timeout' | 'review' | 'coordinator' | 'stall' }
 
 // The board and agent rows both hold back a gate while GitHub reads a new
@@ -29,6 +30,10 @@ export function taskTurn(human: string | undefined, ask: WaitKind | undefined, g
   // The refused-action sheet offers Try again, even on a user-ended step.
   if (gate.reason === 'action' && unmergedCommit(current, gate.error))
     return { kind: 'step', badge: 'Merge the PR, then press “Try again”', button: 'Try again' }
+  if (gate.reason === 'action' && gate.error) {
+    const action = compactEngineAction(gate.error)
+    if (action) return { kind: 'engine', ...action }
+  }
   if (gate.reason === 'user') {
     if (!button) return
     // stepLabels falls back to the internal step id when there is no badge.
@@ -62,6 +67,7 @@ const lines = {
 }
 
 export function turnLine(turn: Turn): string {
+  if (turn.kind === 'engine') return turn.line
   if (turn.kind !== 'step') return lines[turn.kind]
   const { badge, button } = turn
   if (!badge || badge === button) return `Ready for you: press ${button}`
@@ -71,21 +77,22 @@ export function turnLine(turn: Turn): string {
 
 // Use the board's shown badge, which may have renamed task ids. turnText
 // withholds a refusal while an agent is fixing it.
-export function cardTurnLine(c: Card, text: string | undefined): string | undefined {
+export function cardTurn(c: Card, text: string | undefined): { line: string, label?: string, unknown?: true } | undefined {
   if (!text) return
   if (c.stopped) {
     const why = c.stopped.why.split('\n', 1)[0]
-    return `Stopped by ${c.stopped.by}${why ? `: ${why}` : ''}: choose how to resume`
+    return { line: `Stopped by ${c.stopped.by}${why ? `: ${why}` : ''}: choose how to resume` }
   }
-  if (MODEL_REFUSED.test(text)) return 'Model refused: open task'
+  if (MODEL_REFUSED.test(text)) return { line: 'Model refused: open task' }
   const gate = c.state?.yourTurn
   const turn = taskTurn(c.needsHuman?.kind, c.asks?.kind, gate?.reason === 'user' && gate.badge !== text ? { ...gate, badge: text } : gate,
     c.holder, c.step, c.userLabel, c.state && c.plan?.[c.state.at])
-  if (turn?.kind === 'action' && gate?.error) {
-    const known = knownRefusal(gate.error, agentCatchingUp(c))
-    if (known) return `${known.short}: retry in task`
+  if (turn?.kind === 'engine') return turn
+  if (turn?.kind === 'action') {
+    const known = gate?.error && knownRefusal(gate.error, agentCatchingUp(c))
+    return known ? { line: `${known.short}: retry in task` } : { line: turnLine(turn), unknown: true }
   }
-  if (turn) return turnLine(turn)
-  if (c.stall) return `${c.stall.reason}: open task`
-  return 'Task blocked: open task'
+  if (turn) return { line: turnLine(turn) }
+  if (c.stall) return { line: `${c.stall.reason}: open task` }
+  return compactEngineAction(text) ?? { line: 'Task blocked: open task' }
 }

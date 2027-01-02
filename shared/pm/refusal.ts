@@ -113,6 +113,28 @@ function recognized(text: string, told?: Told, compact = false): Said | undefine
 // Compact cards only use recognized explanations, never arbitrary process output.
 export const knownRefusal = (text: string, told?: Told) => recognized(text, told, true)
 
+// The same for the engine's own action failures, each with its button's name.
+// Never the raw text: no commit, URL or process output.
+const ENGINE_ACTIONS: [RegExp, string, string][] = [
+  // release.AGENT_ENDED in words: importing release.ts here makes an import cycle.
+  [/^Waits for its agent: it ended\./, 'Agent ended: stop, then resume', 'Resume'],
+  [/^merge: the PR was closed without being merged\b/, 'PR closed without merging: reopen it or open a new one', 'Reopen'],
+  [/^merge: the PR head \S+ has commits the task's worktree never had\b/, 'PR has outside commits: bring them into the worktree or merge by hand', 'Update'],
+  [/^(?:merge|land): new commits since the review\b/, 'New commits since review: review again', 'Review'],
+]
+// "pipeline: <workflow> failed (<jobs>): <run url>". The workflow is named by the
+// repository: shown only when it is a short plain name.
+const PIPELINE_FAILED = /^pipeline: (.+?) failed(?: \(.*\))?: https?:\/\/\S+$/
+const WORKFLOW_NAME = /^[\p{L}\p{N} _.&+-]{1,40}$/u
+export function compactEngineAction(error: string): { line: string, label: string } | undefined {
+  const known = ENGINE_ACTIONS.find(([re]) => re.test(error))
+  if (known) return { line: known[1], label: known[2] }
+  const workflow = error.match(PIPELINE_FAILED)?.[1]
+  if (workflow === undefined) return
+  const name = workflow !== 'a run' && WORKFLOW_NAME.test(workflow) ? workflow : 'Pipeline'
+  return { line: `${name} failed: open task`, label: 'Open' }
+}
+
 export function refusalSaid(text: string, told?: Told): Said {
   const known = recognized(text, told)
   if (known) return known
