@@ -40,7 +40,7 @@ import { LABEL, TMP_DIR, WS_FILES_SCRIPT, parseWsFiles, wsFilesSection, agentEnv
 import { ownLast } from '../../shared/pm/attempts'
 import { isOpen, type Incident, type Recovery } from '../../shared/pm/incident'
 import { heldRuns, noteReach, recordGone, type CoreList } from './pmIncidents'
-import { interruptTask } from './pmRecovery'
+import { interruptIf } from './pmRecovery'
 import { pmDir, shortTmps } from './pmHome'
 import { bindOpencodeTerminal, newOpencodeAccess, trackOpencodeSession } from './opencodeApi'
 import { accountOut } from '../../shared/pm/pace'
@@ -447,6 +447,18 @@ export async function oneStart<T>(task: string, role: Run['role'], fn: () => Pro
 // The hold of a task's agent start, taken by another holder (the user's switch,
 // pmSwitch.ts) so that no start runs meanwhile, or undefined while one runs.
 export const holdStart = (task: string, role: Run['role'], what: string) => starting.take(`${task} ${role}`, what)
+// Its agent's start is still held by this process: that start settles the run.
+export const beingStarted = (r: Pick<Run, 'task' | 'role'>) => starting.has(`${r.task} ${r.role}`)
+
+// A run changed only while it is still in the state, on the terminal, it was read with; false: it moved on, left as it is.
+export async function changeRun(store: PmStore, read: Run, change: Partial<Run>, still: () => boolean = () => true) {
+  let done = false
+  await store.updateRun(read.id, (r) => {
+    done = r.state === read.state && r.terminal === read.terminal && still()
+    return done ? { ...r, ...change } : null
+  })
+  return done
+}
 
 // A worker run of the task whose terminal still runs: a new one would share its worktree.
 async function liveWorker(deps: PmLaunchDeps, id: string) {
@@ -473,7 +485,8 @@ export async function noteWorkflowBase(store: PmStore, key: string, base: string
   if (!(await store.projectLog(key)).some(e => e.text === text)) await store.logProject(key, { by: 'engine', text })
 }
 
-const wait = (store: PmStore, task: Task, reason: string, waitKind?: Task['waitKind']) => store.saveTask({ ...task, state: 'waiting', waiting: reason, waitKind, held: undefined, sameFiles: undefined, machineWait: undefined })
+const waits = (task: Task, reason: string, waitKind?: Task['waitKind']): Task => ({ ...task, state: 'waiting', waiting: reason, waitKind, held: undefined, sameFiles: undefined, machineWait: undefined })
+const wait = (store: PmStore, task: Task, reason: string, waitKind?: Task['waitKind']) => store.saveTask(waits(task, reason, waitKind))
 
 // Its machine out of reach: herdr-core's inventory, or an answer of herdr-core midway.
 // A terminal.run whose answer never came: the agent may have started all the same.
@@ -756,27 +769,36 @@ export async function reconcileRuns(deps: PmLaunchDeps) {
   const { store } = deps
   if (!(await store.enabled())) return []
   const install = await store.install()
+  // Chosen before the terminals are listed, without the agents being started now: the list may be
+  // older than their terminal, and their own launch settles them. Read again after it, as they are then.
+  const known = new Set((await store.runs()).filter(r => r.state !== 'ended' && !beingStarted(r)).map(r => r.id))
   const list = await deps.call<CoreList>('terminal.list', { all: true, labels: { [LABEL.install]: install } }, 8000)
-  const live = (await store.runs()).filter(r => r.state !== 'ended')
-  const found = reconcile(ownLast(live, await store.tasks()), list.terminals, install)
+  const live = (await store.runs()).filter(r => r.state !== 'ended' && known.has(r.id))
+  const tasks = await store.tasks()
+  const found = reconcile(ownLast(live, tasks), list.terminals, install)
   noteReach(list, Date.now())
   // Not listed but still there (WHR-863): left as it is, the next ticks read it again.
   const held = await heldRuns(deps, found.filter(f => f.state === 'lost').map(f => f.run), list).catch(() => new Set(found.filter(f => f.state === 'lost').map(f => f.run.id)))
+  // Ended meanwhile (a stop during these checks): no incident.
+  const open = new Set((await store.runs()).filter(r => r.state !== 'ended').map(r => r.id))
   // Why each agent is gone, from facts: recorded as incidents, the task waits with it.
-  const why = await recordGone(deps, found.filter(f => f.state !== 'running' && !held.has(f.run.id)).map(f => f.run), list).catch(() => new Map<string, Incident>())
+  const why = await recordGone(deps, found.filter(f => f.state !== 'running' && !held.has(f.run.id) && open.has(f.run.id)).map(f => f.run), list).catch(() => new Map<string, Incident>())
   for (const f of found) {
     if (held.has(f.run.id)) continue
-    const task = await store.task(f.run.task)
+    // The run, then its task, only while they are as read above: a stop or a start meanwhile wins.
+    if (!(await changeRun(store, f.run, f.state === 'running' ? { terminal: f.terminal, state: 'running' } : { state: 'ended', endedBy: f.state }))) continue
+    const task = tasks.find(t => t.id === f.run.task)
+    if (task?.run !== f.run.id) continue
+    const still = (t: Task) => t.run === task.run && t.state === task.state && t.waiting === task.waiting
     if (f.state === 'running') {
-      await store.saveRun({ ...f.run, terminal: f.terminal, state: 'running' })
-      if (task && task.run === f.run.id && task.state !== 'working') await store.saveTask({ ...task, state: 'working', waiting: undefined })
+      if (task.state !== 'working') await store.updateTask(task.id, t => (still(t) ? { ...t, state: 'working', waiting: undefined } : null))
       continue
     }
-    await store.saveRun({ ...f.run, state: 'ended', endedBy: f.state })
-    if (task?.run !== f.run.id || task.state !== 'working') continue
+    if (task.state !== 'working') continue
     // An incident: the engine resumes it once its cause is gone (pmRecovery.ts).
     const i = why.get(f.run.id)
-    await (i ? interruptTask(deps, task, i) : wait(store, task, f.state === 'exit' ? 'The agent ended while wherdr was stopped' : 'The agent\'s terminal is gone (not found after a restart)'))
+    const gone = f.state === 'exit' ? 'The agent ended while wherdr was stopped' : 'The agent\'s terminal is gone (not found after a restart)'
+    await (i ? interruptIf(deps, task, i, still) : store.updateTask(task.id, t => (still(t) ? waits(t, gone) : null)))
   }
   return found
 }
