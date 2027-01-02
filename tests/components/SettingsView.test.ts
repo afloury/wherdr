@@ -359,3 +359,36 @@ it('Appearance: a long custom theme name sits beside its Edit button, ellipsized
   }
   finally { w.unmount(); customThemes.value = [] }
 })
+
+it('Appearance: Show memory and CPU usage on coordinators is off by default and syncs on', async () => {
+  settingsSync.receive({ coordinatorUsage: null })
+  const posts: { settings: SettingsPatch }[] = []
+  const unregister = registerEndpoint('/api/settings', {
+    method: 'POST',
+    handler: async (e) => {
+      posts.push(await readBody(e))
+      return { settings: cleanSettings(Object.fromEntries(SYNCED_SETTINGS.map(k => [k, localStorage.getItem(k)]))) }
+    },
+  })
+  const w = await mountSuspended(SettingsView, { route: '/settings?section=appearance', global })
+  try {
+    const toggle = w.findAll('.settings-toggle').find(r => r.find('b').text() === 'Show memory and CPU usage on coordinators')!.get('[role="switch"]')
+    expect(toggle.attributes('aria-checked')).toBe('false')
+    const history = () => w.find('[data-testid="usage-history-setting"]')
+    expect(history().exists()).toBe(false)
+    await toggle.trigger('click')
+    expect(await settingsSync.flush()).toBe(true)
+    expect(posts.pop()!.settings).toMatchObject({ coordinatorUsage: '1' })
+    // Usage history: under the switch, Off by default.
+    expect(history().get('[data-value="0"]').attributes('data-state')).toBe('on')
+    await history().get('[data-value="14"]').trigger('click')
+    expect(await settingsSync.flush()).toBe(true)
+    expect(posts.pop()!.settings).toMatchObject({ usageHistoryDays: '14' })
+    await toggle.trigger('click')
+    expect(history().exists()).toBe(false)
+  } finally {
+    w.unmount()
+    settingsSync.receive({ coordinatorUsage: null, usageHistoryDays: null })
+    unregister()
+  }
+})

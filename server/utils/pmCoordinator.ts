@@ -60,6 +60,7 @@ import { agentChangeRefusal, resumeRefusal } from '../../shared/pm/stop'
 import { movingText } from '../../shared/pm/move'
 import { canTakeUp, deferRefusal } from '../../shared/pm/park'
 import { pacedStart, paceGauge, paceLine } from '../../shared/pm/pace'
+import { usageOf } from './pmUsage'
 import { readQuotas } from './quotas'
 import { quotaByKey, reviewAccount, reviewQueueLines, runningReviews } from '../../shared/pm/reviewQueue'
 import { forgetMemory } from './pmMemory'
@@ -836,6 +837,7 @@ export async function coordinatorsView(store: PmStore): Promise<CoordinatorView[
     const held = handledBy(p.key, projects), autopilot = c?.autopilot ?? DEFAULT_AUTOPILOT, mine = tasks.filter(t => held.some(x => x.key === t.project))
     const next = nextWakeAt(c?.autopilot, c?.ranAt, { ...(c?.atRan ? { at: c.atRan } : {}), ...c?.routineRan }, now)
     const paused = 'paused' in p ? p.paused ?? [] : []
+    const usage = p.key === MAIN ? undefined : usageOf(held.map(x => x.key), now)
     const busy = paused.filter(m => runs.some(r => r.state !== 'ended' && r.machine === m && mine.some(t => t.id === r.task)))
     return {
       ...(p.key === MAIN
@@ -857,6 +859,7 @@ export async function coordinatorsView(store: PmStore): Promise<CoordinatorView[
       ...(answersOf(c).length ? { answers: answersOf(c) } : {}),
       ...('kind' in p && isWorkspace(p) ? { workspace: workspaceView(p, projects, tasks, cards) } : {}),
       ...(p.key === MAIN || ('kind' in p && isWorkspace(p)) ? {} : workOf(workCounts(mine, cards))),
+      ...(usage ? { usage } : {}),
       ...(autoProps.some(x => x.by === byOf(p.key)) ? { automationProposals: autoProps.filter(x => x.by === byOf(p.key)) } : {}),
     }
   }))
