@@ -214,7 +214,7 @@ const homeSubgroups = computed(() => homeGroupBy.value === 'status'
     }))
 // The square of a status heading: Ready is hollow, like a Ready agent's (docs/design.md).
 const headingState = (key: string) => (key === 'ready' ? 'idle' : key)
-const GROUP_BY: Record<HomeGroupBy, string> = { status: tl('Status'), project: tl('Project & status') }
+const GROUP_BY: Record<HomeGroupBy, string> = { status: tl('Status'), project: tl('Project') }
 const groupByItems = computed(() => (Object.keys(GROUP_BY) as HomeGroupBy[]).map(g => ({
   label: GROUP_BY[g], type: 'checkbox' as const, checked: homeGroupBy.value === g, onUpdateChecked: () => { homeGroupBy.value = g },
 })))
@@ -632,19 +632,19 @@ function resetListWidth() {
 
       <p v-if="machineBarSelection?.length === 0" class="machine-empty">{{ tl('No machines in this group.', 'Aucune machine dans ce groupe.') }}</p>
       <section v-if="stateGroups.length" class="agent-group" data-testid="agent-section">
-        <h2 class="group-title"><span class="group-name">{{ t('Agents') }}</span><span class="count">{{ stateEntries.length }}</span>
+        <h2 class="group-title"><span class="group-name">{{ t('Agents') }}</span><span v-if="showCardCount(stateEntries.length)" class="count">{{ stateEntries.length }}</span>
           <UDropdownMenu :items="groupByItems" :content="{ align: 'end' }" :ui="{ content: 'hw-dropdown fit' }">
             <UButton :label="`${tl('Group by')}: ${GROUP_BY[homeGroupBy]}`" trailing-icon="i-lucide-chevron-down" color="neutral" variant="ghost" size="xs" class="group-pick" data-testid="home-group-by" />
           </UDropdownMenu>
         </h2>
         <div v-for="g in homeSubgroups" :key="g.key" class="state-group" :class="g.kind" data-testid="agent-subgroup">
-          <h3 class="subgroup-title"><span v-if="g.kind !== 'project'" class="card-state" :class="headingState(g.kind)" aria-hidden="true"><i /></span><ProjectBadge v-if="g.badge" :text="g.badge.text" :color="g.badge.color" /><span class="group-name">{{ g.title }}</span><span class="count">{{ g.count }}</span>
+          <h3 class="subgroup-title" :style="g.badge?.color ? { '--project-c': projectColorVar(g.badge.color) } : undefined"><span v-if="g.kind !== 'project'" class="card-state" :class="headingState(g.kind)" aria-hidden="true"><i /></span><ProjectBadge v-if="g.badge" :text="g.badge.text" :color="g.badge.color" /><span class="group-name">{{ g.title }}</span><span v-if="showCardCount(g.count)" class="count">{{ g.count }}</span>
             <UDropdownMenu v-if="g.key === 'ready'" :items="readySortItems" :content="{ align: 'end' }" :ui="{ content: 'hw-dropdown' }">
               <UButton :icon="READY_SORT_LABELS[readySort][1]" color="neutral" variant="ghost" size="xs" class="group-sort" data-testid="ready-sort" :aria-label="`${t('Sort ready')} : ${t(READY_SORT_LABELS[readySort][0])}`" />
             </UDropdownMenu>
           </h3>
           <div v-for="s in g.parts" :key="s.key" class="status-group" :class="s.key">
-            <h4 v-if="g.kind === 'project'" class="group-title" data-testid="agent-status"><span class="card-state" :class="headingState(s.key)" aria-hidden="true"><i /></span><span>{{ s.title }}</span><span class="count">{{ s.list.length }}</span>
+            <h4 v-if="g.kind === 'project'" class="group-title" data-testid="agent-status"><span class="card-state" :class="headingState(s.key)" aria-hidden="true"><i /></span><span>{{ s.title }}</span><span v-if="showCardCount(s.list.length)" class="count">{{ s.list.length }}</span>
               <UDropdownMenu v-if="s.key === 'ready'" :items="readySortItems" :content="{ align: 'end' }" :ui="{ content: 'hw-dropdown' }">
                 <UButton :icon="READY_SORT_LABELS[readySort][1]" color="neutral" variant="ghost" size="xs" class="group-sort" data-testid="ready-sort" :aria-label="`${t('Sort ready')} : ${t(READY_SORT_LABELS[readySort][0])}`" />
               </UDropdownMenu>

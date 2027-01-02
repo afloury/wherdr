@@ -177,7 +177,7 @@ describe('the machine bar on the home list', () => {
     const items = w.findAll('.machine-bar-item')
     expect(items.map(i => i.find('.machine-bar-label').text())).toEqual(['All', 'Server', 'Laptop', 'Devbox'])
     // An offline machine's agents are stale: the counts leave them out.
-    expect(items.map(i => i.find('.machine-bar-count').text())).toEqual(['3', '2', '1', '0'])
+    expect(items.map(i => i.element.querySelector('.machine-bar-count')?.textContent)).toEqual(['3', '2', undefined, undefined])
     expect(items[0]!.classes()).toContain('on')
     expect(items[0]!.find('.machine-bar-state').exists()).toBe(false)
     expect(items[1]!.classes()).toContain('online')
@@ -329,7 +329,7 @@ describe('the machine bar on the home list', () => {
     expect(selectLabels(w, 'machine-bar-picker')).toEqual(['All', 'Server', 'Laptop', 'Devbox'])
     expect((select(w, 'machine-bar-picker').props('items') as { n: number }[]).map(i => i.n)).toEqual([3, 2, 1, 0])
     await pick(w, 'machine-bar-picker', 'm:laptop')
-    expect(w.find('[data-testid="machine-bar-picker"]').text()).toBe('Laptop1')
+    expect(w.find('[data-testid="machine-bar-picker"]').text()).toBe('Laptop')
     expect(w.findAll('.state-group .card').map(c => c.attributes('data-pane'))).toEqual(['laptop/w1:p1'])
   })
 
@@ -553,17 +553,18 @@ describe('project tabs (#1174)', () => {
   it('focuses the whole list on a project or a workspace; a machine tab without it falls back to All', async () => {
     const w = await mountHome()
     // Each counts its agents (and its running coordinator) on the machine tab; the workspace covers its member.
-    expect(tabs(w, 'project-bar')).toEqual(['All3', 'ABC app1', 'TV app1', 'APPS app1'])
+    expect(tabs(w, 'project-bar')).toEqual(['All3', 'ABC app', 'TV app', 'APPS app'])
     await w.find('.project-bar-row [data-bar-id="ABC"]').trigger('click')
     expect(localStorage.getItem('projectBarPick')).toBe('"ABC"')
     expect(cards(w)).toEqual(['w1:p1'])
     // Alfred stays at the top on a project tab.
     expect(w.find('[data-testid="alfred"]').exists()).toBe(true)
-    expect(w.find('[data-testid="coordinators"] .group-title').text()).toContain('Coordinator1')
-    expect(tabs(w, 'machine-bar')).toEqual(['All1', 'Server1', 'Laptop0·', 'Devbox0·'])
+    expect(w.find('[data-testid="coordinators"] .group-title').text()).toContain('Coordinator')
+    expect(w.find('[data-testid="coordinators"] .group-title').text()).not.toContain('Coordinator1')
+    expect(tabs(w, 'machine-bar')).toEqual(['All', 'Server', 'Laptop·', 'Devbox·'])
     // A machine tab without the project: its tab hides and the row falls back to All.
     await w.find('.machine-bar-row [data-bar-id="laptop"]').trigger('click')
-    expect(tabs(w, 'project-bar').map(t => t.replace(/\d.*/, ''))).toEqual(['All', 'TV app', 'APPS app'])
+    expect(tabs(w, 'project-bar')).toEqual(['All', 'TV app', 'APPS app·'])
     expect(projectBarSaved.value).toBe('*')
     await w.find('.machine-bar-row [data-bar-id=""]').trigger('click')
     expect(machineBarSaved.value).toBe('')

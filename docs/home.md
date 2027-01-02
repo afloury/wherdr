@@ -23,6 +23,8 @@
   from 60 %, rose from 85 %; paler when it is the last reading); the figures are in the
   conversation header. omp's own status line, gauge and welcome screen never stand as the card's
   preview.
+- **Card counts**: Home headings, tabs and board columns show a count only when they contain at
+  least two items.
 - **Quick answers**: a waiting agent's card shows its question and options; **answer in one tap**
   without opening it. The question is read again before the answer is sent; if the agent now
   asks something else, the answer is refused. The same request still takes it, whatever the
@@ -53,11 +55,12 @@
   machine's own quotas under them), Alfred, the [project tabs](#projects-as-tabs), *Needs you
   now*, the [Tasks to review](#tasks-to-review) card, the [coordinators](#coordinators), then the agents of
   the machines shown, in one *AGENTS* section. *Group by*, on its title line, sorts them under
-  *Status* (the default: Your turn, Working, Ready) or *Project & status*: the projects in the
-  coordinators' order, each with its statuses inside, agents of no project last under *No project*.
-  Every heading has its count, and a status its color and square (pulsing for Your turn and
+  *Status* (the default: Your turn, Working, Ready) or *Project*. Projects follow the
+  coordinators' order, with agents grouped by status inside each project. A line in the project's
+  color runs down the left of its group, from its heading to its last card. *No project* comes last,
+  with a neutral line. A heading shows its count from two cards, and a status its color and square (pulsing for Your turn and
   Working, hollow for Ready). The Ready sort is on the Ready heading, under each project in
-  *Project & status*. Ready lists the unread agents first, then the read ones, in one list with
+  *Project*. Ready lists the unread agents first, then the read ones, in one list with
   no sub-label: a filled square and bold title mark the unread, a hollow square the read. The choice is kept on each device. When the list mixes several machines,
   each card carries its machine's name. There is no section per machine. The list never scrolls
   sideways: long titles and badges are cut with an ellipsis, and its scrollbar stays thin, shown
@@ -290,7 +293,7 @@ OMP_API_KEY="$(secret-tool lookup service omp-api)" exec omp "$@"
 
 The **machine tabs** at the top of the list are **All**, then one tab per machine (the host, the
 machine wherdr runs on, shown by its host name with a **HOST** badge, and each core machine,
-online or offline) with its count: the total of its counters (its rows,
+online or offline) with its count, shown from two: the total of its counters (its rows,
 Alfred and its coordinators). A machine's tab shows its full name when it fits (13 characters
 or fewer: `studio`, `mac-mini`); a longer name shows its initials instead, split on `-`, `_`, `.`
 and spaces, a number kept whole (`notebook-pro-alice`: **NPA**, `build-server-10`: **BS10**), the
@@ -340,7 +343,7 @@ not filtered by tab; the board is, when its picker follows the machine tab.
 A row of **project tabs** sits right under Alfred, above *Needs you now*, *Tasks to review* and
 the *COORDINATORS* line: **All**, then one tab per project,
 built like the [machine tabs](#machines-as-tabs) (the same cells, overflow arrows, sideways scroll
-and Auto · Tabs · Picker style). A tab shows the project's color square, its name and its count:
+and Auto · Tabs · Picker style). A tab shows the project's color square, its name and its count, shown from two:
 its agents and its running coordinator on the current machine tab. A workspace's tab (a small
 layers icon) covers its members. The row follows the machine tab like the coordinators: it lists
 only the projects whose coordinator shows there (on **All**, those with a machine on the machine

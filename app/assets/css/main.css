@@ -510,12 +510,18 @@ body.short-bottom { --safe-bottom: 0px; }
 /* The groups inside a section (Agents, by status or by project); a project's states have a section's heading.
    A state's heading has its rows' color. */
 .subgroup-title { display: flex; align-items: center; gap: 8px; min-width: 0; margin: 0 0 8px; color: var(--text-2); font: 600 10px/1 var(--mono); letter-spacing: .12em; text-transform: uppercase; }
+/* One line down a project's whole group, in its color. Drawn by the heading, which holds the color, and placed by the group. */
+.state-group.project { position: relative; padding-left: 10px; }
+.state-group.project > .subgroup-title { color: var(--text-strong); }
+.state-group.project > .subgroup-title::before { content: ''; position: absolute; inset: 0 auto 0 0; width: 2px; background: var(--project-c, var(--line-strong)); }
+.state-group.project > .subgroup-title > .project-badge { padding: 0; border: 0; background: none; }
+.state-group.project > .subgroup-title .count { flex: none; color: var(--text); }
 .state-group + .state-group { margin-top: 18px; }
 .status-group + .status-group { margin-top: 14px; }
 .state-group.blocked > .subgroup-title, .status-group.blocked > .group-title { color: var(--blocked); }
 .state-group.working > .subgroup-title, .status-group.working > .group-title { color: var(--working); }
 .state-group.ready > .subgroup-title, .status-group.ready > .group-title { color: var(--done); }
-/* A state's square starts its heading at the left edge, like the badge above and the rows below. */
+/* A state's square starts its heading at the left edge, like the rows below. */
 .status-group > .group-title::before { content: none; }
 :is(.subgroup-title, .status-group > .group-title) > .card-state { justify-items: start; }
 .agent-group.blocked .group-title { color: var(--rose); }

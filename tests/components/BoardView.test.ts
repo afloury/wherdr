@@ -156,6 +156,9 @@ it('shows the columns of a template without review, and of all projects', async 
   expect(lanes(w)).toEqual(['your-turn', 'todo', 'working', 'done'])
   expect(w.find('[data-testid="alfred"]').exists()).toBe(false) // no bar above the columns
   expect(w.find('[data-testid="coordinator-button"]').exists()).toBe(false) // All projects: no autopilot control
+  // A column counts its cards only from two.
+  expect(w.find('[data-lane="working"] h2').text()).toMatch(/^Working\s*2$/)
+  expect(w.find('[data-lane="your-turn"] h2').text()).toBe('Your turn')
   await pick(w, 'board-project', 'VIB')
   expect(lanes(w)).toEqual(['your-turn', 'To do', 'Working', 'Done'])
   await vi.waitFor(() => expect(w.find('[data-testid="coordinator-button"]').exists()).toBe(true))

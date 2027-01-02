@@ -107,7 +107,7 @@ onMounted(() => nextTick(reveal))
             <i v-if="b.color" class="project-tab-color" :style="{ '--key-c': projectColorVar(b.color) }" aria-hidden="true" />
             <span class="machine-bar-label" :class="{ code: b.code }">{{ b.code ?? b.label }}</span>
             <UIcon v-if="b.workspace" name="i-lucide-layers" class="machine-bar-group" aria-hidden="true" />
-            <b class="machine-bar-count">{{ b.n }}</b>
+            <b v-if="showCardCount(b.n)" class="machine-bar-count">{{ b.n }}</b>
           </button>
         </UTooltip>
       </UContextMenu>

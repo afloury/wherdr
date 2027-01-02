@@ -592,6 +592,8 @@ it('Show: All, Active (running ones) or Working, coordinators and members, count
     expect(count()).toBe('0 of 1')
     await pick(0)
     expect(names()).toEqual(['co app'])
+    // Unfiltered, one coordinator: no count.
+    expect(w.find('[data-testid="coordinators-count"]').exists()).toBe(false)
     expect(readCoordinatorsShow()).toBe('all')
   } finally { coordinatorsShow.value = 'all' }
 })
