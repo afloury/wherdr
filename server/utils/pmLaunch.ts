@@ -24,6 +24,7 @@ import { isPublic } from '../../shared/pm/visibility'
 import { cloneOn, taskMachine } from '../../shared/pm/project'
 import { ensureVisibility, readLeakCheck } from './pmVisibility'
 import { installCache, prepareWorktree } from './pmDeps'
+import { rebuildableTerminalRefusal, terminalRuns } from './pmRebuildable'
 import { installReason, nextInstall, type SharedInstall } from '../../shared/pm/sharedInstall'
 import { ensureReady } from './pmReady'
 import { refreshGit } from './pmFolder'
@@ -31,6 +32,7 @@ import { fileConflict, filesSection, pastAgents } from '../../shared/pm/files'
 import { branchFor } from '../../shared/pm/branchName'
 import { showIds, shownKey, shownTaskId } from '../../shared/pm/projectKey'
 import { namedAgents } from './settings'
+import { sessionOwner } from './sessionLaunch'
 import { agentsMissing } from '../../shared/pm/namedAgents'
 import { LABEL, TMP_DIR, WS_FILES_SCRIPT, parseWsFiles, wsFilesSection, agentEnv, agentLine, hookGuards, outsideDirs, geminiTrust, geminiTrustFile, geminiSettingsFile, isAuthFailure, instructionsText, shotStep, startBase, taskPlan, workflowBaseNote, missingBaseNote, startMissing, reconcile, runLabels, sameAgent, taskPaths, tmpDirs, tmpRefusal, taskAgents, userPicked, workerFallback, workerPlan, programName, type Run, type Task } from '../../shared/pm/run'
 import { ownLast } from '../../shared/pm/attempts'
@@ -412,9 +414,10 @@ export async function sessionNow(deps: CoreAdminDeps, run: Run): Promise<string 
 // same one, from anywhere (user, coordinator, the engine's chain, a held start,
 // a revive), is refused while the first runs, never run beside it; a start
 // hung past 10 minutes no longer holds it (pmHold.ts).
-const starting = new Holds('start of', 10 * 60_000)
+export const START_HOLD_MS = 10 * 60_000
+const starting = new Holds('start of', START_HOLD_MS)
 export async function oneStart<T>(task: string, role: Run['role'], fn: () => Promise<T>): Promise<T> {
-  const release = starting.take(`${task} ${role}`, `the ${role}'s start`)
+  const release = holdStart(task, role, `the ${role}'s start`)
   if (!release) throw new HerdrError('busy', `The ${role} of ${task} is already starting`)
   try { return await fn() } finally { release() }
 }
@@ -434,6 +437,10 @@ export async function changeRun(store: PmStore, read: Run, change: Partial<Run>,
   })
   return done
 }
+
+// The branch when not taking over a remote branch; taskPaths supplies the old default.
+export const worktreeBranch = (p: Project | undefined, task: Task) =>
+  task.branch || (p && !task.run ? branchFor(p.branchName, { ...task, id: shownTaskId([p], task.id) }) : undefined)
 
 // A worker run of the task whose terminal still runs: a new one would share its worktree.
 async function liveWorker(deps: PmLaunchDeps, id: string) {
@@ -504,12 +511,35 @@ async function machineHold(deps: PmLaunchDeps, task: Task, machine: string, now 
 // moving: the move's own start (pmMove.ts); any other is refused while a task moves.
 type StartOpts = { handover?: string, revive?: true, moving?: true, on?: string, by?: string, anyway?: true, resume?: { session: string, text?: string, program?: string, agent?: string, model?: string, only?: true } }
 export const AGENT_CHANGED = 'the task\'s agent or model was changed'
+// A conversation taken up again does not read the instructions file: it is told itself.
+const warned = <T extends { text?: string }>(resume: T | undefined, warn?: string): T | undefined =>
+  resume && warn ? { ...resume, text: [resume.text, warn].filter(Boolean).join('\n\n') } : resume
+// Start pressed by the user, not a resume, a revive or a move.
+const plainUserStart = (o: StartOpts) => o.by === 'user' && !o.revive && !o.moving && o.resume === undefined && o.handover === undefined
+const launching = new Map<string, Promise<Task>>()
 export async function startTask(deps: PmLaunchDeps, id: unknown, opts: StartOpts = {}): Promise<Task> {
-  return oneStart(String(id), 'worker', async () => {
+  const asked = String(id), running = starting.has(`${asked} worker`)
+  // The user's own start, asked for while another one runs: that one's worker is what they asked for.
+  const other = running && plainUserStart(opts) ? launching.get(asked) : undefined
+  if (other) {
+    await other.catch(() => {})
+    return startTask(deps, id, opts) // working: as it is; else it starts now, or says why it cannot
+  }
+  const mine = startHere(deps, asked, opts)
+  if (running) return mine // refused: the hold is another's
+  launching.set(asked, mine)
+  try { return await mine } finally { if (launching.get(asked) === mine) launching.delete(asked) }
+}
+
+function startHere(deps: PmLaunchDeps, id: string, opts: StartOpts): Promise<Task> {
+  return oneStart(id, 'worker', async () => {
     const before = await deps.store.task(id)
-    try { return await startOnce(deps, id, opts) } catch (e) {
+    if (!before) throw new HerdrError('not_found', 'Unknown task')
+    // Asked for by another name: the start is held under the task's own id, the one the cleanup holds.
+    if (before.id !== id) return await startTask(deps, before.id, opts)
+    try { return await startOnce(deps, before.id, opts) } catch (e) {
       // The engine's first start, its machine out of reach: the task as it was before, held for it.
-      if (!before || !outOfReach(e) || (opts.by ?? 'engine') !== 'engine' || opts.revive || before.step?.started || before.state === 'working') throw e
+      if (!outOfReach(e) || (opts.by ?? 'engine') !== 'engine' || opts.revive || before.step?.started || before.state === 'working') throw e
       const p = (await deps.store.projects()).find(x => x.key === before.project)
       const placed = p ? taskMachine(before, p, opts.on) : undefined
       if (!placed || 'refused' in placed) throw e
@@ -519,14 +549,15 @@ export async function startTask(deps: PmLaunchDeps, id: unknown, opts: StartOpts
   })
 }
 
-async function startOnce(deps: PmLaunchDeps, id: unknown, { handover, revive, moving, on: asked, by = 'engine', anyway, resume }: StartOpts): Promise<Task> {
-  const { store } = deps
+async function startOnce(deps: PmLaunchDeps, id: unknown, opts: StartOpts): Promise<Task> {
+  const { handover, revive, moving, on: asked, by = 'engine', anyway, resume } = opts, { store } = deps
   const asRead = await store.task(id)
   if (!asRead) throw new HerdrError('not_found', 'Unknown task')
   const busy = moving ? undefined : movingRefusal(asRead)
   if (busy) throw new HerdrError('busy', busy)
   if (asRead.kind === 'feature') throw new HerdrError('refused', `${asRead.id} is a feature: it runs no agent, start its sub-tasks`)
   let task = asRead
+  if (task.state === 'working' && plainUserStart(opts)) return task // the engine's start came first
   if (task.state === 'working' && !revive) throw new HerdrError('busy', 'This task is already working')
   const found = (await store.projects()).find(x => x.key === asRead.project)
   if (!found) throw new HerdrError('not_found', 'Unknown project')
@@ -601,7 +632,7 @@ async function startOnce(deps: PmLaunchDeps, id: unknown, { handover, revive, mo
   if (at && at.code !== 0) return wait(store, task, startMissing(start!, at.code === 2 ? '' : at.out.split('\n').slice(-2).join(' ') || 'timeout'))
   const startRef = at ? at.out.trim().split('\n').pop() || start : start
   // Named at the first start (a task started before has task/<id>): a later title, tag or template change leaves it alone.
-  const paths = taskPaths(home, task.id, task.branch || (cont ? task.fromBranch : task.run ? undefined : branchFor(p.branchName, { ...task, id: shownTaskId([p], task.id) })), pmDir())
+  const paths = taskPaths(home, task.id, cont ? task.fromBranch : worktreeBranch(p, task), pmDir())
   // Recorded at the first start: changing the project's branch later leaves this task alone.
   const started = startBase(t, task, p)
   if (started.fromWorkflow) await noteWorkflowBase(store, p.key, started.base!)
@@ -624,7 +655,9 @@ async function startOnce(deps: PmLaunchDeps, id: unknown, { handover, revive, mo
   const skills = await linkSkills(deps, store, on, p, machine, paths.worktree, home)
   if (skills) task = await store.logTask(task, 'engine', skills)
   // The project's worktree setup (files copied, folders shared, its command); a failed command: the user's turn.
-  const setup = await prepareWorktree(deps, on, repo, paths.worktree, t, installCache(home, pmDir(), p.key), startRef ?? base)
+  const place = { task: task.id, machine, worktree: paths.worktree }
+  const setup = await prepareWorktree(deps, on, repo, paths.worktree, t, installCache(home, pmDir(), p.key), startRef ?? base,
+    async () => rebuildableTerminalRefusal(deps, on, place, terminalRuns(place, await store.runs())))
   if (setup.log) task = await store.logTask(task, 'engine', setup.log)
   // The project's shared install on this machine, and the card's badge when this task installs its own.
   if (setup.install) {
@@ -663,7 +696,7 @@ async function startOnce(deps: PmLaunchDeps, id: unknown, { handover, revive, mo
   const changed = resume?.program === 'omp' && !sameAgent(resume, plan)
   if (resume?.only && (changed || resume.program !== plan.program)) return wait(store, task, `its conversation could not be taken up again (${AGENT_CHANGED})`)
   if (changed) task = await store.logTask(task, 'engine', `its conversation could not be taken up again (${AGENT_CHANGED}): a new agent reads a handover note`)
-  const taken = !changed && (!out || (!!resume && sameAgent(resume, plan))) && (resume?.program ?? 'claude') === plan.program && ['claude', 'codex', 'opencode', 'kilo', 'omp', 'gemini', 'qwen', 'copilot'].includes(plan.program) ? resume : undefined
+  const taken = !changed && (!out || (!!resume && sameAgent(resume, plan))) && (resume?.program ?? 'claude') === plan.program && ['claude', 'codex', 'opencode', 'kilo', 'omp', 'gemini', 'qwen', 'copilot'].includes(plan.program) ? warned(resume, setup.warn) : undefined
   const session = () => (plan.program === 'claude' || plan.program === 'gemini' || plan.program === 'qwen' || plan.program === 'copilot' ? { session: randomUUID() } : {})
   const { command: _command, ...who } = plan
   let run: Run = { id: randomUUID().replace(/-/g, '').slice(0, 12), task: task.id, role: 'worker', ...who, machine, ...paths, attempt: 1, state: 'starting', startedAt: Date.now(), ...(taken ? { session: taken.session } : session()), ...(ctx.folders.length ? { context: ctx.folders } : {}) }
@@ -684,11 +717,11 @@ async function startOnce(deps: PmLaunchDeps, id: unknown, { handover, revive, mo
     // OpenCode: its local API on a port of its own, with a password of its own (opencodeApi.ts).
     const oc = opencodeLike(program) ? newOpencodeAccess(run.id) : undefined
     const own = oc ? [...extra, '--port', String(oc.port)] : extra
-    const start = agentLine(plan, plan.model, paths.instructions, run.session ? { id: run.session, ...(taken && run.session === taken.session ? { resume: taken.text ?? true } : {}) } : undefined, undefined, dirs, own)
+    const start = agentLine(plan, plan.model, paths.instructions, run.session ? { id: run.session, ...(taken && run.session === taken.session ? { resume: taken.text ?? true } : {}) } : undefined, undefined, dirs, own, sessionOwner(run))
     // A fresh Codex's id is found by the reporter once Codex opens its conversation.
     const kept = coreResumes
       ? withResume({ program, setup: PATH_SETUP, start, cwd: paths.worktree, sessionFile: sessionFile(run), ...(run.session ? { id: run.session } : {}),
-          resume: idArg(agentLine(plan, plan.model, paths.instructions, { id: ID, resume: resumeText({ cause: 'restart' }, paths.instructions) }, undefined, dirs, extra)) })
+          resume: idArg(agentLine(plan, plan.model, paths.instructions, { id: ID, resume: resumeText({ cause: 'restart' }, paths.instructions) }, undefined, dirs, extra, sessionOwner(run, true))) })
       : undefined
     let address: string
     try {

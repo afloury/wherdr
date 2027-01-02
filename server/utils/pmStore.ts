@@ -813,6 +813,14 @@ export function createPmStore(dir = path.join(DATA_DIR, 'projects')) {
       if (allowed.errors.length) throw badInput(allowed.errors)
       const overrides = memberOverrides(list[i]!, update)
       list[i] = { ...kept, ...overrides, ...renamed(list[i]!, next), ...(update.name ? { name: update.name } : {}), ...ownName, ...(base ? { base } : {}), ...(branchName ? { branchName } : {}), ...ownMessage, ...(update.color ? { color: update.color } : {}), ...(allowed.machines ? { machines: allowed.machines, clones: allowed.clones } : {}), ...(allowed.paused ? { paused: allowed.paused } : {}), ...(placement && placement !== 'strongest' ? { placement } : {}), ...(update.archiveAfter !== undefined ? { archiveAfter: update.archiveAfter } : {}), ...(keepBranch ? { deleteBranch: false as const } : {}), ...(releaseIdle !== undefined && releaseIdle !== DEFAULT_RELEASE_IDLE_MIN ? { releaseIdleMinutes: releaseIdle } : {}), ...(reach.length ? { reach } : {}), ...instr, ...sharedMessage }
+      // Enabling or shortening the delay applies only to tasks that finish from now on.
+      const days = update.rebuildableCleanupAfter
+      if (days === 0) delete list[i]!.rebuildableCleanup
+      else if (days !== undefined) {
+        const old = rest.rebuildableCleanup
+        const since = old && old.days > 0 && days >= old.days && Number.isFinite(old.since) ? old.since : Date.now()
+        list[i]!.rebuildableCleanup = { days, since }
+      }
       if (update.stopWoken === null) delete list[i]!.stopWoken
       else if (update.stopWoken !== undefined) list[i]!.stopWoken = update.stopWoken
       // A workspace's root skills: only None is kept (rootSkills: false).

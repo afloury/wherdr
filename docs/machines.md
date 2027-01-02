@@ -126,6 +126,57 @@ and the machine's memory settings (side by side on a computer, stacked on a phon
 - **Paused in every project**: a machine that some project allows, switched off in each project
   that allows it, says so on its card ([Pause a machine for a project](#pause-a-machine-for-a-project)).
 
+## Session cleanup
+
+**Settings › Machines › Clean up when sessions end** is off by default. Turned on, it covers
+the sessions that start from then on, on every connected machine, and never a checkout that was
+already there. Turned off, nothing more is recorded or removed; turned on again, it starts afresh.
+Conversations and branches always stay.
+
+It is about what a session made for itself, beside the worktree wherdr gives a task
+([that one has its own clean-up](project-management.md#a-done-tasks-worktree)). While a session runs, wherdr records the
+checkouts its commands create with `git worktree add`, `herdr worktree create` or
+`omp worktree add`, and gives a session outside the board a private temporary folder. A folder
+found later is never taken for the session's.
+
+When the session has ended, wherdr removes those checkouts and the temporary folder, and stops the
+test runs it can prove the session left behind. An omp sub-agent's checkouts go as soon as it
+returns; its temporary folder waits for the session. A machine going offline, a restart, a paused
+or an open task is not an end.
+
+A checkout goes only when all of this holds; otherwise it stays:
+
+- it is still the one the session created, on the same branch and not locked;
+- no terminal, agent, workspace, process or container uses it;
+- it has no uncommitted or untracked file, and holds no other repository;
+- its commit is on its remote branch, on a protected branch or in a merged pull request, and it
+  has no open pull request, in the repository or in the one it was forked from (read with Git and
+  the GitHub CLI on that machine: another host, or no GitHub CLI, keeps the checkout);
+- no commit was left behind that no branch holds;
+- its ignored files are ones a tool always writes again (`node_modules`, `.nuxt`, a Python
+  environment…) or in the project's *Folders to share*, or the same file is in the main checkout:
+  a local database, a changed `.env`, or a file in `dist` or `out` keeps it.
+
+**Kept** lists each checkout that stayed and why. wherdr tries it again, for example after its pull
+request closes. If you remove a checkout yourself, it leaves the list on the next retry without a
+notice when you resume the conversation.
+
+If wherdr removed the checkout, run `git worktree add <path> <branch>` from the main checkout to
+get it back. When wherdr knows the conversation id, it shows this command if you resume within 30 days.
+
+Claude, Codex and omp are covered when wherdr starts them; the others, and the project managers'
+own sessions, are not. For omp started
+outside wherdr, turn the cleanup on, then load its extension once on that machine:
+
+```sh
+mkdir -p "$HOME/.omp/agent/extensions"
+ln -s "$HOME/.cache/wherdr/session-cleanup/extension.mjs" "$HOME/.omp/agent/extensions/wherdr-cleanup.js"
+```
+
+A command that does not go through the session's `PATH` (`/usr/bin/git`, for example) is not recorded.
+Nor is a checkout that was replaced while it was being created. Only Linux lets wherdr tell: on a
+Mac no checkout is recorded, so checkouts stay there and only the temporary files go.
+
 ## Pause a machine for a project
 
 In the project sheet's General › Machines list ([project sheet](project-management.md#general)),

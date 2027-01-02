@@ -62,6 +62,165 @@ if [ -n "$pids" ]; then
   echo "killed $(echo $pids | wc -w | tr -d ' ')"
 fi`
 
+// Finds a process whose working folder, open files or mappings are under $1, or
+// under a bind-mounted alias of it, without killing it. As in KILL_UNDER, one
+// the system will not show is skipped; when none can be read, nothing is known.
+// Session cleanup passes "strict" and the owner and terminal PIDs. Only
+// unreadable processes of this user in those trees or an agent tree block.
+export const PATH_USERS = String.raw`path_users() {
+  perl -e '
+    my ($os, $dir, $mode, @roots) = @ARGV;
+    my %roots = map { $_ => 1 } @roots;
+    my $strict = $mode eq "strict";
+    # An identified idle Herdr shell may only hold the checkout as cwd.
+    # Its descriptors, mappings and unreadable inventory still block.
+    my ($shell) = map { /^cwd=(\d+)$/ ? $1 : () } @roots;
+    my ($seen, %paths) = (0, $dir => 1);
+    sub unknown { print "could not inspect processes\n"; exit 2 }
+    sub under { $_[0] eq $_[1] || index($_[0], $_[1] eq "/" ? "/" : "$_[1]/") == 0 }
+    sub used {
+      my ($pid, $path) = @_;
+      return unless defined $path && $path =~ m{^/};
+      $seen = 1;
+      $path =~ s/ \(deleted\)$//;
+      return unless grep { under($path, $_) } keys %paths;
+      print "a process is using the worktree (PID $pid)\n"; exit 1;
+    }
+    my (%hidden, $own);
+    END { print "hidden ", scalar(keys %hidden), " ", 0 + $own, "\n" if $strict && %hidden }
+    sub inventory {
+      my %procs;
+      open my $ps, "-|", "ps", "-A", "-o", "pid=,ppid=,uid=,state=,comm=" or unknown();
+      while (<$ps>) {
+        my ($pid, $parent, $uid, $state, $name) = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/ or unknown();
+        $procs{$pid} = [$parent, $uid, $name] unless $state =~ /^Z/;
+      }
+      close $ps && exists $procs{$$} or unknown();
+      return \%procs;
+    }
+    sub ancestry {
+      my ($pid, $procs) = @_;
+      my %visited;
+      for (my $p = $pid; $p > 1; $p = $procs->{$p}[0]) {
+        if ($roots{$p} || ($procs->{$p} && $procs->{$p}[2] =~ m{(?:^|/)(?:omp|claude|codex|herdr(?:-core)?|wherdr)$}i)) {
+          print "unreadable PID $pid under PID $p\n";
+          exit 2;
+        }
+        if (!$procs->{$p} || $visited{$p}++) {
+          print "incomplete ancestry for PID $pid\n";
+          exit 2;
+        }
+      }
+    }
+    if ($os eq "Darwin") {
+      # lsof can omit a protected process entirely. Compare live PIDs on
+      # both sides of the read so normal exits do not look inaccessible.
+      my $before = $strict ? inventory() : undef;
+      open my $list, "-|", "exec lsof -nP -F0pfn 2>/dev/null" or unknown();
+      my ($pid, $fd, %cwd, %failed);
+      {
+        local $/ = "\0";
+        while (<$list>) {
+          chomp; s/^\n//;
+          if (/^p(\d+)$/) { $pid = $1 }
+          elsif (/^f(.*)$/) { $fd = $1; $failed{$pid} = 1 if $fd eq "NOFD" }
+          elsif (/^n(.*)$/s) {
+            my $path = $1;
+            $cwd{$pid} = 1 if $fd eq "cwd" && $path =~ m{^/};
+            $failed{$pid} = 1 if $path =~ /^(?:.*: )?(?:Permission denied|Operation not permitted)$/;
+            used($pid, $path) unless $fd eq "cwd" && $pid eq $shell && $path eq $dir;
+          }
+        }
+      }
+      close $list;
+      my $status = $?;
+      $seen or unknown();
+      if ($strict) {
+        $cwd{$$} && ($status == 0 || $status == 256) or unknown();
+        my $after = inventory();
+        for my $p (keys %$before) {
+          next if ($cwd{$p} && !$failed{$p}) || !exists $after->{$p};
+          if ($before->{$p}[1] == $> || $after->{$p}[1] == $>) {
+            ancestry($p, $before);
+            ancestry($p, $after);
+            # An exit-1 warning is harmless only with a complete inventory.
+            if ($status && !$cwd{$p}) { print "incomplete lsof for PID $p\n"; exit 2 }
+            $own++;
+          }
+          $hidden{$p} = 1;
+        }
+      }
+      exit 0;
+    }
+    # Compare mount roots on each filesystem to find bind-mounted aliases.
+    sub rebase {
+      my ($path, $from, $to) = @_;
+      my $rest = substr($path, length $from) =~ s{^/}{}r;
+      return length $rest ? ($to eq "/" ? "" : $to) . "/$rest" : $to;
+    }
+    open my $info, "<", "/proc/self/mountinfo" or unknown();
+    my ($base, @mounts);
+    while (<$info>) {
+      my ($dev, $root, $point) = /^\d+ \d+ (\d+:\d+) (\S+) (\/\S*) / or unknown();
+      s/\\(040|011|012|134)/chr(oct($1))/eg for $root, $point;
+      push @mounts, [$dev, $root, $point];
+      $base = $mounts[-1] if under($dir, $point) && (!$base || length $point > length $base->[2]);
+    }
+    $base && close $info or unknown();
+    for my $region ([$base->[0], rebase($dir, $base->[2], $base->[1])], grep { under($_->[2], $dir) } @mounts) {
+      my ($dev, $root) = @$region;
+      for my $m (grep { $_->[0] eq $dev } @mounts) {
+        $paths{rebase($root, $m->[1], $m->[2])} = 1 if under($root, $m->[1]);
+        $paths{$m->[2]} = 1 if under($m->[1], $root);
+      }
+    }
+    # A process can exit between listing it and reading it. Zombies have
+    # already released their files. Only fetch ancestry for our own user.
+    my $procs;
+    sub unreadable {
+      my ($p) = @_;
+      return unless $strict && !$hidden{$p};
+      open my $status, "<", "$p/status" or do { return if $!{ENOENT} || $!{ESRCH}; unknown() };
+      while (<$status>) {
+        return if /^State:\s+[ZX]/;
+        if (/^Uid:\s+(\d+)\s+(\d+)/) {
+          if ($1 == $> || $2 == $>) {
+            my ($pid) = $p =~ m{/(\d+)$};
+            $procs //= inventory();
+            return if !$procs->{$pid} && !-d $p;
+            ancestry($pid, $procs);
+            $own++;
+          }
+          $hidden{$p} = 1;
+          return;
+        }
+      }
+      unknown() if -d $p;
+    }
+    opendir my $proc, "/proc/" or unknown();
+    while (defined(my $pid = readdir $proc)) {
+      next unless $pid =~ /^\d+$/;
+      my $p = "/proc/$pid";
+      my $cwd = readlink "$p/cwd";
+      unreadable($p) unless defined $cwd;
+      used($pid, $cwd) unless $pid eq $shell && $cwd eq $dir;
+      if (opendir my $fds, "$p/fd") {
+        while (defined(my $fd = readdir $fds)) {
+          next unless $fd =~ /^\d+$/;
+          my $file = readlink "$p/fd/$fd";
+          if (!defined $file) { unreadable($p) unless $!{ENOENT}; next }
+          used($pid, $file);
+        }
+        closedir $fds or unreadable($p);
+      } else { unreadable($p) }
+      open my $maps, "<", "$p/maps" or do { unreadable($p); next };
+      while (<$maps>) { used($pid, $1) if /^(?:\S+ +){5}(.+)$/ }
+      close $maps or unreadable($p);
+    }
+    closedir $proc && $seen or unknown();
+  ' -- "$platform" "$@"
+}`
+
 // ps's elapsed time, [[dd-]hh:]mm:ss → seconds.
 export function seconds(etime: string) {
   const [d, rest] = etime.includes('-') ? etime.split('-') : ['0', etime]
