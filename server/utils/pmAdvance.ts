@@ -55,8 +55,9 @@ import { movingNow, sameTurn } from '../../shared/pm/move'
 // A report left aside by a replacement cut short (REPORT_WRITE_SCRIPT) is put back first.
 // $7 is the separator, drawn at random for each read (newSeparator): no file's content can contain it.
 export const SIGNAL_READ_SCRIPT = `wt=$1 b=$2 base=$5 sep=$7
-[ -e "$3" ] || [ ! -e "$3.old" ] || mv -n "$3.old" "$3"
-sum=; [ ! -e "$3" ] || sum=$(cksum 2>/dev/null < "$3") || sum=failed
+sum=
+[ -e "$3" ] || [ ! -e "$3.old" ] || { ln "$3.old" "$3" && rm -f "$3.old"; } 2>/dev/null || sum=failed
+[ ! -e "$3" ] || sum=$(cksum 2>/dev/null < "$3") || sum=failed
 git -C "$wt" rev-parse -q --verify HEAD; echo "$sep"
 s=$(git -C "$wt" config "branch.$b.wherdrstart")
 git -C "$wt" diff --numstat \${s:+"$s"} HEAD 2>/dev/null | awk '{n+=$1+$2} END {print n+0}'; echo "$sep"
@@ -72,24 +73,21 @@ cat "$6" 2>/dev/null; echo; echo "$sep"
 git -C "$wt" status --porcelain --untracked-files=no 2>/dev/null; echo "$sep"
 echo "$sum"`
 // The report file ($1) replaced by stdin, whole or not at all; exit 75: it is no longer the one read (its checksum, $2).
-// A check before a plain mv would lose a save made between the two: the report is moved aside ($1.old), the new one linked
-// in its place (ln never overwrites a save made meanwhile), then the one set aside is checked, and put back when it had changed.
+// A check before a plain mv would lose a save made between the two: the report is moved aside ($1.old) and checked there, then
+// the new one is linked in its place. Only ln puts a file at $1, the one set aside too when it is put back: it never overwrites
+// a save made meanwhile. The first ln tries hard links before the report leaves its place.
 const REPORT_WRITE_SCRIPT = `[ "$2" != failed ] || { echo "the report could not be read" >&2; exit 1; }
 old=$1.old
 tmp=$(mktemp "$1.XXXXXX") || exit 1
-trap 'rm -f "$tmp"; [ -e "$1" ] || [ ! -e "$old" ] || mv -n "$old" "$1"' EXIT
+trap 'rm -f "$tmp"; [ ! -e "$old" ] || ln "$old" "$1" 2>/dev/null || :; [ ! -e "$1" ] || rm -f "$old"' EXIT
 sum() { [ ! -e "$1" ] || cksum < "$1"; }
-cat > "$tmp" && new=$(sum "$tmp") && now=$(sum "$1") && rm -f "$old" || exit 1
+cat > "$tmp" && now=$(sum "$1") || exit 1
 [ "$now" = "$2" ] || exit 75
-[ -z "$2" ] || mv -f "$1" "$old" || exit 1
-ln "$tmp" "$1" || { [ -e "$1" ] || exit 1; rm -f "$old"; exit 75; }
-code=75
-now=$(sum "$old") || code=1
-if [ $code = 1 ] || [ "$now" != "$2" ]; then
-  [ "$(sum "$1")" != "$new" ] || mv -f "$old" "$1"
-  exit $code
+if [ -n "$2" ]; then
+  rm -f "$old" && ln "$tmp" "$old" && mv -f "$1" "$old" && now=$(sum "$old") || exit 1
+  [ "$now" = "$2" ] || exit 75
 fi
-rm -f "$old"`
+ln "$tmp" "$1" || { [ -e "$1" ] && exit 75; exit 1; }`
 // Not an error: what was read changed meanwhile, the signal stays for the next pass.
 class NextPass extends Error {}
 // The commits the worker's branch has over its base ($3): its worktree's HEAD, the task's branch ($2) and the one a report would follow ($4),

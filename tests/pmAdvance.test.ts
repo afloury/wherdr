@@ -334,7 +334,7 @@ describe('advanceTick (store and a fake herdr-core)', () => {
     expect(labels['wherdr.report']).toBe('done')
     expect(pending.state).toBe('working')
     expect(pending.log?.filter(l => l.text.includes('No space left on device'))).toHaveLength(1)
-    expect(pending.log!.at(-1)!.text).toContain(`create hard link '${report}' => '${report}'`)
+    expect(pending.log!.at(-1)!.text).toContain(`create hard link '${report}.old' => '${report}'`)
     expect(await fs.readFile(report, 'utf8')).toBe('Second round')
     expect(await fs.readFile(path.join(dir, 'report.before.md'), 'utf8')).toBe('First round')
     expect((await fs.readdir(dir)).filter(f => f.startsWith('report.md.'))).toEqual([])
@@ -345,17 +345,24 @@ describe('advanceTick (store and a fake herdr-core)', () => {
     expect(await fs.readFile(report, 'utf8')).toBe('First round\n\nSecond round\n')
   })
 
+  // A cksum during which the worker saves its report as an editor does (a new file renamed over it), by the content being read; fails: the content it cannot read, once.
+  const onChecksum = (saves: Record<string, string>, fails = '-') => async (_: unknown, report: string, bin: string) => fs.writeFile(path.join(bin, 'cksum'), `#!/bin/sh
+cat > "$0.in"
+case "$(cat "$0.in")" in
+${Object.entries(saves).map(([read, saved]) => `'${read}') printf '${saved}' > '${report}-save'; mv -f '${report}-save' '${report}';;`).join('\n')}
+'${fails}') rm -f "$0"; echo 'cksum: Input/output error' >&2; exit 1;;
+esac
+/usr/bin/cksum < "$0.in"
+`, { mode: 0o755 })
+
   it.each([
     ['the task changed', 'Second round', async (store: ReturnType<typeof createPmStore>) => store.updateTask('CO-1', t => ({ ...t, step: { ...t.step!, rounds: { review: 1 } } }))],
     ['the worker wrote its report again', 'Second round, edited', async (_: unknown, report: string) => fs.writeFile(report, 'Second round, edited')],
     // An editor's save (a new file renamed over the report) inside the replacement script.
-    ['the worker saved its report during the checksum', 'Second round, edited', async (_: unknown, report: string, bin: string) => fs.writeFile(path.join(bin, 'cksum'), `#!/bin/sh
-out=$(/usr/bin/cksum)
-if [ "$out" = "$(/usr/bin/cksum < '${report}')" ]; then rm -f "$0"; printf 'Second round, edited' > '${report}-save'; mv -f '${report}-save' '${report}'; fi
-echo "$out"
-`, { mode: 0o755 })],
+    ['the worker saved its report during the checksum', 'Second round, edited', onChecksum({ 'Second round': 'Second round, edited' })],
+    ['the worker saved its report during each checksum', 'Second round, edited', onChecksum({ 'Second round': 'First edit', 'First edit': 'Second round, edited' })],
     ['the worker saved its report just before the new one took its place', 'Second round, edited', async (_: unknown, report: string, bin: string) => fs.writeFile(path.join(bin, 'ln'), `#!/bin/sh
-rm -f "$0"; printf 'Second round, edited' > '${report}-save'; mv -f '${report}-save' '${report}'
+if [ "$2" = '${report}' ]; then rm -f "$0"; printf 'Second round, edited' > '${report}-save'; mv -f '${report}-save' '${report}'; fi
 exec /bin/ln "$@"
 `, { mode: 0o755 })],
   ])('logs nothing when %s while its signal was read, and finishes at the next pass', async (_, current, onRead) => {
@@ -380,6 +387,31 @@ exec /bin/ln "$@"
     expect(await fs.readFile(report, 'utf8')).toBe('Second round')
     await fs.rm(path.join(bin, 'cksum'))
     expect((await tick()).step!.done).toBe(true)
+  })
+
+  it('logs a checksum that fails on the report set aside, and puts the worker\'s edit back', async () => {
+    const { tick, labels, report } = await rewrittenReport('First round', 'Second round', onChecksum({ 'Second round': 'Second round, edited' }, 'Second round, edited'))
+    expect((await tick()).log?.filter(l => l.text.includes('Input/output error'))).toHaveLength(1)
+    expect(labels['wherdr.report']).toBe('done')
+    expect(await fs.readFile(report, 'utf8')).toBe('Second round, edited')
+    expect((await tick()).step!.done).toBe(true)
+    expect(await fs.readFile(report, 'utf8')).toBe('First round\n\nSecond round, edited\n')
+  })
+
+  // The worker saves once while its report is checked; then, were the combined report read back to undo the replacement, again or with an I/O error.
+  it.each([['saves again', 'save "Second edit"'], ['cannot be read', 'echo "cksum: Input/output error" >&2; exit 1']])('leaves the worker\'s last save in place when a checksum after it %s', async (_, then) => {
+    const { tick, labels, report } = await rewrittenReport('First round', 'Second round', async (_, report, bin) => fs.writeFile(path.join(bin, 'cksum'), `#!/bin/sh
+save() { printf %s "$1" > '${report}-last'; cp '${report}-last' '${report}-save'; mv -f '${report}-save' '${report}'; }
+cat > "$0.in"
+case "$(cat "$0.in")" in
+'Second round') save 'First edit';;
+'First round'*) if [ -e '${report}.old' ]; then ${then}; fi;;
+esac
+/usr/bin/cksum < "$0.in"
+`, { mode: 0o755 }))
+    await tick()
+    expect(labels['wherdr.report']).toBe('done')
+    expect(await fs.readFile(report, 'utf8')).toBe(await fs.readFile(`${report}-last`, 'utf8'))
   })
 
   it('takes back a report left aside by a replacement cut short', async () => {
