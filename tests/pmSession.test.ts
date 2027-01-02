@@ -14,6 +14,7 @@ import { endAgents, pauseForRoom, resumeTask, stopTask } from '../server/utils/p
 import { watchAgents } from '../server/utils/pmWatchdog'
 import { AGENTLESS_MS } from '../shared/pm/watchdog'
 import { wherdr } from '../shared/pm/examples'
+import { withOwnCore } from './helpers/ownCore'
 
 // An omp task on m1: its worker's session as its terminal names it (`found`),
 // the files its machine has, and the starts that exit at once.
@@ -49,10 +50,10 @@ async function setup() {
     if (['terminal.get', 'terminal.kill', 'terminal.label', 'terminal.send', 'terminal.read'].includes(method)) return { state: 'running', text: '' }
     throw new Error(`unexpected ${method}`)
   }
-  const deps = {
+  const deps = withOwnCore({
     call, store, launchWatchMs: 0, machines: () => [{ key: 'm1', label: 'm1', local: false, status: 'online' }],
     panes: () => lines.map((_, i) => ({ id: `p${i + 1}`, agent: 'omp', coreAddress: `m1/t${i + 1}` })), ompSession: async () => env.found,
-  } as unknown as PmLaunchDeps
+  }) as unknown as PmLaunchDeps
   await startTask(deps, 'WH-1')
   const run = async () => (await store.runs()).sort((a, b) => b.startedAt - a.startedAt)[0]!
   const log = async () => (await store.task('WH-1'))!.log!.map(e => e.text).join('\n')

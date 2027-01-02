@@ -58,6 +58,6 @@ export function incidentReasons(i: Incident, tasks: Task[], project?: string): s
   ]
 }
 
-// Incidents to tell now: not told yet, recent, and no resume of theirs still under way (busy: in this tick).
+// A recent incident, once its resumes settle. If every agent was there after all, nobody needs waking.
 export const toTell = (incidents: Incident[], busy: Set<string>, now: number) =>
-  incidents.filter(i => !i.told && !busy.has(i.id) && now - i.at < TELL_WITHIN_MS)
+  incidents.filter(i => !i.told && !busy.has(i.id) && now - i.at < TELL_WITHIN_MS && !(i.runs.length && i.runs.every(r => i.back?.includes(r))))

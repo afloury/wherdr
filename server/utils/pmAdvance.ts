@@ -21,7 +21,7 @@ import { reviewAccount, reviewCap, reviewTurn, reviewerOut, runningReviews } fro
 import { policyIn, readPolicies } from './pacingPolicies'
 import { showIds } from '../../shared/pm/projectKey'
 import { PATH_SETUP, launchFailure, runTerminal } from './coreCreate'
-import { WRITE_SCRIPT, contextFolders, exec, linkSkills, oneStart, prepareGemini, prepareTmp, runOn, saveSession, startTask, unconfirmed, workspaceFiles, type PmLaunchDeps } from './pmLaunch'
+import { WRITE_SCRIPT, beingStarted, changeRun, contextFolders, exec, linkSkills, oneStart, prepareGemini, prepareTmp, runOn, saveSession, startTask, unconfirmed, workspaceFiles, type PmLaunchDeps } from './pmLaunch'
 import { handoverText } from '../../shared/pm/stop'
 import { holdSwitch } from './pmSwitch'
 import { bindOpencodeTerminal, newOpencodeAccess, trackOpencodeSession } from './opencodeApi'
@@ -37,7 +37,7 @@ import { agentBack, retriesAction, wasReleased } from '../../shared/pm/release'
 import { reviveWorker } from './pmRelease'
 import { heldRuns, noteReach, readAccounts, readPower, recordGone, type CoreList } from './pmIncidents'
 import type { Incident } from '../../shared/pm/incident'
-import { foundAgain, interruptTask } from './pmRecovery'
+import { interruptTask } from './pmRecovery'
 import { killTerminal } from './pmProcs'
 import { noteTaskError } from './pmSentinel'
 import { loginRestartText } from '../../shared/pm/recovery'
@@ -149,12 +149,18 @@ export async function advanceTick(deps: PmLaunchDeps, now = Date.now()) {
   noteReach(list, now)
   await readPower(deps, now).catch(() => {})
   await endDuplicates(deps, terminals).catch(() => {})
-  await foundAgain(deps, terminals, now).catch(() => {})
   // An agent killed, crashed or gone with its machine while wherdr runs: an incident (an agent that exited with 0 ended on its own).
-  const lost = (await store.runs()).filter(r => r.terminal && r.state !== 'ended' && !alive(r) && terminals.find(x => x.address === r.terminal)?.exit_code !== 0)
+  const lost = (await store.runs()).filter(r => r.terminal && r.state === 'running' && !beingStarted(r) && !alive(r) && terminals.find(x => x.address === r.terminal)?.exit_code !== 0)
   // A terminal not listed but the agent still there (WHR-863): no incident, its agent left alone this tick.
   const held = lost.length ? await heldRuns(deps, lost, list).catch(() => new Set(lost.map(r => r.id))) : new Set<string>()
-  // One the list missed may have exited with 0 (heldRuns adds it).
+  // A stop or a new terminal while its machine answered wins. One the list missed may have exited with 0 (heldRuns adds it).
+  if (lost.length) {
+    const current = new Map((await store.runs()).map(r => [r.id, r]))
+    for (const r of lost) {
+      const next = current.get(r.id)
+      if (!next || next.state !== r.state || next.terminal !== r.terminal || beingStarted(next)) held.add(r.id)
+    }
+  }
   const gone = lost.filter(r => !held.has(r.id) && terminals.find(x => x.address === r.terminal)?.exit_code !== 0)
   const why = gone.length ? await recordGone(deps, gone, list, now).catch(() => new Map<string, Incident>()) : new Map<string, Incident>()
   await endGoneBeside(deps, terminals, alive, held).catch(() => {})
@@ -276,11 +282,11 @@ async function endDuplicates(deps: PmLaunchDeps, terminals: LabelledTerminal[]) 
 // One that exited with 0 ended on its own (exit), as an incident counts it; one line each in the task's log, as endDuplicates.
 async function endGoneBeside({ store }: PmLaunchDeps, terminals: CoreList['terminals'], alive: (r?: Run) => LabelledTerminal | undefined, held: Set<string>) {
   const live = (await store.runs()).filter(r => r.state !== 'ended')
-  for (const r of live.filter(r => r.terminal && !alive(r) && !held.has(r.id))) {
+  for (const r of live.filter(r => r.terminal && r.state === 'running' && !beingStarted(r) && !alive(r) && !held.has(r.id))) {
     const task = await store.task(r.task), keep = task && taskRun(live, task, r.role)
     if (!task || !keep || keep === r) continue
     const exited = terminals.find(x => x.address === r.terminal)?.exit_code === 0
-    await store.saveRun({ ...r, state: 'ended', endedBy: exited ? 'exit' : 'lost' })
+    if (!(await changeRun(store, r, { state: 'ended', endedBy: exited ? 'exit' : 'lost' }, () => !beingStarted(r)))) continue
     await store.logTask(task, 'engine', `ended a second ${r.role} (run ${r.id}): its agent ${exited ? 'exited' : 'is gone'}, run ${keep.id} has the task`)
   }
 }
@@ -293,7 +299,7 @@ async function advance(deps: PmLaunchDeps, id: string, alive: (r?: Run) => Label
   const runs = await deps.store.runs()
   if (s.done) {
     // One not listed but not known to be gone: ended once its machine answers.
-    if (runs.some(x => x.task === id && held.has(x.id))) return
+    if (runs.some(x => x.task === id && (held.has(x.id) || x.state === 'starting' || beingStarted(x)))) return
     for (const r of runs.filter(x => x.task === id && x.state !== 'ended')) {
       if (alive(r)) await killTerminal(deps, r.terminal!).catch(() => {})
       await deps.store.saveRun({ ...r, state: 'ended', endedBy: 'exit' })
@@ -334,7 +340,8 @@ async function advance(deps: PmLaunchDeps, id: string, alive: (r?: Run) => Label
   if (!due) return
   const worker = taskWorker(runs, task)
   // Its agent held this tick (terminal not listed, the agent still there): neither told, ended nor started again.
-  if (held.has((due.holder === 'reviewer' ? rv : worker)?.id ?? '')) return
+  const holder = due.holder === 'reviewer' ? rv : worker
+  if (holder && (holder.state === 'starting' || beingStarted(holder) || held.has(holder.id))) return
   const told = { ...s, told: s.since }
   if (due.holder === 'reviewer') return oneStart(id, 'reviewer', () => reviewer(deps, c, due.text, alive(rv) && rv)).catch(busy)
   // The report file is kept, a copy of it too, before the worker is told or revived:

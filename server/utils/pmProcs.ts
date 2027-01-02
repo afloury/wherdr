@@ -5,10 +5,10 @@
 // each time, and runs the CPU guard (hotTargets).
 import { dirname } from 'node:path'
 import { HOT, KILL_SCRIPT, PROCS_SCRIPT, ageText, groupTargets, hotProcs, hotTargets, orphanTargets, parseProcs, worktreesIn, type HotSeen } from '../../shared/pm/procs'
-import { taskPaths } from '../../shared/pm/run'
+import { LABEL, taskPaths } from '../../shared/pm/run'
 import { homeOf } from './coreCreate'
 import { exec, runOn, type PmLaunchDeps } from './pmLaunch'
-import { askRun } from './pmIncidents'
+import { presenceIn, provenCore, type OwnCore } from './pmPresence'
 import { wakeCoordinators } from './pmWakes'
 import { pmDir } from './pmHome'
 
@@ -44,8 +44,9 @@ const hotSeen = new Map<string, HotSeen>()
 const plural = (n: number) => `${n} leftover process${n === 1 ? '' : 'es'}`
 
 // Every machine a task ran on: the processes marked with the temp folder of a
-// task that has no live agent (or is gone) go. An agent taken for lost is asked
-// for once more: there, or its machine not answering for it, nothing is killed.
+// task that has no live agent (or is gone) go. A kill takes two reads of the
+// machine's own core. A terminal live on either protects its tree, even when
+// the run is missing or was taken for lost.
 export async function sweepOrphans(deps: PmLaunchDeps, now = Date.now()) {
   const { store } = deps
   if (!(await store.enabled())) return
@@ -58,12 +59,30 @@ export async function sweepOrphans(deps: PmLaunchDeps, now = Date.now()) {
     const ps = await exec(deps, on, PROCS_SCRIPT, ['env', root], undefined, 30).catch(() => null)
     if (ps?.code !== 0) continue
     // Read after the processes: a run saved before its terminal starts is live by then.
-    const live = new Set((await store.runs()).filter(r => r.state !== 'ended').map(r => r.task)), isLive = (id: string) => live.has(id)
-    const procs = parseProcs(ps.out), keep = machine ? [] : [process.pid]
+    const runs = await store.runs()
+    const live = new Set(runs.filter(r => r.state !== 'ended').map(r => r.task)), isLive = (id: string) => live.has(id)
+    const procs = parseProcs(ps.out), keep = machine ? [] : [process.pid], trees = worktreesIn(ps.out)
+    const hotNow = hotProcs(procs, root, keep)
+    if (!hotNow.length) hotSeen.delete(machine)
+    if (!hotNow.length && !orphanTargets(procs, root, isLive, keep, trees).length) continue
+    const roots = new Set<number>()
+    const lost = runs.filter(r => r.machine === machine && r.endedBy === 'lost' && !r.gone)
+    let incomplete = false
+    const spare = (own: OwnCore) => {
+      for (const t of own.terminals) {
+        if (t.state === 'finished') continue
+        if (!t.pid) { incomplete = true; return true }
+        roots.add(t.pid)
+        if (t.labels?.[LABEL.task]) live.add(t.labels[LABEL.task]!)
+      }
+      for (const r of lost) if (presenceIn(own, r).is === 'there') live.add(r.task)
+      return false
+    }
+    if (!(await provenCore(deps, machine, {}, spare)) || incomplete) continue
+    for (const pid of roots) keep.push(...groupTargets(procs, pid))
+    for (const r of await store.runs()) if (r.state !== 'ended') live.add(r.task)
     const gone = new Set<number>()
     const kill = async (id: string, pids: number[], what: string) => {
-      const lost = (await store.runs()).filter(r => r.task === id && r.machine === machine && r.endedBy === 'lost' && !r.gone)
-      if ((await Promise.all(lost.map(r => askRun(deps, r)))).some(a => a.is !== 'gone')) return
       if ((await exec(deps, on, KILL_SCRIPT, pids.map(String), undefined, 15).catch(() => null))?.code !== 0) return
       pids.forEach(p => gone.add(p))
       countKilled(machine, pids.length)
@@ -71,11 +90,12 @@ export async function sweepOrphans(deps: PmLaunchDeps, now = Date.now()) {
       if (task) await store.logTask(task, 'engine', what)
       else console.warn(`[pm] ${what} (removed task ${id})`)
     }
-    for (const f of orphanTargets(procs, root, isLive, keep, worktreesIn(ps.out)))
+    for (const f of orphanTargets(procs, root, isLive, keep, trees))
       await kill(f.task, f.pids, `killed ${plural(f.pids.length)}, ${ageText(f.age)} old${f.cpu >= 10 ? `, ${Math.round(f.cpu)} % CPU` : ''}`)
+    if (!hotNow.length) continue
     if (!hotSeen.has(machine)) hotSeen.set(machine, new Map())
     const seen = hotSeen.get(machine)!
-    const hot = hotTargets(seen, hotProcs(procs, root, keep).filter(h => !gone.has(h.proc.pid)), isLive, now)
+    const hot = hotTargets(seen, hotNow.filter(h => !gone.has(h.proc.pid) && (isLive(h.task) || !keep.includes(h.proc.pid))), isLive, now)
     const facts = (h: (typeof hot.kill)[number]) => `${h.proc.comm.split('/').pop()} (pid ${h.proc.pid}) at ${Math.round(h.proc.cpu ?? 0)} % CPU for over ${HOT.ms / 60_000} min, ${ageText(h.proc.age)} old`
     for (const h of hot.kill) await kill(h.task, [h.proc.pid], `killed ${facts(h)}, after its agent ended`)
     for (const h of hot.tell) {

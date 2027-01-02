@@ -42,8 +42,7 @@ describe('heldRuns (WHR-863)', () => {
   })
 })
 
-// herdr-core as measured (0.1.19): a machine that does not answer its list within 3 s is
-// `connected` with no terminal; terminal.get then times out, and says `not_found` only for one really gone.
+// A remote can be listed as connected without its terminals. Its own core answers independently.
 describe('a machine whose agents are not listed', () => {
   let dir = ''
   beforeEach(async () => { dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pm-unlisted-')) })
@@ -64,9 +63,10 @@ describe('a machine whose agents are not listed', () => {
         const [, , script, , ...args] = p.argv as string[]
         if (script === KILL_SCRIPT) { env.killed.push(...args); return out('') }
         if (script === PROCS_SCRIPT) return out(['WEB-1', 'WEB-2'].map((id, i) => `p${100 + i}\nP1\ng${100 + i}\nt01:00\nx0\ncnode\ne/home/user/.wherdr/pm/worktrees/${id}/.wherdr-tmp`).join('\n'))
-        if (script!.includes('hc server status')) return out(JSON.stringify({ uptime_ms: 6 * 86_400_000 })) // up since before the agents
-        // host-b's own herdr-core, asked there.
-        if (script!.includes('" connect "')) return out(env.stalled ? '' : [{ core: { id: env.core } }, { terminals: env.core === 'core-b' ? [...terms.values()].map(x => ({ ...x, address: String(x.address).split('/')[1] })) : [] }].map(result => JSON.stringify({ result })).join('\n'))
+        if (script!.includes('" connect "')) {
+          const terminals = env.core === 'core-b' ? [...terms.values()].map(x => ({ ...x, address: String(x.address).split('/')[1] })) : []
+          return out(env.stalled ? '' : [{ core: { id: env.core } }, { uptime_ms: 6 * 86_400_000 }, { terminals }].map((result, i) => JSON.stringify({ id: i + 1, result })).join('\n'))
+        }
         return out(script!.includes('command -v') ? 'claude' : script!.includes('$HOME') ? '/home/user' : '')
       }
       if (method === 'terminal.run') { const address = `host-b/t${++env.starts}`; terms.set(address, { address, state: 'live', labels: p.labels, foreground: { argv: ['claude'] } }); return { address } }
@@ -80,7 +80,7 @@ describe('a machine whose agents are not listed', () => {
       }
       return {}
     }
-    const d = { call, store, machines: () => [{ key: 'b', label: 'host-b', local: false, status: 'online' }], launchWatchMs: 0, graceMs: 0 } as unknown as IncidentDeps
+    const d = { call, store, machines: () => [{ key: 'b', label: 'host-b', local: false, status: 'online' }], launchWatchMs: 0, graceMs: 0, confirmMs: 0 } as unknown as IncidentDeps
     for (const title of ['One', 'Two']) await startTask(d, (await store.addTask({ project: 'WEB', title, type: 'simple' })).id)
     // Long started: past an agent's first seconds.
     for (const r of await store.runs()) await store.saveRun({ ...r, startedAt: Date.now() - 3_600_000 })
@@ -134,6 +134,18 @@ describe('a machine whose agents are not listed', () => {
     expect((await store.task('WEB-1'))!.log!.map(l => l.text).join('\n')).toContain('resumed after incident')
   })
 
+  it('a worker kept under the same run id gets a fresh incident on a later loss', async () => {
+    const { store, terms, d } = await setup()
+    const run = (await store.runs()).find(r => r.task === 'WEB-1')!
+    const [old] = await store.addIncidents([{ at: Date.now(), machine: 'b', label: 'host-b', cause: 'restart', evidence: [], tasks: [run.task], runs: [run.id] }])
+    await store.saveRun({ ...run, recoveredIncident: old!.id })
+    terms.delete('host-b/t1')
+    await reconcileRuns(d)
+    const [, next] = await store.incidents()
+    expect(next).toMatchObject({ cause: 'unknown', runs: [run.id] })
+    expect((await store.task(run.task))!.recovery?.incident).toBe(next!.id)
+  })
+
   it.each([['listed again', []], ['still not listed, live when asked for', ['host-b/t1']]])('taken for lost by mistake: nothing killed or started while its machine does not answer, then (%s) taken back and the incident closed', async (_what, unlisted) => {
     const { store, env, d } = await setup()
     const task = (await store.task('WEB-1'))!, one = (await store.runs()).find(r => r.id === task.run)
@@ -147,6 +159,7 @@ describe('a machine whose agents are not listed', () => {
 
     Object.assign(env, { unlisted, stalled: false })
     await advanceTick(d)
+    await resumeInterrupted(d)
     expect(await store.task('WEB-1')).toMatchObject({ state: 'working', run: one!.id })
     expect((await store.runs()).find(r => r.id === one!.id)).toMatchObject({ state: 'running', terminal: 'host-b/t1' })
     const closed = (await store.incidents())[0]!, tasks = await store.tasks()

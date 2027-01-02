@@ -12,7 +12,7 @@ import { CoreError } from './core'
 import { HerdrError } from './herdr'
 import { PATH_SETUP, homeOf, kindsOf, launchFailure, machineOn } from './coreCreate'
 import { WRITE_SCRIPT, exec, outOfReach, runOn, startTask, unconfirmed, type PmLaunchDeps } from './pmLaunch'
-import type { CoreList } from './pmIncidents'
+import { provenCore } from './pmPresence'
 import { codexSession } from './pmRelease'
 import { carryConversation, conversationOf, readWhole } from './pmCarry'
 import { ensureReady } from './pmReady'
@@ -75,18 +75,18 @@ async function agentOf(deps: PmLaunchDeps, r: Run): Promise<Seen> {
 type Terminal = KeptTerminal & Parameters<typeof waitOf>[0]
 async function lookAt(deps: PmLaunchDeps, r: Run): Promise<Seen> {
   if (r.gone) return { life: 'ended' }
-  const { m } = machineOn(deps, r.machine) // throws while it is out of reach: its terminals are then not known
+  machineOn(deps, r.machine) // throws while it is out of reach: its terminals are then not known
   const get = (terminal: string) => deps.call<Terminal>('terminal.get', { terminal }, 5000).catch((e) => { if (e instanceof CoreError && e.kind === 'not_found') return; throw e })
   let { terminal } = r, t = terminal ? await get(terminal) : undefined
   if (!t) {
-    const list = await deps.call<CoreList>('terminal.list', { all: true, labels: { [LABEL.install]: await deps.store.install(), [LABEL.run]: r.id } }, 8000)
-    terminal = list.terminals.find(x => x.labels?.[LABEL.run] === r.id)?.address
-    t = terminal ? await get(terminal) : undefined
-    if (!t) {
-      // Its absence proves something only in a list its machine is in, and once a start still on its way would have shown.
-      const whole = m.local || list.machines?.some(x => x.name === m.label && x.state === 'connected')
-      return { life: !whole || (!r.terminal && Date.now() - r.startedAt < STARTING_MS) ? 'unknown' : 'ended' }
+    const own = await provenCore(deps, r.machine, { all: true, labels: { [LABEL.install]: await deps.store.install(), [LABEL.run]: r.id } }, o => o.terminals.some(x => x.labels?.[LABEL.run] === r.id))
+    terminal = own?.terminals.find(x => x.labels?.[LABEL.run] === r.id)?.address
+    if (!terminal) {
+      // Only its own machine can prove absence, once a start still on its way would have shown.
+      return { life: !own || (!r.terminal && Date.now() - r.startedAt < STARTING_MS) ? 'unknown' : 'ended' }
     }
+    t = await get(terminal)
+    if (!t) return { life: 'unknown' }
   }
   if (!t.state) return { life: 'unknown' }
   // Another run's: the address was given again since.

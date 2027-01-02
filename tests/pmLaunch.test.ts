@@ -20,6 +20,7 @@ import { loginRestartText } from '../shared/pm/recovery'
 import { CoreError } from '../server/utils/core'
 import { PROBE_SCRIPT } from '../server/utils/pmFolder'
 import { REMOTE_SCRIPT } from '../server/utils/pmVisibility'
+import { withOwnCore } from './helpers/ownCore'
 
 const template: Template = {
   id: 'vibe', instructions: 'Small commits.', prefs: { agent: 'claude', model: 'opus' },
@@ -225,12 +226,13 @@ async function setup(opts: { installed?: string[], exits?: (number | null)[], te
     if (method === 'terminal.run') { runs.push(p); const a = `${machine}/t${runs.length}`; states[a] = exits.shift(); return { address: a } }
     if (method === 'terminal.get') return states[p.terminal as string] === undefined ? { state: 'running' } : { state: 'finished', exit_code: states[p.terminal as string] }
     if (method === 'terminal.read') return { text: opts.screen ?? 'claude: bad flag\n' }
+    if (method === 'terminal.list') return { terminals: [] }
     throw new Error(`unexpected ${method}`)
   }
-  const deps = {
+  const deps = withOwnCore({
     call, store, machines: () => [{ key: machine, label: machine, local: false, status: 'online' }],
     panes: () => [], workspaces: () => [], settle: async () => {}, recent: async () => [], remember: async () => {}, launchWatchMs: 0,
-  } as unknown as PmLaunchDeps
+  }) as unknown as PmLaunchDeps
   return { store, deps, runs, files, machine, execs }
 }
 
@@ -503,7 +505,7 @@ describe('startTask', () => {
     expect(env.DISABLE_AUTOUPDATER).toBe('1')
     // A reboot: the engine saw the agent gone, then its core brought the kept terminal back.
     const [i] = await store.addIncidents([{ at: Date.now(), machine, label: machine, cause: 'restart', evidence: [], tasks: ['WEB-1'], runs: [worker.id] }])
-    await store.saveRun({ ...worker, state: 'ended', endedBy: 'lost' })
+    await store.saveRun({ ...worker, startedAt: Date.now() - 2 * 3_600_000, state: 'ended', endedBy: 'lost' }) // before the core restarted an hour ago
     await interruptTask(deps, (await store.task('WEB-1'))!, i!)
     const kept = { address: worker.terminal, labels: { 'wherdr.install': await store.install(), 'wherdr.run': worker.id } }
     // Still lost to the restart: herdr-core respawns it shortly; nothing starts meanwhile.
@@ -530,7 +532,7 @@ describe('startTask', () => {
     await startTask(deps, 'WEB-1')
     const worker = (await store.runs())[0]!
     const [i] = await store.addIncidents([{ at: Date.now(), machine, label: machine, cause: 'restart', evidence: [], tasks: ['WEB-1'], runs: [worker.id] }])
-    await store.saveRun({ ...worker, state: 'ended', endedBy: 'lost' })
+    await store.saveRun({ ...worker, startedAt: Date.now() - 2 * 3_600_000, state: 'ended', endedBy: 'lost' }) // before the core restarted an hour ago
     await interruptTask(deps, (await store.task('WEB-1'))!, i!)
     list = [{ address: worker.terminal, labels: { 'wherdr.install': await store.install(), 'wherdr.run': worker.id }, state: 'live', reason: null, foreground: { argv: ['bash'] }, status: null }]
     expect((await resumeInterrupted(deps)).resumed).toEqual(['WEB-1'])
@@ -544,7 +546,7 @@ describe('startTask', () => {
     const worker = (await store.runs())[0]!
     expect(runs[0]!.line).toContain(`'--session-id' '${worker.session}'`)
     const [i] = await store.addIncidents([{ at: Date.now(), machine, label: machine, cause: 'restart', evidence: [], tasks: ['WEB-1'], runs: [worker.id] }])
-    await store.saveRun({ ...worker, state: 'ended', endedBy: 'lost' })
+    await store.saveRun({ ...worker, startedAt: Date.now() - 2 * 3_600_000, state: 'ended', endedBy: 'lost' }) // before the core restarted an hour ago
     await interruptTask(deps, (await store.task('WEB-1'))!, i!)
     const call = deps.call
     deps.call = (async (m: string, p: Record<string, unknown>) => { if (m === 'terminal.get' && p.terminal === worker.terminal) throw new CoreError('not_found', 'no terminal'); return call(m, p) }) as never
@@ -563,7 +565,7 @@ describe('startTask', () => {
     const worker = (await store.runs())[0]!
     const now = Date.now()
     const [i] = await store.addIncidents([{ at: now, machine, label: machine, cause: 'restart', evidence: [], tasks: ['WEB-1'], runs: [worker.id] }])
-    await store.saveRun({ ...worker, state: 'ended', endedBy: 'lost' })
+    await store.saveRun({ ...worker, startedAt: Date.now() - 2 * 3_600_000, state: 'ended', endedBy: 'lost' }) // before the core restarted an hour ago
     await interruptTask(deps, (await store.task('WEB-1'))!, i!, now)
     list = [{ address: worker.terminal, labels: { 'wherdr.install': await store.install(), 'wherdr.run': worker.id }, state: 'live', reason: 'stopped_by_restart', foreground: { argv: ['bash'] }, status: null }]
     // The wait counts from the first tick that sees it, not from the incident (a machine back after hours gets its few minutes too).
@@ -677,12 +679,12 @@ describe('reconcileRuns after a restart', () => {
     const t = await startTask(deps, 'WEB-1')
     const install = await store.install()
     const restarted = createPmStore(dir)
-    const list = (terminals: unknown[]) => ({ ...deps, store: restarted, call: async (m: string) => { if (m === 'terminal.get') throw new CoreError('not_found', 'no terminal'); return { terminals } } }) as unknown as PmLaunchDeps
+    const list = (terminals: unknown[]) => withOwnCore({ ...deps, store: restarted, call: async (m: string) => { if (m === 'terminal.get') throw new CoreError('not_found', 'no terminal'); return { terminals } } }) as unknown as PmLaunchDeps
     await reconcileRuns(list([{ address: 'm/t9', labels: { 'wherdr.install': install, 'wherdr.run': t.run } }]))
     expect((await restarted.runs())[0]).toMatchObject({ id: t.run, terminal: 'm/t9', state: 'running' })
     expect(await restarted.task('WEB-1')).toMatchObject({ state: 'working' })
-    // Started an hour ago (a terminal not listed in an agent's first seconds is not lost), no grace wait.
-    await restarted.saveRun({ ...(await restarted.runs())[0]!, startedAt: Date.now() - 3_600_000 })
+    // Long past startup, but on the same core: a missing terminal is not a restart.
+    await restarted.saveRun({ ...(await restarted.runs())[0]!, startedAt: Date.now() - 600_000 })
     await reconcileRuns({ ...list([]), graceMs: 0 } as PmLaunchDeps)
     expect(await restarted.task('WEB-1')).toMatchObject({ state: 'waiting', waiting: expect.stringContaining('gone') })
     expect((await restarted.runs())[0]).toMatchObject({ state: 'ended', endedBy: 'lost' })

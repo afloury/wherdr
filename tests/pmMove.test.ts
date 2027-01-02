@@ -21,6 +21,7 @@ import { advanceTick } from '../server/utils/pmAdvance'
 import { github } from '../shared/pm/examples'
 import { SESSION_VAR } from '../shared/pm/programResume'
 import type { MachineInfo } from '../shared/types'
+import { withOwnCore } from './helpers/ownCore'
 
 // Two machines, each a home folder with a clone of one bare origin: every git
 // script really runs, only the terminals and the readiness check are fakes.
@@ -70,7 +71,7 @@ const call = async (method: string, p: Record<string, unknown>) => {
   const r = spawnSync(cmd!, args, { env: { ...env, HOME: p.on ? homes.b : homes.host }, maxBuffer: 8e6, input: Buffer.from(String(p.input ?? ''), 'base64') })
   return { code: r.status, stdout: r.stdout.toString('base64'), stderr: r.stderr.toString('base64') }
 }
-const deps = () => ({ store, call, machines: () => machines, launchWatchMs: 0 }) as unknown as PmLaunchDeps
+const deps = () => withOwnCore({ store, call, machines: () => machines, launchWatchMs: 0 }) as unknown as PmLaunchDeps
 const task = async () => (await store.task(ID))!
 const log = async () => (await task()).log!.map(e => `${e.by}: ${e.text}`).join('\n')
 const live = () => Object.entries(terms).filter(([, t]) => t.state === 'running').map(([a]) => a)
@@ -313,7 +314,15 @@ describe('wherdr pm task move', () => {
   let token = ''
   const cli = (to: string) => runCommand(deps(), token, { argv: ['task', 'move', ID, '--to', to, '--reason', 'the host goes offline'] }) as Promise<{ moving: string, conversation: string }>
   const turn = async (kind: 'user' | 'wake', on = false) => store.saveCoordinator({ ...(await store.coordinator('CO'))!, autopilot: { ...DEFAULT_AUTOPILOT, on }, turn: { kind, at: Date.now() } })
-  const moved = () => expect.poll(async () => !!(await task()).move && !(await task()).move!.failed, { timeout: 20_000 }).toBe(false)
+  const moved = () => expect.poll(async () => {
+    const t = await task()
+    if (t.move) return !!t.move.failed
+    // The move still owns the task while it removes the conversation backup.
+    const worker = (await store.runs()).find(r => r.id === t.run)
+    if (!worker?.session) return true
+    const file = conversationFile('claude', worker.machine ? homes.b : homes.host, worker.worktree, worker.session)
+    return !fs.existsSync(file.replace('.jsonl', '.wherdr-move'))
+  }, { timeout: 20_000 }).toBe(true)
   beforeEach(async () => { token = await issueToken(store, 'CO') })
 
   it('in a turn of the user: the same move, logged with who and why; the answer says a new agent reads a note', async () => {

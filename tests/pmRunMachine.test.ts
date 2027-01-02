@@ -11,6 +11,7 @@ import { startTask } from '../server/utils/pmLaunch'
 import { github } from '../shared/pm/examples'
 import { initialState, onEvent, planSteps } from '../shared/pm/steps'
 import type { Run } from '../shared/pm/run'
+import { withOwnCore } from './helpers/ownCore'
 
 // A project on the wherdr host whose task runs on machine B: everything done
 // for that run (signal read, actions, reviewer, login check, cleanup) goes to B.
@@ -34,7 +35,7 @@ const call = async (method: string, p: Record<string, unknown>) => {
   return { code: script.includes('--contains') || script.includes('auth status') ? 1 : 0, stdout: Buffer.from(out).toString('base64') }
 }
 const store = () => createPmStore(dir)
-const deps = () => ({ store: store(), call, machines, launchWatchMs: 0, graceMs: 0 }) as unknown as Parameters<typeof advanceTick>[0]
+const deps = () => withOwnCore({ store: store(), call, machines, launchWatchMs: 0, graceMs: 0 }) as unknown as Parameters<typeof advanceTick>[0]
 const worker = (more: Partial<Run> = {}): Run => ({ id: 'r1', task: 'CO-1', role: 'worker', program: 'claude', model: 'sonnet', machine: 'b', worktree: '/h/.wherdr/pm/worktrees/CO-1', branch: 'task/CO-1', instructions: '/h/.wherdr/pm/tasks/CO-1/instructions.md', terminal: 'b/t1', attempt: 1, state: 'running', startedAt: 1, ...more })
 const execs = () => calls.filter(([m]) => m === 'machine.exec' || m === 'terminal.run').map(([, p]) => p.on)
 
