@@ -166,12 +166,12 @@ export interface UsageLine { task?: string, title?: string, role?: 'worker' | 'r
 // A coordinator's figure. mb missing: nothing can be read now. cores: what was
 // used in the window, by agents that ended in it too (so not the lines' sum).
 // offline: the machines left out of it, by name.
-export interface UsageTotal { mb?: number, cores?: number, offline?: string[] }
+export interface UsageTotal { mb?: number, cores?: number, offline?: string[], stale?: true }
 
 export function usageTotal(lines: UsageLine[], cores?: number): UsageTotal | undefined {
   if (!lines.length) return undefined
   const read = lines.flatMap(l => l.mb ?? []), offline = [...new Set(lines.filter(l => l.offline).map(l => l.machine))]
-  return { ...(read.length ? { mb: read.reduce((s, x) => s + x, 0) } : {}), ...(cores === undefined ? {} : { cores }), ...(offline.length ? { offline } : {}) }
+  return { ...(read.length ? { mb: read.reduce((s, x) => s + x, 0) } : {}), ...(cores === undefined ? {} : { cores }), ...(offline.length ? { offline } : (read.length || cores !== undefined) && read.length < lines.length ? { stale: true } : {}) }
 }
 
 // GET /api/pm/usage?project=: the list behind that figure. apart: started by one

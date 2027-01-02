@@ -440,9 +440,10 @@ onUnmounted(() => clearInterval(timer))
 }
 .coord-row:disabled { cursor: progress; }
 .coord-name { flex: 1; min-width: 0; overflow: hidden; font: 600 13.5px/1.25 var(--display); text-overflow: ellipsis; white-space: nowrap; }
-/* As tall as the row, beside its button. The second line (cores, offline) goes under the figure: the name keeps its room, and the cores go on a very narrow list. */
+/* As tall as the row, beside its button. Keep the partial marker below the readings. */
 .coord-usage { display: grid; flex: none; align-self: stretch; align-content: center; justify-items: end; min-width: 44px; padding: 0 10px 0 6px; border: 0; background: none; color: var(--muted); font: 12px/1.3 var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; text-decoration: underline dotted; text-underline-offset: 3px; cursor: pointer; }
-@container (max-width: 299px) { .coord-usage .cores { display: none; } }
+.coord-usage .partial { font-size: 10px; }
+@container (max-width: 299px) { .coord-usage .memory + .cores:last-child { display: none; } }
 .coord-usage:hover { color: var(--text); }
 .coord-usage:focus-visible { outline: 1px solid var(--accent); outline-offset: -2px; }
 .coord-go { flex: none; width: 14px; height: 14px; color: var(--text-2); }

@@ -183,12 +183,12 @@ agent works on it) never counts as *working* on a coordinator's, a workspace's o
 device) adds the memory each coordinator and its tasks use after its name (*2.5 GB*), a workspace's
 with its members' tasks, and under it the processor cores they use (*0.4 cores*), averaged over the
 last 5 minutes, what an agent that ended since used included: they come a minute after the memory, and
-a very narrow list leaves them out. It counts the coordinator, each running worker and reviewer with all
+a very narrow list hides the cores only when both readings are complete. It counts the coordinator, each running worker and reviewer with all
 they started, and what a task left running in its worktree, each process once, read every minute. What
 you start by hand never counts, in a task's worktree either: a leftover is known by what it
 inherited from its agent ([Processes an agent leaves behind](project-management.md#processes-an-agent-leaves-behind)). An
-offline machine is left out: *offline* takes the cores' place, or stands alone, its name in the figure's
-tooltip. *–*: the figure could not be read for 3 minutes. Tap the figure for one line per agent: the
+unreadable machine is left out: *partial* appears below the available readings. A dash (*–*) means
+nothing can be read. A failed reading expires after 3 minutes. Tap the figure or dash for one line per agent: the
 coordinator, then each task's worker, reviewer and what it left running, with its machine. What an
 agent started that now runs on its own elsewhere (a shared build daemon) is listed apart, outside
 the total. On a Mac, the CPU of short commands that ended between two reads is missed: macOS does not
