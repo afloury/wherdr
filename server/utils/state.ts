@@ -399,6 +399,6 @@ async function notifyCorePane(address: string, kind: CoreAlertKind, since?: numb
     return sent ? as : undefined
   }
   // Held: the switches and exceptions as they are when it goes.
-  if (task) holdFinish(task, async () => { if (!isViewed(p.id)) await send() }, undefined, since)
+  if (task) holdFinish(task, async () => { if (!isViewed(p.id)) await send() }, undefined, since, address)
   else if (await send() !== 'ask' && asks) await asksNotTold(pmStore(), address, asks)
 }

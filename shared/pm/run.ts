@@ -32,6 +32,11 @@ export type TaskOrigin = 'user' | 'coordinator' | 'automation' | 'mission' | 'we
 // origin: the issue or PR the task was added from (githubLink.ts), never the task's own PR.
 export interface TaskLink { label: string, url: string, origin?: true }
 
+// What a resting worker waits on outside wherdr, and since when: its PR's checks or a review.
+export interface AgentWait { kind: 'ci' | 'review', since: number }
+// Read on this PR, at this commit, step and run (place); a wait no later read confirms ends at `until`.
+export interface PrWait extends AgentWait { pr: string, head: string, place: string, until: number }
+
 export interface Task {
   id: string // <project key>-<n>
   project: string
@@ -49,6 +54,7 @@ export interface Task {
   mech?: Record<string, number> // the engine's mechanical moves made (key → when): never twice
   stateRan?: Partial<Record<StateEvent, number>> // the state changes seen (onState.ts), each once: when
   ci?: { head: string, red: boolean, running?: true } // its PR's CI at the task's commit, as the engine last read it
+  prWait?: PrWait // what its PR waits on, as the engine last read it (blocked.ts taskWait)
   prBase?: { base: string, commits?: number } // its PR's base and commit count, as the engine last read them: kept once done
   queue?: number // its place in its project's merge queue (mergeQueue.ts), 1: merging now
   queueOut?: string // why it stepped out of the queue's line (a conflict, its checks, its agent's work)
@@ -102,6 +108,7 @@ export interface Task {
   fellBack?: number // the step (its since) at which its worker hit its usage limit and the fallback worker took over: once per step
   picked?: number // the step (its since) at which the user picked its worker's agent (Continue with…, task edit --agent): no fallback for the rest of it
   reviewWait?: string // the reviewer account its review waits on, in that account's queue (reviewQueue.ts)
+  reviewWaitAt?: number // when the engine last saw it wait there (blocked.ts taskWait)
   files?: string[] // the files or folders it plans to change (files.ts)
   context?: ContextSpec // read-only context folders of the workspace's other members for its agents (context.ts); wins over its task type's
   changed?: string[] // what it changed since its branch started, as the engine last read it
@@ -149,6 +156,10 @@ export const linkedMerge = (plan: PlannedStep[], s: Pick<StepState, 'at' | 'proo
   plan[s.at]?.action?.kind === 'github.merge' && !plan.slice(0, s.at).some(opensPr) ? taskPr(plan.slice(0, s.at), s) : undefined
 // The engine follows its PR: an earlier step opened it, or it is at the merge of a linked one.
 export const followsPr = (plan: PlannedStep[], s: Pick<StepState, 'at' | 'proofs'>) => plan.slice(0, s.at).some(opensPr) || !!linkedMerge(plan, s)
+// The PR whose checks and review the task waits on: once the engine follows its PR, the one its steps
+// recorded, before that the one its worker linked. None recorded: its branch's, once followed.
+export const waitPr = (plan: PlannedStep[], t: Pick<Task, 'links'> & { step: StepState }) =>
+  followsPr(plan, t.step) ? prUrl(taskPr(plan, t.step) ?? '') : prLink(t)
 
 export interface TaskLogEntry { at: number, by: string, text: string }
 export type SpecNote = TaskLogEntry

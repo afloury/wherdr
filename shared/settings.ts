@@ -21,7 +21,7 @@ export const SYNCED_SETTINGS = [
   // Home list (the removed compactList, compactListV2 and showShells are
   // no longer read)
   'homeGrouping', 'individualAgentList', 'collapsedMachines', 'collapsedRepos',
-  'showCounters', 'showQuotas', 'quotaDisplay',
+  'showCounters', 'showWaiting', 'showQuotas', 'quotaDisplay',
   'autoReorderReady', 'readySort', 'hiddenAgents', 'agentOrder',
   // Named agents: a name for a command per machine (shared/pm/namedAgents.ts), read by the engine
   'namedAgents',

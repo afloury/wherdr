@@ -141,7 +141,7 @@ exit 0
     const NOW = Date.now(), MIN = 60_000
     const count = (what: string) => (fs.existsSync(file('calls')) ? calls() : '').split('\n').filter(l => l.startsWith(what)).length
     const open = (...urls: string[]) => fs.writeFileSync(file('open.json'), `${JSON.stringify(urls.map(url => pr({ url, baseRefName: url === URL ? 'staging' : 'develop', mergeStateStatus: 'CLEAN', statusCheckRollup: [{ name: 'ci', status: 'IN_PROGRESS' }], commits: [{ oid: head }] })))}\n`)
-    const view = (state: string, branch = 'task/WH-1') => fs.writeFileSync(file('base.txt'), `${state} ${branch} ${JSON.stringify(pr({ commits: [{ oid: head }, { oid: head }] }))}\n`)
+    const view = (state: string, branch = 'task/WH-1', more: object = {}) => fs.writeFileSync(file('base.txt'), `${state} ${branch} ${JSON.stringify(pr({ commits: [{ oid: head }, { oid: head }], ...more }))}\n`)
     const early = () => setup({ at: 2 })
     const NEWER = 'https://github.com/o/r/pull/13'
 
@@ -158,6 +158,22 @@ exit 0
       const { tick } = await early()
       expect((await tick(NOW)).prBase).toEqual({ base: 'staging', commits: 2 })
       expect([count('pr list'), count('pr view')]).toEqual([1, 1])
+    })
+
+    it('a newer PR of the branch is open: the checks and the review of the linked one are followed, at its pace', async () => {
+      open(NEWER)
+      const checks = (status: string, more: object = {}) => view('OPEN', undefined, { mergeStateStatus: 'BLOCKED', statusCheckRollup: [{ name: 'ci', status, conclusion: status === 'COMPLETED' ? 'SUCCESS' : '' }], ...more })
+      checks('IN_PROGRESS')
+      const { tick } = await early()
+      for (let i = 0; i < 4; i++) expect((await tick(NOW + i * MIN)).prWait).toMatchObject({ kind: 'ci', pr: URL, since: NOW })
+      // Its checks run: read each tick, whatever the newer PR does.
+      expect(count('pr view')).toBe(4)
+      checks('COMPLETED', { reviewDecision: 'REVIEW_REQUIRED' })
+      expect((await tick(NOW + 4 * MIN)).prWait).toMatchObject({ kind: 'review', pr: URL, since: NOW + 4 * MIN })
+      // Closed since: its wait ends with the next read.
+      view('CLOSED')
+      for (let i = 5; i < 8; i++) await tick(NOW + i * MIN)
+      expect((await tick(NOW + 8 * MIN)).prWait).toBeUndefined()
     })
 
     it.each<[string, boolean, () => void]>([

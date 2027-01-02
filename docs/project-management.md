@@ -2541,8 +2541,11 @@ only when its *Task stuck* event is on.
 
 A working task is **stalled** when nothing moves: its CI is still red 10 minutes
 after wherdr sent the failure to the agent and nothing was pushed, or the agent
-holding its step has been idle for 5 minutes without saying it is done. Its card
-shows the reason, and wherdr:
+holding its step has been idle for 5 minutes without saying it is done. An agent
+resting while its PR's checks run, or while the PR waits for a review GitHub
+requires, is not idle: its 5 minutes start once that wait ends, or once GitHub
+has not confirmed it for 5 minutes (the step's time limit still runs). The card
+of a stalled task shows the reason, and wherdr:
 
 - nudges the agent once: the red CI again, with the failing tests read from
   `gh run view --log-failed`, or a reminder to finish its step. Never twice for

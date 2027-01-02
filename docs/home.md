@@ -23,6 +23,12 @@
   from 60 %, rose from 85 %; paler when it is the last reading); the figures are in the
   conversation header. omp's own status line, gauge and welcome screen never stand as the card's
   preview.
+- **Waiting group**: off by default, in Settings › Appearance › Home screen. On, a task's resting
+  agent whose PR waits for its checks or for a review GitHub requires, or whose review waits for
+  its reviewer account, is under **Waiting**, between Working and Ready, with the reason
+  (*CI checks pending*, *Review pending*) and how long it has waited; a fourth counter counts them.
+  A question, a permission or work under way always wins. The row goes back to Ready once the wait
+  ends, a check fails, or the project engine has not confirmed it for 5 minutes.
 - **Quick answers**: a waiting agent's card shows its question and options; **answer in one tap**
   without opening it. The question is read again before the answer is sent; if the agent now
   asks something else, the answer is refused. The same request still takes it, whatever the

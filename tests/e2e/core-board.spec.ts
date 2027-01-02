@@ -15,7 +15,7 @@ test('board: Your turn, the reviewer\'s state and the step button', async ({ pag
   const terminal = fixture.inventory.terminals[0]!
   const step = (at: number, more = {}) => ({ at, started: true, proofs: {}, rounds: {}, ...more })
   const core = await startCore(call =>
-    call.method === 'terminal.list' ? { ...fixture.inventory, terminals: [{ ...terminal, labels: { 'herdr.space': 'sp1', 'herdr.tab': 'tbA' } }, { ...terminal, address: 'host-a/t8', name: LONG, labels: { 'herdr.space': 'sp1', 'herdr.tab': 'tbA' } }] }
+    call.method === 'terminal.list' ? { ...fixture.inventory, terminals: [{ ...terminal, labels: { 'herdr.space': 'sp1', 'herdr.tab': 'tbA' } }, { ...terminal, address: 'host-a/t8', name: LONG, status: { state: 'idle' }, labels: { 'herdr.space': 'sp1', 'herdr.tab': 'tbA' } }] }
     : call.method === 'doc.get' ? { value: call.params.on ? null : { spaces: [{ id: 'sp1', name: 'Demo', folder: '/workspace/demo', tabs: [{ id: 'tbA', name: 'Main' }] }] }, version: 1 }
     : undefined, async (data) => {
     const dir = join(data, 'projects')
@@ -35,6 +35,11 @@ test('board: Your turn, the reviewer\'s state and the step button', async ({ pag
     const task = (id: string, type: string, s: unknown) => ({ id, project: id.split('-')[0], title: `Task ${id}: ${LONG}`, description: 'What to do.', type, state: 'working', step: s, createdAt: 1 })
     await json('tasks/CO-1.json', { ...task('CO-1', 'feature', step(2)), links: [{ label: 'PR', url: 'https://example.com/pr/1' }] })
     await json('tasks/CM-1.json', task('CM-1', 'feature-split', step(1, { yourTurn: { reason: 'user', badge: `Create these tasks ${LONG}` } })))
+    // A worker at rest while its PR's checks run: the optional Waiting group, its long row and the fourth counter.
+    await writeFile(join(data, 'settings.json'), JSON.stringify({ v: 1, settings: { showWaiting: '1' } }))
+    const began = Date.now() - 12.5 * 60_000, PR = 'https://github.com/acme/example/pull/7'
+    await json('tasks/CO-2.json', { ...task('CO-2', 'feature', step(1, { since: 1, told: 1 })), run: 'r2', links: [{ label: 'PR', url: PR }], prWait: { kind: 'ci', since: began, pr: PR, head: 'abc', place: '1:1:r2', until: began + 3_600_000 } })
+    await json('runs/r2.json', { id: 'r2', task: 'CO-2', role: 'worker', program: 'claude', model: 'm', machine: '', worktree: '/w', branch: 'task/CO-2', instructions: '/i', terminal: 'host-a/t8', attempt: 1, state: 'running', startedAt: 1 })
     await json('runs/r1.json', { id: 'r1', task: 'CO-1', role: 'reviewer', program: 'codex', model: 'm', machine: '', worktree: '/w', branch: 'task/CO-1', instructions: '/i', terminal: terminal.address, attempt: 1, state: 'running', startedAt: 1 })
   })
   try {
@@ -42,6 +47,7 @@ test('board: Your turn, the reviewer\'s state and the step button', async ({ pag
     await core.open(page, '/')
     const list = page.locator('#home .scroll')
     await expect(page.getByTestId('tasks-to-review')).toBeVisible()
+    await expect(page.locator('.state-group.waiting [data-testid="task-agent-line"]')).toContainText('CI checks pending')
     await mkdir('.shots', { recursive: true })
     for (const size of [{ width: 390, height: 664 }, { width: 320, height: 700 }, { width: 1440, height: 900 }]) {
       await page.setViewportSize(size)
@@ -51,6 +57,8 @@ test('board: Your turn, the reviewer\'s state and the step button', async ({ pag
         const out = [...el.querySelectorAll('*')].filter(e => !e.closest('.measure') && e.getBoundingClientRect().right > right + 0.5).map(e => `${e.tagName}.${e.className}`)
         return { scroll: el.scrollWidth - el.clientWidth, out: out.slice(0, 12) }
       })).toEqual({ scroll: 0, out: [] })
+      // No counter's label is cut, with four of them.
+      expect(await page.locator('#home .stat > span').evaluateAll(els => els.filter(e => e.scrollWidth > e.clientWidth).map(e => e.textContent))).toEqual([])
       await page.screenshot({ path: `.shots/sidebar-${size.width}.png` })
     }
     await page.setViewportSize({ width: 390, height: 664 })

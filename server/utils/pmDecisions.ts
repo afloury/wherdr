@@ -3,7 +3,7 @@
 import { decisionEvent, decisionsOf, decisionsPush, heldWaits, type DecisionsInput } from '../../shared/pm/decisions'
 import { board } from './pmBoard'
 import type { PmStore } from './pmStore'
-import { dueFinishes, handedOver, resetTold, stillAsked } from './pmFinish'
+import { dueFinishes, finishRests, handedOver, resetTold, stillAsked } from './pmFinish'
 import { pushSend } from './push'
 import { decisionKey } from './alertsOver'
 import { ABOUT_DECISIONS_MAX, type AlertAbout } from '../../shared/alertAbout'
@@ -70,7 +70,9 @@ export async function decisionsTick(store: PmStore, notify: Notify = pushNotify,
   // Told now, its agent's finish goes, even once the user has answered; to be told later, the finish waits to know.
   // Whatever the switches say now: they count once it shows.
   const later = new Set(heldWaits(input).map(c => c.id))
-  for (const f of dueFinishes(now, new Set(by.flatMap(d => d.task ?? [])), later)) await f.send().catch(() => {})
+  for (const f of dueFinishes(now, new Set(by.flatMap(d => d.task ?? [])), later)) {
+    if (!await finishRests(store, f, now).catch(() => false)) await f.send().catch(() => {})
+  }
   return p
 }
 export const resetDecisionsTold = () => { told = null; pushed = new Set(); resetTold() }

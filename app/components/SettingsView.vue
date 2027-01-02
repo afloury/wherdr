@@ -159,6 +159,7 @@ onMounted(async () => {
 })
 // Global refs bound in the template: local (assignable) aliases.
 const countersOn = showCounters
+const waitingOn = showWaiting
 const quotasOn = showQuotas
 const autoReorderOn = autoReorderReady
 const encryptedOn = encryptedText
@@ -478,6 +479,10 @@ onMounted(() => {
             <label class="settings-toggle">
               <span><b>{{ t('Show counters') }}</b><small>{{ t('Show agent counters on the home screen.') }}</small></span>
               <USwitch v-model="countersOn" size="xl" />
+            </label>
+            <label class="settings-toggle">
+              <span><b>{{ t('Waiting group') }}</b><small>{{ t('Show task agents that wait for CI or a review in their own group, with the reason and how long.') }}</small></span>
+              <USwitch v-model="waitingOn" size="xl" data-testid="show-waiting" />
             </label>
             <label class="settings-toggle">
               <span><b>{{ t('Show quotas') }}</b><small>{{ t('Show Claude and Codex quotas on the home screen.') }}</small></span>
