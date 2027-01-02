@@ -83,6 +83,29 @@
   and each time the app comes back to the foreground. Each read gives up after 8 seconds.
   The list kept on this device shows alone only while the network is down.
 
+### Running sub-agents
+
+Turn on **Settings › Appearance › Home screen › Running sub-agents** to see how
+much work an agent has delegated. It's off by default on all devices. On Home
+and the [Board](project-management.md#board), **[3]** beside a task ID means its
+worker and reviewers have three sub-agents running between them. A number beside
+a role, Alfred, a coordinator or a line in its memory sheet covers just that agent.
+
+Counts start at **[2]**. If a worker and reviewer each have one helper, the task
+shows **[2]** and neither role shows a count. The Agents, project and status
+headings add up the counts on card titles, even in folded groups. Two separate
+cards with one helper each don't contribute to the total.
+
+Tap a count to see who started whom, how long each has run and, when reported,
+the model and current activity. Nested sub-agents count once each. A finished
+parent may still appear for context. Offline agents and saved cards show no
+count. If a live session can't be identified reliably, you'll see *not available*.
+
+This works with omp, Claude Code, Codex and Antigravity (`agy`), including
+[named agents](#named-agents) based on them. Relaunch omp and Claude Code
+through wherdr to load their reporters. Turning the setting off stops wherdr
+reading the reports; already loaded reporters stay with their sessions until exit.
+
 ### Alfred
 
 Alfred, wherdr's assistant, is always the first row of the agent list, even

@@ -3,6 +3,7 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { reporterArg, reportSubagents } from './fixtures/launchLine'
 import { createPmStore, type PmStore } from '../server/utils/pmStore'
 import { FETCH_BRANCH_SCRIPT, GEMINI_SCRIPT, START_BRANCH_SCRIPT, WORKTREE_SCRIPT, reconcileRuns, startTask, wherdrBase, type PmLaunchDeps } from '../server/utils/pmLaunch'
 import { shortTmps } from '../server/utils/pmHome'
@@ -485,6 +486,7 @@ describe('startTask', () => {
   })
 
   it('on a core that resumes (OSC 7577), a Claude worker reports its resume command; herdr-core resuming it means no second start', async () => {
+    reportSubagents()
     const { store, deps, runs, machine } = await setup()
     const call = deps.call
     let list: unknown[] = []
@@ -498,7 +500,9 @@ describe('startTask', () => {
     expect(runs[0]!.line).toContain('OSC7577_TOKEN')
     expect(runs[0]!.line).toMatch(new RegExp(`'--session-id' '${worker.session}' '[^']+'$`))
     expect(env.WHERDR_RESUME).toContain(`'--model' 'opus' '--resume' "$1" 'You were interrupted (herdr-core or wherdr restarted`)
-    expect([runs[0]!.line, env.WHERDR_RESUME].map(l => (l as string).includes(`exec claude '--add-dir' '${shortTmps('/home/u/.wherdr/pm/worktrees/WEB-1')[0]}' '--settings' '{"hooks"`))).toEqual([true, true])
+    for (const line of [runs[0]!.line, env.WHERDR_RESUME]) {
+      expect(line).toContain(`exec claude ${reporterArg} '--add-dir' '${shortTmps('/home/u/.wherdr/pm/worktrees/WEB-1')[0]}' '--settings' '{"hooks"`)
+    }
     expect(runs[0]!.line).toContain(`printf %s '${worker.session}' > "$WHERDR_SESSION_FILE"`)
     expect(env.DISABLE_AUTOUPDATER).toBe('1')
     // A reboot: the engine saw the agent gone, then its core brought the kept terminal back.

@@ -360,8 +360,11 @@ it('Appearance: a long custom theme name sits beside its Edit button, ellipsized
   finally { w.unmount(); customThemes.value = [] }
 })
 
-it('Appearance: Show memory usage on coordinators is off by default and syncs on', async () => {
-  settingsSync.receive({ coordinatorUsage: null })
+it.each([
+  ['Show memory usage on coordinators', 'coordinatorUsage'],
+  ['Running sub-agents', 'showSubagents'],
+] as const)('Appearance: %s is off by default and syncs on', async (label, key) => {
+  settingsSync.receive({ [key]: null })
   const posts: { settings: SettingsPatch }[] = []
   const unregister = registerEndpoint('/api/settings', {
     method: 'POST',
@@ -372,14 +375,14 @@ it('Appearance: Show memory usage on coordinators is off by default and syncs on
   })
   const w = await mountSuspended(SettingsView, { route: '/settings?section=appearance', global })
   try {
-    const toggle = w.findAll('.settings-toggle').find(r => r.find('b').text() === 'Show memory usage on coordinators')!.get('[role="switch"]')
+    const toggle = w.findAll('.settings-toggle').find(r => r.find('b').text() === label)!.get('[role="switch"]')
     expect(toggle.attributes('aria-checked')).toBe('false')
     await toggle.trigger('click')
     expect(await settingsSync.flush()).toBe(true)
-    expect(posts.pop()!.settings).toMatchObject({ coordinatorUsage: '1' })
+    expect(posts.pop()!.settings).toMatchObject({ [key]: '1' })
   } finally {
     w.unmount()
-    settingsSync.receive({ coordinatorUsage: null })
+    settingsSync.receive({ [key]: null })
     unregister()
   }
 })

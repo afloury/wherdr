@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { mockNuxtImport, mountSuspended } from '@nuxt/test-utils/runtime'
 import AgentCard from '~/components/AgentCard.vue'
 import { curPane, herdrState } from '~/composables/useHerdr'
+import { showSubagents } from '~/composables/useSubagents'
 import { taskAgents, taskAgentsNow } from '~/composables/useTaskAgents'
 import type { Pane } from '#shared/types'
 
@@ -11,6 +12,7 @@ mockNuxtImport('navigateTo', () => navigate)
 const pane: Pane = { id: 'w1:p1', coreAddress: 't1', workspace: 'w1', tab: 'w1:t1', tabLabel: null, agent: 'claude', name: null, label: null, status: 'idle', title: 'CO-1 task instructions', cwd: '~/project', agentSession: null, since: 0, preview: 'Looks good' }
 const row = { kind: 'pane', key: pane.id, pane, lead: pane, individual: true } as const
 afterEach(() => {
+  showSubagents.value = false
   taskAgents.value = {}
   herdrState.value = { ok: false, panes: [], workspaces: [] }
 })
@@ -119,5 +121,46 @@ it('a task agent on an offline machine: Offline · its machine, a grey square, b
     await w.vm.$nextTick()
     expect(w.find('[data-testid="task-agent-line"]').text()).toBe('dev · mac-mini · Indexing the guides')
     expect(w.find('.card-state').classes()).toContain('working')
+  } finally { w.unmount() }
+})
+
+it('counts across roles by the task id but hides each role below two', async () => {
+  showSubagents.value = true
+  const child = { id: 'a', name: 'Styles', running: true, startedAt: 1 }
+  const dev = { ...pane, subagents: [child, { ...child, id: 'b', parentId: 'a' }] }
+  const review = { ...pane, id: 'w1:p2', coreAddress: 't2', subagents: [child] }
+  herdrState.value = { ok: true, panes: [dev, review], workspaces: [] }
+  taskAgents.value = {
+    t1: { task: 'CO-1', shown: 'AC-1', title: 'Fix the login', role: 'dev' },
+    t2: { task: 'CO-1', shown: 'AC-1', title: 'Fix the login', role: 'review' },
+  }
+  const w = await mountSuspended(AgentCard, { props: { pane: dev, row, agents: [{ pane: dev }, { pane: review }] } })
+  try {
+    const total = '[data-testid="project-badge"] + [data-testid="subagent-count"]'
+    const roles = '[data-testid="agent-role"] + [data-testid="subagent-count"]'
+    expect(w.get(total).text()).toBe('[3]')
+    expect(w.findAll(roles).map(c => c.text())).toEqual(['[2]'])
+    const soloDev = { ...dev, subagents: [child] }
+    herdrState.value = { ...herdrState.value, panes: [soloDev, review] }
+    await w.vm.$nextTick()
+    expect(w.get(total).text()).toBe('[2]')
+    expect(w.find(roles).exists()).toBe(false)
+    herdrState.value = { ...herdrState.value, panes: [soloDev, { ...review, subagents: [] }] }
+    await w.vm.$nextTick()
+    expect(w.find('[data-testid="subagent-count"]').exists()).toBe(false)
+  } finally { w.unmount() }
+})
+
+it('shows a conversation’s own count by its title, without a task', async () => {
+  showSubagents.value = true
+  const child = { id: 'a', name: 'Styles', running: true, startedAt: 1 }
+  const chat = { ...pane, label: 'Notes', subagents: [child, { ...child, id: 'b' }] }
+  herdrState.value = { ok: true, panes: [chat], workspaces: [] }
+  const w = await mountSuspended(AgentCard, { props: { pane: chat, row } })
+  try {
+    expect(w.get('.card-title + [data-testid="subagent-count"]').text()).toBe('[2]')
+    herdrState.value = { ...herdrState.value, panes: [{ ...chat, subagents: [child] }] }
+    await w.vm.$nextTick()
+    expect(w.find('[data-testid="subagent-count"]').exists()).toBe(false)
   } finally { w.unmount() }
 })

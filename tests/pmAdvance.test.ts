@@ -2,6 +2,7 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
+import { reporterArg, reportSubagents } from './fixtures/launchLine'
 import { execFileSync } from 'node:child_process'
 import { DONE_CMD, READ_SEP, chainState, dueText, parseRead, proofsOf, runsNow, signalEvent, signalKept, type SignalRead } from '../shared/pm/advance'
 import { SIGNAL_READ_SCRIPT } from '../server/utils/pmAdvance'
@@ -588,11 +589,12 @@ describe('advanceTick (store and a fake herdr-core)', () => {
       expect(pr).toContain('feature/CO-1-fix')
       expect(pr).not.toContain('task/CO-1')
 
+      reportSubagents()
       await tick(deps)
       task = (await store.task(t.id))!
       const started = calls.find(([m]) => m === 'terminal.run')![1]
       expect(started).toMatchObject({ cwd: '/w', labels: { 'wherdr.role': 'reviewer', 'wherdr.task': t.id }, env: { DISABLE_AUTOUPDATER: '1' } })
-      expect(started.line).toContain(`exec claude '--add-dir' '${shortTmps('/w')[0]}' '--model' 'opus' 'Read /h/.wherdr/pm/tasks/CO-1/review.md and follow it.'`)
+      expect(started.line).toContain(`exec claude ${reporterArg} '--add-dir' '${shortTmps('/w')[0]}' '--model' 'opus' 'Read /h/.wherdr/pm/tasks/CO-1/review.md and follow it.'`)
       expect(task.run).not.toBe('r1')
       expect(task.step!.told).toBe(task.step!.since)
       await tick(deps) // nothing new: told once

@@ -4,6 +4,7 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { reporterArg, reportSubagents } from './fixtures/launchLine'
 import type { Quotas } from '../shared/types'
 import { createPmStore } from '../server/utils/pmStore'
 import { alfredView, answerProposal, coordinatorsView, issueToken, runCommand, setCoordinatorAgent, startCoordinator, takeUpdateNotice, userMessageTo } from '../server/utils/pmCoordinator'
@@ -888,8 +889,10 @@ describe('role files', () => {
     await startCoordinator(deps, 'CO', { program: 'omp' }, urls, ['A task was reported'])
     expect(line()).toMatch(new RegExp(`exec 'omp' '--tools' '${OMP_COORDINATOR_TOOLS}' '--add-dir' '/src/co' '--append-system-prompt' '[^']*coordinator, not a worker[^']*' '[^]*A task was reported[^]*'$`))
     expect(line()).not.toContain('--continue')
+    reportSubagents()
     await startCoordinator(deps, 'CO', { resume: true }, urls)
-    expect(line()).toMatch(new RegExp(`exec 'omp' '--tools' '${OMP_COORDINATOR_TOOLS}' '--add-dir' '/src/co' '--append-system-prompt' '[^']*coordinator, not a worker[^']*' '--resume=/h/.omp/agent/sessions/x/CO.jsonl'$`))
+    expect(line()).toContain(`exec 'omp' ${reporterArg} '--tools'`)
+    expect(line()).toMatch(new RegExp(`'--tools' '${OMP_COORDINATOR_TOOLS}' '--add-dir' '/src/co' '--append-system-prompt' '[^']*coordinator, not a worker[^']*' '--resume=/h/.omp/agent/sessions/x/CO.jsonl'$`))
   })
 
   it('a Copilot coordinator takes its first message with -i, and resumes its folder\'s newest session by id (none: a new one)', async () => {

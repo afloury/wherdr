@@ -86,6 +86,7 @@ onUnmounted(() => clearInterval(timer))
       <b class="alfred-name" data-testid="alfred-name">{{ name }}</b>
       <UIcon v-if="!alfredPane" name="i-lucide-play" class="alfred-go" />
     </button>
+    <SubagentCount v-if="alfredPane" :panes="[alfredPane]" :title="name" />
   </div>
   </UContextMenu>
   </div>
@@ -124,6 +125,10 @@ onUnmounted(() => clearInterval(timer))
 .alfred-card::before { content: ''; position: absolute; z-index: 1; left: -1px; top: -1px; bottom: -1px; width: 2px; background: transparent; }
 .alfred-card.sel::before { background: var(--accent); }
 .alfred { display: flex; align-items: stretch; }
+/* The count is an independent target; the rest of the card still opens Alfred. */
+.alfred:has(.subagent-count) .alfred-open { flex: 0 1 auto; padding-right: 0; }
+.alfred-open::after { content: ''; position: absolute; inset: 0; }
+.alfred :deep(.subagent-count) { display: grid; place-items: center; min-width: 44px; overflow: hidden; }
 .alfred-open { display: flex; flex: 1; align-items: center; gap: 8px; min-width: 0; min-height: 30px; padding: 4px 10px 4px 12px; color: var(--text); text-align: left; cursor: pointer; }
 /* Touch: the row stays a 44 px target. */
 @media (pointer: coarse) { .alfred-open { min-height: 44px; } }
@@ -139,7 +144,7 @@ onUnmounted(() => clearInterval(timer))
 .alfred-mark-emblem { width: 13px; }
 .alfred-name { flex: 0 1 auto; margin-right: auto; min-width: 0; overflow: hidden; font: 600 13.5px/1.25 var(--display); text-overflow: ellipsis; white-space: nowrap; }
 .alfred-card:not(.on) .alfred-name { color: var(--text-2); }
-.alfred-card.sel .alfred-name { color: var(--accent); }
+.alfred-card.sel .alfred-name, .alfred-card.sel :deep(.subagent-count) { color: var(--accent); }
 .alfred-go { flex: none; width: 14px; height: 14px; color: var(--text-2); }
 .alfred-error { margin: -14px 0 14px; }
 .alfred-note { margin: 0 2px 14px; color: var(--text-2); font-size: 14px; }

@@ -4,6 +4,7 @@
 // Read on open and every 30 s while it shows on a visible page.
 import type { UsageDetail, UsageLine, UsageTotal } from '#shared/pm/usage'
 import { gb } from '#shared/pm/memory'
+import { showSubagents } from '~/composables/useSubagents'
 
 const props = defineProps<{ project: string, name: string }>()
 const open = defineModel<boolean>('open', { default: false })
@@ -57,6 +58,21 @@ const seenAt = (at: number) => new Date(at).toDateString() === new Date().toDate
   : new Date(at).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
 const offline = (l: UsageLine) => (l.seen ? tl(`Offline, last seen ${seenAt(l.seen)}`) : tl('Offline'))
 const figure = (u: UsageLine | UsageTotal) => (u.mb !== undefined ? gb(u.mb) : u.offline ? '' : '–')
+
+// Counts follow the live terminals, never the memory snapshot or processes left running.
+function linePanes(l: UsageLine) {
+  if (!l.task) {
+    const coordinator = projectCoordinators.value.find(c => c.project === props.project)
+    const own = coordinator && coordinatorPane(coordinator)
+    return own ? [own] : []
+  }
+  if (!l.role) return []
+  return herdrState.value.panes.filter((p) => {
+    if (p.task !== l.task || p.role !== l.role) return false
+    const label = machineInfo(p.machine)?.label
+    return !label || label === l.machine
+  })
+}
 </script>
 
 <template>
@@ -77,10 +93,11 @@ const figure = (u: UsageLine | UsageTotal) => (u.mb !== undefined ? gb(u.mb) : u
             <ProjectBadge :text="badge(task).text" :color="badge(task).color" /><span>{{ lines.find(l => l.title)?.title }}</span>
           </button>
           <p v-for="(l, i) in lines" :key="i" class="usage-row" :class="{ own: !task }" data-testid="usage-line">
-            <span>{{ who(l) }} <small>{{ l.machine }}<template v-if="l.offline"> · {{ offline(l) }}</template></small></span>
+            <span>{{ who(l) }} <SubagentCount v-if="showSubagents && !l.offline" :panes="linePanes(l)" :title="task ? badge(task).text : name" /> <small>{{ l.machine }}<template v-if="l.offline"> · {{ offline(l) }}</template></small></span>
             <b>{{ figure(l) }}</b>
           </p>
         </div>
+        <p v-if="showSubagents" class="usage-note">{{ tl('Memory includes sub-agents running in the same process; no share is estimated for them.') }}</p>
         <section v-if="detail.apart.length" class="usage-apart" data-testid="usage-apart">
           <h3>{{ tl('Running on its own') }}</h3>
           <p class="usage-note">{{ tl('Started by one of these agents, not in the total.') }}</p>
@@ -106,6 +123,8 @@ const figure = (u: UsageLine | UsageTotal) => (u.mb !== undefined ? gb(u.mb) : u
 .usage-task > span:last-child { min-width: 0; overflow-wrap: anywhere; }
 .usage-task:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
 .usage-group .usage-row:not(.own) { color: var(--text-2); }
+.usage-row:has(.subagent-count) { padding-block: 0; }
+.usage-row :deep(.subagent-count) { display: inline-block; line-height: 44px; }
 .usage-apart { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 10px; }
 .usage-apart h3 { margin: 0; color: var(--muted); font: 600 11px/1.6 var(--mono); letter-spacing: .08em; text-transform: uppercase; }
 .usage-note { margin: 2px 0 6px; color: var(--text-2); font-size: 14px; }

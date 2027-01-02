@@ -3,6 +3,7 @@ import { mockNuxtImport, mountSuspended, registerEndpoint } from '@nuxt/test-uti
 import { getQuery, getRequestHeader, readBody, sendNoContent, setResponseHeader } from 'h3'
 import BoardView from '~/components/BoardView.vue'
 import { desk, herdrState, listDocked } from '~/composables/useHerdr'
+import { showSubagents } from '~/composables/useSubagents'
 import { answerConfirm, confirmState, menuState } from '~/composables/useUi'
 import { boardColumns, cardOf, type Board } from '#shared/pm/board'
 import { boardTagPart, summaryOf } from '#shared/pm/boardSummary'
@@ -675,4 +676,23 @@ it('a board read sent before a delete never brings the deleted task back', async
   await vi.waitFor(() => expect(heldAnswered).toBe(true))
   await new Promise(r => setTimeout(r, 50))
   expect(card(w, 'VIB-1').exists()).toBe(false)
+})
+
+it('totals live panes by stored task id, not just the current holder or the renamed key', async () => {
+  showSubagents.value = true
+  const previous = herdrState.value
+  const report = { task: 'CO-1', subagents: [{ id: 'a', name: 'Styles', startedAt: 1, running: true }] }
+  board.cards[1]!.shown = 'AC-1'
+  const worker = { ...pane('host-a/t2', 'working'), ...report }
+  const reviewer = { ...pane('host-a/t3', 'working'), ...report }
+  herdrState.value = { ...previous, panes: [worker, reviewer] }
+  try {
+    const w = await mount()
+    const count = '[data-testid="project-badge"] + [data-testid="subagent-count"]'
+    expect(card(w, 'CO-1').get(count).text()).toBe('[2]')
+    expect(card(w, 'VIB-1').find('[data-testid="subagent-count"]').exists()).toBe(false)
+    herdrState.value = { ...previous, panes: [worker] }
+    await nextTick()
+    expect(card(w, 'CO-1').find('[data-testid="subagent-count"]').exists()).toBe(false)
+  } finally { showSubagents.value = false; herdrState.value = previous }
 })

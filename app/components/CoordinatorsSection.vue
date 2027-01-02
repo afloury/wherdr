@@ -308,6 +308,7 @@ onUnmounted(() => clearInterval(timer))
           <small v-if="notice(c)" class="coord-notice" data-testid="coordinator-notice">{{ notice(c) }}</small>
         </button>
         </UContextMenu>
+        <SubagentCount v-if="renaming !== c.project && coordinatorPane(c)" :panes="[coordinatorPane(c)!]" :title="coordinatorName(c)" />
         <button
           v-if="usageOf(c) && renaming !== c.project" type="button" class="coord-usage" data-testid="coordinator-usage"
           :title="usageText(usageOf(c)!)" :aria-label="tl(`Memory of ${coordinatorName(c)}: ${usageText(usageOf(c)!)}`)" @click="openUsage(c)"
@@ -398,7 +399,7 @@ onUnmounted(() => clearInterval(timer))
 .coord-item::before { content: ''; position: absolute; z-index: 2; left: -1px; top: 0; bottom: 0; width: 2px; background: transparent; pointer-events: none; }
 .coord-item.sel { background: color-mix(in srgb, var(--accent) 9%, var(--bg-2)); }
 .coord-item.sel::before { background: var(--accent); }
-.coord-item.sel .coord-name { color: var(--accent); }
+.coord-item.sel .coord-name, .coord-item.sel .coord-line :deep(.subagent-count) { color: var(--accent); }
 /* Hover anywhere on the card lights it all; on a chip or a member row (they
    open something else) only that one changes. */
 @media (hover: hover) {
@@ -412,8 +413,13 @@ onUnmounted(() => clearInterval(timer))
 @media (pointer: coarse) { .coord-row { min-height: 44px; } }
 .coord-row:focus-visible { outline: none; }
 /* Beside the row's button, which cannot hold the link. */
-.coord-line { display: flex; align-items: center; }
+.coord-line { position: relative; display: flex; align-items: center; }
 .coord-line > .coord-row { flex: 1; min-width: 0; }
+/* Keep the count by the name and the rest of the line clickable, beneath its other actions. */
+.coord-line:has(.subagent-count) > .coord-row { position: static; flex: 0 1 auto; width: auto; padding-right: 0; }
+.coord-line:has(.subagent-count) > .coord-row::after { content: ''; position: absolute; inset: 0; }
+.coord-line :deep(.subagent-count) { display: grid; place-items: center; align-self: stretch; min-width: 44px; margin-right: auto; overflow: hidden; }
+.coord-usage, .coord-needs { position: relative; }
 /* As tall as the row, and clipping: "n need you"'s hit area stays in its own box, never over the
    row's button beside it nor above the card. */
 .coord-needs { flex: none; align-self: stretch; display: flex; align-items: center; overflow: hidden; padding: 0 10px 0 6px; }

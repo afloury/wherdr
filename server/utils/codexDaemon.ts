@@ -36,6 +36,10 @@ const replyKeys = new WeakMap<ChatItem, string>()
 export const codexDaemonReplyKey = (item: ChatItem) => replyKeys.get(item)
 const clean = (value: string | null | undefined) => (value || '').replace(/[\u0000-\u001f\u007f]/g, '').trim()
 
+export function codexStableName(pane: TranscriptPane) {
+  return codexPaneName(pane)?.replace(/^[\u2800-\u28ff\u25d0-\u25d3]\s*/, '') || null
+}
+
 export function codexPaneName(pane: TranscriptPane) {
   const title = clean(pane.title)
   const suffix = ` | ${path.basename(pane.cwd || '')}`
@@ -175,7 +179,7 @@ export function createCodexDaemonHistory({ rpc, now = Date.now }: { rpc: CodexRp
     options.signal?.throwIfAborted()
     // A spinner changing does not select a different thread. This only keeps
     // an already-established binding; initial lookup still requires an exact name.
-    const name = codexPaneName(pane)?.replace(/^[\u2800-\u28ff\u25d0-\u25d3]\s*/, '')
+    const name = codexStableName(pane)
     const identity = JSON.stringify([pane.cwd, pane.agentSession || null, pane.agentSession ? null : name])
     let pin = pins.get(pane.id)
     const sameBirth = pin && (pin.bornAt == null || pane.bornAt == null || pin.bornAt === pane.bornAt)

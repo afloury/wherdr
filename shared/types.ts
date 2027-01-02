@@ -142,7 +142,21 @@ export interface CoreDraft {
 // A send the server pasted, from its paste (`from`) to its end (`to`), ms.
 export interface PastedSpan { id: string, from: number, to: number }
 
+// A subagent of a pane's program. Ancestors that finished stay listed to hold the nesting, never counted.
+export interface Subagent {
+  id: string
+  parentId?: string
+  name: string
+  model?: string
+  activity?: string
+  startedAt: number // epoch ms
+  running: boolean
+}
+
 export interface Pane {
+  // Absent: no signal (hidden). null: a live session that cannot be told apart
+  // (shown as not available). []: known to be none (hidden).
+  subagents?: Subagent[] | null
   coreAddress?: string // Authoritative hc address; interface IDs are presentation only.
   // w1:p1 (local) ou <machine>~w1:p1 (distant, see shared/ids.ts).
   id: string

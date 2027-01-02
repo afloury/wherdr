@@ -23,6 +23,8 @@ import { coreCall } from './core'
 import { createCodexDaemonHistory } from './codexDaemon'
 import { createCodexDaemonRpc } from './codexDaemonRpc'
 import { createCorePreviews } from './corePreview'
+import { createCoreSubagents } from './coreSubagents'
+import { subagentsEnabled } from './subagentsEnabled'
 import { paneTag } from '../../shared/alertAbout'
 import { agentNotificationTitle, pushSend } from './push'
 import { machineOfPane } from './machines'
@@ -54,6 +56,11 @@ const corePreviews = () => coreSubtitles ||= createCorePreviews({
   reply: p => coreTranscriptsOf().latestReply(p),
   read: async address => (await hcCall<{ text?: string }>('terminal.read', { terminal: address }, 4000)).text || '',
   viewed: isViewed,
+  wake: () => scheduleCorePoll(),
+})
+const coreSubagents = createCoreSubagents({
+  terminal: address => coreSession?.get(address),
+  call: hcCall,
   wake: () => scheduleCorePoll(),
 })
 export const transcripts = {
@@ -230,6 +237,7 @@ export async function poll() {
   void coreTranscriptsOf().observe(state.panes)
   corePreviews().apply(state.panes)
   paneModels.apply(state.panes)
+  coreSubagents.apply(state, subagentsEnabled())
   // A task's question or permission gone from its agent leaves Tasks to review without the engine's pass (pmMechanic.ts).
   if (state.ok !== false) { const panes = state.panes.filter(reachable); void import('./pmMechanic').then(m => m.clearGoneWaits(pmStore(), panes)).catch(() => {}) }
   const changed = frames.next(state)

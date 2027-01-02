@@ -356,7 +356,8 @@ const quote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`
 // Copilot: --session-id both sets a new session's id and takes it up again,
 // --yolo (tools, paths and URLs allowed), its first message with -i (stays
 // interactive) and its task's folder with --add-dir (dirArgs).
-export function agentLine(agent: string | AgentRef & { effort?: string }, model: string, instructions: string, session?: { id: string, resume?: string | true }, then?: string, dirs: string[] = [], extra: string[] = []) {
+// launch receives the complete command prefix including any named wrapper's fixed arguments.
+export function agentLine(agent: string | AgentRef & { effort?: string }, model: string, instructions: string, session?: { id: string, resume?: string | true }, then?: string, dirs: string[] = [], extra: string[] = [], launch?: (program: string, prefix: string) => string) {
   const { program, command, effort } = typeof agent === 'string' ? { program: agent, command: undefined, effort: undefined } : agent
   const own = (program === 'claude' || geminiLike(program)) && session ? (session.resume ? ['--resume', session.id] : ['--session-id', session.id])
     : program === 'codex' && session?.resume ? ['resume', session.id]
@@ -366,7 +367,9 @@ export function agentLine(agent: string | AgentRef & { effort?: string }, model:
   const said = !session?.resume || !own.length ? [`Read ${instructions} and follow it.${then ? ` ${then}` : ''}`] : session.resume === true ? [] : [session.resume]
   const first = said.length && FIRST_FLAG[program] ? [FIRST_FLAG[program], ...said] : said
   const [exe, ...options] = command ? commandWords(command) : [program]
-  return ['exec', exe!, ...options, ...(program === 'codex' ? CODEX_NO_UPDATE : geminiLike(program) ? GEMINI_OPTS : program === 'kilo' ? ['--auto'] : program === 'copilot' ? ['--yolo'] : []), ...dirArgs(program, geminiLike(program) || program === 'copilot' ? outsideDirs(instructions, dirs) : dirs), ...extra, '--model', model, ...effortArgs(program, effort), ...own, ...first].map((s, i) => (i < 2 ? s : quote(s))).join(' ')
+  const prefix = options.length ? `${exe} ${options.map(quote).join(' ')}` : exe!
+  const args = [...(program === 'codex' ? CODEX_NO_UPDATE : geminiLike(program) ? GEMINI_OPTS : program === 'kilo' ? ['--auto'] : program === 'copilot' ? ['--yolo'] : []), ...dirArgs(program, geminiLike(program) || program === 'copilot' ? outsideDirs(instructions, dirs) : dirs), ...extra, '--model', model, ...effortArgs(program, effort), ...own, ...first]
+  return `${launch ? launch(program, prefix) : `exec ${prefix}`} ${args.map(quote).join(' ')}`
 }
 
 const FIRST_FLAG: Record<string, string> = { opencode: '--prompt', kilo: '--prompt', gemini: '--prompt-interactive', qwen: '--prompt-interactive', copilot: '-i' }

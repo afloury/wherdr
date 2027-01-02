@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { reporterArg, reportSubagents } from './fixtures/launchLine'
 import { CoreError } from '../server/utils/core'
 import { coreAddMachine, coreForgetMachine, coreRenameMachine, coreStatus, coreCreate, sendFirstMessage, sendAfterDialog, coreIsGit, coreListDirs, homeOf, type CoreAdminDeps } from '../server/utils/coreCreate'
 import type { MachineInfo, Pane, Workspace } from '../shared/types'
@@ -215,6 +216,12 @@ describe('core creation', () => {
 describe('resume and first message', () => {
   const idle = (extra: object = {}) => (method: string) => method === 'terminal.run' ? { address: 't3' }
     : method === 'terminal.get' ? { state: 'live', status: { app: 'x', state: 'idle' } } : method === 'terminal.read' ? { text: '> ' } : extra
+  it('adds the Claude plugin before the resume argument when reporting is enabled', async () => {
+    reportSubagents()
+    const t = setup(() => ({ address: 't3' }))
+    await coreCreate(t.deps, { kind: 'claude', cwd: '/home/u', resume: true })
+    expect(t.runs()[0]![1].line).toContain(`exec claude ${reporterArg} --continue`)
+  })
   it('resumes through the CLI argv, only for the agents that have one and only when asked', async () => {
     let t = setup(() => ({ address: 't3' }))
     await coreCreate(t.deps, { kind: 'claude', cwd: '/home/u', resume: true })
