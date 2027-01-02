@@ -16,6 +16,7 @@ import { notificationAllowed } from './notificationRules'
 import { pushSend } from './push'
 import { reviveWorker } from './pmRelease'
 import { noteFix } from '../../shared/pm/selfFix'
+import { sameTurn } from '../../shared/pm/move'
 import { showIds, shownTaskId } from '../../shared/pm/projectKey'
 import { killTerminal } from './pmProcs'
 
@@ -33,36 +34,51 @@ const agentOf = (task: Task, plan: PlannedStep[], runs: Run[], s: Stall) => {
   return role === 'worker' || role === 'reviewer' ? taskRun(runs.filter(r => r.state !== 'ended' && r.terminal), task, role) : undefined
 }
 
+// A change made on the task as it is now, while it is still at the turn `read` was (sameTurn): what was
+// recorded during a wait stays. Null, nothing written: it moved on (a Stop, another step), the next pass reads it again.
+export const writeTurn = (store: Pick<PmStore, 'updateTask'>, read: Task, change: (t: Task) => Task | null, text?: string) =>
+  store.updateTask(read.id, x => (sameTurn(x, read) ? change(x) : null), text ? { by: 'engine', text } : undefined)
+
+// What a stall is read from, beside the turn: a word to its agent meanwhile (backToWork) starts it again.
+const stallFacts = (t: Task) => JSON.stringify([t.idle, t.ci, t.mech, t.stall, t.stalls])
+
+// Null: the task moved on meanwhile, nothing more is done from this copy.
 export async function noteStall(deps: PmLaunchDeps, task: Task, plan: PlannedStep[], runs: Run[], worktree: string,
-  sh: ReturnType<typeof actionShell>, now: number, notify: StallNotify = pushNotify): Promise<Task> {
+  sh: ReturnType<typeof actionShell>, now: number, notify: StallNotify = pushNotify): Promise<Task | null> {
   const { store } = deps
+  const write = (change: Partial<Task>, text?: string) => writeTurn(store, task, x => (stallFacts(x) === stallFacts(task) ? { ...x, ...change } : null), text)
   const s = stallOf(task, plan, now)
-  if (!s) {
-    if (!task.stall) return task
-    return store.logTask({ ...task, stall: undefined }, 'engine', `stall over: ${task.stall.reason}`)
-  }
+  if (!s) return task.stall ? write({ stall: undefined }, `stall over: ${task.stall.reason}`) : task
   const moves = stallMoves(task, s, now)
   const tests = async (st: Stall) => st.cause.startsWith('red:') ? failingTests((await sh(SCRIPT.failedLog, [worktree, st.cause.slice(4)]).catch(() => null))?.out ?? '') : []
   const seen = task.stalls?.[s.cause] ?? { since: s.since }
   // Noted before anything is sent: one nudge and one hand-over per cause, whatever fails.
   const keep = Object.entries({ ...task.stalls, [s.cause]: { ...seen, ...(moves.nudge ? { nudged: now } : {}), ...(moves.restart ? { restarted: now } : {}), ...(moves.handle ? { handled: now } : {}) } }).slice(-10)
   const tried = moves.nudge ? 'a nudge of the agent' : moves.restart ? 'a restart of the agent' : undefined
-  const next = { ...task, stall: s, stalls: Object.fromEntries(keep), selfFix: noteFix(task, 'stall', now, tried) }
-  if (task.stall?.cause === s.cause && !moves.nudge && !moves.restart && !moves.handle) return task.stall.since === s.since ? task : store.saveTask(next)
-  let out = task.stall?.cause === s.cause ? await store.saveTask(next) : await store.logTask(next, 'engine', `stalled: ${s.reason}`)
-  if (moves.nudge) {
+  const next = { stall: s, stalls: Object.fromEntries(keep), selfFix: noteFix(task, 'stall', now, tried) }
+  const known = task.stall?.cause === s.cause
+  if (known && !moves.nudge && !moves.restart && !moves.handle && task.stall!.since === s.since) return task
+  let out = await write(next, known ? undefined : `stalled: ${s.reason}`)
+  // What was sent is only a log line, on the task as it is now.
+  const sentLine = async (read: Task, text: string) => {
+    const t = await store.updateTask(task.id, x => x, { by: 'engine', text })
+    return t && sameTurn(t, read) ? t : null
+  }
+  if (out && moves.nudge) {
     const agent = agentOf(task, plan, runs, s)
     const failing = await tests(s)
     const sent = agent && await deps.call('terminal.send', { terminal: agent.terminal, text: showIds(await store.projects(), nudgeText(s, failing)) }, 30000).then(() => true, () => false)
-    out = await store.logTask(out, 'engine', sent
+    out = await sentLine(out, sent
       ? `nudged the ${agent.role}${failing.length ? ` with the failing tests: ${failing.join('; ')}` : ''}`
       : 'could not nudge the agent: its terminal is gone')
   }
-  if (moves.restart) out = await restart(deps, out, plan, agentOf(task, plan, runs, s), s, () => tests(s))
-  if (moves.handle) {
-    out = await store.logTask(out, 'engine', `still stalled after 30 min: in Tasks to handle (${s.reason})`)
+  if (out && moves.restart) out = await restart(deps, out, plan, agentOf(task, plan, runs, s), s, () => tests(s))
+  if (out && moves.handle) {
+    // Not once its agent was sent back to work meanwhile: the hand-over noted above is gone (backToWork).
+    out = await writeTurn(store, out, x => (x.stalls?.[s.cause]?.handled === now ? x : null), `still stalled after 30 min: in Tasks to handle (${s.reason})`)
+    if (!out) return null
     const n = await notify(out, s, shownTaskId(await store.projects(), out.id)).catch(() => 0)
-    out = await store.logTask(out, 'engine', n ? `notified the user (${n} device${n > 1 ? 's' : ''})` : 'no notification sent (none allowed or no device)')
+    out = await sentLine(out, n ? `notified the user (${n} device${n > 1 ? 's' : ''})` : 'no notification sent (none allowed or no device)')
   }
   return out
 }
@@ -70,8 +86,8 @@ export async function noteStall(deps: PmLaunchDeps, task: Task, plan: PlannedSte
 // Still stalled after its nudge: the agent is ended and started again. A red
 // CI's worker starts again in its worktree with the nudge; the holder of an
 // idle step is told its step again by the next advance pass (pmAdvance.ts),
-// which starts a new one.
-async function restart(deps: PmLaunchDeps, task: Task, plan: PlannedStep[], agent: Run | undefined, s: Stall, tests: () => Promise<string[]>): Promise<Task> {
+// which starts a new one. Null: the task moved on meanwhile (stopped: never started again).
+async function restart(deps: PmLaunchDeps, task: Task, plan: PlannedStep[], agent: Run | undefined, s: Stall, tests: () => Promise<string[]>): Promise<Task | null> {
   const { store } = deps
   if (agent) {
     if (agent.terminal) await killTerminal(deps, agent.terminal).catch(() => {})
@@ -79,11 +95,13 @@ async function restart(deps: PmLaunchDeps, task: Task, plan: PlannedStep[], agen
   }
   const role = agent?.role ?? (s.cause.startsWith('red:') ? 'worker' : plan[task.step!.at]?.holder)
   if (s.cause.startsWith('red:')) {
-    const t = await reviveWorker(deps, task.id, 'restarted: stalled after its nudge', nudgeText(s, await tests()))
-    return t ?? store.logTask((await store.task(task.id))!, 'engine', 'could not restart the worker now: no room, tried again later')
+    const text = nudgeText(s, await tests()), fresh = await store.task(task.id)
+    if (!fresh || !sameTurn(fresh, task)) return null
+    const t = await reviveWorker(deps, task.id, 'restarted: stalled after its nudge', text)
+    return t ?? store.updateTask(task.id, x => x, { by: 'engine', text: 'could not restart the worker now: no room, tried again later' })
   }
   const { told: _, ...step } = task.step!
-  return store.logTask({ ...task, step }, 'engine', `restarted the ${role}: still stalled 10 min after its nudge`)
+  return writeTurn(store, task, x => ({ ...x, step }), `restarted the ${role}: still stalled 10 min after its nudge`)
 }
 
 // The task's agent is back to work (pm/blocked.ts backToWork): saved, with a

@@ -55,6 +55,8 @@ const pushNotify: Notify = (task, n, shown, again) => pushSend({
   tag: `pm-needs-human-${task.id}`, url: `/#/board?task=${encodeURIComponent(task.id)}`,
 })
 
+const isOver = (t: Task) => !!(t.step?.done || t.stopped || t.archived || !needsHumanOpen(t))
+
 // The pushes due: noted on the task before sending, so a failure never repeats one.
 // Whether it went is noted too: its agent's finish and the grouped push give way to it only then.
 // One that is done, stopped or archived, or whose step moved on, is over.
@@ -63,13 +65,17 @@ export async function needsHumanTick(store: PmStore, now = Date.now(), notify: N
   for (const task of await store.tasks()) {
     const n = task.needsHuman
     if (!n) continue
-    if (task.step?.done || task.stopped || task.archived || !needsHumanOpen(task)) { await store.logTask({ ...task, needsHuman: undefined }, 'engine', `needs a person: over (${n.kind})`); continue }
+    // Written on the task as it is now, while its ask is still this one: the engine may have recorded a report meanwhile.
+    // Its pushes too: two passes at once (the timer, a worker's report) never both send the same one.
+    const note = (needsHuman: Task['needsHuman'], text?: string) =>
+      store.updateTask(task.id, t => (t.needsHuman?.at === n.at && t.needsHuman.pushed === n.pushed && isOver(t) === !needsHuman ? { ...t, needsHuman } : null), text ? { by: 'engine', text } : undefined)
+    if (isOver(task)) { await note(undefined, `needs a person: over (${n.kind})`); continue }
     // Its finish gives way for the turn that said it, never a later one (also after a restart).
     if (n.told) handedOver(task.id, n.at)
     if (!needsHumanDue(n, now)) continue
     const allowed = await allow(task).catch(() => false)
-    await store.saveTask({ ...task, needsHuman: { ...n, pushed: n.pushed + 1, ...(allowed ? { told: true as const } : {}) } })
-    if (!allowed) continue
+    const noted = await note({ ...n, pushed: n.pushed + 1, ...(allowed ? { told: true as const } : {}) })
+    if (!noted || !allowed) continue
     if (await notify(task, n, shownTaskId(projects, task.id), n.pushed > 0).catch(() => 0)) { dropFinishes(task.id, n.at); handedOver(task.id, n.at) }
     // No device reached: told only if an earlier one did.
     else if (!n.told) await store.updateTask(task.id, t => t.needsHuman?.at === n.at ? { ...t, needsHuman: { ...t.needsHuman, told: undefined } } : null)
