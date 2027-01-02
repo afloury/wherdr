@@ -313,7 +313,7 @@ onBeforeUnmount(() => { headerSize?.disconnect(); headerKids?.disconnect() })
     </div>
     <div v-else-if="data" class="board-lanes">
       <section v-for="l in lanes" :key="l.id" class="board-lane" :class="{ mine: l.id === 'your-turn' }" :data-lane="l.id" data-testid="board-lane">
-        <h2 class="mono-label">{{ laneLabel(l.id) }} <span>{{ l.cards.length }}</span></h2>
+        <h2 class="mono-label">{{ laneLabel(l.id) }} <span v-if="showCardCount(l.cards.length)">{{ l.cards.length }}</span></h2>
         <div v-for="c in laneCards(l)" :key="c.id" class="board-card-wrap" :class="{ 'has-menu': menuOf(c).length > 1 }" @pointerenter="arm(c.id)" @focusin="arm(c.id, $event)">
         <FeatureCard v-if="c.kind === 'feature'" :card="c" :view="featureOf(c)" @open="show" />
         <component :is="menuShell(c.id)" v-else :disabled="sheetMenus" :items="cardMenu.dropdown(() => menuOf(c))" :press-open-delay="700" :ui="{ content: 'hw-dropdown' }" @update:open="cardMenu.opened">

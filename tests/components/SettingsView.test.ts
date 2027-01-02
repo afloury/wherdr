@@ -12,7 +12,7 @@ import ShortcutsReference from '~/components/ShortcutsReference.vue'
 import { shortcutBindings, shortcutKbds } from '~/composables/useShortcuts'
 import { customThemes } from '~/composables/useTheme'
 import { themeById } from '~/utils/themes'
-import { coarse, defaultViewMode, desk, encryptedText, reducedMotion, sidePanelRoom, smoothTouchScrolling, typewriterSpeed } from '~/composables/useHerdr'
+import { coarse, compactCounts, defaultViewMode, desk, encryptedText, reducedMotion, sidePanelRoom, smoothTouchScrolling, typewriterSpeed } from '~/composables/useHerdr'
 import { settingsSync } from '~/composables/useSyncedSettings'
 
 const global = { stubs: { UTooltip: { template: '<span><slot /></span>' } } }
@@ -26,6 +26,7 @@ afterEach(async () => {
   desk.value = original.desk
   sidePanelRoom.value = false
   coarse.value = original.coarse
+  compactCounts.value = false
   defaultViewMode.value = original.mode
   encryptedText.value = original.encrypted
   reducedMotion.value = original.motion
@@ -341,6 +342,17 @@ it('points at a target: opens its tab, highlights it until a click, and says so 
     expect(w.get('#ui-target-note').text()).toBe('Pointing to Typewriter')
     document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }))
     expect(el.classes()).not.toContain('ui-halo')
+  } finally { w.unmount() }
+})
+
+it('Appearance: Compact counts starts off and can be switched on under Home screen', async () => {
+  const w = await mountSuspended(SettingsView, { route: '/settings?section=appearance', global })
+  try {
+    const toggle = w.get('[data-ui-target="appearance.home-screen"] [data-testid="compact-counts-toggle"]')
+    expect(compactCounts.value).toBe(false)
+    expect(toggle.attributes('aria-checked')).toBe('false')
+    await toggle.trigger('click')
+    expect(compactCounts.value).toBe(true)
   } finally { w.unmount() }
 })
 

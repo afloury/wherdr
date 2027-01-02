@@ -30,6 +30,37 @@ const shot = (page: import('@playwright/test').Page, name: string) => page.scree
 // Every screenshot of the task loaded (the demo's own made-up images).
 const shotsLoaded = (page: import('@playwright/test').Page) => expect.poll(() => page.getByTestId('shot').locator('img').evaluateAll(imgs => imgs.length > 0 && imgs.every(i => (i as HTMLImageElement).naturalWidth > 0))).toBe(true)
 
+test('demo: Home grouped by project draws a line down each project', async ({ page }) => {
+  await page.goto(base)
+  await page.getByTestId('home-group-by').click()
+  await page.getByRole('menuitemcheckbox', { name: 'Project', exact: true }).click()
+  await expect(page.getByTestId('home-group-by')).toHaveText('Group by: Project')
+  const groups = page.getByTestId('agent-subgroup')
+  await expect(groups.locator('h4').first()).toBeVisible()
+  const measured = await groups.evaluateAll(els => els.map((el) => {
+    const box = el.getBoundingClientRect()
+    const line = getComputedStyle(el.querySelector('h3')!, '::before')
+    const badge = el.querySelector('.card .project-badge')
+    return {
+      line: [line.top, line.left, line.width],
+      spans: Math.abs(parseFloat(line.height) - box.height) < 0.5,
+      reachesLastList: Math.abs([...el.querySelectorAll('.card-list')].at(-1)!.getBoundingClientRect().bottom - box.bottom) < 0.5,
+      color: line.backgroundColor,
+      badgeColor: badge && getComputedStyle(badge).borderTopColor,
+      insets: [...el.querySelectorAll('h3, h4, .card-list')].map(c => Math.round(c.getBoundingClientRect().left - box.left)),
+    }
+  }))
+  for (const g of measured) {
+    expect(g.line).toEqual(['0px', '0px', '2px'])
+    expect(g.spans).toBe(true)
+    expect(g.reachesLastList).toBe(true)
+    if (g.badgeColor) expect(g.color).toBe(g.badgeColor)
+    expect(new Set(g.insets)).toEqual(new Set([10]))
+  }
+  expect(await page.locator('#home .scroll').evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0)
+  await shot(page, 'home-projects')
+})
+
 test('demo: home, board, task sheet, Tasks to review and Notes', async ({ page }) => {
   const errors: string[] = []
   page.on('pageerror', e => errors.push(e.message))

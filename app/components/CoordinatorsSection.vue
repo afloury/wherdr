@@ -271,7 +271,7 @@ onUnmounted(() => clearInterval(timer))
   <section v-if="rows.length" class="agent-group coord-list" data-testid="coordinators">
     <h2 class="group-title coord-title">
       <span>{{ projectFocus && rows.length === 1 ? tl('Coordinator') : tl('Coordinators', 'Coordinateurs') }}</span>
-      <span class="count" data-testid="coordinators-count">{{ coordinatorsShow === 'all' ? rows.length : tl(`${visible.length} of ${rows.length}`) }}</span>
+      <span v-if="coordinatorsShow !== 'all' || showCardCount(rows.length)" class="count" data-testid="coordinators-count">{{ coordinatorsShow === 'all' ? rows.length : tl(`${visible.length} of ${rows.length}`) }}</span>
       <UDropdownMenu :items="showItems" :content="{ align: 'end' }" :ui="{ content: 'hw-dropdown fit' }">
         <UButton :label="`${tl('Show')}: ${SHOW[coordinatorsShow].label}`" trailing-icon="i-lucide-chevron-down" color="neutral" variant="ghost" size="xs" class="coord-show" data-testid="coordinators-show" />
         <template #item-label="{ item }"><UTooltip :text="item.tip" :content="{ side: 'right' }"><span class="pick-option">{{ item.label }}</span></UTooltip></template>

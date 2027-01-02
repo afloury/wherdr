@@ -13,6 +13,7 @@ export const shortPath = (p: string | null | undefined) => (p || '').replace(/^\
 // Path displayed right to left (the end is visible): LTR marks around it.
 export const ltr = (s: string) => `‎${s}‎`
 export const hasChat = (p: Pane | null | undefined) => hasTranscript(p?.agent)
+export const showCardCount = (count: number) => !compactCounts.value || count >= 2
 
 export function paneTitle(p: Pane): string {
   return sharedPaneTitle(p, herdrState.value.workspaces.find(w => w.id === p.workspace)?.label)

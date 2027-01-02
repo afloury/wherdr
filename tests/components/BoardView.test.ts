@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { mockNuxtImport, mountSuspended, registerEndpoint } from '@nuxt/test-utils/runtime'
 import { getQuery, getRequestHeader, readBody, sendNoContent, setResponseHeader } from 'h3'
 import BoardView from '~/components/BoardView.vue'
-import { desk, herdrState, listDocked } from '~/composables/useHerdr'
+import { compactCounts, desk, herdrState, listDocked } from '~/composables/useHerdr'
 import { answerConfirm, confirmState, menuState } from '~/composables/useUi'
 import { boardColumns, cardOf, type Board } from '#shared/pm/board'
 import { boardTagPart, summaryOf } from '#shared/pm/boardSummary'
@@ -156,6 +156,14 @@ it('shows the columns of a template without review, and of all projects', async 
   expect(lanes(w)).toEqual(['your-turn', 'todo', 'working', 'done'])
   expect(w.find('[data-testid="alfred"]').exists()).toBe(false) // no bar above the columns
   expect(w.find('[data-testid="coordinator-button"]').exists()).toBe(false) // All projects: no autopilot control
+  expect(w.find('[data-lane="working"] h2').text()).toMatch(/^Working\s*2$/)
+  expect(w.find('[data-lane="your-turn"] h2').text()).toMatch(/^Your turn\s*1$/)
+  try {
+    compactCounts.value = true
+    await nextTick()
+    expect(w.find('[data-lane="working"] h2').text()).toMatch(/^Working\s*2$/)
+    expect(w.find('[data-lane="your-turn"] h2').text()).toBe('Your turn')
+  } finally { compactCounts.value = false }
   await pick(w, 'board-project', 'VIB')
   expect(lanes(w)).toEqual(['your-turn', 'To do', 'Working', 'Done'])
   await vi.waitFor(() => expect(w.find('[data-testid="coordinator-button"]').exists()).toBe(true))

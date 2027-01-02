@@ -6,7 +6,7 @@ import { mockNuxtImport, mountSuspended, registerEndpoint } from '@nuxt/test-uti
 import { createError, readBody } from 'h3'
 import CoordinatorsSection from '~/components/CoordinatorsSection.vue'
 import { nextTick } from 'vue'
-import { appConfig, coarse, curPane, desk, herdrState } from '~/composables/useHerdr'
+import { appConfig, coarse, compactCounts, curPane, desk, herdrState } from '~/composables/useHerdr'
 import { alfred, coordinatorOrder, coordinators, coordinatorsShow, loadCoordinators, paneCoordinatorName, readCoordinatorsShow, stopWokenCoordinators } from '~/composables/useCoordinators'
 import { answerConfirm, confirmState, menuState } from '~/composables/useUi'
 import { reviewFilter, reviewOpen } from '~/composables/useReview'
@@ -592,6 +592,14 @@ it('Show: All, Active (running ones) or Working, coordinators and members, count
     expect(count()).toBe('0 of 1')
     await pick(0)
     expect(names()).toEqual(['co app'])
+    expect(count()).toBe('1')
     expect(readCoordinatorsShow()).toBe('all')
-  } finally { coordinatorsShow.value = 'all' }
+
+    compactCounts.value = true
+    await nextTick()
+    expect(w.find('[data-testid="coordinators-count"]').exists()).toBe(false)
+    await pick(1)
+    expect(show().text()).toBe('Show: Active')
+    expect(count()).toBe('0 of 1')
+  } finally { compactCounts.value = false; coordinatorsShow.value = 'all' }
 })

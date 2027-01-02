@@ -21,7 +21,7 @@ const model = computed({ get: () => current.value?.value, set: (id?: string) => 
           <i v-if="current.status" class="machine-bar-state" aria-hidden="true" />
           <i v-if="current.color" class="project-tab-color" :style="{ '--key-c': projectColorVar(current.color) }" aria-hidden="true" />
           <span class="truncate">{{ current.label }}</span>
-          <b class="machine-bar-picker-count" data-testid="option-count">{{ current.n }}</b>
+          <b v-if="showCardCount(current.n)" class="machine-bar-picker-count" data-testid="option-count">{{ current.n }}</b>
         </span>
       </template>
       <template #item-leading="{ item }">
@@ -30,7 +30,7 @@ const model = computed({ get: () => current.value?.value, set: (id?: string) => 
       </template>
       <template #item-label="{ item }">
         <span class="truncate" data-testid="option-label">{{ item.label }}</span>
-        <b class="machine-bar-picker-count" data-testid="option-count">{{ item.n }}</b>
+        <b v-if="showCardCount(item.n)" class="machine-bar-picker-count" data-testid="option-count">{{ item.n }}</b>
       </template>
     </USelect>
   </div>
