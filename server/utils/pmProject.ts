@@ -57,8 +57,9 @@ export async function projectView(store: PmStore, key: string) {
 }
 
 // { name?, base?, prefs? }: prefs (worker and reviewer agents) live in the workflow.
-// authorization: the request's; with a token (a coordinator, Alfred) the On state change command is refused.
+// authorization: the request's; some settings are the user's only, never with a token.
 export async function updateProject(store: PmStore, key: unknown, body: Record<string, unknown>, authorization?: unknown) {
+  if (body.rebuildableCleanupAfter !== undefined && bearer(authorization)) throw new HerdrError('forbidden', 'Only the user sets when rebuildable folders are removed, in the project\'s settings')
   if (body.releaseIdleMinutes !== undefined && bearer(authorization)) throw new HerdrError('forbidden', 'Only the user sets when idle agents are released, in the project\'s settings')
   if ((body.onStateChange !== undefined || body.follow === 'onStateChange') && bearer(authorization)) throw new HerdrError('forbidden', 'Only the user sets the On state change command, in the project\'s settings')
   if (body.stopWoken !== undefined && bearer(authorization)) throw new HerdrError('forbidden', 'Only the user sets whether a wake starts a stopped coordinator, in the project\'s settings')
@@ -70,11 +71,12 @@ export async function updateProject(store: PmStore, key: unknown, body: Record<s
   }
   const { update, errors } = cleanProjectUpdate(body)
   if (!update) throw new HerdrError('bad_input', errors.map(e => `${e.path}: ${e.message}`).join('; '))
+  const p = await store.project(key)
+  if (update.rebuildableCleanupAfter !== undefined && (p?.kind === 'workspace' || p?.git === false)) throw new HerdrError('refused', 'Only a repository project sets when rebuildable folders are removed')
   // Any other project has its own coordinator: the choice is in that one's autopilot.
-  if (update.stopWoken !== undefined && !(await store.project(key))?.workspace) throw new HerdrError('refused', 'Only a workspace\'s project chooses this here: set it in the project\'s coordinator autopilot')
+  if (update.stopWoken !== undefined && !p?.workspace) throw new HerdrError('refused', 'Only a workspace\'s project chooses this here: set it in the project\'s coordinator autopilot')
   // A member without a workflow of its own: its agents and worktree setup are
   // kept on it (overrides), never a copy of its workspace's workflow.
-  const p = await store.project(key)
   const member = !!p?.workspace && !(await store.savedWorkflow(p.key))
   // Only the prefs and worktree fields sent change: another device's change to another one stays.
   if (body.prefs !== undefined) {
