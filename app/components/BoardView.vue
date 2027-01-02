@@ -30,6 +30,7 @@ const data = computed(() => {
   return a && { ...a, cards: [...a.cards, ...done.value.filter(c => !ids.has(c.id))] } // a card that just left Done once
 })
 const error = ref('')
+const loaded = ref(false)
 // The filters, also from an in-app link (/board?project=CO&tag=ui,
 // shared/appLinks.ts), read again when the board is already open.
 const route = useRoute()
@@ -65,7 +66,6 @@ let stored: { active?: BoardSummary, done?: SummaryCard[] } = {} // what this vi
 async function load() {
   const n = ++latest
   reading++
-  if (open.value) readCard(open.value) // its sheet's card, read again with the lanes
   try {
     const a = await api<BoardSummary>('/api/pm/board?view=summary&cards=active')
     if (n !== latest) return
@@ -76,20 +76,26 @@ async function load() {
     // An unchanged read (304) returns the same objects: nothing to store again.
     if (active.value !== stored.active || d !== stored.done) storeBoard(stored = { active: active.value!, done: d })
     done.value = d
+    loaded.value = true
   }
   catch (e) { if (n === latest) error.value = (e as Error).message }
   finally { reading-- }
 }
 let timer: ReturnType<typeof setInterval> | undefined
 // A poll tick skips while a read is still in flight: a slow link never runs two at once.
-onMounted(() => { load(); timer = setInterval(() => { if (!reading) load() }, 10_000) })
+function poll() {
+  if (reading) return
+  if (open.value) readCard(open.value)
+  load()
+}
+onMounted(() => { load(); timer = setInterval(poll, 10_000) })
 // The board opens at once (skeletons); with project management off or without a project it
 // goes on to Settings › Projects (boardEntry), only if no newer navigation happened meanwhile.
 onMounted(() => {
   const stay = whileHere()
   api<PmOverview>('/api/pm/overview').then((o) => { if (boardEntry(o) !== BOARD_PATH) stay(() => navigateTo(BOARD_SETUP_PATH, { replace: true })) }, () => {})
 })
-onBeforeUnmount(() => clearInterval(timer))
+onBeforeUnmount(() => { latest++; clearInterval(timer) })
 watch(taskSheetTick, load) // an action in a task's sheet, also read by Tasks to handle
 
 // An agent asking a question or a permission puts its card in Your turn too.
@@ -190,8 +196,7 @@ function added(task: Task, refused?: string) {
 const openId = computed(() => storedTaskId(data.value?.projects ?? [], open.value) ?? open.value)
 // The sheet's card, read on its own when it opens (GET /api/pm/archived?id=, any task: archived, or
 // not among the shown cards): whole, with its Your turn even while its agent works (its actions, Report a problem).
-const whole = useArchivedCard(() => open.value, () => true)
-watch(open, (id) => { if (id) readCard(id) }) // again on each opening; the last card shows meanwhile
+const whole = useArchivedCard(() => open.value, 'sheet')
 // Until it is read, the sheet opens at once on the summary's title, id and badge (cardHead).
 const head = computed(() => (open.value ? cardHead(open.value, data.value?.cards, openId.value!) : null))
 const selected = computed(() => {
@@ -300,7 +305,8 @@ onBeforeUnmount(() => { headerSize?.disconnect(); headerKids?.disconnect() })
     </header>
     <div class="board-body">
     <label v-if="workspace" class="board-unfold muted"><USwitch v-model="unfold" size="lg" data-testid="board-unfold" />{{ tl('Sub-tasks in their columns too') }}</label>
-    <p v-if="error" class="error board-note">{{ error }}</p>
+    <p v-if="error" class="error board-note">{{ error }} <UButton v-if="!loaded" class="hit-44" color="neutral" variant="link" size="xl" @click="error = ''; load()">{{ t('Try again') }}</UButton></p>
+    <p v-else-if="!loaded" class="muted board-note" role="status" data-testid="board-loading">{{ t('Loading board…') }}</p>
     <template v-else-if="data && !data.cards.length">
       <p class="muted board-note">{{ tl('No task yet.', 'Aucune tâche pour l’instant.') }}</p>
       <KeyWord word="task" class="board-word" />
@@ -313,7 +319,7 @@ onBeforeUnmount(() => { headerSize?.disconnect(); headerKids?.disconnect() })
     </div>
     <div v-else-if="data" class="board-lanes">
       <section v-for="l in lanes" :key="l.id" class="board-lane" :class="{ mine: l.id === 'your-turn' }" :data-lane="l.id" data-testid="board-lane">
-        <h2 class="mono-label">{{ laneLabel(l.id) }} <span>{{ l.cards.length }}</span></h2>
+        <h2 class="mono-label">{{ laneLabel(l.id) }} <span v-if="loaded || l.id !== doneLane || l.cards.length">{{ l.cards.length }}</span></h2>
         <div v-for="c in laneCards(l)" :key="c.id" class="board-card-wrap" :class="{ 'has-menu': menuOf(c).length > 1 }" @pointerenter="arm(c.id)" @focusin="arm(c.id, $event)">
         <FeatureCard v-if="c.kind === 'feature'" :card="c" :view="featureOf(c)" @open="show" />
         <component :is="menuShell(c.id)" v-else :disabled="sheetMenus" :items="cardMenu.dropdown(() => menuOf(c))" :press-open-delay="700" :ui="{ content: 'hw-dropdown' }" @update:open="cardMenu.opened">

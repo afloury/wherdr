@@ -6,11 +6,6 @@ import type { Card } from '#shared/pm/board'
 
 // The card of a task, by any key its project had, archived ones too; undefined until it is read, null when unknown.
 export function useBoardCard(id: MaybeRefOrGetter<string>) {
-  let timer: ReturnType<typeof setInterval> | undefined
-  onMounted(() => {
-    timer = setInterval(() => { const v = toValue(id); if (v && !document.hidden) readCard(v) }, 15_000)
-  })
-  onBeforeUnmount(() => clearInterval(timer))
-  const card = useArchivedCard(() => toValue(id) || null, () => true)
+  const card = useArchivedCard(() => toValue(id) || null, 'chat')
   return computed<Card | null | undefined>(() => (cardRead(toValue(id)) ? card.value : undefined))
 }

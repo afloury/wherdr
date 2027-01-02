@@ -64,7 +64,24 @@ test('board: Your turn, the reviewer\'s state and the step button', async ({ pag
     await expect(page.getByTestId('review-sheet')).toHaveCount(0)
     await page.goBack()
     await expect(page).not.toHaveURL(/task=/)
+    // First visit on a slow connection: a failed read can be retried without leaving the board.
+    const first = Promise.withResolvers<void>()
+    await page.route('**/api/pm/board?view=summary&cards=active', async (route) => {
+      await first.promise
+      await route.fulfill({ status: 503, json: { error: 'Board unavailable' } })
+    }, { times: 1 })
     await core.open(page, '/#/board')
+    await expect(page.getByTestId('board-loading')).toBeVisible()
+    await page.screenshot({ path: `.shots/board-loading-${test.info().project.name}.png` })
+    first.resolve()
+    const retry = page.locator('#board').getByRole('button', { name: 'Try again' })
+    await expect(retry).toBeVisible()
+    await expect.poll(() => retry.evaluate((el) => {
+      const box = el.getBoundingClientRect()
+      return document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2 + 21)?.closest('button') === el
+    })).toBe(true)
+    await retry.click()
+    await expect(page.getByTestId('board-loading')).toHaveCount(0)
     const card = (id: string) => page.locator(`#board [data-task="${id}"]`)
     // WHR-817: at 390 px the header keeps one line with every control on screen; the project and
     // tag pickers and Machines go behind one Filters button, which counts the filters on.

@@ -8,8 +8,7 @@ import { folderShotUrl, shotMode } from '#shared/pm/shots'
 
 const props = defineProps<{ task: string }>()
 // Its card read on its own, again after an action in a task's sheet (useArchivedCard); null: unknown or unread.
-const card = useArchivedCard(() => props.task, () => true)
-onMounted(() => readCard(props.task))
+const card = useArchivedCard(() => props.task, 'shots')
 const failed = computed(() => !card.value && cardRead(props.task))
 const steps = computed(() => (card.value?.plan ?? []).filter(s => card.value?.state?.shots?.[s.id]?.length))
 

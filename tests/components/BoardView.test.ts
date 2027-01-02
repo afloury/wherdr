@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { mockNuxtImport, mountSuspended, registerEndpoint } from '@nuxt/test-utils/runtime'
-import { getQuery, getRequestHeader, readBody, sendNoContent, setResponseHeader } from 'h3'
+import { getQuery, getRequestHeader, readBody, sendNoContent, setResponseHeader, setResponseStatus } from 'h3'
 import BoardView from '~/components/BoardView.vue'
 import { desk, herdrState, listDocked } from '~/composables/useHerdr'
 import { answerConfirm, confirmState, menuState } from '~/composables/useUi'
@@ -55,6 +55,7 @@ let hang = false // the board read never answers (a slow link)
 // The board reads its summary (active cards, then done ones); a sheet reads its card by id.
 const boardAsks: string[] = []
 let doneHang = false // the done cards' read never answers
+let failDone = false
 let unchanged = 0 // reads answered 304: the board tags its answers (ETag), as the server does
 let heldRead: Promise<void> | null = null // the next active read waits for it, answering the board as it was
 let heldAnswered = false
@@ -63,6 +64,7 @@ registerEndpoint('/api/pm/board', async (e) => {
   boardAsks.push(`${q.view}:${part}`)
   if (part !== 'done') boardReads++
   if (hang || (part === 'done' && doneHang)) return new Promise(() => {})
+  if (part === 'done' && failDone) { failDone = false; setResponseStatus(e, 503); return { error: 'Board unavailable' } }
   // A new read time on every read, as on the server: the tag leaves it out (boardTagPart).
   const out = summaryOf(board, Date.now(), true, part), tag = `W/"${[...JSON.stringify(boardTagPart(out))].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) | 0, 0)}"`
   setResponseHeader(e, 'etag', tag)
@@ -114,6 +116,7 @@ it('going back to the board paints its last cards before the read answers', asyn
     mounted = w
     expect(w.findAll('[data-testid="board-card"]')).toHaveLength(3)
     expect(w.find('[data-testid="board-skeleton"]').exists()).toBe(false)
+    expect(w.get('[data-testid="board-loading"]').text()).toContain('Loading board')
   }
   finally { hang = false }
 })
@@ -142,7 +145,10 @@ it('a poll tick skips while the board read is in flight', async () => {
   hang = true; boardReads = 0
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
   try {
-    mounted = await mountSuspended(BoardView)
+    const w = await mountSuspended(BoardView)
+    mounted = w
+    expect(w.get('[data-testid="board-loading"]').text()).toContain('Loading board')
+    expect(w.text()).not.toContain('No task yet')
     await vi.waitFor(() => expect(boardReads).toBe(1))
     vi.advanceTimersByTime(30_000)
     await new Promise(r => setTimeout(r, 50))
@@ -153,6 +159,7 @@ it('a poll tick skips while the board read is in flight', async () => {
 
 it('shows the columns of a template without review, and of all projects', async () => {
   const w = await mount()
+  await vi.waitFor(() => expect(w.find('[data-testid="board-loading"]').exists()).toBe(false))
   expect(lanes(w)).toEqual(['your-turn', 'todo', 'working', 'done'])
   expect(w.find('[data-testid="alfred"]').exists()).toBe(false) // no bar above the columns
   expect(w.find('[data-testid="coordinator-button"]').exists()).toBe(false) // All projects: no autopilot control
@@ -616,6 +623,17 @@ it('reads the active lanes first, the done cards after, and a card\'s whole data
   await card(w, 'CO-1').trigger('click')
   await vi.waitFor(() => expect((w.findComponent({ name: 'TaskSheet' }).props('card') as { log: unknown[] }).log).toHaveLength(1))
   expect(cardReads).toEqual(['CO-1'])
+})
+
+it('keeps active cards and retries a failed Done read without showing a false zero', async () => {
+  failDone = true
+  board.cards.push(coTask(task('CO-3', at(4, { done: true }))))
+  const w = await mount()
+  await vi.waitFor(() => expect(w.get('.board-note button').text()).toBe('Try again'))
+  expect(w.get('[data-lane="done"] h2').text()).not.toContain('0')
+  await w.get('.board-note button').trigger('click')
+  await vi.waitFor(() => expect(card(w, 'CO-3').exists()).toBe(true))
+  expect(w.find('.board-note').exists()).toBe(false)
 })
 
 it('Done draws its 20 newest cards, then N more shows the rest', async () => {
