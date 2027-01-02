@@ -50,7 +50,9 @@ esac`, { mode: 0o700 })
   return { home, root, sh, calls, deps, terminal, repository }
 }
 
-it('delivers the opt-in to a connected machine and removes only its ended session’s newly registered checkout', async () => {
+// Checkouts are recorded on Linux only.
+const linux = it.runIf(process.platform === 'linux')
+linux('delivers the opt-in to a connected machine and removes only its ended session’s newly registered checkout', async () => {
   const { home, root, sh, calls, deps, repository } = fixture()
   let owner = ''
   try {
@@ -89,7 +91,7 @@ it('delivers the opt-in to a connected machine and removes only its ended sessio
   }
 }, 15_000)
 
-it('removes a kept checkout once its pull request closes, after herdr-core forgot the terminal', async () => {
+linux('removes a kept checkout once its pull request closes, after herdr-core forgot the terminal', async () => {
   const { home, root, sh, calls, deps, terminal, repository } = fixture()
   // A fresh server each time: it keeps only what it persisted. Dynamic imports,
   // since only a re-evaluated module simulates that restart.
