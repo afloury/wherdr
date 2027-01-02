@@ -305,7 +305,8 @@ describe('advanceTick (store and a fake herdr-core)', () => {
       // Linux's limit on one argument, its final NUL included, applied on every system.
       if (args.some(a => Buffer.byteLength(a) >= 128 * 1024)) throw new Error('Argument list too long')
       const r = spawnSync(cmd!, args, { cwd: dir, env: { ...process.env, PATH: `${bin}:${process.env.PATH}` }, input: typeof p.input === 'string' ? Buffer.from(p.input, 'base64') : undefined })
-      if (r.error) throw r.error
+      // EPIPE: the script ended before it read its input, its exit code and output are there all the same.
+      if (r.error && (r.error as NodeJS.ErrnoException).code !== 'EPIPE') throw r.error
       if (args.includes(SIGNAL_READ_SCRIPT)) { await onRead?.(store, report, bin); onRead = undefined }
       return { code: r.status, stdout: r.stdout.toString('base64'), stderr: r.stderr.toString('base64') }
     }
