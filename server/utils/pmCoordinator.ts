@@ -2,6 +2,7 @@
 // it), where its current turn comes from, the `wherdr pm` commands it runs,
 // and its role files, written in its own folder on the project's machine.
 import { namedAgents } from './settings'
+import { withSubagentReporter } from './subagentLaunch'
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import fsSync from 'node:fs'
 import fs from 'node:fs/promises'
@@ -60,6 +61,7 @@ import { agentChangeRefusal, resumeRefusal } from '../../shared/pm/stop'
 import { movingText } from '../../shared/pm/move'
 import { canTakeUp, deferRefusal } from '../../shared/pm/park'
 import { pacedStart, paceGauge, paceLine } from '../../shared/pm/pace'
+import { usageOf } from './pmUsage'
 import { readQuotas } from './quotas'
 import { quotaByKey, reviewAccount, reviewQueueLines, runningReviews } from '../../shared/pm/reviewQueue'
 import { forgetMemory } from './pmMemory'
@@ -836,6 +838,7 @@ export async function coordinatorsView(store: PmStore): Promise<CoordinatorView[
     const held = handledBy(p.key, projects), autopilot = c?.autopilot ?? DEFAULT_AUTOPILOT, mine = tasks.filter(t => held.some(x => x.key === t.project))
     const next = nextWakeAt(c?.autopilot, c?.ranAt, { ...(c?.atRan ? { at: c.atRan } : {}), ...c?.routineRan }, now)
     const paused = 'paused' in p ? p.paused ?? [] : []
+    const usage = p.key === MAIN ? undefined : usageOf(held.map(x => x.key), now)
     const busy = paused.filter(m => runs.some(r => r.state !== 'ended' && r.machine === m && mine.some(t => t.id === r.task)))
     return {
       ...(p.key === MAIN
@@ -857,6 +860,7 @@ export async function coordinatorsView(store: PmStore): Promise<CoordinatorView[
       ...(answersOf(c).length ? { answers: answersOf(c) } : {}),
       ...('kind' in p && isWorkspace(p) ? { workspace: workspaceView(p, projects, tasks, cards) } : {}),
       ...(p.key === MAIN || ('kind' in p && isWorkspace(p)) ? {} : workOf(workCounts(mine, cards))),
+      ...(usage ? { usage } : {}),
       ...(autoProps.some(x => x.by === byOf(p.key)) ? { automationProposals: autoProps.filter(x => x.by === byOf(p.key)) } : {}),
     }
   }))
@@ -1084,7 +1088,7 @@ export async function startCoordinatorHeld(deps: Deps, key: string, agent: Start
   // A resumed Codex reads a word after `resume --last` as a session: its messages are typed.
   const asArg = promptAsArg(program, key) && !resume
   // Codex takes one [PROMPT] argument: its messages go as one.
-  const argv = asArg && prompt.length ? withFirstMessage(program, c.argv, prompt.join('\n\n')) : c.argv
+  const [exe, ...args] = asArg && prompt.length ? withFirstMessage(program, c.argv, prompt.join('\n\n')) : c.argv
   const quote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`
   // One start at a time (coordinatorFirst.ts): the one before is up first.
   const up = await startTurn(deps)
@@ -1095,7 +1099,7 @@ export async function startCoordinatorHeld(deps: Deps, key: string, agent: Start
     address = await runTerminal(deps.call, {
       cwd: c.folder, ...(c.on ? { on: c.on } : {}), no_parent: true, wait: false, env: c.env,
       labels: { 'wherdr.install': await deps.store.install(), 'wherdr.coordinator': key, 'wherdr.start': randomBytes(6).toString('hex') },
-      line: `${PATH_SETUP}; export PATH=${quote(`${c.folder}/bin`)}:"$PATH"; exec ${argv.map(quote).join(' ')}`,
+      line: `${PATH_SETUP}; export PATH=${quote(`${c.folder}/bin`)}:"$PATH"; ${[withSubagentReporter(program, quote(exe!)), ...args.map(quote)].join(' ')}`,
     })
   } catch (e) { up(); startFailure(e) }
   // Its folder is wherdr's own, new at its first start: its trust dialog is answered here.

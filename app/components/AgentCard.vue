@@ -62,6 +62,7 @@ const roleTitleOf = (role: AgentRole) => ({ 'dev': tl('Working on the task'), 'r
 const age = computed(() => (task.value ? stateDuration(props.pane.since, taskAgentsNow.value) : ''))
 // A task's row: one line per agent under the title, 'ROLE · machine · last message'.
 const grouped = computed(() => !!task.value && (props.agents?.length ?? 0) > 1)
+const cardPanes = computed(() => grouped.value ? props.agents!.map(a => a.pane) : [props.pane])
 const agentLines = computed(() => !task.value ? [] : (grouped.value ? props.agents! : [{ pane: props.pane, machine: props.machineBadge }]).map(({ pane: p, machine }) => {
   const agent = taskAgentOf(p)
   // The lead's message is already below when its answers show.
@@ -267,7 +268,12 @@ onUnmounted(list.unmount)
       <span v-if="!task" class="card-state" :class="cardStatus" :title="stateTitle" role="img" :aria-label="stateTitle"><i /></span>
       <AgentAvatar v-if="!task" :agent="pane.agent" />
       <ProjectBadge v-if="badge" class="card-key" :text="badge.text" :color="badge.color" />
-      <span class="card-title">{{ title }}</span>
+      <SubagentCount v-if="badge" :panes="cardPanes" :title="badge.text" />
+      <span v-if="!task && pane.agent" class="agent-name">
+        <span class="card-title">{{ title }}</span>
+        <SubagentCount :panes="cardPanes" :title="title" />
+      </span>
+      <span v-else class="card-title">{{ title }}</span>
       <span v-if="machineBadge && !task" class="card-tag card-origin" :title="machineBadge">{{ machineBadge }}</span>
       <span v-if="statePane.resumeAt" class="card-tag resume-at" :title="resumeTitle" data-testid="card-resume">{{ resumeClock }}</span>
       <span v-else-if="statePane.usageLimit" class="card-tag quota-limit" :title="limitText" data-testid="card-limit">{{ tl('Limit') }}</span>
@@ -281,7 +287,11 @@ onUnmounted(list.unmount)
       >
         <span class="card-state" :class="stateKey(l.pane)" :title="stateText(l.pane)" role="img" :aria-label="stateText(l.pane)"><i /></span>
         <AgentAvatar v-if="l.pane.agent" :agent="l.pane.agent" />
-        <span class="task-agent-text"><b v-if="l.role" class="task-role" :class="l.role" :title="l.reserve ? tl('Reviewer kept for the next round') : roleTitleOf(l.role)" data-testid="agent-role">{{ tl(l.role) }}</b><template v-if="l.role && l.rest"> · </template>{{ l.rest }}</span>
+        <span class="task-agent-text">
+          <b v-if="l.role" class="task-role" :class="l.role" :title="l.reserve ? tl('Reviewer kept for the next round') : roleTitleOf(l.role)" data-testid="agent-role">{{ tl(l.role) }}</b>
+          <SubagentCount v-if="l.role && task" :panes="[l.pane]" :grouped-panes="cardPanes" :title="task.shown" />
+          <span v-if="l.rest" class="task-agent-rest"><template v-if="l.role"> · </template>{{ l.rest }}</span>
+        </span>
       </div>
       <span v-if="activityLine" class="home-task-line" :title="activityLine">{{ activityLine }}</span>
       <OmpContext v-if="statePane.agent === 'omp'" :pane="statePane" variant="bar" />
@@ -320,7 +330,15 @@ onUnmounted(list.unmount)
 .card.compact .quota-limit { color: var(--ochre); border-color: currentColor; }
 .card.compact .resume-at { color: var(--on-accent); background: var(--accent); border-color: var(--accent); }
 .card-key { flex: none; }
-.card-age { flex: none; font: 500 10px/1 var(--mono); color: var(--dim); }
+.agent-name { display: flex; flex: 1; min-width: 0; align-items: center; gap: 5px; }
+.card.compact .agent-name .card-title { flex: 0 1 auto; }
+/* Size each count in flow so its target never reaches into another agent's line. */
+.card :deep(.subagent-count::after) { content: none; }
+@media (pointer: coarse) {
+  .card :deep(.subagent-count) { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; }
+}
+.task-role + :deep(.subagent-count) { margin-inline-start: 4px; }
+.card-age { flex: none; white-space: nowrap; font: 500 10px/1 var(--mono); color: var(--dim); }
 /* Under the title: 'ROLE · machine · last message', ellipsed. */
 .task-agent-line {
   order: 9; flex: 0 0 100%; min-width: 0; display: flex; align-items: center; gap: 6px;
@@ -328,13 +346,16 @@ onUnmounted(list.unmount)
 }
 .task-agent-line.link { cursor: pointer; }
 .task-agent-line.link:hover .task-agent-text { color: var(--text-2); }
-.task-agent-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-agent-text { flex: 1; min-width: 0; white-space: nowrap; }
+.task-agent-text:has(.subagent-count) { display: flex; align-items: center; }
+.task-agent-text:not(:has(.subagent-count)), .task-agent-rest { overflow: hidden; text-overflow: ellipsis; }
 .task-agent-line .avatar { flex: none; width: 14px; height: 14px; font-size: 8px; }
 .task-agent-line .avatar :deep(.iconify) { width: 11px; height: 11px; }
-.task-role { font: 500 9.5px/1 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--text-2); }
-.task-role.fix, .task-role.catch-up { color: var(--ochre); }
+.task-role { font: 500 9.5px/1 var(--mono); letter-spacing: .1em; text-transform: uppercase; }
+.task-role, .task-role + :deep(.subagent-count) { color: var(--text-2); }
+.task-role:is(.fix, .catch-up), .task-role:is(.fix, .catch-up) + :deep(.subagent-count) { color: var(--ochre); }
 /* A reviewer kept between rounds: dimmed, not mistaken for an active agent. */
-.card.task-reserve .card-title, .task-agent-line.reserve { opacity: .5; }
+.card.task-reserve .card-title, .card.task-reserve > :deep(.subagent-count), .task-agent-line.reserve { opacity: .5; }
 .card.task-row .card-more-in { padding-left: 0; }
 /* A loose agent: the square left of the logo, so its second line and answers start 18 px further (square 10 + gap 8). */
 .card.compact:not(.task-row) .home-task-line { margin-left: 44px; }

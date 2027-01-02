@@ -1547,6 +1547,10 @@ then reads them again; after a reload, the last cards stored on this device show
 soon as the app opens, only while it may show its saved state offline (its sign-in
 lease has not ended).
 
+With [Running sub-agents](home.md#running-sub-agents) on, a number in brackets
+beside the task ID counts two or more running sub-agents. Tap it to see them
+grouped by worker and reviewer without opening the task.
+
 A card shows the task's title, its id (a badge in the project's color: a tap
 copies it, *Copied*, without opening the task), the machine it runs on when its
 project allows several (*machine-b*), its step, how long it has been in that

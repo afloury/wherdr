@@ -135,6 +135,21 @@ const showStep = (c: SummaryCard, lane: string) => c.step && (!columns.value || 
 // '12 min in review' while it works (the step in it), '42 min' from start to done.
 const timeOf = (c: SummaryCard) => cardTime(c, Date.now())
 
+// The holder is only one of the task's agents. Index the live reports by
+// stored task id, independent of the project's current display key.
+const reportingPanes = computed(() => {
+  const byTask = new Map<string, Pane[]>()
+  for (const p of herdrState.value.panes) {
+    if (p.subagents === undefined) continue
+    const id = p.task || taskAgentOf(p)?.task
+    if (!id) continue
+    const group = byTask.get(id)
+    if (group) group.push(p)
+    else byTask.set(id, [p])
+  }
+  return byTask
+})
+
 // The holder's pane, by its herdr-core address; none for holder: none.
 const hasAgent = (c: Lite) => c.holder !== 'none' && !c.state?.done
 const paneOf = (c: Pick<Card, 'terminal'>): Pane | undefined => (c.terminal ? herdrState.value?.panes.find(p => p.coreAddress === c.terminal) : undefined)
@@ -322,7 +337,9 @@ onBeforeUnmount(() => { headerSize?.disconnect(); headerKids?.disconnect() })
             <span v-if="hasAgent(c)" class="card-state" :class="live(c).key" role="img" :aria-label="live(c).label" :title="live(c).label" data-testid="holder-state"><i /></span>
             <b>{{ c.title }}</b>
           </span>
-          <small class="mono-label board-card-id"><ProjectBadge :text="c.shown" :color="c.color" copy /><template v-if="c.machine"> · <span data-testid="board-machine">{{ c.machine }}</span></template><template v-if="timeOf(c)"> · <span data-testid="board-time">{{ timeOf(c) }}</span></template><template v-else-if="showStep(c, l.id)"> · {{ c.step }}</template></small>
+          <small class="mono-label board-card-id">
+            <ProjectBadge :text="c.shown" :color="c.color" copy /><SubagentCount v-if="reportingPanes.has(c.id)" :panes="reportingPanes.get(c.id)!" :title="c.shown" /><template v-if="c.machine"> · <span data-testid="board-machine">{{ c.machine }}</span></template><template v-if="timeOf(c)"> · <span data-testid="board-time">{{ timeOf(c) }}</span></template><template v-else-if="showStep(c, l.id)"> · {{ c.step }}</template>
+          </small>
           <small v-if="statusOf(c)" class="board-status" :class="statusOf(c)!.tone" :title="tl(statusOf(c)!.text)" data-testid="board-status">{{ tl(statusOf(c)!.text) }}</small>
           <BranchLine v-if="branchOf(c)" :line="branchOf(c)!" compact />
           <!-- A merge stuck on its worker (even in Your turn): no spinner, the sheet's Start the worker. -->
@@ -422,6 +439,10 @@ onBeforeUnmount(() => { headerSize?.disconnect(); headerKids?.disconnect() })
 .board-skel-line { height: 14px; margin: 2px 0; }
 .board-skel-line.small { height: 11px; margin: 4px 0 2px; }
 .board-card-head { display: flex; align-items: center; gap: 8px; }
+.board-card-id:has(.subagent-count) { letter-spacing: 0; }
+/* Leave the badge's 6px copy target and the link on the next line clear. */
+.board-card-id :deep(.subagent-count) { margin-inline-start: 6px; color: var(--text); }
+.board-card-id :deep(.subagent-count::after) { inset: auto auto -7px 0; transform: none; }
 .board-status { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--muted); }
 /* A long command asked for: its start, the whole on the sheet. */
 .board-turn { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; }

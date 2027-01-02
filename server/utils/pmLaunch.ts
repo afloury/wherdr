@@ -31,6 +31,7 @@ import { fileConflict, filesSection, pastAgents } from '../../shared/pm/files'
 import { branchFor } from '../../shared/pm/branchName'
 import { showIds, shownKey, shownTaskId } from '../../shared/pm/projectKey'
 import { namedAgents } from './settings'
+import { withSubagentReporter } from './subagentLaunch'
 import { agentsMissing } from '../../shared/pm/namedAgents'
 import { LABEL, TMP_DIR, WS_FILES_SCRIPT, parseWsFiles, wsFilesSection, agentEnv, agentLine, hookGuards, outsideDirs, geminiTrust, geminiTrustFile, geminiSettingsFile, isAuthFailure, instructionsText, shotStep, startBase, taskPlan, workflowBaseNote, missingBaseNote, startMissing, reconcile, runLabels, sameAgent, taskPaths, tmpDirs, tmpRefusal, taskAgents, userPicked, workerFallback, workerPlan, programName, type Run, type Task } from '../../shared/pm/run'
 import { ownLast } from '../../shared/pm/attempts'
@@ -684,11 +685,11 @@ async function startOnce(deps: PmLaunchDeps, id: unknown, { handover, revive, mo
     // OpenCode: its local API on a port of its own, with a password of its own (opencodeApi.ts).
     const oc = opencodeLike(program) ? newOpencodeAccess(run.id) : undefined
     const own = oc ? [...extra, '--port', String(oc.port)] : extra
-    const start = agentLine(plan, plan.model, paths.instructions, run.session ? { id: run.session, ...(taken && run.session === taken.session ? { resume: taken.text ?? true } : {}) } : undefined, undefined, dirs, own)
+    const start = agentLine(plan, plan.model, paths.instructions, run.session ? { id: run.session, ...(taken && run.session === taken.session ? { resume: taken.text ?? true } : {}) } : undefined, undefined, dirs, own, withSubagentReporter)
     // A fresh Codex's id is found by the reporter once Codex opens its conversation.
     const kept = coreResumes
       ? withResume({ program, setup: PATH_SETUP, start, cwd: paths.worktree, sessionFile: sessionFile(run), ...(run.session ? { id: run.session } : {}),
-          resume: idArg(agentLine(plan, plan.model, paths.instructions, { id: ID, resume: resumeText({ cause: 'restart' }, paths.instructions) }, undefined, dirs, extra)) })
+          resume: idArg(agentLine(plan, plan.model, paths.instructions, { id: ID, resume: resumeText({ cause: 'restart' }, paths.instructions) }, undefined, dirs, extra, withSubagentReporter)) })
       : undefined
     let address: string
     try {

@@ -8,10 +8,17 @@ import { summaryOf } from '../../shared/pm/boardSummary'
 import { publicTask, taskPlan, type Task } from '../../shared/pm/run'
 import { waitedOn } from '../../shared/pm/stop'
 import { MAIN, workCounts, type CoordinatorView } from '../../shared/pm/coordinator'
+import { usageTotal, type UsageDetail, type UsageLine } from '../../shared/pm/usage'
 import { allowedMachines } from '../../shared/pm/project'
 import { dismiss, hideOf, show, snooze, snoozeEnd, type Hidden } from '../../shared/pm/reviewHide'
 import * as P from './projects'
 
+// Made-up memory figures (Settings › Appearance › Home screen turns them on); acme-docs's machine is offline.
+const USAGE: Record<string, UsageLine[]> = {
+  API: [{ machine: 'studio', mb: 540 }, { machine: 'studio', mb: 180, task: 'API-9' }, { machine: 'studio', mb: 890, task: 'API-12', role: 'worker' }, { machine: 'studio', mb: 760, task: 'API-13', role: 'worker' }],
+  WEB: [{ machine: 'studio', mb: 610 }, { machine: 'studio', mb: 1180, task: 'WEB-7', role: 'worker' }, { machine: 'studio', mb: 420, task: 'WEB-7', role: 'reviewer' }],
+  DOCS: [{ machine: 'mac-mini', offline: true }, { machine: 'mac-mini', offline: true, task: 'DOCS-4', role: 'worker' }],
+}
 const COORD_AT: Record<string, string> = { API: P.API_COORD_AT, WEB: P.WEB_COORD_AT, DOCS: P.DOCS_COORD_AT }
 
 type Reply = { status: number, body: unknown }
@@ -52,14 +59,20 @@ export class DemoPm {
     const work = (key: string) => { const w = workCounts(this.tasks.filter(t => t.project === key), cards); return w.working || w.waiting.length ? { work: w } : {} }
     return [
       { project: MAIN, main: true, name: 'Alfred', agent, ran: agent, terminal: P.ALFRED_AT },
-      ...this.projects.map(p => ({ project: p.key, name: p.name, ...(p.coordinatorName ? { coordinatorName: p.coordinatorName } : {}), machines: allowedMachines(p), ...(p.color ? { color: p.color } : {}), template: 'standard', agent, ran: agent, terminal: COORD_AT[p.key]!, ...work(p.key) })),
+      ...this.projects.map(p => ({ project: p.key, name: p.name, ...(p.coordinatorName ? { coordinatorName: p.coordinatorName } : {}), machines: allowedMachines(p), ...(p.color ? { color: p.color } : {}), template: 'standard', agent, ran: agent, terminal: COORD_AT[p.key]!, ...work(p.key), usage: usageTotal(USAGE[p.key]!) })),
     ]
+  }
+
+  private usage(key: string): UsageDetail {
+    const lines = (USAGE[key] ?? []).map(l => (l.task ? { ...l, title: this.tasks.find(t => t.id === l.task)?.title } : l))
+    return { total: usageTotal(lines), lines, apart: key === 'WEB' ? [{ name: 'vite', machine: 'studio', mb: 240 }] : [] }
   }
 
   get(path: string, q: URLSearchParams): Reply | null {
     switch (path) {
       case '/api/alfred': return ok({ name: 'Alfred', program: 'claude', ran: 'claude', terminal: P.ALFRED_AT })
       case '/api/pm/coordinators': return ok(this.coordinators())
+      case '/api/pm/usage': return ok(this.usage(q.get('project') ?? ''))
       case '/api/pm/overview': return ok({ enabled: true, projects: this.projects, templates: [{ id: 'standard', version: 1 }] })
       case '/api/pm/board': return ok(q.get('view') === 'summary' ? summaryOf(this.board(), this.clock.now(), true, q.get('cards')) : this.board())
       case '/api/pm/archived': return ok({ card: this.board().cards.find(c => c.id === q.get('id')) ?? null })

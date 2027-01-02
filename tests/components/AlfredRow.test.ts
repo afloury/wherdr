@@ -10,6 +10,7 @@ import AlfredRow from '~/components/AlfredRow.vue'
 import { agentOrder, appConfig, coarse, curPane, desk, herdrState, hiddenAgents } from '~/composables/useHerdr'
 import { menuState } from '~/composables/useUi'
 import { loadAlfred } from '~/composables/useCoordinators'
+import { showSubagents } from '~/composables/useSubagents'
 import { MAIN } from '#shared/pm/coordinator'
 import type { Pane } from '#shared/types'
 
@@ -66,6 +67,30 @@ it('not started with a remembered agent: one tap starts it with that agent', asy
   await vi.waitFor(() => expect(w!.find('[data-testid="alfred-sub"]').attributes('title')).toBe('Not started · Claude'))
   await w!.find('[data-testid="alfred-open"]').trigger('click')
   await vi.waitFor(() => expect(posts).toEqual([{ project: MAIN, program: 'claude' }]))
+})
+
+it('opens only the main coordinator’s running sub-agents from the count beside its name', async () => {
+  const agent = { id: 'summary', name: 'Digest', startedAt: 0, running: true }
+  herdrState.value = { ok: true, workspaces: [], panes: [
+    { ...pane('w:p1', 'host/t1'), subagents: [agent, { ...agent, id: 'plan', name: 'Planner' }] },
+    { ...pane('w:p2', 'host/t2'), subagents: [{ ...agent, name: 'Other project' }] },
+  ] }
+  view = { name: 'Baxter', program: 'claude', ran: 'claude', terminal: 'host/t1' }
+  showSubagents.value = true
+  try {
+    await mount()
+    const count = w!.get('[data-testid="subagent-count"]')
+    expect(count.text()).toBe('[2]')
+    expect(count.attributes('aria-label')).toBe('Baxter · 2 running sub-agents')
+    expect(count.element.parentElement!.closest('button, [role="button"]')).toBeNull()
+    await count.trigger('click')
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Digest'))
+    expect(document.body.textContent).toContain('Planner')
+    expect(document.body.textContent).not.toContain('Other project')
+    expect(navigate).not.toHaveBeenCalled()
+    expect(menuState.open).toBe(false)
+    expect(posts).toEqual([])
+  } finally { showSubagents.value = false }
 })
 
 it('running and renamed: its name, its current agent, one tap opens the conversation', async () => {

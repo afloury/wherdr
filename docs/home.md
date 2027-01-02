@@ -83,6 +83,29 @@
   and each time the app comes back to the foreground. Each read gives up after 8 seconds.
   The list kept on this device shows alone only while the network is down.
 
+### Running sub-agents
+
+Turn on **Settings › Appearance › Home screen › Running sub-agents** to see how
+much work an agent has delegated. It's off by default on all devices. On Home
+and the [Board](project-management.md#board), **[3]** beside a task ID means its
+worker and reviewers have three sub-agents running between them. A number beside
+a role, Alfred, a coordinator or a line in its memory sheet covers just that agent.
+
+Counts start at **[2]**. If a worker and reviewer each have one helper, the task
+shows **[2]** and neither role shows a count. The Agents, project and status
+headings add up the counts on card titles, even in folded groups. Two separate
+cards with one helper each don't contribute to the total.
+
+Tap a count to see who started whom, how long each has run and, when reported,
+the model and current activity. Nested sub-agents count once each. A finished
+parent may still appear for context. Offline agents and saved cards show no
+count. If a live session can't be identified reliably, you'll see *not available*.
+
+This works with omp, Claude Code, Codex and Antigravity (`agy`), including
+[named agents](#named-agents) based on them. Relaunch omp and Claude Code
+through wherdr to load their reporters. Turning the setting off stops wherdr
+reading the reports; already loaded reporters stay with their sessions until exit.
+
 ### Alfred
 
 Alfred, wherdr's assistant, is always the first row of the agent list, even
@@ -178,6 +201,18 @@ coordinator's state, stopped or not started too. *n need you* is a link: one tas
 several open *Tasks to review* filtered to the project. It reads the same live list as *Tasks to review*:
 a task you merge, approve or send back leaves both at once, and a new one waiting joins both at once. A parked task (it waits for another task, no
 agent works on it) never counts as *working* on a coordinator's, a workspace's or a member's row.
+
+*Show memory usage on coordinators* (Settings › Appearance › Home screen, off by default, on every
+device) adds the memory each coordinator and its tasks use after its name (*2.5 GB*), a workspace's
+with its members' tasks. It counts the coordinator, each running worker and reviewer with all they
+started, and what a task left running in its worktree, each process once, read every minute. What
+you start by hand never counts, in a task's worktree either: a leftover is known by what it
+inherited from its agent ([Processes an agent leaves behind](project-management.md#processes-an-agent-leaves-behind)). An
+unreadable machine is left out: *partial* appears below the available readings. A dash (*–*) means
+nothing can be read. A failed reading expires after 3 minutes. Tap the figure or dash for one line per agent: the
+coordinator, then each task's worker, reviewer and what it left running, with its machine. What an
+agent started that now runs on its own elsewhere (a shared build daemon) is listed apart, outside
+the total.
 
 A [workspace](workspaces.md)'s coordinator is its **workspace row**, in the same list (its
 members have none of their own): its key badge and name, its coordinator's state, then its

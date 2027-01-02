@@ -54,8 +54,8 @@ export class DemoServer {
   // the real server does (server/utils/queued.ts), until the agent rests.
   private held = new Map<string, QueuedMessage[]>()
   private heldSeq = 0
-  private nextWs = 5
-  private seq = 10
+  private nextWs = this.workspaces.length
+  private seq = 12
   private settings: SettingsMap = {}
   private checklists: Record<string, ChecklistState> = {}
   private interactive = new Map<string, { cursor: number, details: boolean }>()
@@ -95,7 +95,13 @@ export class DemoServer {
 
   // ---------------------------------------------------------------- live state
   state(): HerdrState {
-    return { ok: true, ready: true, workspaces: this.workspaces, tabs: this.tabs, panes: this.panes.map(p => ({ ...p })), machines: S.machines() }
+    const showSubagents = this.settings.showSubagents === '1'
+    const panes = this.panes.map(p => {
+      const pane = { ...p }
+      if (!showSubagents) delete pane.subagents
+      return pane
+    })
+    return { ok: true, ready: true, workspaces: this.workspaces, tabs: this.tabs, panes, machines: S.machines() }
   }
 
   onState(fn: Listener) {
@@ -223,7 +229,7 @@ export class DemoServer {
     const turn = S.scriptFor(p.agent || '', text, this.sent++)
     const token = (this.turns.get(id) || 0) + 1
     this.turns.set(id, token)
-    this.update(id, this.working(p, 'Thinking'))
+    this.update(id, { ...this.working(p, 'Thinking'), subagents: undefined })
     const live = () => this.turns.get(id) === token
     let at = 900
     if (turn.thinking && p.agent !== 'codex') {
@@ -306,7 +312,7 @@ export class DemoServer {
     this.pending.delete(id)
     if (stopped) {
       this.push(id, { role: 'system', text: 'Interrupted', ts: null })
-      this.update(id, { status: 'idle', activity: undefined, ompActivity: undefined, prompt: undefined })
+      this.update(id, { status: 'idle', activity: undefined, ompActivity: undefined, prompt: undefined, subagents: undefined })
       this.deliverHeld(id)
     }
     return ok({ ok: true, stopped, background: 0 })
@@ -406,7 +412,9 @@ export class DemoServer {
       case '/api/settings': {
         const patch = cleanSettingsPatch(body.settings)
         if (!patch) return fail(400, 'Invalid settings', 'bad_settings')
+        const previous = this.settings.showSubagents
         this.settings = applySettingsPatch(this.settings, patch, body.migrate === true).next
+        if (this.settings.showSubagents !== previous) this.emit()
         return ok({ settings: this.settings })
       }
       case '/api/checklist': {

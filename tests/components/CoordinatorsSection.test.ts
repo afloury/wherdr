@@ -6,8 +6,9 @@ import { mockNuxtImport, mountSuspended, registerEndpoint } from '@nuxt/test-uti
 import { createError, readBody } from 'h3'
 import CoordinatorsSection from '~/components/CoordinatorsSection.vue'
 import { nextTick } from 'vue'
-import { appConfig, coarse, curPane, desk, herdrState } from '~/composables/useHerdr'
-import { alfred, coordinatorOrder, coordinators, coordinatorsShow, loadCoordinators, paneCoordinatorName, readCoordinatorsShow, stopWokenCoordinators } from '~/composables/useCoordinators'
+import { appConfig, cachedAt, coarse, connecting, curPane, desk, herdrState } from '~/composables/useHerdr'
+import { showSubagents } from '~/composables/useSubagents'
+import { alfred, coordinatorOrder, coordinatorUsage, coordinators, coordinatorsShow, loadCoordinators, paneCoordinatorName, readCoordinatorsShow, stopWokenCoordinators } from '~/composables/useCoordinators'
 import { answerConfirm, confirmState, menuState } from '~/composables/useUi'
 import { reviewFilter, reviewOpen } from '~/composables/useReview'
 import { handleLoaded, handleTasks } from '~/composables/useHandle'
@@ -29,6 +30,7 @@ let held: Promise<void> | null = null
 registerEndpoint('/api/pm/coordinators', async () => { const v = views, h = held; held = null; await h; return v })
 // Tasks to review's live list: unread (the server's counts) unless a test sets it.
 let handle: ToHandle[] | null = null
+registerEndpoint('/api/pm/usage', () => ({ total: { mb: 2560, offline: ['laptop'] }, lines: [{ machine: 'host', mb: 512 }, { task: 'CO-1', title: 'Add a page', role: 'worker', machine: 'host', mb: 2048 }, { task: 'CO-1', title: 'Add a page', role: 'reviewer', machine: 'laptop', offline: true }], apart: [{ name: 'builder', machine: 'host', mb: 100 }] }))
 registerEndpoint('/api/pm/handle', () => { if (!handle) throw createError({ statusCode: 503 }); return handle })
 registerEndpoint('/api/pm/coordinator-start', { method: 'POST', handler: async (e) => { posts.push(await readBody(e)); return { terminal: 'host/t9' } } })
 registerEndpoint('/api/pm/project-update', { method: 'POST', handler: async (e) => { posts.push({ update: await readBody(e) }); return {} } })
@@ -594,4 +596,71 @@ it('Show: All, Active (running ones) or Working, coordinators and members, count
     expect(names()).toEqual(['co app'])
     expect(readCoordinatorsShow()).toBe('all')
   } finally { coordinatorsShow.value = 'all' }
+})
+
+it('counts live sub-agents by coordinator and memory line, excluding stale readings', async () => {
+  const sub = (id: string, running: boolean) => ({ id, name: id, startedAt: 1, running })
+  const online = { key: '', label: 'host', local: true, status: 'online' as const, error: null }
+  const panes: Pane[] = [
+    { ...pane('w:p1', 'host/t1'), subagents: [sub('a', true), sub('f', true), sub('h', true)] },
+    { ...pane('w:p2', 'host/t2'), task: 'CO-1', role: 'worker', subagents: [sub('b', true), sub('c', true), sub('d', false)] },
+    { ...pane('mac-mini~w:p3', 'mac-mini/t3'), machine: 'mac-mini', task: 'CO-1', role: 'reviewer', subagents: [sub('e', true), sub('g', true)] },
+  ]
+  herdrState.value = { ok: true, workspaces: [], panes, machines: [online, { key: 'mac-mini', label: 'laptop', local: false, status: 'offline', error: null }] }
+  views = [view('CO', { terminal: 'host/t1', usage: { mb: 512 } })]
+  const previous = connecting.value
+  coordinatorUsage.value = true
+  showSubagents.value = true
+  try {
+    w = await mountSuspended(CoordinatorsSection, { attachTo: document.body })
+    const count = () => w!.find('.coord-line [data-testid="subagent-count"]')
+    await vi.waitFor(() => expect(count().text()).toBe('[3]'))
+    await w.get('[data-testid="coordinator-usage"]').trigger('click')
+    await vi.waitFor(() => expect(document.querySelectorAll('[data-testid="usage-line"]')).toHaveLength(3))
+    const counts = () => [...document.querySelectorAll('[data-testid="usage-line"]')].map(l => l.querySelector('[data-testid="subagent-count"]')?.textContent?.trim())
+    expect(counts()).toEqual(['[3]', '[2]', undefined])
+    expect(document.body.textContent).toContain('Memory includes sub-agents')
+    connecting.value = true
+    cachedAt.value = Date.now() - 86_400_000
+    await vi.waitFor(() => expect(count().exists()).toBe(false))
+    expect(counts()).toEqual([undefined, undefined, undefined])
+    cachedAt.value = null
+    connecting.value = previous
+    await vi.waitFor(() => expect(counts()).toEqual(['[3]', '[2]', undefined]))
+    herdrState.value = { ...herdrState.value, panes: panes.map(p => p.role === 'worker' ? { ...p, subagents: [sub('b', true)] } : p) }
+    await vi.waitFor(() => expect(counts()).toEqual(['[3]', undefined, undefined]))
+    herdrState.value = { ...herdrState.value, machines: [{ ...online, status: 'offline' }] }
+    await vi.waitFor(() => expect(count().exists()).toBe(false))
+    showSubagents.value = false
+    await nextTick()
+    expect(document.body.textContent).not.toContain('Memory includes sub-agents')
+  } finally {
+    cachedAt.value = null
+    connecting.value = previous
+    coordinatorUsage.value = false
+    showSubagents.value = false
+  }
+})
+
+it('shows the memory of each coordinator and its tasks only with the setting on', async () => {
+  herdrState.value = { ok: true, workspaces: [], panes: [pane('w:p1', 'host/t1')] }
+  views = [view('CO', { terminal: 'host/t1', usage: { mb: 2560 } }), view('OFF', { usage: { mb: 1638, offline: ['laptop'] } }), view('GONE', { usage: { offline: ['laptop'] } }), view('DASH', { usage: {} }), view('NONE')]
+  w = await mountSuspended(CoordinatorsSection)
+  await vi.waitFor(() => expect(w!.findAll('[data-testid="coordinator-row"]')).toHaveLength(5))
+  expect(w.find('[data-testid="coordinator-usage"]').exists()).toBe(false)
+  try {
+    coordinatorUsage.value = true
+    await nextTick()
+    const figures = w.findAll('[data-testid="coordinator-usage"]')
+    expect(figures.map(f => f.findAll('span').map(s => s.text()))).toEqual([['2.5 GB'], ['1.6 GB', 'partial'], ['–'], ['–']])
+    expect(label(figures[1]!)).toMatch(/: 1\.6 GB, partial$/)
+    expect(label(figures[2]!)).toMatch(/: no readings$/)
+    // A tap lists the agents, and opens no conversation.
+    await figures[0]!.trigger('click')
+    await vi.waitFor(() => expect(document.querySelectorAll('[data-testid="usage-line"]')).toHaveLength(3))
+    const lines = [...document.querySelectorAll('[data-testid="usage-line"]')].map(l => l.textContent!.replace(/\s+/g, ' ').trim())
+    expect(lines).toEqual(['Coordinator host0.5 GB', 'Worker host2.0 GB', 'Reviewer laptop · Offline'])
+    expect(document.querySelector('[data-testid="usage-apart"]')!.textContent).toContain('builder')
+    expect(navigate).not.toHaveBeenCalled()
+  } finally { coordinatorUsage.value = false }
 })

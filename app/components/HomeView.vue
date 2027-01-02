@@ -138,7 +138,10 @@ function groupsOf(list: Row[], rawGroup = rowGroup) {
     { key: 'blocked', title: t('Your turn'), list: list.filter(r => group(r) === 'blocked') },
     { key: 'working', title: t('Working'), list: list.filter(r => group(r) === 'working') },
     { key: 'ready', title: tl('Ready', 'Prêts'), list: list.filter(r => group(r) === 'ready') },
-  ] as const).filter(g => g.list.length).map(g => ({ ...g, lists: g.key === 'ready' ? readyLists(g.list, autoReorderReady.value).map(l => sortReady(l, readySort.value, rowTitle)) : [g.list] }))
+  ] as const).filter(g => g.list.length).map(g => ({
+    ...g, paneRows: g.list.map(r => stateCardByKey.value.get(r.key)!.panes),
+    lists: g.key === 'ready' ? readyLists(g.list, autoReorderReady.value).map(l => sortReady(l, readySort.value, rowTitle)) : [g.list],
+  }))
 }
 const rowTitle = (r: Row) => isIndividualAgentRow(r) ? paneTaskTitle(r.lead) || individualAgentTitle(r.lead) : homeTitle(r.lead, st.value.workspaces.find(w => w.id === r.lead.workspace))
 // Same row object for a card whose row did not change: it does not re-render.
@@ -193,8 +196,10 @@ const stateCards = computed(() => [...stateShown.value.online, ...stateShown.val
 const stateEntries = computed(() => groupTaskAgents(stateCards.value, c => (isIndividualAgentRow(c.row) ? taskAgentOf(c.row.lead)?.task : undefined), c => urgency(c.row.lead)))
 const stateCardByKey = computed(() => new Map(stateEntries.value.map(e => [e.lead.row.key, {
   machine: e.lead.machine,
+  panes: e.agents.length > 1 ? e.agents.map(c => c.row.lead) : [e.lead.row.lead],
   agents: e.agents.length > 1 ? e.agents.map(c => ({ pane: c.row.lead, machine: c.machine })) : undefined,
 }])))
+const sectionRows = computed(() => Array.from(stateCardByKey.value.values(), card => card.panes))
 const stateGroups = computed(() => groupsOf(stateEntries.value.map(e => e.lead.row)))
 // Group by (this device): the Agents section's sub-groups, one per state, or one per project (the
 // coordinators' order, a workspace's members under it; agents of no task last), its states inside.
@@ -204,12 +209,15 @@ const homeProjects = computed(() => {
     .map(p => ({ key: p.key, name: p.name, label: p.label ?? p.key, color: p.color }))
 })
 const homeSubgroups = computed(() => homeGroupBy.value === 'status'
-  ? stateGroups.value.map(g => ({ key: g.key as string, kind: g.key as string, title: g.title, badge: undefined, count: g.list.length, parts: [g] }))
+  ? stateGroups.value.map(g => ({
+      key: g.key as string, kind: g.key as string, title: g.title, badge: undefined, count: g.list.length, paneRows: g.paneRows, parts: [g],
+    }))
   : byProject(stateEntries.value.map(e => e.lead.row), rowProject, homeProjects.value.map(p => p.key)).map(({ project, rows }) => {
       const p = homeProjects.value.find(x => x.key === project)
+      const parts = groupsOf(rows)
       return {
         key: `project:${project ?? ''}`, kind: 'project', title: p?.name ?? project ?? tl('No project'), badge: p && { text: p.label, color: p.color }, count: rows.length,
-        parts: groupsOf(rows),
+        paneRows: parts.length === 1 ? parts[0]!.paneRows : parts.flatMap(s => s.paneRows), parts,
       }
     }))
 // The square of a status heading: Ready is hollow, like a Ready agent's (docs/design.md).
@@ -632,19 +640,24 @@ function resetListWidth() {
 
       <p v-if="machineBarSelection?.length === 0" class="machine-empty">{{ tl('No machines in this group.', 'Aucune machine dans ce groupe.') }}</p>
       <section v-if="stateGroups.length" class="agent-group" data-testid="agent-section">
-        <h2 class="group-title"><span class="group-name">{{ t('Agents') }}</span><span class="count">{{ stateEntries.length }}</span>
+        <h2 class="group-title"><span class="group-name">{{ t('Agents') }}</span>
+          <span class="count">{{ stateEntries.length }}<SubagentCount :heading-rows="sectionRows" :title="t('Agents')" /></span>
           <UDropdownMenu :items="groupByItems" :content="{ align: 'end' }" :ui="{ content: 'hw-dropdown fit' }">
             <UButton :label="`${tl('Group by')}: ${GROUP_BY[homeGroupBy]}`" trailing-icon="i-lucide-chevron-down" color="neutral" variant="ghost" size="xs" class="group-pick" data-testid="home-group-by" />
           </UDropdownMenu>
         </h2>
         <div v-for="g in homeSubgroups" :key="g.key" class="state-group" :class="g.kind" data-testid="agent-subgroup">
-          <h3 class="subgroup-title"><span v-if="g.kind !== 'project'" class="card-state" :class="headingState(g.kind)" aria-hidden="true"><i /></span><ProjectBadge v-if="g.badge" :text="g.badge.text" :color="g.badge.color" /><span class="group-name">{{ g.title }}</span><span class="count">{{ g.count }}</span>
+          <h3 class="subgroup-title">
+            <span v-if="g.kind !== 'project'" class="card-state" :class="headingState(g.kind)" aria-hidden="true"><i /></span>
+            <ProjectBadge v-if="g.badge" :text="g.badge.text" :color="g.badge.color" />
+            <span class="group-name">{{ g.title }}</span><span class="count">{{ g.count }}<SubagentCount :heading-rows="g.paneRows" :title="g.title" /></span>
             <UDropdownMenu v-if="g.key === 'ready'" :items="readySortItems" :content="{ align: 'end' }" :ui="{ content: 'hw-dropdown' }">
               <UButton :icon="READY_SORT_LABELS[readySort][1]" color="neutral" variant="ghost" size="xs" class="group-sort" data-testid="ready-sort" :aria-label="`${t('Sort ready')} : ${t(READY_SORT_LABELS[readySort][0])}`" />
             </UDropdownMenu>
           </h3>
           <div v-for="s in g.parts" :key="s.key" class="status-group" :class="s.key">
-            <h4 v-if="g.kind === 'project'" class="group-title" data-testid="agent-status"><span class="card-state" :class="headingState(s.key)" aria-hidden="true"><i /></span><span>{{ s.title }}</span><span class="count">{{ s.list.length }}</span>
+            <h4 v-if="g.kind === 'project'" class="group-title" data-testid="agent-status">
+              <span class="card-state" :class="headingState(s.key)" aria-hidden="true"><i /></span><span>{{ s.title }}</span><span class="count">{{ s.list.length }}<SubagentCount :heading-rows="s.paneRows" :title="s.title" /></span>
               <UDropdownMenu v-if="s.key === 'ready'" :items="readySortItems" :content="{ align: 'end' }" :ui="{ content: 'hw-dropdown' }">
                 <UButton :icon="READY_SORT_LABELS[readySort][1]" color="neutral" variant="ghost" size="xs" class="group-sort" data-testid="ready-sort" :aria-label="`${t('Sort ready')} : ${t(READY_SORT_LABELS[readySort][0])}`" />
               </UDropdownMenu>

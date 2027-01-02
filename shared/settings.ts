@@ -21,12 +21,14 @@ export const SYNCED_SETTINGS = [
   // Home list (the removed compactList, compactListV2 and showShells are
   // no longer read)
   'homeGrouping', 'individualAgentList', 'collapsedMachines', 'collapsedRepos',
-  'showCounters', 'showQuotas', 'quotaDisplay',
+  'showCounters', 'showQuotas', 'quotaDisplay', 'showSubagents',
   'autoReorderReady', 'readySort', 'hiddenAgents', 'agentOrder',
   // Named agents: a name for a command per machine (shared/pm/namedAgents.ts), read by the engine
   'namedAgents',
   // Coordinators section: their order (shared/pm/coordinatorOrder.ts)
   'coordinatorOrder',
+  // '1': each row shows the memory it and its tasks use, read each minute (server/utils/pmUsage.ts), read by the server
+  'coordinatorUsage',
   // '1': a wake starts a stopped coordinator, which stops again after it (stopsWoken in shared/pm/autopilot.ts), read by the server
   'stopWokenCoordinators',
   // Conversation

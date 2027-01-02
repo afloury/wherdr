@@ -4,6 +4,7 @@
 import crypto from 'node:crypto'
 import { posix as px } from 'node:path'
 import { CoreError } from './core'
+import { withSubagentReporter } from './subagentLaunch'
 import { asksTrust } from './coreScreen'
 import { HerdrError } from './herdr'
 import { programRuns } from '../../shared/coreInventory'
@@ -220,7 +221,7 @@ export async function sendAfterDialog(deps: CoreAdminDeps, address: string, text
 }
 
 // Codex runs in a line that keeps its terminal when an update ends it (shared/codexLaunch.ts).
-const launchLine = (kind: string, args: string[]) => (kind === 'codex' ? codexLine(args) : `exec ${[kind, ...args].join(' ')}`)
+const launchLine = (kind: string, args: string[]) => (kind === 'codex' ? codexLine(args) : [withSubagentReporter(kind, kind), ...args].join(' '))
 
 export interface CreateBody { kind?: unknown, machine?: unknown, cwd?: unknown, name?: unknown, workspace?: unknown, prompt?: unknown, resume?: unknown, beside?: unknown, run?: unknown, size?: unknown }
 

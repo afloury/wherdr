@@ -1,6 +1,6 @@
 // Content of the browser demo (wherdr.dev/demo): an invented session with
-// Alfred, three projects and their coordinators, four task agents, another
-// agent and a dev server (the projects' tasks: projects.ts). The third
+// Alfred, three projects and their coordinators, five task agents and
+// a dev server (the projects' tasks: projects.ts). The third
 // project's coordinator and task agent run on a second machine, offline. Everything here is fiction, in
 // English, with no real path, machine, person or conversation.
 import type { BackgroundJob, ChatItem, MachineInfo, ModelInfo, OmpToolView, Pane, Quotas, Tab, Workspace } from '#shared/types'
@@ -18,6 +18,7 @@ export const WEB_COORD = 'w5:p1'
 export const CODEX = 'w2:p1'
 export const OMP = 'w3:p1'
 export const CLAUDE_WEB = 'w4:p1'
+const REVIEW_WEB = 'w8:p1'
 export const DEV_SERVER = 'w4:p2'
 // The offline machine: its last known terminals (herdr-core keeps them until it is back).
 export const REMOTE = 'mac-mini'
@@ -45,6 +46,7 @@ export function workspaces(): Workspace[] {
     { id: 'w5', label: 'acme-web', number: 5, status: null, worktree: false },
     { id: `${REMOTE}~w6`, machine: REMOTE, label: 'acme-docs', number: 6, status: null, worktree: false },
     { id: `${REMOTE}~w7`, machine: REMOTE, label: 'Search across the guides', number: 7, status: null, worktree: true, repo: DOCS, repoName: 'acme-docs', branch: 'task/DOCS-4' },
+    { id: 'w8', label: 'Review dark mode', number: 8, status: null, worktree: true, repo: WEB, repoName: 'acme-web', branch: 'task/WEB-7' },
   ]
 }
 
@@ -57,6 +59,7 @@ export function tabs(): Tab[] {
   return [
     one('w0', ALFRED), one('w1', COORD), one('w5', WEB_COORD), one('w2', CODEX), one('w3', OMP),
     one(`${REMOTE}~w6`, DOCS_COORD, REMOTE), one(`${REMOTE}~w7`, DOCS_WORKER, REMOTE),
+    one('w8', REVIEW_WEB),
     {
       id: 'w4:t1', workspace: 'w4', label: '1', number: 1,
       layout: {
@@ -74,12 +77,40 @@ const pane = (p: Partial<Pane> & Pick<Pane, 'id' | 'workspace' | 'agent' | 'cwd'
 
 export function panes(now: number): Pane[] {
   return [
-    pane({ id: ALFRED, workspace: 'w0', agent: 'claude', cwd: `${HOME}/.wherdr/alfred`, status: 'idle', model: MODELS.claude, stateSeq: 3, bornAt: now - 5400_000, coreAddress: 'demo/alfred', preview: 'Two things wait for you in Tasks to review.' }),
+    pane({
+      id: ALFRED, workspace: 'w0', agent: 'claude', cwd: `${HOME}/.wherdr/alfred`, status: 'idle', model: MODELS.claude, stateSeq: 3, bornAt: now - 5400_000, coreAddress: 'demo/alfred', preview: 'Two things wait for you in Tasks to review.',
+      subagents: [
+        { id: 'digest', name: 'Digest', activity: 'Summarizing project updates', model: 'Sonnet 4.6', startedAt: now - 93_000, running: true },
+      ],
+    }),
     pane({ id: COORD, workspace: 'w1', agent: 'claude', cwd: `${HOME}/.wherdr/coordinators/API`, status: 'idle', model: MODELS.claude, stateSeq: 4, bornAt: now - 3600_000, coreAddress: 'demo/coord-api', preview: 'API-12 and API-13 are under way. I will tell you when one is ready to review.' }),
-    pane({ id: WEB_COORD, workspace: 'w5', agent: 'claude', cwd: `${HOME}/.wherdr/coordinators/WEB`, status: 'idle', model: MODELS.claude, stateSeq: 5, bornAt: now - 3000_000, coreAddress: 'demo/coord-web', preview: 'WEB-7 is reviewed: look at its screenshots, then merge.', background: '1 shell' }),
+    pane({
+      id: WEB_COORD, workspace: 'w5', agent: 'claude', cwd: `${HOME}/.wherdr/coordinators/WEB`, status: 'working', model: MODELS.claude, stateSeq: 5, bornAt: now - 3000_000, coreAddress: 'demo/coord-web', preview: 'WEB-7 is reviewed: look at its screenshots, then merge.', background: '1 shell',
+      since: now - 4 * 60_000, activity: 'Checking the preview deployment',
+      subagents: [
+        { id: 'planner', name: 'Planner', activity: 'Checking the release queue', model: 'Sonnet 4.6', startedAt: now - 201_000, running: true },
+      ],
+    }),
     pane({ id: CODEX, workspace: 'w2', agent: 'codex', cwd: `${WT}/API-12`, status: 'working', model: MODELS.codex, stateSeq: 7, bornAt: now - 1800_000, coreAddress: 'demo/codex', task: 'API-12', role: 'worker', since: now - 8 * 60_000 }),
     pane({ id: OMP, workspace: 'w3', agent: 'omp', cwd: `${WT}/API-13`, status: 'blocked', model: MODELS.omp, stateSeq: 9, bornAt: now - 1500_000, coreAddress: 'demo/omp', task: 'API-13', role: 'worker', since: now - 2 * 60_000, prompt: approval('npm test -- export.spec.ts --repeat 20') }),
-    pane({ id: CLAUDE_WEB, workspace: 'w4', agent: 'claude', cwd: WEB, status: 'done', model: MODELS.claude, stateSeq: 8, bornAt: now - 2400_000, coreAddress: 'demo/claude-web', task: 'WEB-7', role: 'worker', background: '1 shell, 1 agent, 1 teammate' }),
+    pane({
+      id: CLAUDE_WEB, workspace: 'w4', agent: 'claude', cwd: WEB, status: 'done', model: MODELS.claude, stateSeq: 8, bornAt: now - 2400_000, coreAddress: 'demo/claude-web', task: 'WEB-7', role: 'worker', background: '1 shell, 1 agent, 1 teammate',
+      preview: 'Testing theme changes on mobile.',
+      subagents: [
+        { id: 'theme', name: 'Theme', activity: 'Testing the appearance switch on mobile', model: 'Sonnet 4.6', startedAt: now - 252_000, running: true },
+        { id: 'storage', parentId: 'theme', name: 'Storage', activity: 'Checking the saved theme', model: 'Haiku 4.5', startedAt: now - 68_000, running: true },
+        { id: 'styles', name: 'Styles', activity: 'Checking focus colours', model: 'Sonnet 4.6', startedAt: now - 155_000, running: true },
+      ],
+    }),
+    pane({
+      // The reviewer has reported; background checks must not take the task out of Tasks to review.
+      id: REVIEW_WEB, workspace: 'w8', agent: 'codex', cwd: `${WT}/WEB-7`, status: 'done', model: MODELS.codex, stateSeq: 12, bornAt: now - 300_000, since: now - 300_000, coreAddress: 'demo/review-web', task: 'WEB-7', role: 'reviewer',
+      preview: 'Review complete. Background checks are still running.',
+      subagents: [
+        { id: 'contrast', name: 'Contrast', activity: 'Checking dark mode contrast', model: 'GPT-5.4', startedAt: now - 123_000, running: true },
+        { id: 'reload', name: 'Reload', activity: 'Testing the first paint', model: 'GPT-5.4 mini', startedAt: now - 48_000, running: true },
+      ],
+    }),
     pane({ id: DEV_SERVER, workspace: 'w4', agent: null, cwd: WEB, command: 'npm run dev', status: null, agentSession: null }),
     // Their last known state: the coordinator and the task's agent were at work when it went offline.
     pane({ id: DOCS_COORD, machine: REMOTE, workspace: `${REMOTE}~w6`, agent: 'claude', cwd: `${HOME}/.wherdr/coordinators/DOCS`, status: 'working', model: MODELS.claude, stateSeq: 10, bornAt: now - 2000_000, coreAddress: 'mac-mini/coord-docs', preview: 'Putting an agent on DOCS-4.' }),
@@ -106,6 +137,7 @@ export const taskAgents = (): Record<string, TaskAgent> => ({
   'demo/codex': { task: 'API-12', shown: 'API-12', title: 'Per-key rate limits on the public API', role: 'dev', step: 'work' },
   'API-13#worker': { task: 'API-13', shown: 'API-13', title: 'Fix the flaky CSV export test', role: 'dev', step: 'work' },
   'demo/claude-web': { task: 'WEB-7', shown: 'WEB-7', title: 'Dark mode toggle on the settings page', role: 'dev', step: 'work' },
+  'demo/review-web': { task: 'WEB-7', shown: 'WEB-7', title: 'Dark mode toggle on the settings page', role: 'review', step: 'review' },
   'mac-mini/docs': { task: 'DOCS-4', shown: 'DOCS-4', title: 'Search across the guides', role: 'dev', step: 'work' },
 })
 
@@ -167,6 +199,10 @@ export function conversations(now: number): Record<string, ChatItem[]> {
       { role: 'tool', name: 'Bash', text: 'wherdr pm task add "Price table on the billing page" --type visual --start', ts: at(36) },
       { role: 'assistant', text: 'Both are on the board: **WEB-7** (dark mode) is reviewed and waits for your merge; **WEB-8** (price table) has a question for you about the yearly discount.', ts: at(4) },
       { role: 'system', name: 'recap', text: 'WEB-7 (dark mode toggle) is reviewed and waits for your merge; **WEB-8** needs your answer on the yearly discount. Next: merge WEB-7 once its preview deploy is up.', ts: at(1) },
+    ],
+    [REVIEW_WEB]: [
+      { role: 'user', text: 'While WEB-7 waits for merge, check dark mode on the preview of PR #41.', ts: at(5) },
+      { role: 'assistant', text: 'The code review passed. I’m checking contrast and the first paint after a reload on the preview.', ts: at(3) },
     ],
     [COORD]: [
       { role: 'user', text: 'Plan the 2.3 release: per-key rate limits on the public API, and the CSV export test that fails one run in ten.', ts: at(62) },

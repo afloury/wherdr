@@ -6,6 +6,7 @@
 // nothing (shared/pm/advance.ts holds the rules).
 import { opencodeLike } from '../../shared/agentKind'
 import { namedAgents } from './settings'
+import { withSubagentReporter } from './subagentLaunch'
 import { agentsMissing } from '../../shared/pm/namedAgents'
 import { randomUUID } from 'node:crypto'
 import { DONE_CMD, READ_SEP, appendLine, dueText, parseRead, reviewFile, runFiles, runsNow, signalEvent, signalKept, type SignalRead } from '../../shared/pm/advance'
@@ -485,7 +486,7 @@ async function reviewer(deps: PmLaunchDeps, { task, p, t, on }: Ctx, text: strin
   try {
     address = await runTerminal(deps.call, {
       cwd: worker.worktree, ...(on ? { on } : {}), no_parent: true, wait: false, env: agentEnv(worker.worktree, tmp.tmp, oc && { password: oc.password, kilo: plan.program === 'kilo', allow: outsideDirs(files.review, dirs) }, plan.program),
-      labels: runLabels(await store.install(), run), line: `${PATH_SETUP}; ${agentLine(plan, plan.model, files.review, undefined, said, dirs, oc ? ['--port', String(oc.port)] : [])}`,
+      labels: runLabels(await store.install(), run), line: `${PATH_SETUP}; ${agentLine(plan, plan.model, files.review, undefined, said, dirs, oc ? ['--port', String(oc.port)] : [], withSubagentReporter)}`,
     })
   } catch (e) {
     // Unconfirmed: it may run anyway; the watchdog finds it by its labels, or ends the run (staleStarts).
