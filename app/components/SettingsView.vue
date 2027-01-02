@@ -604,6 +604,7 @@ onMounted(() => {
 
         <div v-show="activeSection === 'machines'" class="settings-section" data-testid="settings-machines">
           <CoreMachines />
+          <SessionCleanupSettings v-if="activeSection === 'machines'" />
         </div>
 
         <div v-show="activeSection === 'notifications'" class="settings-section notify-section">

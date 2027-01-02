@@ -7,6 +7,7 @@ import { onEvent, planSteps } from '../../shared/pm/steps'
 import { summaryOf } from '../../shared/pm/boardSummary'
 import { publicTask, taskPlan, type Task } from '../../shared/pm/run'
 import { waitedOn } from '../../shared/pm/stop'
+import type { SessionCleanup } from '../../shared/sessionCleanup'
 import { MAIN, workCounts, type CoordinatorView } from '../../shared/pm/coordinator'
 import { allowedMachines } from '../../shared/pm/project'
 import { dismiss, hideOf, show, snooze, snoozeEnd, type Hidden } from '../../shared/pm/reviewHide'
@@ -70,8 +71,18 @@ export class DemoPm {
       case '/api/pm/logins': return ok([])
       // No webhooks in the demo; creating one gets the demo's refusal (server.ts).
       case '/api/pm/hooks': return ok({ hooks: [] })
+      case '/api/pm/session-cleanup': return ok(this.sessionCleanup())
     }
     return null
+  }
+
+  // Session cleanup (Settings › Machines): what an ended session's checkouts were kept for.
+  private cleanup = false
+  private sessionCleanup(): SessionCleanup {
+    return { enabled: this.cleanup, kept: this.cleanup ? [
+      { machine: '', name: 'shop/search-filters', reason: 'Open pull request' },
+      { machine: '', name: 'shop/try-new-cart', reason: 'Uncommitted or untracked files' },
+    ] : [] }
   }
 
   post(path: string, body: Record<string, unknown>): Reply | null {
@@ -79,6 +90,10 @@ export class DemoPm {
     if (path === '/api/pm/step-user' && t) return this.press(t)
     if (path === '/api/pm/review-hide' && t) return this.hide(t, body)
     if (path === '/api/pm/answer' && t) return this.answer(t, String(body.text || ''))
+    if (path === '/api/pm/session-cleanup') {
+      this.cleanup = body.enabled === true
+      return ok(this.sessionCleanup())
+    }
     return null
   }
 
