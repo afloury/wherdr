@@ -2,11 +2,12 @@
 // each window's label and percentage together, then a thin bar, then the
 // reset time; every piece must still be there, with the urgency and
 // unknown-value states.
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mountSuspended } from '@nuxt/test-utils/runtime'
+import { enableAutoUnmount, type VueWrapper } from '@vue/test-utils'
 import QuotaStrip from '~/components/QuotaStrip.vue'
 import { quotaNow } from '~/composables/useQuotas'
-import { quotaDisplay } from '~/composables/useHerdr'
+import { pageVisible, quotaDisplay } from '~/composables/useHerdr'
 import { resetText, type QuotaRow } from '~/utils/quotas'
 
 const now = Date.now()
@@ -20,6 +21,7 @@ function rows(): QuotaRow[] {
   ]
 }
 
+enableAutoUnmount(afterEach)
 afterEach(() => { quotaDisplay.value = 'left' })
 
 describe('QuotaStrip', () => {
@@ -42,7 +44,7 @@ describe('QuotaStrip', () => {
     expect(five!.find('.quota-bar i').attributes('style')).toContain('width: 84%')
     expect(five!.find('.quota-reset').text()).toBe(resetText(rows()[0]!.q.five!, now, 'en'))
     expect(week!.find('.quota-top b').text()).toBe('51% left')
-    // Beyond 24 h the reset carries the day.
+    // Not today: the reset carries the day.
     expect(week!.find('.quota-reset').text()).toMatch(/^\S+ \S/)
     expect(claude.classes()).not.toContain('stale')
   })
@@ -99,6 +101,41 @@ describe('QuotaStrip', () => {
     expect(cells).toHaveLength(1)
     expect(cells[0]!.classes()).toContain('quota-wide')
     expect(cells[0]!.find('.quota-label').text()).toBe('Week')
+  })
+})
+
+describe('QuotaStrip left open past midnight', () => {
+  // Saturday 23:59, a 5-hour window and a limit that both reset on Sunday.
+  const evening = new Date(2027, 1, 13, 23, 59).getTime(), reset = new Date(2027, 1, 14, 3, 15).getTime()
+  const open = () => mountSuspended(QuotaStrip, { props: { rows: [
+    { key: 'claude', agent: 'claude', q: { five: { used: 10, resetsAt: reset, minutes: 300 }, week: null, at: evening } },
+    { key: 'codex', agent: 'codex', q: { five: null, week: null, at: evening, limited: { resetsAt: reset } } },
+  ] } })
+  const texts = (w: VueWrapper) => [w.find('.quota-reset').text(), w.find('[data-testid="quota-limited"]').text()].map(x => x.replace(/\s/g, ' '))
+  const before = ['Sun 03:15 AM', 'Limit reached · resets Sun 03:15 AM'], after = ['03:15 AM', 'Limit reached · resets 03:15 AM']
+  afterEach(() => { pageVisible.value = true; vi.useRealTimers() })
+
+  it('drops the day once the reset is today, without a new reading', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'], now: evening })
+    const w = await open()
+    expect(texts(w)).toEqual(before)
+    vi.advanceTimersByTime(90_000)
+    await nextTick()
+    expect(texts(w)).toEqual(after)
+  })
+
+  it('is right as soon as the page is shown again', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'], now: evening })
+    const w = await open()
+    pageVisible.value = false
+    await nextTick()
+    // A suspended page: the date moves, its timers do not run.
+    vi.setSystemTime(evening + 90_000)
+    expect(texts(w)).toEqual(before)
+    pageVisible.value = true
+    await nextTick()
+    await nextTick()
+    expect(texts(w)).toEqual(after)
   })
 })
 

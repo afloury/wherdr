@@ -1,12 +1,16 @@
 // Where a task of a project starts (shared/pm/placement.ts): each allowed
 // machine read now (capacity, settings, agents at work, readiness, pace),
 // then placeTask picks one or holds the start with each machine's reason.
+import { isDeepStrictEqual } from 'node:util'
 import { HerdrError } from './herdr'
 import { PAUSED, allowedMachines, isPaused, taskMachine, type Project } from '../../shared/pm/project'
 import { machineLine, machineNow, placeTask, type Candidate, type MachineView, type Placement } from '../../shared/pm/placement'
 import { DEFAULT_MEMORY } from '../../shared/pm/memory'
+import { sameTurn } from '../../shared/pm/move'
 import { weightOf, type Weight } from '../../shared/pm/weight'
-import { paceWait } from '../../shared/pm/pace'
+import { paceWait, paceWaitParts } from '../../shared/pm/pace'
+import type { ResetParts } from '../../shared/resetTime'
+import { viewerTimeZone } from './viewerTimeZone'
 import type { PaceVerdict } from '../../shared/pm/pacing'
 import { taskAgents, taskPlan, type Task } from '../../shared/pm/run'
 import { agentsMissing } from '../../shared/pm/namedAgents'
@@ -31,9 +35,58 @@ import type { CoreMachine } from '../../shared/coreState'
 export async function paceOf(store: PmStore, p: Project, task?: Pick<Task, 'type' | 'prefs'>, now = Date.now()) {
   const all = await Promise.all(allowedMachines(p).map(async m => [m, (await projectPace(store, p.key, task, now, false, m))?.verdict] as const))
   const waits: Record<string, string> = {}
-  for (const [m, v] of all) if (v && !v.go) waits[m] = `paced: ${paceWait(v)}`
+  const waitParts: Record<string, ResetParts> = {}
+  for (const [m, v] of all) if (v && !v.go) {
+    waits[m] = `paced: ${paceWait(v, now, viewerTimeZone())}`
+    if (v.until) waitParts[m] = ['paced: ', ...paceWaitParts(v)]
+  }
   const verdict: PaceVerdict | undefined = all.find(([m]) => !waits[m])?.[1] ?? all[0]?.[1]
-  return { verdict, waits }
+  return { verdict, waits, waitParts }
+}
+
+// Placement can combine several machine waits with other reasons. Keep its wording
+// intact except for the timed waits that actually made it into the hold.
+export function holdPartsOf(hold: string, waits?: Record<string, string>, waitParts?: Record<string, ResetParts>): ResetParts | undefined {
+  if (!waits || !waitParts) return
+  let from = 0, parts: (string | number)[] | undefined
+  while (from < hold.length) {
+    let at = hold.length, match = '', replacement: ResetParts | undefined
+    for (const key in waitParts) {
+      const wait = waits[key], segments = waitParts[key]
+      if (!wait || !segments?.some(p => typeof p === 'number')) continue
+      const index = hold.indexOf(wait, from)
+      if (index < 0 || index > at || (index === at && wait.length <= match.length)) continue
+      at = index
+      match = wait
+      replacement = segments
+    }
+    if (!replacement) break
+    parts ??= []
+    if (at > from) parts.push(hold.slice(from, at))
+    parts.push(...replacement)
+    from = at + match.length
+  }
+  if (parts && from < hold.length) parts.push(hold.slice(from))
+  return parts
+}
+
+// A placement reading belongs to one start or recovery. Apply it and its log
+// together, keeping unrelated edits and dropping it if that wait moved on.
+export function updateHold(store: PmStore, task: Task, change: Pick<Task, 'held' | 'heldParts'> & Partial<Pick<Task, 'state' | 'waiting'>>, log?: string) {
+  return store.updateTask(task.id, x => sameTurn(x, task) && x.after === task.after && x.sameFiles === task.sameFiles
+    && x.waiting === task.waiting && x.machineWait === task.machineWait && isDeepStrictEqual(x.recovery, task.recovery)
+    && x.held === task.held && isDeepStrictEqual(x.heldParts, task.heldParts)
+    ? { ...x, ...change } : null, log ? { by: 'engine', text: log } : undefined)
+}
+
+// A different viewer or a refreshed reset can change the time, not the reason
+// for waiting. Keep the card current without repeating the hold in history.
+export async function savePlacementHold(store: PmStore, task: Task, held: string, heldParts: ResetParts | undefined, log = held) {
+  const previous = task.heldParts
+  if (task.held === held && isDeepStrictEqual(previous, heldParts)) return task
+  const sameReason = previous && heldParts && previous.length === heldParts.length
+    && previous.every((part, i) => typeof part === 'number' ? typeof heldParts[i] === 'number' : part === heldParts[i])
+  return updateHold(store, task, { held, heldParts }, task.held === held || sameReason ? undefined : log)
 }
 
 const anywayLogged = new Set<string>()
@@ -130,7 +183,7 @@ export async function machinesNow(deps: PmLaunchDeps, p: Project, now = Date.now
   // A member's limits: its workspace's autopilot, over all its projects' tasks.
   const { ap, all: counted, holds } = await pilotOf(deps.store, projects, p.key), runs = await deps.store.runs()
   const pace = await paceOf(deps.store, p, task, now).catch(() => undefined)
-  const n = head ? busyNext(ap, counted, runs, now, { pace: pace?.verdict, holds }) : undefined
+  const n = head ? busyNext(ap, counted, runs, now, { pace: pace?.verdict, holds, timeZone: viewerTimeZone() }) : undefined
   const why = n ? ('why' in n ? n.why : undefined)
     : task.held || (task.sameFiles ? sameFilesText(task.sameFiles) : coordinatorStartRefusal(ap, task, counted, runs, now, false, { engine: true, every: all }) ?? `${task.id} starts after ${task.after}`)
   const on = 'machine' in placed ? machines.find(m => m.key === placed.machine)?.label ?? placed.machine : undefined

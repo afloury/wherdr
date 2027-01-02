@@ -21,11 +21,12 @@
 // account's credits show under the row.
 import type { Quota, QuotaWindow } from '#shared/types'
 import { limitState } from '#shared/quotaLimit'
+import { resetTime } from '#shared/resetTime'
 import { type QuotaRow, creditsText, quotaLevel, quotaShown, resetText, STALE_MS, windowStale } from '~/utils/quotas'
 
 defineProps<{ rows: QuotaRow[], api?: boolean }>()
 
-const now = quotaNow
+const now = useQuotaNow()
 const shown = (w: QuotaWindow) => quotaShown(w, now.value, quotaDisplay.value)
 const level = (w: QuotaWindow) => quotaLevel(w, now.value)
 const stale = (r: QuotaRow) => now.value - r.q.at > STALE_MS
@@ -38,16 +39,14 @@ function resetLabel(w: QuotaWindow) {
   const s = resetText(w, now.value, language)
   return s === null ? t('reset') : s || '—'
 }
+// Show the weekday, date and time in smaller type to fit half a phone's width.
+const dated = (w: QuotaWindow) => resetLabel(w).length > 14
 const limit = (q: Quota) => limitState(q, now.value)
 // Codex hit its usage limit: no gauges, the reset time from its message.
 function limitedLabel(q: Quota) {
   const resetsAt = q.limited!.resetsAt
-  let text = ''
-  if (resetsAt) {
-    const d = new Date(resetsAt)
-    const time = d.toLocaleTimeString(language, { hour: 'numeric', minute: '2-digit' })
-    text = Math.abs(resetsAt - now.value) < 86400000 ? time : `${d.toLocaleDateString(language, { weekday: 'short' })} ${time}`
-  }
+  // No-break spaces: on a narrow phone the line breaks before the time, never inside it.
+  const text = resetsAt ? resetTime(resetsAt, now.value, language).replaceAll(' ', '\u00a0') : ''
   const state = limit(q)
   if (state === 'expired') return text ? tl(`Reset since the last reading (limit lifted ${text})`) : tl('Limit over since the last reading')
   if (state === 'stale') return tl(`Limit reached ${ago(q.at)} · may have reset${text ? ` (resets ${text})` : ''}`)
@@ -98,7 +97,7 @@ function ago(at: number) {
             <b>?</b>
           </div>
           <div class="quota-bar"><i :style="{ width: `${shown(w)}%` }" /></div>
-          <div class="quota-reset"><UIcon name="i-lucide-rotate-cw" />{{ resetLabel(w) }}</div>
+          <div class="quota-reset" :class="{ dated: dated(w) }"><UIcon name="i-lucide-rotate-cw" />{{ resetLabel(w) }}</div>
           <span class="quota-tip" role="tooltip">{{ refreshTip(r) }}</span>
         </div>
         <div v-else-if="w" class="quota" :class="[level(w), { 'quota-wide': !(r.q.five && r.q.week) }]">
@@ -107,7 +106,7 @@ function ago(at: number) {
             <b>{{ shown(w) }}<small>% {{ quotaDisplay === 'used' ? t('used') : t('left') }}</small></b>
           </div>
           <div class="quota-bar"><i :style="{ width: `${shown(w)}%` }" /></div>
-          <div class="quota-reset"><UIcon name="i-lucide-rotate-cw" />{{ resetLabel(w) }}</div>
+          <div class="quota-reset" :class="{ dated: dated(w) }"><UIcon name="i-lucide-rotate-cw" />{{ resetLabel(w) }}</div>
         </div>
       </template>
       </template>

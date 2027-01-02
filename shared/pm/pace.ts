@@ -5,6 +5,7 @@ import type { Quota, QuotaAccount, QuotaCredits, Quotas } from '../types'
 import { limitEnds, limitState, type LimitState } from '../quotaLimit'
 import { accountFor } from '../quotaAccount'
 import { programName, quotaOut, type Task, type TaskOrigin } from './run'
+import { formatResetParts, resetTime, serverResetTime, type ResetParts } from '../resetTime'
 import type { WeekSeries } from '../pacingChart'
 import { DEFAULT_PACE, burning, current, paceVerdict, targetLine, type PacePolicy, type PaceReason, type PaceVerdict } from './pacing'
 
@@ -34,11 +35,11 @@ export function accountQuota(q: Quotas, account: QuotaAccount): Quota | null {
 // An agent's account on a machine at its limit now (an expired reading does
 // not count): why, for its reviewer's fallback. A machine with no account of
 // its own: the program's latest reading.
-export function accountOut(q: Quotas | null, program: string, machine: string, now: number) {
+export function accountOut(q: Quotas | null, program: string, machine: string, now: number, timeZone?: string) {
   if (program !== 'claude' && program !== 'codex') return
   const account = q && accountFor(q.accounts, machine, program)
   const quota = q && (account ? accountQuota(q, account) : q[program])
-  return quota && limitState(quota, now) === 'reached' ? quotaOut(program, limitEnds(quota)!) : undefined
+  return quota && limitState(quota, now) === 'reached' ? quotaOut(program, limitEnds(quota)!, now, timeZone) : undefined
 }
 
 const REASONS: Record<PaceReason, string> = {
@@ -49,16 +50,27 @@ const REASONS: Record<PaceReason, string> = {
   stale: 'the last reading is too old for the margin left',
 }
 
-const when = (t: number) => new Date(t).toLocaleString('en-GB', { weekday: 'short', hour: '2-digit', minute: '2-digit' })
+export function paceWaitParts(v: Extract<PaceVerdict, { go: false }>): ResetParts {
+  const reason = `${REASONS[v.reason]}${v.readAgo ? ` (last read ${v.readAgo} ago)` : ''}`
+  return v.until ? [`${reason} until `, v.until] : [`${reason} until the next reading`]
+}
 
-// "ahead of the target line until Fri 00:00".
-export function paceWait(v: Extract<PaceVerdict, { go: false }>): string {
-  return `${REASONS[v.reason]}${v.readAgo ? ` (last read ${v.readAgo} ago)` : ''}${v.until ? ` until ${when(v.until)}` : ' until the next reading'}`
+// Browsers supply their locale; server-written text has only the last known zone.
+export type PaceWaitOpts = string | { locale?: string, timeZone?: string }
+export function paceWait(v: Extract<PaceVerdict, { go: false }>, now: number, opts?: PaceWaitOpts): string {
+  return formatResetParts(paceWaitParts(v), at => typeof opts === 'object' && opts.locale
+    ? resetTime(at, now, opts.locale, opts.timeZone)
+    : serverResetTime(at, now, typeof opts === 'string' ? opts : opts?.timeZone))
 }
 
 // Why the pace holds this automatic start, or undefined.
-export const paceRefusal = (v: PaceVerdict | undefined) =>
-  v && !v.go ? `Paced: ${paceWait(v)} (automatic work waits; the user's own starts never do)` : undefined
+export const paceRefusalParts = (v: PaceVerdict | undefined): ResetParts | undefined =>
+  v && !v.go ? ['Paced: ', ...paceWaitParts(v), ' (automatic work waits; the user\'s own starts never do)'] : undefined
+
+export function paceRefusal(v: PaceVerdict | undefined, now: number, timeZone?: string) {
+  const parts = paceRefusalParts(v)
+  return parts && formatResetParts(parts, at => serverResetTime(at, now, timeZone))
+}
 
 const MODES: Record<PacePolicy['mode'], string> = { unlimited: 'free', workdays: 'working days', everyday: 'every day', free: 'free with reserve' }
 
@@ -84,7 +96,7 @@ const pct = (n: number) => `${Math.round(n)} %`
 
 // `autopilot show`'s line: `pacing: claude:ab12 Pro · working days · week 41 % /
 // line 54 % · today +9 % · 5 h 30 % · go`.
-export function paceLine(s: PaceState, now: number): string {
+export function paceLine(s: PaceState, now: number, timeZone?: string): string {
   // omp has no quota reading at all: nothing to wait for on any machine.
   if (s.program !== 'claude' && s.program !== 'codex') return `${s.program} · no quota reading for ${programName(s.program)} · task-count limits only`
   if (!s.account || s.verdict.go && s.verdict.unknown) {
@@ -98,15 +110,19 @@ export function paceLine(s: PaceState, now: number): string {
   }
   if (s.today !== null) parts.push(`today +${pct(s.today)}`)
   if (five) parts.push(`5 h ${pct(five.used)}`)
-  parts.push(!s.verdict.go ? `wait: ${paceWait(s.verdict)}` : s.verdict.probe ? 'go: one probe start (the limit read is over an hour old)' : 'go')
+  parts.push(!s.verdict.go ? `wait: ${paceWait(s.verdict, now, timeZone)}` : s.verdict.probe ? 'go: one probe start (the limit read is over an hour old)' : 'go')
   return parts.join(' · ')
 }
 
 // The Autopilot tab's gauge: the week used against the line (or limit), and go or what it waits for.
-export interface PaceGauge { account: string, used: number | null, limit: number | null, label: ReturnType<typeof weekLimit>['label'], wait?: string }
-export function paceGauge(s: PaceState, now: number): PaceGauge {
+export interface PaceGauge { account: string, used: number | null, limit: number | null, label: ReturnType<typeof weekLimit>['label'], wait?: string, waitVerdict?: Extract<PaceVerdict, { go: false }> }
+export function paceGauge(s: PaceState, now: number, timeZone?: string): PaceGauge {
   const week = s.quota && current(s.quota.week, now), l = week?.resetsAt ? weekLimit(s.policy, week.resetsAt, now) : null
-  return { account: s.account ? `${s.account.key}${s.account.name ? ` ${s.account.name}` : ''}` : s.program, used: week?.used ?? null, limit: l?.value ?? null, label: l?.label ?? 'line', ...(s.verdict.go ? {} : { wait: paceWait(s.verdict) }) }
+  return {
+    account: s.account ? `${s.account.key}${s.account.name ? ` ${s.account.name}` : ''}` : s.program,
+    used: week?.used ?? null, limit: l?.value ?? null, label: l?.label ?? 'line',
+    ...(s.verdict.go ? {} : { wait: paceWait(s.verdict, now, timeZone), waitVerdict: s.verdict }),
+  }
 }
 
 // One row of Settings › Pace: an account (or a program with no reading at all:

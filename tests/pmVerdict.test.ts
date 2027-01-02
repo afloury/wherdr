@@ -190,9 +190,11 @@ describe('reviewer plan', () => {
     expect(reviewerPlan(company, claudeFirst, 'Claude out of quota until 09:10')).toEqual({ program: 'codex', model: 'gpt-6.1-sol', switched: 'Claude out of quota until 09:10' })
   })
   it('reads the review agent\'s account on the machine: limit reached, or an expired reading that does not count', () => {
-    const now = new Date(2026, 10, 10, 13, 0).getTime(), resetsAt = new Date(2026, 10, 10, 14, 52).getTime()
+    const now = Date.UTC(2026, 10, 10, 13), resetsAt = Date.UTC(2026, 10, 10, 14, 52)
     const q = (at: number) => ({ claude: null, codex: { at, five: null, week: null, limited: { resetsAt } } })
-    expect(accountOut(q(now - 60_000), 'codex', '', now)).toBe(out)
+    expect(accountOut(q(now - 60_000), 'codex', '', now)).toBe('Codex out of quota until Tue 14:52 UTC')
+    expect(accountOut(q(now - 60_000), 'codex', '', now, 'Pacific/Auckland')?.replace(/\s/g, ' ')).toBe('Codex out of quota until 03:52 AM')
+    expect(accountOut(q(now - 60_000), 'codex', '', Date.UTC(2026, 10, 10, 10), 'Pacific/Auckland')?.replace(/\s/g, ' ')).toBe('Codex out of quota until Wed 03:52 AM')
     expect(accountOut(q(now - 60_000), 'codex', '', resetsAt + 1)).toBeUndefined()
     expect(accountOut(q(now - 60_000), 'claude', '', now)).toBeUndefined()
   })

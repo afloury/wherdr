@@ -931,8 +931,10 @@ fallback, which reviews from the start. So is a Codex reviewer that stays open
 on its *You've hit your usage limit* message, even when the quota reading shows
 no numbers: its account counts as out until the reset time the message gives,
 and the reviews waiting on it, or a new round, go to the fallback until then. Each switch is in the task's log
-(*review: Codex out of quota until 14:52, reviewed by claude claude-opus-5-5*)
-and on the review step of the task sheet's Plan. The next review uses the
+(*review: Codex out of quota until Tue 02:52 PM, reviewed by claude claude-opus-5-5*)
+and on the review step of the task sheet's Plan. The board and task sheet show current
+pace waits in your device's time zone. Log entries keep the time as written, using the last
+time zone a device reported, or a time marked **UTC** until one does. The next review uses the
 review agent again once its quota is back. Leave both out (as in the example
 templates) for no fallback: nothing changes, the review waits for the review
 agent.

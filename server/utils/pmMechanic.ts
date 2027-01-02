@@ -27,8 +27,10 @@ import type { Choices, Pane } from '../../shared/types'
 import { prNow, requiredChecks } from '../../shared/pm/board'
 import { exec, runOn, startTask, type PmLaunchDeps, launched } from './pmLaunch'
 import { busyNext, busyQueue, coordinatorStartRefusal, AUTOPILOT_STARTED, UNCONFIRMED } from '../../shared/pm/autopilot'
-import { originOf, pacedStart, paceRefusal } from '../../shared/pm/pace'
-import { paceOf, pilotOf, placeFor, slotsOf } from './pmPlace'
+import { isDeepStrictEqual } from 'node:util'
+import { originOf, pacedStart, paceRefusal, paceRefusalParts } from '../../shared/pm/pace'
+import { holdPartsOf, paceOf, pilotOf, placeFor, savePlacementHold, slotsOf, updateHold } from './pmPlace'
+import { viewerTimeZone } from './viewerTimeZone'
 import { coordinatorKey } from '../../shared/pm/workspace'
 import { CHAIN_WAIT, chainState } from '../../shared/pm/advance'
 import { isResumeWait, resumeWait } from '../../shared/pm/recovery'
@@ -279,11 +281,11 @@ export async function startChained(deps: PmLaunchDeps, now = Date.now()) {
     const held = c && c !== 'go' && 'wait' in c ? c.wait : undefined
     // One before it is resumed by the engine after an incident: it waits quietly, still to do.
     const quiet = c && c !== 'go' && 'resumes' in c ? resumeWait(c.resumes) : undefined
-    if (t.state === 'todo' && held) await store.logTask({ ...t, state: 'waiting', waiting: held }, 'engine', held)
+    if (t.state === 'todo' && held) await updateHold(store, t, { state: 'waiting', waiting: held, held: undefined, heldParts: undefined }, held)
     // Held by its chain, and the task before it goes on again: to do, the engine starts it once that one is done.
-    else if (t.state === 'waiting' && !held && t.waiting?.includes(CHAIN_WAIT)) await store.logTask({ ...t, state: 'todo', waiting: undefined, held: quiet }, 'engine', 'to do again: the tasks before it go on')
-    else if (t.state === 'todo' && quiet && t.held !== quiet) await store.logTask({ ...t, held: quiet }, 'engine', quiet)
-    else if (t.state === 'todo' && !quiet && isResumeWait(t.held)) await store.saveTask({ ...t, held: undefined })
+    else if (t.state === 'waiting' && !held && t.waiting?.includes(CHAIN_WAIT)) await updateHold(store, t, { state: 'todo', waiting: undefined, held: quiet, heldParts: undefined }, 'to do again: the tasks before it go on')
+    else if (t.state === 'todo' && quiet && t.held !== quiet) await updateHold(store, t, { held: quiet, heldParts: undefined }, quiet)
+    else if (t.state === 'todo' && !quiet && isResumeWait(t.held)) await updateHold(store, t, { held: undefined, heldParts: undefined })
   }
   const machines = new Set<string>() // one start per machine and tick: the next reading counts the new agent
   for (const p of projects) await perProject(store, p.key, async () => {
@@ -295,15 +297,20 @@ export async function startChained(deps: PmLaunchDeps, now = Date.now()) {
     let next: typeof mine[number] | undefined, pace: Awaited<ReturnType<typeof paceOf>> | undefined
     for (const t of mine.filter(x => x.after && x.state === 'todo' && !x.sameFiles)) {
       pace = pacedStart(t, 'engine') ? await paceOf(store, p, t, now) : undefined
-      const why = coordinatorStartRefusal(ap, t, all, runs, now, false, { pace: pace?.verdict, engine: true, holds, every })
+      const why = coordinatorStartRefusal(ap, t, all, runs, now, false, { pace: pace?.verdict, engine: true, holds, every, timeZone: viewerTimeZone() })
       if (!why) { next = t; break }
       // Held by the autopilot's limits, hours or pace: why, on its card.
-      if (t.held !== why) await store.updateTask(t.id, x => (x.state === 'todo' && x.held !== why ? { ...x, held: why } : null))
+      const heldParts = why.startsWith('Paced: ') ? paceRefusalParts(pace?.verdict) : undefined
+      if (t.held !== why || !isDeepStrictEqual(t.heldParts, heldParts)) await updateHold(store, t, { held: why, heldParts })
     }
     if (!next) return
     // No room on any allowed machine: held, with why on its card, until a later tick finds room.
     const placed = await placeFor(deps, next, { waits: pace?.waits })
-    if ('hold' in placed) { if (next.held !== placed.hold) await store.logTask({ ...next, held: placed.hold }, 'engine', placed.hold); return }
+    if ('hold' in placed) {
+      const heldParts = holdPartsOf(placed.hold, pace?.waits, pace?.waitParts)
+      await savePlacementHold(store, next, placed.hold, heldParts)
+      return
+    }
     if (machines.has(placed.machine)) return
     machines.add(placed.machine)
     forgetMemory(placed.machine)
@@ -331,11 +338,16 @@ export async function startHeld(deps: PmLaunchDeps, now = Date.now()) {
     // An engine start its machine was out of reach for: already decided, it only waits for a machine.
     // A webhook's task: the engine's own start, held by the autopilot's limits and pace, its autopilot on or not.
     const hooked = originOf(t) === 'webhook'
-    const why = t.machineWait ? undefined : originOf(t) === 'automation' ? paceRefusal(pace?.verdict)
-      : await pilotOf(store, projects, p.key).then(o => coordinatorStartRefusal(o.ap, t, o.all, runs, now, !hooked, { pace: pace?.verdict, engine: hooked, holds: o.holds, every: o.every }))
-    if (why && /autopilot on/.test(why)) { await store.logTask({ ...t, held: undefined }, 'engine', `no longer held: ${why}`); return }
+    const why = t.machineWait ? undefined : originOf(t) === 'automation' ? paceRefusal(pace?.verdict, now, viewerTimeZone())
+      : await pilotOf(store, projects, p.key).then(o => coordinatorStartRefusal(o.ap, t, o.all, runs, now, !hooked, { pace: pace?.verdict, engine: hooked, holds: o.holds, every: o.every, timeZone: viewerTimeZone() }))
+    if (why && /autopilot on/.test(why)) { await updateHold(store, t, { held: undefined, heldParts: undefined }, `no longer held: ${why}`); return }
     const placed = why ? { hold: `Waits: ${why}` } : await placeFor(deps, t, { waits: pace?.waits })
-    if ('hold' in placed) { if (placed.hold !== t.held) await store.saveTask({ ...t, held: placed.hold }); return }
+    if ('hold' in placed) {
+      const refusal = why?.startsWith('Paced: ') ? paceRefusalParts(pace?.verdict) : undefined
+      const heldParts = refusal ? ['Waits: ', ...refusal] : why ? undefined : holdPartsOf(placed.hold, pace?.waits, pace?.waitParts)
+      if (placed.hold !== t.held || !isDeepStrictEqual(t.heldParts, heldParts)) await updateHold(store, t, { held: placed.hold, heldParts })
+      return
+    }
     if (machines.has(placed.machine)) return
     machines.add(placed.machine)
     forgetMemory(placed.machine)
@@ -494,7 +506,7 @@ export async function startNext(deps: PmLaunchDeps, now = Date.now()) {
     const first = ap?.on ? busyQueue(mine)[0] : undefined
     if (!first) return
     const pace = await paceOf(store, held.find(x => x.key === first.project)!, first, now)
-    const next = busyNext(ap, mine, runs, now, { pace: pace.verdict, holds })
+    const next = busyNext(ap, mine, runs, now, { pace: pace.verdict, holds, timeZone: viewerTimeZone() })
     if (!('task' in next)) return
     const placed = await placeFor(deps, first, { waits: pace.waits })
     if ('hold' in placed || machines.has(placed.machine)) return

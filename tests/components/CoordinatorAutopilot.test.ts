@@ -6,6 +6,7 @@ import { stopWokenCoordinators } from '~/composables/useCoordinators'
 import { settingsLoaded } from '~/composables/useSyncedSettings'
 import type { CoordinatorView } from '#shared/pm/coordinator'
 import type { Wake } from '#shared/pm/wakes'
+import { resetTime } from '#shared/resetTime'
 
 const posts: Record<string, unknown>[] = []
 registerEndpoint('/api/pm/coordinators', () => [])
@@ -117,6 +118,18 @@ it('shows the day: wakes sent and skipped with their reasons, the tasks started,
   await b.find('[data-testid="autopilot-run-now"]').trigger('click')
   await vi.waitFor(() => expect(posts).toEqual([{ project: 'CO', runNow: true }]))
   await vi.waitFor(() => expect(b.text()).toContain('Queued: it goes as soon as the coordinator is idle.'))
+})
+
+it('words the pace wait in the viewer’s time zone instead of showing the server’s UTC text', async () => {
+  const until = at(15, 30, 8)
+  const b = await mount(view({ pace: {
+    account: 'codex', used: null, limit: null, label: 'line',
+    wait: 'ahead of the target line until Fri 00:00 UTC',
+    waitVerdict: { go: false, reason: 'ahead', until },
+  } }))
+  const pace = b.get('[data-testid="autopilot-pace"]')
+  expect(pace.attributes('data-go')).toBeUndefined()
+  expect(pace.get('.tl-pace-text').text()).toBe(`waits: ahead of the target line until ${resetTime(until, Date.now(), 'en')}`)
 })
 
 it('saves the hours, and a pace that waits says what for', async () => {

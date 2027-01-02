@@ -35,11 +35,12 @@ import { agentsMissing } from '../../shared/pm/namedAgents'
 import { LABEL, TMP_DIR, WS_FILES_SCRIPT, parseWsFiles, wsFilesSection, agentEnv, agentLine, hookGuards, outsideDirs, geminiTrust, geminiTrustFile, geminiSettingsFile, isAuthFailure, instructionsText, shotStep, startBase, taskPlan, workflowBaseNote, missingBaseNote, startMissing, reconcile, runLabels, sameAgent, taskPaths, tmpDirs, tmpRefusal, taskAgents, userPicked, workerFallback, workerPlan, programName, type Run, type Task } from '../../shared/pm/run'
 import { ownLast } from '../../shared/pm/attempts'
 import { isOpen, type Incident, type Recovery } from '../../shared/pm/incident'
-import { heldRuns, noteReach, recordGone, type CoreList } from './pmIncidents'
+import { heldRuns, noteReach, readAccounts, recordGone, type CoreList } from './pmIncidents'
 import { interruptIf } from './pmRecovery'
 import { pmDir, shortTmps } from './pmHome'
 import { bindOpencodeTerminal, newOpencodeAccess, trackOpencodeSession } from './opencodeApi'
 import { accountOut } from '../../shared/pm/pace'
+import { viewerTimeZone } from './viewerTimeZone'
 import { INSTRUCTIONS_CAP, repoPath, workspaceInstructions, workspaceOf, workspaceSkills } from '../../shared/pm/workspace'
 import { contextArgs, contextLine, contextMembers, contextRoot, contextSection, taskContext, type ContextFolder } from '../../shared/pm/context'
 import type { Template } from '../../shared/pm/workflow'
@@ -460,7 +461,7 @@ export async function noteWorkflowBase(store: PmStore, key: string, base: string
   if (!(await store.projectLog(key)).some(e => e.text === text)) await store.logProject(key, { by: 'engine', text })
 }
 
-const waits = (task: Task, reason: string, waitKind?: Task['waitKind']): Task => ({ ...task, state: 'waiting', waiting: reason, waitKind, held: undefined, sameFiles: undefined, machineWait: undefined })
+const waits = (task: Task, reason: string, waitKind?: Task['waitKind']): Task => ({ ...task, state: 'waiting', waiting: reason, waitKind, held: undefined, heldParts: undefined, sameFiles: undefined, machineWait: undefined })
 const wait = (store: PmStore, task: Task, reason: string, waitKind?: Task['waitKind']) => store.saveTask(waits(task, reason, waitKind))
 
 // Its machine out of reach: herdr-core's inventory, or an answer of herdr-core midway.
@@ -477,7 +478,7 @@ async function machineHold(deps: PmLaunchDeps, task: Task, machine: string, now 
   const label = deps.machines().find(m => m.key === machine)?.label ?? machine
   const tasks = await deps.store.tasks()
   const i = (await deps.store.incidents()).filter(x => x.machine === machine && x.cause === 'offline' && isOpen(x, tasks)).at(-1)
-  const base = { ...task, waitKind: undefined, sameFiles: undefined, held: undefined, machineWait: undefined }
+  const base = { ...task, waitKind: undefined, sameFiles: undefined, held: undefined, heldParts: undefined, machineWait: undefined }
   if (!i) return deps.store.saveTask({ ...base, state: 'todo', waiting: undefined, held: `Waits for ${label} (unreachable)`, machineWait: machine })
   await deps.store.linkIncident(i.id, task.id)
   const recovery: Recovery = { incident: i.id, cause: 'offline', machine, label, ...(task.run ? { run: task.run } : {}), at: now, n: 1, waits: true }
@@ -557,7 +558,7 @@ async function startOnce(deps: PmLaunchDeps, id: unknown, { handover, revive, mo
   const held = steps?.[s!.at]
   if (held && held.holder !== 'worker' && !revive) {
     const { told: _told, ...step } = actAgain(steps!, s!, Date.now())
-    const saved = await store.saveTask({ ...task, state: 'working', waiting: undefined, waitKind: undefined, stopped: undefined, held: undefined, sameFiles: undefined, machineWait: undefined, step })
+    const saved = await store.saveTask({ ...task, state: 'working', waiting: undefined, waitKind: undefined, stopped: undefined, held: undefined, heldParts: undefined, sameFiles: undefined, machineWait: undefined, step })
     return noteBack(store, saved, taskPlan(t, saved, p), by, `started again by the ${by}`)
   }
   // Only where a worker is launched: a running one would share its worktree.
@@ -573,7 +574,7 @@ async function startOnce(deps: PmLaunchDeps, id: unknown, { handover, revive, mo
   // Never once the user picked the worker's agent at this step (Continue with…, task edit --agent).
   const fallback = userPicked(task) ? undefined : workerFallback(t, task, named)
   const out = !fallback ? undefined : task.fellBack !== undefined && task.fellBack === task.step?.since ? `${programName(plan.program)} hit its usage limit`
-    : accountOut(await (await import('./pmIncidents')).readAccounts(deps), plan.program, machine, Date.now())
+    : accountOut(await readAccounts(deps), plan.program, machine, Date.now(), viewerTimeZone())
   if (out && fallback) {
     if ('reason' in fallback) return wait(store, task, `${out}: ${fallback.reason}`)
     plan = fallback
@@ -680,7 +681,7 @@ async function startOnce(deps: PmLaunchDeps, id: unknown, { handover, revive, mo
   if (gem.why) return wait(store, task, gem.why)
   for (;;) {
     await store.saveRun(run) // the receipt, before the terminal exists
-    await store.saveTask({ ...task, state: 'working', waiting: undefined, waitKind: undefined, stopped: undefined, held: undefined, sameFiles: undefined, machineWait: undefined, run: run.id, step, base, branch: paths.branch, branchStart: task.branchStart ?? paths.branch, ...(shotToken ? { shotToken } : {}) })
+    await store.saveTask({ ...task, state: 'working', waiting: undefined, waitKind: undefined, stopped: undefined, held: undefined, heldParts: undefined, sameFiles: undefined, machineWait: undefined, run: run.id, step, base, branch: paths.branch, branchStart: task.branchStart ?? paths.branch, ...(shotToken ? { shotToken } : {}) })
     // OpenCode: its local API on a port of its own, with a password of its own (opencodeApi.ts).
     const oc = opencodeLike(program) ? newOpencodeAccess(run.id) : undefined
     const own = oc ? [...extra, '--port', String(oc.port)] : extra

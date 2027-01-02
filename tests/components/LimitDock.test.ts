@@ -6,14 +6,23 @@ import LimitDock from '~/components/LimitDock.vue'
 import type { Pane } from '#shared/types'
 
 const base: Pane = { id: 'w1:p9', workspace: 'w1', tab: 'w1:t1', tabLabel: null, agent: 'codex', name: null, label: null, status: 'idle', title: 'Example agent', cwd: '~/project', agentSession: null, machine: 'local' }
-const resetsAt = Date.now() + 2 * 3_600_000
-const limit = { program: 'codex' as const, resetsAt, automatic: false, source: 'screen' as const }
+function limitAt(hour: number) {
+  vi.setSystemTime(new Date(2026, 0, 5, hour))
+  return { program: 'codex' as const, resetsAt: Date.now() + 2 * 3_600_000, automatic: false, source: 'screen' as const }
+}
 const state = (w: { find: (s: string) => { attributes: (a: string) => string | undefined, exists: () => boolean } }) =>
   w.find('[data-testid="limit-dock"]').exists() ? w.find('[data-testid="limit-dock"]').attributes('data-state') : null
 
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  menuState.open = false
+  switching.value = {}
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+})
 
 it('offers, mirrors Claude, waits on an unknown reset, and shows an arm that a draft cancels', async () => {
+  const limit = limitAt(10)
+  const { resetsAt } = limit
   const calls: { url: string, method: string, body: unknown }[] = []
   vi.stubGlobal('fetch', vi.fn(async (url: string, o?: RequestInit) => {
     calls.push({ url, method: o?.method ?? 'GET', body: o?.body ? JSON.parse(String(o.body)) : null })
@@ -52,7 +61,12 @@ it('offers, mirrors Claude, waits on an unknown reset, and shows an arm that a d
 
 // WHR-944: a task's worker on a limit: Continue with… lists the agents of its
 // machine with their quota left, the limited one disabled with its reset; a pick switches at once.
-it('lists the agents that can continue a task worker, out of quota disabled, and switches on a pick', async () => {
+it.each([
+  { hour: 10, weekday: '' },
+  { hour: 23, weekday: 'Tue ' },
+])('lists agents with their quota reset at $hour:00 local time and switches on a pick', async ({ hour, weekday }) => {
+  const limit = limitAt(hour)
+  const { resetsAt } = limit
   const calls: unknown[] = []
   vi.stubGlobal('fetch', vi.fn(async (_url: string, o?: RequestInit) => {
     calls.push(o?.body ? JSON.parse(String(o.body)) : null)
@@ -68,7 +82,7 @@ it('lists the agents that can continue a task worker, out of quota disabled, and
   const time = new Date(resetsAt).toLocaleTimeString('en', { hour: '2-digit', minute: '2-digit' })
   expect(menuState.items.map(i => [i.label, i.desc, !!i.disabled])).toEqual([
     ['Claude', '45 % left (5 h)', false],
-    ['Codex', `Out of quota · resets ${time}`, true],
+    ['Codex', `Out of quota · resets ${weekday}${time}`, true],
     ['OMP', undefined, false],
     ['omp-sub', 'OMP', false],
   ])

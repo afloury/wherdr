@@ -89,9 +89,9 @@ describe('quota split (top / machines)', () => {
 describe('reset time', () => {
   const now = new Date(2026, 8, 26, 20, 0).getTime() // samedi 20:00 (heure locale)
   const w = (at: Date | null) => ({ used: 10, resetsAt: at ? at.getTime() : null, minutes: 300 })
-  it('within 24 h: the time alone, even the next day', () => {
-    expect(resetText(w(new Date(2026, 8, 27, 0, 0)), now, 'fr')).toBe('00:00')
+  it('today: the time alone; tomorrow, even at midnight: with the day', () => {
     expect(resetText(w(new Date(2026, 8, 26, 23, 20)), now, 'fr')).toBe('23:20')
+    expect(resetText(w(new Date(2026, 8, 27, 0, 0)), now, 'fr')).toMatch(/^dim\.? 00:00$/)
   })
   it('beyond: with the day; past: null; unknown: empty', () => {
     expect(resetText(w(new Date(2026, 8, 28, 19, 0)), now, 'fr')).toMatch(/^lun\.? 19:00$/)

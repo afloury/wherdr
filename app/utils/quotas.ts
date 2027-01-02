@@ -6,6 +6,7 @@
 import type { ClaudeSetup, Quota, QuotaCredits, QuotaWindow, Quotas } from '../../shared/types'
 import { defaultAccountName } from '../../shared/quotaAccount'
 import { STALE_MS } from '../../shared/quotaLimit'
+import { resetTime } from '../../shared/resetTime'
 import installer from '../../scripts/install-claude-statusline.sh?raw'
 
 // `account`, `name`: the account key and the user's name for it (machine rows).
@@ -142,15 +143,10 @@ export const windowStale = (w: QuotaWindow, at: number, now: number) =>
 export const creditsText = (c: QuotaCredits) =>
   c.unlimited ? 'unlimited credits' : c.balance === null ? 'credits' : `${c.balance.toLocaleString('en-US', { maximumFractionDigits: 2 })} credits`
 
-// Reset time: the time alone within the next 24 h (even the
-// next day: "00:00" and not "Sun 00:00", which looks like the weekly one),
-// with the day beyond that. `null`: already reset; '': unknown.
+// A window's reset time (shared/resetTime.ts). `null`: already reset; '': unknown.
 export function resetText(w: QuotaWindow, now: number, locale: string): string | null {
   if (!w.resetsAt) return ''
-  if (w.resetsAt <= now) return null
-  const d = new Date(w.resetsAt)
-  const time = d.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })
-  return w.resetsAt - now < 86400000 ? time : `${d.toLocaleDateString(locale, { weekday: 'short' })} ${time}`
+  return w.resetsAt <= now ? null : resetTime(w.resetsAt, now, locale)
 }
 
 // Machines listed in Settings › Agents › Claude quotas and the setup guide:

@@ -193,7 +193,7 @@ export async function moveTask(deps: PmLaunchDeps, id: unknown, to: string, { by
       changed = wake && wakeMoveRefusal(now, wake.autopilot, asking)
       return changed || now.run !== task.run || now.step?.since !== task.step?.since || now.stopped?.at !== task.stopped?.at || moveRefusal(now, plan[now.step?.at ?? -1], worker, true) ? null
         // Parked: the engine's passes leave it alone meanwhile.
-        : { ...now, move, held: undefined, ...(wake ? { moves: countMove(now) } : {}), ...(now.stopped ? {} : { parked: { on: move.toLabel, need: movingText(move), at, before: afterIds(now) } }) }
+        : { ...now, move, held: undefined, heldParts: undefined, ...(wake ? { moves: countMove(now) } : {}), ...(now.stopped ? {} : { parked: { on: move.toLabel, need: movingText(move), at, before: afterIds(now) } }) }
     }, { by, text: `asked to move it from ${move.fromLabel} to ${move.toLabel}${why ? `: ${why}` : ''}` })
     if (!marked?.move || marked.move.at !== at) throw refuse(changed || `${task.id} changed while ${move.toLabel} was checked: try again`)
     const done = carry(deps, marked, move, worker, clone, !!wake)
@@ -391,7 +391,7 @@ async function back(deps: PmLaunchDeps, id: string, m: Move, why: string) {
   }
   const text = `could not move to ${m.toLabel}, at ${failed}${kept ? `; its uncommitted work is now the commit ${m.wip!.slice(0, 10)} (WIP)` : ''}${rest}`
   const over = (t: Task): Task => ({ ...t, move: { ...m, base: undefined, made: undefined, left: undefined, keys: undefined, stays: undefined, talk: undefined, back: undefined, waits: undefined, report: undefined, since: undefined, failed }, parked: t.parked?.at === m.at ? undefined : t.parked })
-  const home = (t: Task): Task => ({ ...t, machine: m.from, run: there?.id ?? source.id, branch: source.branch, waiting: undefined, waitKind: undefined, recovery: undefined, held: undefined })
+  const home = (t: Task): Task => ({ ...t, machine: m.from, run: there?.id ?? source.id, branch: source.branch, waiting: undefined, waitKind: undefined, recovery: undefined, held: undefined, heldParts: undefined })
   if (m.was) {
     const was = m.was
     return void await store.updateTask(id, t => ({ ...over(home(t)), state: 'waiting', stopped: was, waiting: stoppedText(was) }), { by: 'engine', text: `${text}; it stays stopped on ${m.fromLabel}${there ? ', but its agent still runs there: close its terminal by hand' : ''}` })

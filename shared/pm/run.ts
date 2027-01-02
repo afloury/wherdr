@@ -17,6 +17,7 @@ import type { Mark } from './times'
 import type { Sentinel } from './sentinel'
 import { isPublic, publicWorkerSection } from './visibility'
 import { CODEX_NO_UPDATE } from '../codexLaunch'
+import { serverResetTime, type ResetParts } from '../resetTime'
 import type { Recovery } from './incident'
 import type { Parked } from './park'
 import { uiGuide } from './uiGuide'
@@ -95,7 +96,8 @@ export interface Task {
   // userStart, its hook does not start tasks automatically: only the user's Start does.
   hook?: { id: string, name: string, manualMerge?: true, setAside?: string, userStart?: true }
   addedBy?: string // who added it: 'user', 'automation', or a coordinator's key (MAIN for the main one)
-  held?: string // an automatic start waits for memory on its machine (memory.ts): the engine starts it once memory is back
+  held?: string // why an automatic start waits for room or an eligible machine
+  heldParts?: ResetParts
   machineWait?: string // the engine's start found this machine (key) unreachable: held, it starts once a machine that fits is back (startHeld, startChained)
   sentinel?: Sentinel // the liveness sentinel's tries at its current step (sentinel.ts)
   ownInstall?: string // its worktree setup could not share the clone's install: why (sharedInstall.ts installReason), for its card's badge
@@ -558,8 +560,8 @@ export function taskPrefsOf(raw: unknown, named: readonly NamedAgent[]): { prefs
 export const prefOf = (t: Template, task: Pick<Task, 'type' | 'prefs'>, k: TextPref) =>
   task.prefs?.[k] || t.taskTypes[task.type]?.prefs?.[k] || t.prefs?.[k] || ''
 
-// Why the review agent cannot take a review: its account at its limit until `until` (local time).
-export const quotaOut = (program: string, until: number) => `${programName(program)} out of quota until ${new Date(until).toTimeString().slice(0, 5)}`
+// Why the review agent cannot take a review: its account at its limit until `until`.
+export const quotaOut = (program: string, until: number, now: number, timeZone?: string) => `${programName(program)} out of quota until ${serverResetTime(until, now, timeZone)}`
 
 // The last reviewer start in a task's log, when the fallback took it: why, and by whom.
 export function reviewSwitch(log: { text: string }[]) {

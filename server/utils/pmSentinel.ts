@@ -29,13 +29,13 @@ export async function noteCannotFollow(store: PmStore, task: Task, why?: string)
   if (!why) {
     if (!isReadHold(task.held)) return task
     said.delete(task.id)
-    return store.saveTask({ ...task, held: undefined })
+    return store.saveTask({ ...task, held: undefined, heldParts: undefined })
   }
   const held = READ_HOLD + why.slice(0, 300)
   if (task.state !== 'working' || task.held === held) return task
   const log = said.get(task.id) !== held
   said.set(task.id, held)
-  return log ? store.logTask({ ...task, held }, 'engine', held) : store.saveTask({ ...task, held })
+  return log ? store.logTask({ ...task, held, heldParts: undefined }, 'engine', held) : store.saveTask({ ...task, held, heldParts: undefined })
 }
 
 // Handed work whose worker is working right now: someone is on it.

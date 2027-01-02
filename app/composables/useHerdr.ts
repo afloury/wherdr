@@ -411,12 +411,17 @@ export class ApiError extends Error {
 // A tagged read's last answer (the board's, server/utils/http.ts etag): asked again with its
 // tag, an unchanged one comes back 304 and the very same object is returned, so nothing re-renders.
 const tagged = new Map<string, { tag: string, data: unknown }>()
+const viewerZone = import.meta.client ? Intl.DateTimeFormat().resolvedOptions().timeZone : undefined
 export async function api<T = Record<string, unknown>>(path: string, body?: unknown, signal?: AbortSignal, json = false): Promise<T> {
   if (useRuntimeConfig().public.core && !coreRouteAllowed(path, body === undefined ? 'GET' : 'POST')) throw new Error('Unavailable with herdr-core')
   const last = body === undefined ? tagged.get(path) : undefined
+  const headers: Record<string, string> = {}
+  if (viewerZone) headers['x-wherdr-timezone'] = viewerZone
+  if (last) headers['if-none-match'] = last.tag
+  if (body !== undefined) headers['content-type'] = 'application/json'
   const opts: RequestInit = body === undefined
-    ? { signal, ...(last ? { headers: { 'if-none-match': last.tag } } : {}) }
-    : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal }
+    ? { signal, headers }
+    : { method: 'POST', headers, body: JSON.stringify(body), signal }
   const r = await fetch(path, opts)
   if (r.status === 304 && last) return last.data as T
   // Aborted mid-body (deadline): a failure, not an empty answer (`{}` from the

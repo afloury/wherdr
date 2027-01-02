@@ -23,14 +23,14 @@ export function reviewAccount(q: Quotas | null, program: string, machine: string
 
 // Why the review agent's account takes no new review now: at its limit, its
 // 5-hour window near full, or held by its pace. undefined: it can.
-export function reviewerOut(q: Quotas | null, program: string, machine: string, policyOf: (key: string) => PacePolicy, now: number): string | undefined {
-  const out = accountOut(q, program, machine, now)
+export function reviewerOut(q: Quotas | null, program: string, machine: string, policyOf: (key: string) => PacePolicy, now: number, timeZone?: string): string | undefined {
+  const out = accountOut(q, program, machine, now, timeZone)
   if (out) return out
   const { key, name, quota } = reviewAccount(q, program, machine)
   const five = quota && current(quota.five, now)
   if (five && five.used >= REVIEW_NEAR) return `${name} 5h at ${Math.round(five.used)} %`
   const v = paceVerdict(policyOf(key), quota, now)
-  return v.go ? undefined : `${name} paced: ${paceWait(v)}`
+  return v.go ? undefined : `${name} paced: ${paceWait(v, now, timeZone)}`
 }
 
 // Reviews one account runs at once: 3 while its 5-hour window is under half used, else 2.

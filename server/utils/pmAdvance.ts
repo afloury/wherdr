@@ -16,6 +16,7 @@ import { taskRun, taskWorker } from '../../shared/pm/attempts'
 import { accountOut } from '../../shared/pm/pace'
 import { codexError } from '../../shared/codexError'
 import { codexLimitReset } from './quotas'
+import { viewerTimeZone } from './viewerTimeZone'
 import type { Quotas } from '../../shared/types'
 import { reviewAccount, reviewCap, reviewTurn, reviewerOut, runningReviews } from '../../shared/pm/reviewQueue'
 import { policyIn, readPolicies } from './pacingPolicies'
@@ -116,9 +117,9 @@ export function codexLimitHit(screen: string, now: number): number | undefined {
 }
 
 // Why an account is out by what its reviewer's screen said, until its reset.
-function outOnScreen(q: Quotas | null, program: string, machine: string, now: number) {
+function outOnScreen(q: Quotas | null, program: string, machine: string, now: number, timeZone?: string) {
   const until = screenOut.get(reviewAccount(q, program, machine).key)
-  return until && until > now ? quotaOut(program, until) : undefined
+  return until && until > now ? quotaOut(program, until, now, timeZone) : undefined
 }
 
 // The live Codex reviewers holding their review whose screen shows the usage limit: their accounts marked out.
@@ -223,7 +224,7 @@ async function signal(deps: PmLaunchDeps, run: Run, now: number, noChange?: stri
     if (!sameTurn(x, c.task)) return null
     // Nothing to change: its PR is no longer read, so what kept the engine from reading it no longer holds.
     const unread = res.state.noChange && isReadHold(x.held)
-    return { ...x, ...(unread ? { held: undefined } : {}), step: res.state, needsHuman: undefined, ...signalKept(x, step!.id, ev, read) }
+    return { ...x, ...(unread ? { held: undefined, heldParts: undefined } : {}), step: res.state, needsHuman: undefined, ...signalKept(x, step!.id, ev, read) }
   }, { by: `${run.role} ${run.program} ${run.model}`, text: `${step!.id}: ${what}` }))
 }
 
@@ -319,7 +320,8 @@ async function advance(deps: PmLaunchDeps, id: string, alive: (r?: Run) => Label
     if (alive(rv)) await killTerminal(deps, rv.terminal!).catch(() => {})
     await deps.store.saveRun({ ...rv, state: 'ended', endedBy: 'lost' })
     const again = dueText(plan, { ...s, told: undefined })!, q = await readAccounts(deps), now = Date.now()
-    const out = outOnScreen(q, rv.program, rv.machine, now) ?? accountOut(q, rv.program, rv.machine, now) ?? `${programName(rv.program)} hit its account limit during the review`
+    const timeZone = viewerTimeZone()
+    const out = outOnScreen(q, rv.program, rv.machine, now, timeZone) ?? accountOut(q, rv.program, rv.machine, now, timeZone) ?? `${programName(rv.program)} hit its account limit during the review`
     return oneStart(id, 'reviewer', () => reviewer(deps, c, again.text, false, out)).catch(busy)
   }
   // The worker hit its usage limit at its step (its pane shows it, or it ended on
@@ -406,7 +408,11 @@ async function reviewer(deps: PmLaunchDeps, { task, p, t, on }: Ctx, text: strin
   let handover = !!out
   const fallback = !!prefOf(t, task, 'reviewFallbackAgent'), policies = fallback ? await readPolicies() : {}
   // The review agent's account at its limit, near it, or held by its pace: why, for the fallback.
-  const busy = () => worker && 'program' in main ? outOnScreen(q, main.program, worker.machine, now) ?? reviewerOut(q, main.program, worker.machine, k => policyIn(policies, k), now) : undefined
+  const busy = () => {
+    if (!worker || !('program' in main)) return undefined
+    const timeZone = viewerTimeZone()
+    return outOnScreen(q, main.program, worker.machine, now, timeZone) ?? reviewerOut(q, main.program, worker.machine, k => policyIn(policies, k), now, timeZone)
+  }
   const isMain = (r: Run) => 'program' in main && r.program === main.program && r.model === main.model
   // A new reviewer or round, a fallback set: the review agent's account read first.
   if (!out && fallback && (!live || isMain(live))) out = busy()
@@ -435,12 +441,12 @@ async function reviewer(deps: PmLaunchDeps, { task, p, t, on }: Ctx, text: strin
     const turn = reviewTurn(task, acc.key, tasks, running, reviewCap(acc.quota, now))
     if ('ahead' in turn) {
       const held = `Review waits: ${turn.ahead} ahead on ${acc.name}`
-      if (task.reviewWait !== acc.key) await store.logTask({ ...task, held, reviewWait: acc.key }, 'engine', `review: waits, ${turn.ahead} ahead on ${acc.name}`)
-      else if (task.held !== held) await store.saveTask({ ...task, held })
+      if (task.reviewWait !== acc.key) await store.logTask({ ...task, held, heldParts: undefined, reviewWait: acc.key }, 'engine', `review: waits, ${turn.ahead} ahead on ${acc.name}`)
+      else if (task.held !== held) await store.saveTask({ ...task, held, heldParts: undefined })
       return
     }
   }
-  task = { ...task, held: undefined, reviewWait: undefined }
+  task = { ...task, held: undefined, heldParts: undefined, reviewWait: undefined }
   const ws = await workspaceFiles(deps, task, p)
   task = ws.task
   // A new reviewer reads the commits its worker read; a running one keeps its own (its folders were allowed at its start).
