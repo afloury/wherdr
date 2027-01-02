@@ -302,6 +302,18 @@ describe('the agents\' temp folder', () => {
     } finally { fs.rmSync(root, { recursive: true, force: true }) }
   })
 
+  it('refuses a CLI directory linked into the checkout', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pm-bin-'))
+    try {
+      const own = path.join(root, 't'), wt = path.join(root, 'repo')
+      execFileSync('git', ['init', '-q', wt])
+      fs.mkdirSync(own)
+      fs.symlinkSync(wt, path.join(own, 'bin'))
+      expect(() => execFileSync('sh', ['-c', TMP_SCRIPT, 'sh', wt, TMP_DIR, path.join(own, 'x')], { input: '#!/bin/sh\nexit 0\n' })).toThrow()
+      expect(fs.existsSync(path.join(wt, 'wherdr'))).toBe(false)
+    } finally { fs.rmSync(root, { recursive: true, force: true }) }
+  })
+
   it('takes <id>-2 when something sits at <id>, keeps it on a start again, and falls back to the folder itself', () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pm-alt-'))
     const sh = (...links: string[]) => execFileSync('sh', ['-c', TMP_SCRIPT, 'sh', root, TMP_DIR, ...links], { encoding: 'utf8' })
@@ -333,7 +345,8 @@ describe('the agents\' temp folder', () => {
       const repo = path.join(root, 'repo'), wt = path.join(root, 'WH-1'), link = path.join(root, 't/x')
       sh('git init -q "$1" && git -C "$1" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m init && git -C "$1" worktree add -q -b task/WH-1 "$2"', repo, wt)
       expect(sh(TMP_SCRIPT, wt, TMP_DIR, link)).toMatch(new RegExp(`^tmp ${link}\n\\d+\n$`))
-      sh(TMP_SCRIPT, wt, TMP_DIR, link)
+      execFileSync('sh', ['-c', TMP_SCRIPT, 'sh', wt, TMP_DIR, link], { input: '#!/bin/sh\necho here\n' })
+      expect(execFileSync(path.join(root, 't/bin/wherdr'), { encoding: 'utf8' })).toBe('here\n')
       fs.writeFileSync(path.join(link, 'cache.bin'), 'x')
       expect(fs.existsSync(path.join(wt, TMP_DIR, 'cache.bin'))).toBe(true)
       expect(fs.readFileSync(path.join(repo, '.git/info/exclude'), 'utf8').split('\n').filter(l => l === `/${TMP_DIR}/`)).toHaveLength(1)

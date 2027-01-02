@@ -2,10 +2,11 @@ import { execFileSync } from 'node:child_process'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPmStore, type PmStore } from '../server/utils/pmStore'
 import { FETCH_BRANCH_SCRIPT, GEMINI_SCRIPT, START_BRANCH_SCRIPT, WORKTREE_SCRIPT, reconcileRuns, startTask, wherdrBase, type PmLaunchDeps } from '../server/utils/pmLaunch'
 import { shortTmps } from '../server/utils/pmHome'
+import { runAccess } from '../server/utils/pmRunAccess'
 import { uploadShot } from '../server/utils/pmBoard'
 import { agentEnv, agentLine, duplicateAgents, geminiTrust, outsideDirs, publicTask, reconcile, workerPlan, type Run, type Task } from '../shared/pm/run'
 import type { Template } from '../shared/pm/workflow'
@@ -273,6 +274,31 @@ describe('a project added without git', () => {
 })
 
 describe('startTask', () => {
+  afterEach(() => { vi.unstubAllEnvs() })
+
+  it('gives a remote worker access to its task across a restart, only while its run lasts', async () => {
+    vi.stubEnv('APP_URL', '')
+    const { store, deps, runs, files } = await setup()
+    await startTask({ ...deps, origin: 'https://wherdr.example.com' }, 'WEB-1')
+    const { env, ...command } = runs[0]!
+    const token = (env as Record<string, string>).WHERDR_PM_TOKEN!
+    expect(env).toMatchObject({ WHERDR_URL: 'https://wherdr.example.com', WHERDR_PM_TOKEN: expect.stringMatching(/^[0-9a-f]{64}$/) })
+    expect(command.line).toContain(`export PATH='/home/u/.wherdr/t/bin':"$PATH"`)
+    expect(JSON.stringify([command, files, await store.runs(), await store.task('WEB-1')])).not.toContain(token)
+    const restarted = createPmStore(dir)
+    expect(await runAccess(restarted, token)).toBe('WEB-1')
+    expect(await runAccess(restarted, token.slice(0, 12) + '0'.repeat(52))).toBeUndefined()
+    await restarted.saveRun({ ...(await restarted.runs())[0]!, state: 'ended', endedBy: 'exit' })
+    expect(await runAccess(restarted, token)).toBeUndefined()
+  })
+
+  it('does not give a remote worker a token for a loopback server', async () => {
+    vi.stubEnv('APP_URL', 'http://127.0.0.1:3000')
+    const { deps, runs } = await setup()
+    await startTask(deps, 'WEB-1')
+    expect(runs[0]!.env).not.toHaveProperty('WHERDR_PM_TOKEN')
+  })
+
   it('starts a labelled agent in a worktree, model pinned, autoupdate off, instructions in a file', async () => {
     const { store, deps, runs, files } = await setup()
     const t = await startTask(deps, 'WEB-1')

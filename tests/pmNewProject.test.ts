@@ -143,7 +143,7 @@ describe('coordinator of a folder without git', () => {
   it('a workspace is no plain folder: members denied, root writable, work through tasks, the root\'s rules copied', () => {
     const ws = { ...project, git: false as const, kind: 'workspace' as const, path: '/home/user/work/' }
     expect(isPlainFolder(ws)).toBe(false)
-    const files = roleFiles(ws, null, [], undefined, k => k, {
+    const files = roleFiles(ws, null, [], k => k, {
       members: [{ key: 'PAY', path: '/home/user/work/pay' }, { key: 'APP', path: '/home/user/work/app/' }],
       rules: [{ file: 'AGENTS.md', text: 'Use pnpm everywhere.' }, { file: 'CLAUDE.md', text: '@AGENTS.md' }],
     })

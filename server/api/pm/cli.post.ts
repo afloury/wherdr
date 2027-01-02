@@ -1,6 +1,5 @@
-// `wherdr pm …` from a project coordinator: { argv, input? } with its token
-// (Authorization: Bearer). The token is the only right: one project, checked
-// command by command (server/utils/pmCoordinator.ts).
+// `wherdr pm …`: the bearer token scopes each command to a coordinator
+// or to a single run (docs and its own Home status only).
 import { coreAdminDeps } from '../../utils/coreAdminDeps'
 import { runCommand, scopeOf, takeUpdateNotice } from '../../utils/pmCoordinator'
 import { pmStore } from '../../utils/pmStore'

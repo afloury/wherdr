@@ -10,7 +10,8 @@ import { isTransient, prReady, type PrInfo } from './actions'
 import { isProtected, type ResolvedGuards } from './guards'
 import { NOT_PUSHED, mergeGoesOn } from './mergeQueue'
 import { DEFAULT_ROUNDS, WORKERS_ERROR, sendBackTo, waitsToMerge, type PlannedStep } from './steps'
-import { linkedMerge, type Task } from './run'
+import { linkedMerge, prUrl, type Task } from './run'
+import { WAIT_LEASE_MS, waitPlace } from './blocked'
 import { blockOf } from './selfFix'
 
 export interface PrState extends PrInfo { mergeStateStatus?: string }
@@ -74,6 +75,23 @@ function redChecks(pr: PrState) {
 // running: its checks have not all finished (a finished run is news for rechecks).
 export const ciOf = (pr: PrState | undefined, head: string | undefined): NonNullable<Task['ci']> | undefined =>
   pr && head && !pr.merged ? { head, red: pr.headRefOid === head && redChecks(pr).length > 0, ...(checksRun(pr) ? { running: true as const } : {}) } : undefined
+
+// What the PR waits on at the task's commit: its running checks, else a review GitHub requires.
+// None once something is to fix (a failed check, changes requested, a conflict). at: when GitHub
+// was read, not when a kept read serves again. The same wait keeps when it began, and the same
+// object while it is not worth saving again (this plus the longest gap between two reads, 2.5 min
+// and a tick, stays under the lease).
+const WAIT_SAVE_MS = 70_000
+export function prWaitOf(task: Task, pr: PrState | undefined, head: string | undefined, at: number): Task['prWait'] {
+  if (!pr || !head || pr.merged || pr.headRefOid !== head || pr.mergeStateStatus === 'DIRTY' || pr.reviewDecision === 'CHANGES_REQUESTED') return
+  if (pr.statusCheckRollup?.some(c => (c.conclusion && !GREEN.includes(c.conclusion)) || ['ERROR', 'FAILURE'].includes(c.state ?? ''))) return
+  const kind = checksRun(pr) ? 'ci' : pr.reviewDecision === 'REVIEW_REQUIRED' ? 'review' : undefined
+  if (!kind) return
+  const was = task.prWait, place = waitPlace(task), until = at + WAIT_LEASE_MS, url = prUrl(pr.url) ?? pr.url
+  const same = was?.kind === kind && was.pr === url && was.head === head && was.place === place && at < was.until
+  if (same && until - was.until < WAIT_SAVE_MS) return was
+  return { kind, since: same ? was.since : at, pr: url, head, place, until }
+}
 
 // How long a task's PR read may serve before GitHub is asked again (WHR-796,
 // as sheprd's refresh pace, Apache-2.0, idea only): each tick while checks run,

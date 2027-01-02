@@ -17,11 +17,12 @@ import { accountOut } from '../../shared/pm/pace'
 import { codexError } from '../../shared/codexError'
 import { codexLimitReset } from './quotas'
 import type { Quotas } from '../../shared/types'
+import { WAIT_LEASE_MS } from '../../shared/pm/blocked'
 import { reviewAccount, reviewCap, reviewTurn, reviewerOut, runningReviews } from '../../shared/pm/reviewQueue'
 import { policyIn, readPolicies } from './pacingPolicies'
 import { showIds } from '../../shared/pm/projectKey'
-import { PATH_SETUP, launchFailure, runTerminal } from './coreCreate'
-import { WRITE_SCRIPT, contextFolders, exec, linkSkills, oneStart, prepareGemini, prepareTmp, runOn, saveSession, startTask, unconfirmed, workspaceFiles, type PmLaunchDeps } from './pmLaunch'
+import { launchFailure, runTerminal } from './coreCreate'
+import { WRITE_SCRIPT, contextFolders, exec, linkSkills, oneStart, prepareGemini, prepareTmp, runCli, runOn, saveSession, startTask, unconfirmed, workspaceFiles, type PmLaunchDeps } from './pmLaunch'
 import { handoverText } from '../../shared/pm/stop'
 import { holdSwitch } from './pmSwitch'
 import { bindOpencodeTerminal, newOpencodeAccess, trackOpencodeSession } from './opencodeApi'
@@ -435,12 +436,13 @@ async function reviewer(deps: PmLaunchDeps, { task, p, t, on }: Ctx, text: strin
     const turn = reviewTurn(task, acc.key, tasks, running, reviewCap(acc.quota, now))
     if ('ahead' in turn) {
       const held = `Review waits: ${turn.ahead} ahead on ${acc.name}`
-      if (task.reviewWait !== acc.key) await store.logTask({ ...task, held, reviewWait: acc.key }, 'engine', `review: waits, ${turn.ahead} ahead on ${acc.name}`)
-      else if (task.held !== held) await store.saveTask({ ...task, held })
+      const waits = { ...task, held, reviewWait: acc.key, reviewWaitAt: now }
+      if (task.reviewWait !== acc.key) await store.logTask(waits, 'engine', `review: waits, ${turn.ahead} ahead on ${acc.name}`)
+      else if (task.held !== held || now - (task.reviewWaitAt ?? 0) >= WAIT_LEASE_MS / 2) await store.saveTask(waits)
       return
     }
   }
-  task = { ...task, held: undefined, reviewWait: undefined }
+  task = { ...task, held: undefined, reviewWait: undefined, reviewWaitAt: undefined }
   const ws = await workspaceFiles(deps, task, p)
   task = ws.task
   // A new reviewer reads the commits its worker read; a running one keeps its own (its folders were allowed at its start).
@@ -463,6 +465,8 @@ async function reviewer(deps: PmLaunchDeps, { task, p, t, on }: Ctx, text: strin
   if (skills.includes('could not')) task = await store.logTask(task, 'engine', skills)
   const { switched, command: _command, ...who } = plan
   let run: Run = { id: randomUUID().replace(/-/g, '').slice(0, 12), task: task.id, role: 'reviewer', ...who, machine: worker.machine, worktree: worker.worktree, branch: worker.branch, instructions: files.review, attempt: 1, state: 'starting', startedAt: Date.now(), ...(ctx.folders.length ? { context: ctx.folders } : {}) }
+  const cli = runCli(deps, run, tmp.link)
+  run = cli.run
   // The receipt first: an unconfirmed start is found again by its labels, never started twice.
   await store.saveRun(run)
   const again = wasReleased(taskRun(await store.runs(), task, 'reviewer')) ? ' again in its worktree' : ''
@@ -481,8 +485,9 @@ async function reviewer(deps: PmLaunchDeps, { task, p, t, on }: Ctx, text: strin
   }
   try {
     address = await runTerminal(deps.call, {
-      cwd: worker.worktree, ...(on ? { on } : {}), no_parent: true, wait: false, env: agentEnv(worker.worktree, tmp.tmp, oc && { password: oc.password, kilo: plan.program === 'kilo', allow: outsideDirs(files.review, dirs) }, plan.program),
-      labels: runLabels(await store.install(), run), line: `${PATH_SETUP}; ${agentLine(plan, plan.model, files.review, undefined, said, dirs, oc ? ['--port', String(oc.port)] : [])}`,
+      cwd: worker.worktree, ...(on ? { on } : {}), no_parent: true, wait: false,
+      env: { ...agentEnv(worker.worktree, tmp.tmp, oc && { password: oc.password, kilo: plan.program === 'kilo', allow: outsideDirs(files.review, dirs) }, plan.program), ...cli.env },
+      labels: runLabels(await store.install(), run), line: `${cli.setup}; ${agentLine(plan, plan.model, files.review, undefined, said, dirs, oc ? ['--port', String(oc.port)] : [])}`,
     })
   } catch (e) {
     // Unconfirmed: it may run anyway; the watchdog finds it by its labels, or ends the run (staleStarts).

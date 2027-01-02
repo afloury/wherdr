@@ -19,7 +19,7 @@ import { isPublic, publicWorkerSection } from './visibility'
 import { CODEX_NO_UPDATE } from '../codexLaunch'
 import type { Recovery } from './incident'
 import type { Parked } from './park'
-import { uiGuide } from './uiGuide'
+import { HOME_GUIDE, uiGuide } from './uiGuide'
 import type { StateEvent } from './onState'
 import type { RepliedMark } from './elsewhere'
 import type { ReleaseIdle } from './releaseIdle'
@@ -31,6 +31,12 @@ export type TaskOrigin = 'user' | 'coordinator' | 'automation' | 'mission' | 'we
 
 // origin: the issue or PR the task was added from (githubLink.ts), never the task's own PR.
 export interface TaskLink { label: string, url: string, origin?: true }
+
+// Only CI and review waits are observed on a PR. Merge dependencies come from the current tasks.
+export interface CheckWait { kind: 'ci' | 'review', since: number }
+export type AgentWait = CheckWait | { kind: 'dependency', since: number, detail: string }
+// Read on this PR, at this commit, step and run (place); a wait no later read confirms ends at `until`.
+export interface PrWait extends CheckWait { pr: string, head: string, place: string, until: number }
 
 export interface Task {
   id: string // <project key>-<n>
@@ -49,6 +55,7 @@ export interface Task {
   mech?: Record<string, number> // the engine's mechanical moves made (key → when): never twice
   stateRan?: Partial<Record<StateEvent, number>> // the state changes seen (onState.ts), each once: when
   ci?: { head: string, red: boolean, running?: true } // its PR's CI at the task's commit, as the engine last read it
+  prWait?: PrWait // what its PR waits on, as the engine last read it (blocked.ts taskWait)
   prBase?: { base: string, commits?: number } // its PR's base and commit count, as the engine last read them: kept once done
   queue?: number // its place in its project's merge queue (mergeQueue.ts), 1: merging now
   queueOut?: string // why it stepped out of the queue's line (a conflict, its checks, its agent's work)
@@ -102,6 +109,7 @@ export interface Task {
   fellBack?: number // the step (its since) at which its worker hit its usage limit and the fallback worker took over: once per step
   picked?: number // the step (its since) at which the user picked its worker's agent (Continue with…, task edit --agent): no fallback for the rest of it
   reviewWait?: string // the reviewer account its review waits on, in that account's queue (reviewQueue.ts)
+  reviewWaitAt?: number // when the engine last saw it wait there (blocked.ts taskWait)
   files?: string[] // the files or folders it plans to change (files.ts)
   context?: ContextSpec // read-only context folders of the workspace's other members for its agents (context.ts); wins over its task type's
   changed?: string[] // what it changed since its branch started, as the engine last read it
@@ -149,6 +157,10 @@ export const linkedMerge = (plan: PlannedStep[], s: Pick<StepState, 'at' | 'proo
   plan[s.at]?.action?.kind === 'github.merge' && !plan.slice(0, s.at).some(opensPr) ? taskPr(plan.slice(0, s.at), s) : undefined
 // The engine follows its PR: an earlier step opened it, or it is at the merge of a linked one.
 export const followsPr = (plan: PlannedStep[], s: Pick<StepState, 'at' | 'proofs'>) => plan.slice(0, s.at).some(opensPr) || !!linkedMerge(plan, s)
+// The PR whose checks and review the task waits on: once the engine follows its PR, the one its steps
+// recorded, before that the one its worker linked. None recorded: its branch's, once followed.
+export const waitPr = (plan: PlannedStep[], t: Pick<Task, 'links'> & { step: StepState }) =>
+  followsPr(plan, t.step) ? prUrl(taskPr(plan, t.step) ?? '') : prLink(t)
 
 export interface TaskLogEntry { at: number, by: string, text: string }
 export type SpecNote = TaskLogEntry
@@ -180,6 +192,7 @@ export interface Run {
   state: 'starting' | 'running' | 'ended'
   endedBy?: 'exit' | 'lost' | 'stopped' | 'released' // released: idle while its task waited for the user (release.ts)
   spare?: true // ended while another of its role was the task's: that one is taken up again, never this one (attempts.ts)
+  tokenHash?: string // SHA-256 of its own `wherdr pm` token, never the token
   startedAt: number
   endedAt?: number // when the engine released it (release.ts)
   stalled?: true // ended by the stall restart (pmStall.ts): its conversation is never taken up again
@@ -655,6 +668,7 @@ export function instructionsText(p: Project, t: Template, task: Task, run: Pick<
     ...ws,
     ...checksSection(taskPlan(t, task, p)),
     ...(visual && shots ? shotsSection(visual, task, shots) : []),
+    ...HOME_GUIDE,
     ...uiGuide('task', { key: p.key }),
     ...(isPublic(p) ? publicWorkerSection(leakCheck) : []),
     `You work in ${run.worktree} on branch ${run.branch} of project ${p.name}. If you push your work to another branch, add a line \`Branch: <its name>\` to your note: the engine then follows that branch.`, '',

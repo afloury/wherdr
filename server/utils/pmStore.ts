@@ -631,6 +631,7 @@ export function createPmStore(dir = path.join(DATA_DIR, 'projects')) {
       await writeJson(file, next)
       return next
     }),
+    run: (id: string) => /^[0-9a-f]{12}$/.test(id) ? readJson<Run>(path.join(files.runs, `${id}.json`)) : Promise.resolve(null),
     // An ended run's OpenCode API is forgotten: its address may be reused by another agent.
     saveRun: (r: Run) => write(() => writeRun(r)).then(() => { if (r.state === 'ended') forgetOpencodeAccess(r.id) }),
     // A change made on the run as it is on disk, in one write (as updateTask); null: nothing to write.

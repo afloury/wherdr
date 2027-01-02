@@ -7,6 +7,7 @@ import { LABEL, specText, type Run, type Task } from './run'
 import { parseFindings, reviewText, sendBackText } from './verdict'
 import { landsOnYes, rereviewText } from './steps'
 import { publicReviewSection } from './visibility'
+import { HOME_GUIDE } from './uiGuide'
 import { earlierCommit, needsShots } from './shots'
 import { recovering } from './incident'
 import type { PlannedStep, StepEvent, StepState } from './steps'
@@ -59,6 +60,7 @@ export function reviewFile(task: Pick<Task, 'id' | 'title' | 'description' | 'sp
     'Read and run what you need, but change nothing: no edit, no commit, no push.', '',
     '## Instructions', '', text, '',
     ...ws,
+    ...HOME_GUIDE,
     ...(publicRepo ? publicReviewSection() : []),
     '## When you are done', '',
     `Write the verdict JSON (only the {"findings":[…]} object) to ${verdict}, then run:`, '', `    ${DONE_CMD}`, '',

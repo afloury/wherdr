@@ -34,7 +34,7 @@ import type { SettingsMap } from '#shared/settings'
 import type { QuotaDisplay } from '~/utils/quotas'
 import type { ContentWidth } from '~/utils/contentWidth'
 import { safeStorage } from '~/utils/safeStorage'
-import type { HomeGroupBy } from '~/utils/homeGrouping'
+import { homePane, offlineLabel, type HomeGroupBy } from '~/utils/homeGrouping'
 import { PHONE_KEY_HIDDEN_KEY, PHONE_KEY_ORDER_KEY, readHiddenKeys, readKeyOrder, writeHiddenKeys, writeKeyOrder, type PhoneKeyId } from '~/utils/keybarOrder'
 
 const ls = safeStorage
@@ -76,6 +76,8 @@ export const socketWake = ref(0)
 // server and follow the user (shared/settings.ts, useSyncedSettings.ts); the
 // others stay on this device.
 export const showCounters = syncedRef('showCounters', flag.read(true), flag.write)
+// Home's Waiting group (useTaskAgents.ts paneWait).
+export const showWaiting = syncedRef('showWaiting', flag.read(false), flag.write)
 export const showQuotas = syncedRef('showQuotas', flag.read(true), flag.write)
 
 if (import.meta.client) {
@@ -312,11 +314,7 @@ export const paneStale = (p: Pane | null | undefined) => {
 }
 // Said in a list in place of a stale pane's last state, in the conversation
 // header's words: "Offline · mac-mini" ('' while its machine is online).
-export const paneOfflineLabel = (p: Pane | null | undefined) => {
-  const m = p ? machineInfo(p.machine) : undefined
-  if (!m || m.status === 'online') return ''
-  return `${m.status === 'connecting' ? t('Reconnecting…') : t('Offline')} · ${machineName(m.key) || m.key}`
-}
+export const paneOfflineLabel = (p: Pane | null | undefined) => offlineLabel(p ? machineInfo(p.machine) : undefined)
 // "Open in editor" applies to a pane with a folder on a Mac. The core state does not
 // give a remote machine's system: unknown is offered, the server answers "not a Mac".
 export const canOpenOnMachine = (p: Pane | null | undefined) => {
@@ -563,8 +561,7 @@ function normalize(s: HerdrState): HerdrState {
   // sees as "idle"): for the user, the agent is waiting for their answer.
   // Same for a recognized waiting screen (Codex hooks, login…).
   // A copy: the state received stays as sent, the next frame applies to it.
-  const blocked = (p: Pane) => ((p.prompt && p.prompt.options) || knownScreen(p)) && p.status !== 'working'
-  return { ...s, panes: s.panes.map(p => (blocked(p) ? { ...p, status: 'blocked' as const } : p)) }
+  return { ...s, panes: s.panes.map(homePane) }
 }
 
 // Each push carries every pane. A pane whose content did not change keeps its

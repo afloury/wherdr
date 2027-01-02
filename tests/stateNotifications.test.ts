@@ -67,7 +67,7 @@ it('a task agent\'s finish waits for its task; a coordinator\'s question is push
   const worker = coreDelivery({ finish: { event: 'task-finished', task: 'CO-1' } })
   await worker.notify('m/t1', 'finished', 7)
   expect(worker.pushSend).not.toHaveBeenCalled()
-  expect(worker.holdFinish).toHaveBeenCalledWith('CO-1', expect.any(Function), undefined, 7)
+  expect(worker.holdFinish).toHaveBeenCalledWith('CO-1', expect.any(Function), undefined, 7, 'm/t1')
   for (const [types, title] of [[['ask'], 'laptop · Claude blocked'], [['finished'], 'laptop · Claude done'], [['stuck'], null]] as const) {
     const d = coreDelivery({ finish: { event: 'ask', or: 'finished', asks: ['"A"'] }, types: [...types] })
     await d.notify('m/t1', 'finished')

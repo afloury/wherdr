@@ -11,6 +11,14 @@ import type { StatusKind } from '../statusBlock'
 import type { UiTargetId } from '../uiTargets'
 import { CHOICES_MAX, CHOICE_MAX_CHARS, QUESTIONS_MAX, QUESTION_CHOICES_MIN, QUESTION_MAX_CHARS } from '../wherdrBlockLimits'
 
+// Also published in docs/home.md; pmHomeGuide.test.ts checks every delivered role.
+export const HOME_GUIDE = [
+  '### Home status', '',
+  '**Your turn** means the user needs to act. **Working** means the agent is active, even during checks. **Waiting** means work has paused for a confirmed event, such as checks, review or another task’s merge. **Ready** means idle, done or no reported status.', '',
+  'Run `wherdr pm show --status` for your group, reason and start time. Coordinators can also run `wherdr pm show <task> --status` for tasks they can read.', '',
+  'Answer questions about wherdr from `wherdr pm docs` (the running version), then `wherdr pm docs <page>#<section>` and its “Needs” sections, never from a repository copy or memory.', '',
+]
+
 // coordinator: `wherdr pm`; task: display blocks only (no ui token).
 export type UiRole = 'coordinator' | 'task'
 // A `wherdr` block, or a `wherdr pm` command (the words after `wherdr pm`).

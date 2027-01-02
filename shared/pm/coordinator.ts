@@ -28,7 +28,7 @@ import { uiOpenArgs } from '../uiOpen'
 import { isUiAction, type UiAction } from '../uiActions'
 import { uiShowArgs, type UiShowCommand } from '../uiShow'
 import { uiTargetList } from '../uiTargets'
-import { uiGuide } from './uiGuide'
+import { HOME_GUIDE, uiGuide } from './uiGuide'
 import { projectPlace } from './places'
 import { parseFiles } from './files'
 import { NOTES_COMMANDS, NOTES_RULE, parseNotes, type NotesCommand } from '../notes'
@@ -208,7 +208,7 @@ export const cardTurn = (t: Turn) => t === 'user' || t === 'card'
 export type Command =
   | { name: 'help' } | { name: 'docs', page?: string } | { name: 'list', archived?: true } | { name: 'plan' } | { name: 'template show' } | { name: 'autopilot show' }
   | { name: 'automation list' } | { name: 'incidents', since?: number }
-  | { name: 'show', task: string }
+  | { name: 'show', task: string, status?: true } | { name: 'show', status: true }
   | { name: 'template edit' } // the new template comes as the call's input (JSON)
   | { name: 'task tag', task: string, text: string }
   | { name: 'task link', task: string, url: string, label: string }
@@ -248,6 +248,7 @@ export type Command =
 export const COMMANDS: { usage: string, does: string }[] = [
   { usage: 'list [--archived] [--project <KEY>]', does: 'the project\'s tasks, their step and what waits for the user; archived tasks (done, off the board) only with --archived' },
   { usage: 'show <task>', does: 'one task, its weight, the machine it runs on, its plan and its log' },
+  { usage: 'show [<task>] --status', does: 'Home group, reason and since (Unix milliseconds) for a task or yourself; null if unavailable' },
   { usage: 'plan [--project <KEY>]', does: 'the resolved plan of each task type' },
   { usage: 'template show [--project <KEY>]', does: 'the workflow the project runs (JSON): its own, a minimal default (version 0) until the user accepts one; a workspace\'s member without one of its own runs the workspace\'s, and the answer says so (runs). Never a copy: a change to the workspace\'s workflow reaches every member that runs it' },
   { usage: 'template edit < template.json', does: 'propose a new workflow for the project; only in a turn that comes from the user, guards unchanged (unless the project has no accepted workflow yet); the user accepts or refuses its diff in wherdr' },
@@ -344,7 +345,7 @@ function parseWords(argv: unknown): Command | { error: string } {
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i] as string
     if (!a.startsWith('--')) { words.push(a); continue }
-    if (a === '--spec' || a === '--archived' || a === '--remove' || a === '--until-user' || a === '--refresh' || a === '--for-room' || a === '--archive' || a === '--anyway' || a === '--back') { flags[a.slice(2)] = 'yes'; continue } // the options without a value
+    if (a === '--status' || a === '--spec' || a === '--archived' || a === '--remove' || a === '--until-user' || a === '--refresh' || a === '--for-room' || a === '--archive' || a === '--anyway' || a === '--back') { flags[a.slice(2)] = 'yes'; continue } // the options without a value
     const v = argv[i + 1] as string | undefined
     if (v === undefined) return { error: `${a} needs a value` }
     flags[a.slice(2)] = v
@@ -358,7 +359,7 @@ function parseWords(argv: unknown): Command | { error: string } {
   const verb = [w0, w1].join(' '), task = w2 ?? ''
   const usage = (u: string) => ({ error: `usage: wherdr pm ${COMMANDS.find(c => c.usage.startsWith(u))!.usage}` })
   const known = (...k: string[]) => Object.keys(flags).find(f => !k.includes(f))
-  const extra = known('project', ...({ 'tell': ['to', 'fix', 'reason', 'spec'], 'task edit': ['title', 'description', 'after', 'merge-after', 'context', 'agent', 'model', 'review-agent', 'review-model', 'fallback-agent', 'fallback-model', 'effort', 'review-effort', 'reason'], 'read': ['to', 'lines'], 'pr merge': ['user-said', 'method'], 'task link': ['label'], 'step done': ['user-said', 'link'], 'step back': ['user-said'], 'step wait': ['for', 'until-user', 'reason'], 'task decide': ['reason'], 'task stop': ['reason', 'for-room', 'archive', 'user-said'], 'task archive': ['user-said', 'reason'], 'task move': ['to', 'back', 'reason'], 'task remove': ['reason'], 'task add': ['type', 'after', 'merge-after', 'description', 'weight', 'files', 'from-branch', 'feature', 'refs', 'context', 'agent', 'model', 'review-agent', 'review-model', 'fallback-agent', 'fallback-model', 'effort', 'review-effort'], 'feature add': ['description'], 'feature split': ['from'], 'feature close': ['reason', 'anyway'], 'task start': ['on'], 'list': ['archived'], 'automation propose': ['remove'], 'incidents': ['since'], 'ui open': ['target'], 'map set': ['does', 'talks', 'used-by'], 'map list': ['refresh'] }[w0 === 'tell' || w0 === 'read' || w0 === 'incidents' || w0 === 'list' ? w0 : verb] ?? []))
+  const extra = known('project', ...({ 'show': ['status'], 'tell': ['to', 'fix', 'reason', 'spec'], 'task edit': ['title', 'description', 'after', 'merge-after', 'context', 'agent', 'model', 'review-agent', 'review-model', 'fallback-agent', 'fallback-model', 'effort', 'review-effort', 'reason'], 'read': ['to', 'lines'], 'pr merge': ['user-said', 'method'], 'task link': ['label'], 'step done': ['user-said', 'link'], 'step back': ['user-said'], 'step wait': ['for', 'until-user', 'reason'], 'task decide': ['reason'], 'task stop': ['reason', 'for-room', 'archive', 'user-said'], 'task archive': ['user-said', 'reason'], 'task move': ['to', 'back', 'reason'], 'task remove': ['reason'], 'task add': ['type', 'after', 'merge-after', 'description', 'weight', 'files', 'from-branch', 'feature', 'refs', 'context', 'agent', 'model', 'review-agent', 'review-model', 'fallback-agent', 'fallback-model', 'effort', 'review-effort'], 'feature add': ['description'], 'feature split': ['from'], 'feature close': ['reason', 'anyway'], 'task start': ['on'], 'list': ['archived'], 'automation propose': ['remove'], 'incidents': ['since'], 'ui open': ['target'], 'map set': ['does', 'talks', 'used-by'], 'map list': ['refresh'] }[w0 === 'show' || w0 === 'tell' || w0 === 'read' || w0 === 'incidents' || w0 === 'list' ? w0 : verb] ?? []))
   if (extra) return { error: `unknown option --${extra}` }
   if (w0 === 'map') return parseMap(words.slice(1), flags)
   if (w0 === 'repo') return parseRepo(words.slice(1))
@@ -405,7 +406,10 @@ function parseWords(argv: unknown): Command | { error: string } {
   if (verb === 'ui action') return isUiAction(w2) && w3 && TASK_RE.test(w3) && !rest.length ? { name: verb, action: w2, task: w3 } : usage(verb)
   if (w0 === 'docs') return w2 ? { error: `unexpected argument: ${w2}` } : { name: w0, ...(w1 ? { page: w1 } : {}) }
   if (w0 === 'help' || w0 === 'list' || w0 === 'plan') return w1 ? { error: `unexpected argument: ${w1}` } : { name: w0, ...(w0 === 'list' && flags.archived ? { archived: true as const } : {}) }
-  if (w0 === 'show') return w1 && TASK_RE.test(w1) && !w2 ? { name: 'show', task: w1 } : usage('show')
+  if (w0 === 'show') {
+    if (flags.status && words.length === 1) return { name: 'show', status: true }
+    return w1 && TASK_RE.test(w1) && words.length === 2 ? { name: 'show', task: w1, ...(flags.status ? { status: true } : {}) } : usage('show')
+  }
   if (verb === 'template show' || verb === 'template edit') return w2 ? { error: `unexpected argument: ${w2}` } : { name: verb }
   if (verb === 'task add') {
     const title = words.slice(2).join(' ').trim(), type = (flags.type ?? '').trim(), after = flags.after?.trim()
@@ -759,24 +763,12 @@ cat "$out"; echo; rm -f "$out" "$hdr"
 // wherdr's issues page: package.json's `bugs` (one source).
 export const WHERDR_ISSUES: string = pkg.bugs
 
-// How an agent answers about wherdr: from the docs of the version that runs,
-// never from memory. docs: the docs folder, when it is on the agent's machine;
-// help: the command(s) that list its commands.
-export function answerRule(docs: string | undefined, help: string): string[] {
-  return ['## Answering about wherdr', '',
-    'Never explain wherdr\'s interface or commands from memory: wherdr changes with each update.',
-    docs
-      ? `First read \`${docs}/llms.txt\` (the index), then only the section(s) that answer, and the sections their "Needs:" line names.`
-      : 'wherdr\'s docs are on wherdr\'s machine: read them with `wherdr pm docs` (the index, llms.txt), then `wherdr pm docs <page>#<section>` for only the section(s) that answer (the anchor of the index\'s link), and the sections their "Needs:" line names. They are the docs of the wherdr that runs, never a repository checkout\'s.',
-    `The current commands: ${help}.`, '']
-}
-
 // A coordinator's whole rule: answering, then the links into wherdr and its
 // "Showing instead of telling". Alfred's own, shorter, are in alfred.ts, the
 // rest in the docs. open: its `ui open` command, and which places it may open;
 // guide: its "Showing instead of telling" (uiGuide.ts).
-export function docsRule(docs: string | undefined, help: string, open: { cmd: string, places: string }, guide: string[]): string[] {
-  return [...answerRule(docs, help),
+export function docsRule(open: { cmd: string, places: string }, guide: string[]): string[] {
+  return [...HOME_GUIDE, 'The current commands: `wherdr pm help`.', '',
     '## Links into wherdr', '',
     'Whenever you send the user somewhere in wherdr ("open Settings › Phone"), give the in-app link too, as inline code (`#/settings?section=phone`) or a Markdown link ([Phone settings](#/settings?section=phone)): the chat opens it in place. Only these addresses (KEY: a project key, TAG: a tag, ID: a task id):',
     ...appLinkList(),
@@ -792,7 +784,7 @@ export function docsRule(docs: string | undefined, help: string, open: { cmd: st
 // and the version it was told about). Undefined: nothing to tell.
 export function updateNotice(c: { version?: string, told?: string } | null | undefined, running: string): string | undefined {
   if (!c?.version || c.version === running || c.told === running) return undefined
-  return `wherdr was updated to ${running} since your session started: re-read AGENTS.md and check docs/llms.txt before relying on what you knew`
+  return `wherdr was updated to ${running} since your session started: re-read AGENTS.md and run wherdr pm docs when projects are on before relying on what you knew`
 }
 
 // The changed lines only, in order (longest common subsequence), each
@@ -850,12 +842,11 @@ export const FIRST_REPLY = 'You were just started on a project with no accepted 
 
 // The files of the coordinator's folder wherdr rewrites, path → text (its own
 // files: OWN_ROLE_FILES). Nothing outside it.
-// docs: wherdr's docs folder, when the coordinator runs on wherdr's machine.
 // shown: a project's shown key from its fixed one, for the other projects it may act on.
 // ws, for a workspace: its member projects (shown keys and folders), whose tasks are
 // its coordinator's and whose folders it never changes; rules: the root's own
 // AGENTS.md / CLAUDE.md, read on its machine, copied into the role file.
-export function roleFiles(p: Project, t: Template | null, examples: Template[], docs?: string, shown?: (key: string) => string | undefined, ws: WorkspaceRole = {}): Record<string, string> {
+export function roleFiles(p: Project, t: Template | null, examples: Template[], shown?: (key: string) => string | undefined, ws: WorkspaceRole = {}): Record<string, string> {
   const members = ws.members ?? [], rules = rootRules(ws.rules ?? [])
   // A folder without git (not a workspace): no task worktree, the coordinator does the work there itself.
   const plain = isPlainFolder(p), workspace = p.kind === 'workspace'
@@ -900,7 +891,7 @@ export function roleFiles(p: Project, t: Template | null, examples: Template[], 
     'Every change you make is written to the task\'s or the workflow\'s log with your name.',
     `Quote a file as inline code with its own full absolute path (\`${p.path.replace(/\/$/, '')}/README.md\`): the user's interface makes it a link. Quote each file so, never a bare name after its folder (\`~/…/tasks/ABC-24/report.md\`, not \`report.md\`).`,
     'To show the user a report or a page (a task\'s report.md, an .html mockup), offer `ui show file ABC-24/report.md` in their turn, beside the conversation, instead of only giving its path.', '',
-    ...docsRule(docs, '`wherdr pm help`', { cmd: 'wherdr pm ui open', places: `one of your project's places (its board, a task, its sheet: KEY ${p.key}) or a global Settings section` }, uiGuide('coordinator', { key: p.key })),
+    ...docsRule({ cmd: 'wherdr pm ui open', places: `one of your project's places (its board, a task, its sheet: KEY ${p.key}) or a global Settings section` }, uiGuide('coordinator', { key: p.key })),
     '## Why a task stopped', '', CAUSE_RULE, '',
     '## What you never do', '',
     `- change a guard (protected branches, who merges): the user does it in ${projectPlace(p.key, 'guards', true)};`,
@@ -973,10 +964,11 @@ export function mainRoleFiles(projects: Pick<Project, 'key' | 'name'>[]): Record
   const list = projects.length ? [...projects.map(p => `- ${p.key}: ${p.name}`), '', 'Their machines, folders and workflows: `wherdr alfred projects`.'] : ['(no project yet)']
   const agents = [
     '## Coordinating the projects', '',
-    'You are also the main coordinator of every project on the user\'s board. You start or add a task only in the user\'s turn. A project\'s own coordinator, if it has one, is reached with `wherdr alfred tell <KEY>` or through the board (a task, a tag or a link it will see); never type into its terminal.', '',
+    'You coordinate every project. Start or add tasks only in the user\'s turn. Reach a coordinator via `wherdr alfred tell <KEY>` or the board; never type into its terminal.', '',
+    ...HOME_GUIDE,
     '### Projects', '', ...list, '',
     '### Commands (your token: every project)', '',
-    '`wherdr pm <command>` acts on the board with your token; `wherdr pm help` lists the commands. A task names its project (`WHR-12` is project WHR); `--project <KEY>` names one for `list`, `plan`, `template show`, `automation list`, `automation show` and `task add` (needed there). `template edit` is not yours: the project\'s coordinator proposes a change to its workflow, the user accepts it. An automation the user asks for (a task added on a schedule or an event): propose it with `automation propose --project <KEY>`; the user accepts or refuses it. Guards: the user changes them in Settings › Projects, or you with `wherdr alfred project guards` after their yes.', '',
+    '`wherdr pm help` lists board commands. A task ID names its project. Use `--project <KEY>` for `list`, `plan`, `template show`, `automation list`, `automation show` and `task add` (required there). Only project coordinators propose workflow changes (`template edit`); users approve them. For requested schedules or events use `automation propose --project <KEY>` for user approval. Guards: Settings › Projects or `wherdr alfred project guards` after the user says yes.', '',
     'You never approve, merge or change an autopilot, nor answer a permission request: those are the user\'s. You end a step that waits for the user only when they just told you so (`--user-said` with their words), and archive a task only when they ask to drop it (`task archive <task> --user-said "<their words>"`). The engine moves started tasks through their steps and starts tasks with "after"; add and start the others when the user asks.', '',
     '### Why a task stopped', '',
     CAUSE_RULE, 'An "Incident: <incident>, wake <id>" message from wherdr gives the engine\'s facts for every project it hit: answer "what happened?" from it, and ack it once read.', '',

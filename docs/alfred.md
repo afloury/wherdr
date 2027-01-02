@@ -210,14 +210,14 @@ When wherdr starts (after an update too), it rewrites the instructions (`AGENTS.
 beside it) of Alfred and of every running project coordinator. It sends them no message and wakes
 none of them. Each one learns of the update on its next `wherdr alfred` or `wherdr pm` command,
 once: the answer starts with the line
-`wherdr was updated to <version> since your session started: re-read AGENTS.md and check docs/llms.txt before relying on what you knew`.
+`wherdr was updated to <version> since your session started: re-read AGENTS.md and run wherdr pm docs when projects are on before relying on what you knew`.
 The version includes the commit wherdr was built from (`3.0.0+1a2b3c4`), so a rebuild from a
 new commit counts as an update too.
 
-Alfred and the coordinators never explain wherdr from memory: they read `docs/llms.txt` (the
-docs index) first, then only the sections that answer. These are the docs of the build that runs, wherever
-wherdr was started from (see `WHERDR_ROOT` in [Configuration](configuration.md#configuration)).
-A coordinator on another machine than wherdr's reads them with `wherdr pm docs` (the index),
+Workers, reviewers and coordinators answer from the running build's docs, never from
+memory or a repository copy. With projects off, Alfred reads the installed `docs/llms.txt`
+index (see `WHERDR_ROOT` in [Configuration](configuration.md#configuration)).
+With projects on, agents on any machine use `wherdr pm docs` (the index),
 `wherdr pm docs workspaces.md` (a page) or `wherdr pm docs workspaces.md#shared-workflow` (one
 section, the anchor of the index's link): read-only, in a wake too, and a page too long is cut
 with the list of its sections.

@@ -47,17 +47,21 @@ export function queueOut(f: Pick<MechFacts, 'task' | 'plan' | 'pr' | 'head' | 'a
   if (s.yourTurn?.reason === 'action' && Object.keys(task.mech ?? {}).some(k => k === `merge:${head}` || k.startsWith(`merge:${head}:`) || k === `red-out:${head}`))
     return `${MERGE_REFUSED}${s.yourTurn.error ?? s.yourTurn.badge}`
   const ready = prReady(pr, head, plan[s.at]?.action?.checks)
-  if (!ready.ok) return ready.later ? 'waiting for its checks' : 'checks failed'
+  if (!ready.ok) return ready.later ? QUEUE_CI_WAIT : 'checks failed'
   // Ready, but its upstream tasks are not done: out of line, the others merge meanwhile.
   if (waits.length) return waitText(waits)
   // Green, yet GitHub refuses it (a required review, a required check the step does not list).
   return pr.mergeStateStatus === 'BLOCKED' ? 'blocked by the branch rules' : undefined
 }
 
+export const QUEUE_CI_WAIT = 'waiting for its checks'
+const WAITS_FOR = 'waits for '
+const waitText = (ids: string[]) => `${WAITS_FOR}${ids.join(', ')} to be done`
+export const queueHeld = (task: Pick<Task, 'queue' | 'queueOut'>) => !!task.queue && !!task.queueOut?.startsWith(WAITS_FOR)
+
 // The tasks it merges after (mergeAfter) not done yet: done is the whole
 // workflow finished (merged, its deploy watched when the workflow has one).
 // One stopped or abandoned is still waited for; a removed one no longer.
-const waitText = (ids: string[]) => `waits for ${ids.join(', ')} to be done`
 export const mergeWaits = (task: Pick<Task, 'mergeAfter'>, tasks: Task[]) =>
   mergeAfterIds(task).filter((id) => { const t = tasks.find(x => x.id === id); return !!t && !(t.step?.done && !t.step.abandoned) })
 

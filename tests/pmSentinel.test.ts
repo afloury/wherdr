@@ -30,10 +30,10 @@ describe('engine liveness', () => {
 
   // Two tasks at their merge step; prInfo(branch) answers each task's PR read.
   // batch(branches): the batched read's answer (SCRIPT.prBatch), when given; head: the worktrees' commit.
-  async function setup(prInfo: (branch: string) => { code: number, text: string } = () => ({ code: 1, text: '' }), batch?: (branches: string[]) => string, head = '') {
+  async function setup(prInfo: (branch: string) => { code: number, text: string } = () => ({ code: 1, text: '' }), batch?: (branches: string[]) => string, head = '', template = flow) {
     const store = createPmStore(dir)
     await store.setEnabled(true)
-    await store.saveTemplate(flow)
+    await store.saveTemplate(template)
     await store.addProject({ key: 'WH', machine: 'm1', path: '/home/u/wh', template: 'flow' }, async (_m, p) => p)
     const out = (code: number, text: string) => ({ code, stdout: Buffer.from(text).toString('base64') })
     let n = 0
@@ -98,6 +98,126 @@ describe('engine liveness', () => {
     tip = 'tip2' // a merge moved v3
     await mechanicTick(deps, t0 + 4000)
     expect(calls).toEqual(['batch WH-1', 'batch WH-2'])
+  })
+
+  it('a worker resting while its PR\'s checks run is not nudged; it gets its 5 minutes once they end', async () => {
+    let status = 'IN_PROGRESS'
+    const url = 'https://github.com/acme/example/pull/7'
+    const { store, deps, at, log } = await setup(() => ({ code: 0, text: `abc\n${JSON.stringify([{ url, baseRefName: 'v3', headRefOid: 'abc', mergeStateStatus: 'BLOCKED', statusCheckRollup: [{ name: 'ci', status, conclusion: status === 'COMPLETED' ? 'SUCCESS' : '' }] }])}` }))
+    await at('WH-2', { state: 'waiting', waiting: 'asked' })
+    const MIN = 60_000, t0 = Date.now(), sent: string[] = []
+    const t = (await store.task('WH-1'))!
+    // Seen stalled once before, long ago: that clock does not run during the wait.
+    await at('WH-1', { step: { ...t.step!, at: 1, since: t0, told: t0 }, links: [{ label: 'PR', url }], stalls: { [`idle:1:${t0}`]: { since: t0 - 60 * MIN, nudged: t0 } } })
+    const call = async (method: string, p: Record<string, unknown>) => {
+      if (method === 'terminal.send') sent.push(String(p.text))
+      return method === 'terminal.get' ? { state: 'live', status: { state: 'idle' } } : deps.call(method, p)
+    }
+    const resting = { ...deps, call } as PmLaunchDeps
+    for (let m = 0; m <= 40; m++) await mechanicTick(resting, t0 + m * MIN)
+    expect((await store.task('WH-1'))!.prWait).toMatchObject({ kind: 'ci', since: t0 })
+    expect((await log('WH-1')).filter(l => l.startsWith('stalled'))).toEqual([])
+    status = 'COMPLETED'
+    for (let m = 41; m <= 45; m++) await mechanicTick(resting, t0 + m * MIN)
+    expect((await log('WH-1')).filter(l => l.startsWith('stalled'))).toEqual([])
+    expect(sent.filter(s => s.includes('Your step still waits'))).toEqual([])
+    for (let m = 46; m <= 47; m++) await mechanicTick(resting, t0 + m * MIN)
+    // Then nudged once like any other stall, not restarted for the nudge from before.
+    expect((await log('WH-1')).filter(l => /stalled|nudged/.test(l))).toEqual(['stalled: The worker stopped before saying it is done', 'nudged the worker'])
+    expect(sent.filter(s => s.includes('Your step still waits'))).toHaveLength(1)
+  })
+
+  // WH-1's worker rests on its step with its PR linked; tick(from, to): the engine's pass, each minute.
+  async function resting(answer: () => { code: number, text: string }, agent = () => 'idle') {
+    const { store, deps, at, log } = await setup(branch => branch.endsWith('WH-1') ? answer() : { code: 1, text: '' })
+    await at('WH-2', { state: 'waiting', waiting: 'asked' })
+    const MIN = 60_000, t0 = Date.now(), t = (await store.task('WH-1'))!
+    await at('WH-1', { step: { ...t.step!, at: 1, since: t0, told: t0 }, links: [{ label: 'PR', url: PR_URL }] })
+    const call = async (method: string, p: Record<string, unknown>) => method === 'terminal.get' ? { state: 'live', status: { state: agent() } } : deps.call(method, p)
+    const tick = async (from: number, to: number) => { for (let m = from; m <= to; m++) await mechanicTick({ ...deps, call } as PmLaunchDeps, t0 + m * MIN) }
+    const stalls = async () => (await log('WH-1')).filter(l => /^(stalled|nudged|restarted|still stalled)/.test(l))
+    return { tick, stalls, t0, MIN, task: async () => (await store.task('WH-1'))! }
+  }
+  const PR_URL = 'https://github.com/acme/example/pull/7'
+  const answer = (more: object) => ({ code: 0, text: `abc\n${JSON.stringify([{ url: PR_URL, baseRefName: 'v3', headRefOid: 'abc', mergeStateStatus: 'BLOCKED', statusCheckRollup: [], ...more }])}` })
+
+  it.each<[string, { code: number, text: string }]>([
+    ['its PR is gone', { code: 0, text: 'abc\n[]' }],
+    ['GitHub no longer answers', { code: 1, text: 'gh: HTTP 502' }],
+  ])('a wait that ends because %s: the worker is nudged, not restarted for the nudge from before', async (_why, end) => {
+    let said = answer({}), agent = 'idle'
+    const { tick, stalls, task } = await resting(() => said, () => agent)
+    // Nothing waited for at first: stalled, nudged once.
+    await tick(0, 6)
+    expect(await stalls()).toEqual(['stalled: The worker stopped before saying it is done', 'nudged the worker'])
+    said = answer({ statusCheckRollup: [{ name: 'ci', status: 'IN_PROGRESS' }] })
+    // It pushes, then rests: its PR is read anew, however quiet it was.
+    agent = 'working'
+    await tick(7, 7)
+    agent = 'idle'
+    await tick(8, 8)
+    expect((await task()).prWait?.kind).toBe('ci')
+    await tick(9, 40)
+    expect((await task()).prWait?.kind).toBe('ci')
+    expect((await task()).stall).toBeUndefined()
+    said = end
+    // Over at once, or 5 min after the last answer: then its 5 minutes, and one nudge.
+    await tick(41, 52)
+    expect((await stalls()).slice(2)).toEqual(['stalled: The worker stopped before saying it is done', 'nudged the worker'])
+  })
+
+  it.each([false, true])('a worker resting after the PR step: the PR that step recorded is followed, not a newer one of the branch (batched: %s)', async (batched) => {
+    const steps = flow.taskTypes.simple!.steps, NEWER = 'https://github.com/acme/example/pull/8', RUNS = [{ name: 'ci', status: 'IN_PROGRESS' }]
+    const one = (url: string, checks: object[]) => ({ url, baseRefName: 'v3', headRefOid: 'abc', mergeStateStatus: 'BLOCKED', statusCheckRollup: checks })
+    for (const [mine, newer, stalled] of [[[], RUNS, true], [RUNS, [], false]] as const) {
+      const reads: string[][] = []
+      const { store, deps, at, log } = await setup(undefined, batched ? branches => JSON.stringify({ data: { repository: Object.fromEntries(branches.map((_, i) => [`p${i}`, { nodes: [{ url: NEWER, baseRefName: 'v3', headRefOid: 'abc', mergeStateStatus: 'BLOCKED', tip: { nodes: [{ commit: { statusCheckRollup: { contexts: { nodes: [...newer] } } } }] } }] }])) } }) : undefined, 'abc', { ...flow, taskTypes: { simple: { steps: [...steps.slice(0, 3), { ...steps[1]!, id: 'polish' }, ...steps.slice(3)] } } })
+      await at('WH-2', { state: 'waiting', waiting: 'asked' })
+      const t0 = Date.now(), t = (await store.task('WH-1'))!
+      await at('WH-1', { step: { ...t.step!, at: 3, since: t0, told: t0, proofs: { pr: { link: PR_URL } } } })
+      const call = async (method: string, p: Record<string, unknown>) => {
+        const argv = p.argv as string[] | undefined
+        if (method === 'terminal.get') return { state: 'live', status: { state: 'idle' } }
+        if (argv?.[2]?.includes('gh pr list') && argv.some(a => a.endsWith('WH-1'))) {
+          reads.push(argv.slice(-2))
+          return { code: 0, stdout: Buffer.from(`abc\n${JSON.stringify([one(NEWER, [...newer]), one(PR_URL, [...mine])])}`).toString('base64') }
+        }
+        return deps.call(method, p)
+      }
+      for (let m = 0; m <= 12; m++) await mechanicTick({ ...deps, call } as PmLaunchDeps, t0 + m * 60_000)
+      expect((await log('WH-1')).some(l => l.startsWith('stalled'))).toBe(stalled)
+      expect((await store.task('WH-1'))!.prWait?.pr).toBe(stalled ? undefined : PR_URL)
+      // Its checks running, read each minute whatever the newer one does.
+      if (!stalled) expect(reads).toHaveLength(13)
+      expect(reads[0]).toEqual([PR_URL, 'base'])
+      await fs.rm(dir, { recursive: true, force: true })
+      await fs.mkdir(dir)
+    }
+  })
+
+  it('a worker that rests after a quiet PR\'s checks began: its PR is read at once', async () => {
+    let checks: object[] = [], agent = 'working'
+    const { tick, stalls, task } = await resting(() => answer({ statusCheckRollup: checks }), () => agent)
+    for (let m = 0; m < 40; m += 10) {
+      // Long at work, its PR quiet: read up to every 10 minutes.
+      checks = []; agent = 'working'
+      await tick(m, m + 7)
+      checks = [{ name: 'ci', status: 'IN_PROGRESS' }]; agent = 'idle'
+      await tick(m + 8, m + 8)
+      expect((await task()).prWait?.kind).toBe('ci')
+      await tick(m + 9, m + 9)
+    }
+    expect(await stalls()).toEqual([])
+  })
+
+  it('a review that lasts, its PR unchanged, is read again before its wait ends', async () => {
+    let reads = 0
+    const { tick, stalls, task, t0 } = await resting(() => { reads++; return answer({ reviewDecision: 'REVIEW_REQUIRED' }) })
+    await tick(0, 60)
+    expect(await stalls()).toEqual([])
+    expect((await task()).prWait).toMatchObject({ kind: 'review', since: t0 })
+    // Not each minute either.
+    expect(reads).toBeLessThan(45)
   })
 
   it('gives back a spent merge move once, backs off, and wakes the coordinator once', async () => {

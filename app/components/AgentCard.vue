@@ -23,6 +23,7 @@ import { chatHoverIntent } from '~/utils/chatIntent'
 import { interactionWindowFor } from '~/utils/interactionWindow'
 import { individualAgentTitle, isIndividualAgentRow } from '~/utils/homeAgentRows'
 import { stateDuration } from '~/utils/taskAgentRow'
+import { HOME_GROUP_TITLE, waitReason } from '~/utils/homeGrouping'
 import { resetText } from '~/utils/quotas'
 import { language } from '~/utils/i18n'
 import type { AgentRole } from '#shared/pm/taskAgents'
@@ -36,8 +37,16 @@ const space = computed(() => (props.row && props.row.kind === 'space' ? props.ro
 const statePane = computed(() => props.pane)
 // Its machine offline: "Offline · mac-mini" in place of its last state and activity, a muted square.
 const offline = computed(() => paneOfflineLabel(statePane.value))
-const stateKey = (p: Pane) => (paneOfflineLabel(p) ? 'offline' : statusKey(p))
-const stateText = (p: Pane) => paneOfflineLabel(p) || statusLabel(p)
+const stateOf = (p: Pane) => homeAgentState(p, isIndividualAgentRow(props.row))
+const stateKey = (p: Pane) => {
+  if (paneOfflineLabel(p)) return 'offline'
+  const { group } = stateOf(p)
+  return group === 'waiting' || group === 'blocked' ? group : statusKey(p)
+}
+const stateText = (p: Pane) => {
+  const { group } = stateOf(p)
+  return paneOfflineLabel(p) || (group === 'waiting' || group === 'blocked' ? t(HOME_GROUP_TITLE[group]) : statusLabel(p))
+}
 const cardStatus = computed(() => stateKey(statePane.value))
 // One line (avatar, title, tab dots or pane count, state dot);
 // while the agent waits for an answer, its question and one-tap answers open below.
@@ -59,15 +68,15 @@ const task = computed(() => (isIndividualAgentRow(props.row) ? taskAgentOf(props
 const badge = computed(() => (task.value ? { text: task.value.shown, color: paneBadge({ ...props.pane, task: task.value.task })?.color } : null))
 const title = computed(() => isIndividualAgentRow(props.row) ? paneTaskTitle(props.pane, !badge.value) || individualAgentTitle(props.pane) : homeTitle(props.pane, ws.value))
 const roleTitleOf = (role: AgentRole) => ({ 'dev': tl('Working on the task'), 'review': tl('Reviewing'), 'fix': tl('Fixing what was sent back'), 'catch-up': tl('Merging the base branch') })[role]
-const age = computed(() => (task.value ? stateDuration(props.pane.since, taskAgentsNow.value) : ''))
+const age = computed(() => (task.value ? stateDuration(stateOf(props.pane).since, taskAgentsNow.value) : ''))
 // A task's row: one line per agent under the title, 'ROLE · machine · last message'.
 const grouped = computed(() => !!task.value && (props.agents?.length ?? 0) > 1)
 const agentLines = computed(() => !task.value ? [] : (grouped.value ? props.agents! : [{ pane: props.pane, machine: props.machineBadge }]).map(({ pane: p, machine }) => {
   const agent = taskAgentOf(p)
   // The lead's message is already below when its answers show.
   const message = p.id === props.pane.id ? (more.value ? '' : preview.value) : p.preview
-  const off = paneOfflineLabel(p)
-  return { pane: p, role: agent?.role, reserve: agent?.reserve, rest: off || [machine, message && verdictLine(message)].filter(Boolean).join(' · ') }
+  const off = paneOfflineLabel(p), { wait } = stateOf(p)
+  return { pane: p, role: agent?.role, reserve: agent?.reserve, rest: off || [machine, wait ? waitReason(wait) : message && verdictLine(message)].filter(Boolean).join(' · ') }
 }))
 // A reviewer's verdict JSON, as a short line: 'Passed, 0 findings', '2 findings: 1 major, 1 minor'.
 function verdictLine(text: string): string {
@@ -273,7 +282,7 @@ onUnmounted(list.unmount)
       <span v-else-if="statePane.usageLimit" class="card-tag quota-limit" :title="limitText" data-testid="card-limit">{{ tl('Limit') }}</span>
       <span v-if="compactDots.length" class="card-tab-dots" :title="counts" :aria-label="tl('Tab states', 'États des onglets')"><i v-for="(d, i) in compactDots" :key="i" :class="d" /></span>
       <span v-else-if="compact.panes" class="card-panes" :title="counts">{{ compact.panes }}</span>
-      <span v-if="age && !offline" class="card-age" :title="tl(`${statusLabel(statePane)} for ${age}`)">{{ age }}</span>
+      <span v-if="age && !offline" class="card-age" :title="tl(`${stateText(statePane)} for ${age}`)">{{ age }}</span>
       <div
         v-for="l in agentLines" :key="l.pane.id" class="task-agent-line" :class="{ reserve: l.reserve, link: grouped }" data-testid="task-agent-line"
         :role="grouped ? 'button' : undefined" :tabindex="grouped ? 0 : undefined"
