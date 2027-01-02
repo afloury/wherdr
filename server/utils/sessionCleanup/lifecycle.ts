@@ -25,9 +25,10 @@ export function mayResume(owner: Owner, { owner: live, alive, ended }: Observati
 
 // A missing terminal is not an exit notification. In particular, a restart
 // may leave a finished record, a shell or no record at all while restoring.
-export function endRefusal({ owner, alive, ended }: Observation, e: Evidence): string | undefined {
+export function endRefusal({ owner, alive, ended, unreadable }: Observation, e: Evidence): string | undefined {
   if (!e.generation || owner.generation !== e.generation) return 'Cleanup is off for this session'
   if (!e.online) return 'Machine offline'
+  if (unreadable) return 'Could not read the session record'
   if (e.resumed) return 'Session resumed'
   const childReturned = !!owner.parent && ended && alive
   const t = e.terminal
