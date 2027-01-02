@@ -82,7 +82,8 @@ switches count as they are when it is sent. It is dropped when a push about its 
 before or after it, for what that same turn handed over or still asks; not when that push was
 switched off or reached no device, and not for a turn that began after it. It is also dropped when,
 while it was held, you read its conversation, its task was done or archived, or its agent ended,
-went back to work or was labelled as a test. A finish still held when the server restarts is lost.
+went back to work or was labelled as a test. wherdr asks herdr-core about an agent missing from its
+list; with no answer, the finish is sent. A finish still held when the server restarts is lost.
 
 The server's log has a line for each push, with its tag, title (the generic one under Private
 notifications) and number of devices.

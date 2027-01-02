@@ -119,8 +119,8 @@ it('an agent no longer listed: over only once its own terminal is said to have e
 })
 it('a question is over once its agent asks another one, pushed or not, and stays while that is not sure', async () => {
   const asked = decisionKey('Allow A?')
-  const over = async (kind: 'needs-you' | 'screen', now: { turn?: number, state?: string, screen?: { asks?: string, input?: boolean }, since?: boolean } = {}) =>
-    (await alertsOver([of('p', { at: 11, kind, turn: 4, asks: asked })], {
+  const over = async (kind: 'needs-you' | 'screen', now: { turn?: number, state?: string, screen?: { asks?: string, call?: boolean, input?: boolean }, since?: boolean, call?: true } = {}) =>
+    (await alertsOver([of('p', { at: 11, kind, turn: 4, asks: asked, ...(now.call ? { call: true } : {}) })], {
       agent: () => ({ state: 'live', turn: now.turn ?? 4, status: { state: now.state ?? (kind === 'screen' ? 'unknown' : 'blocked') } }),
       screen: () => now.screen ?? {}, askedSince: (_pane, at) => !!now.since && at === 11,
     }))[0]
@@ -129,12 +129,16 @@ it('a question is over once its agent asks another one, pushed or not, and stays
     expect(await over(kind)).toBe(false) // its screen could not be read
     expect(await over(kind, { turn: 5, screen: { asks: asked } })).toBe(true)
     expect(await over(kind, { screen: { input: true } })).toBe(true)
+    // Another question in the same turn, its push or not.
+    const other = decisionKey('Allow B?')
+    expect(await over(kind, { screen: { asks: other } })).toBe(true)
+    expect(await over(kind, { call: true, screen: { asks: other, call: true } })).toBe(true)
+    // The same one, named by its call once the transcript has it, or by its screen again.
+    expect(await over(kind, { screen: { asks: other, call: true } })).toBe(false)
+    expect(await over(kind, { call: true, screen: { asks: other } })).toBe(false)
   }
   expect(await over('needs-you', { since: true })).toBe(true)
   expect(await over('needs-you', { state: 'unknown' })).toBe(false)
-  // The next question of a screen has its own push; within one wait of core's it has none.
-  expect(await over('screen', { screen: { asks: decisionKey('Allow B?') } })).toBe(true)
-  expect(await over('needs-you', { screen: { asks: decisionKey('Allow B?') } })).toBe(false)
   // An agent that asks in its own words sits at its input field.
   expect(await alertsOver([asks('p')], { agent: () => ({ state: 'live', status: { state: 'blocked' } }), screen: () => ({ input: true }) })).toEqual([false])
 })
@@ -220,7 +224,7 @@ it('takes nothing else for what a notification tells about', () => {
   // A task's kind needs that kind's own tag, a terminal a short text.
   expect(isShownAlert({ tag: taskTag('stall', 'GH-1'), about: { at: 1, kind: 'stall', of: '1' } })).toBe(true)
   for (const of of [undefined, '', 1, 'x'.repeat(201)]) expect(isShownAlert({ tag: taskTag('stall', 'GH-1'), about: { at: 1, kind: 'stall', of } })).toBe(false)
-  for (const more of [{ asks: 'Allow A?' }, { turn: 'x' }, { created: null }]) expect(isShownAlert({ tag: 'pane-p1', about: { at: 1, kind: 'needs-you', ...more } })).toBe(false)
+  for (const more of [{ asks: 'Allow A?' }, { call: 'x' }, { turn: 'x' }, { created: null }]) expect(isShownAlert({ tag: 'pane-p1', about: { at: 1, kind: 'needs-you', ...more } })).toBe(false)
   for (const tag of ['pane-p1', taskTag('plan', 'GH-1'), taskTag('stall', '')]) expect(isShownAlert({ tag, about: { at: 1, kind: 'stall', of: '1' } })).toBe(false)
   for (const terminal of [1, null, 'x'.repeat(301)]) expect(isShownAlert({ tag: 'pane-p1', about: { at: 1, kind: 'needs-you', terminal } })).toBe(false)
 })

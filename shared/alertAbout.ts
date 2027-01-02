@@ -4,9 +4,9 @@
 export type AlertAbout = { at: number } & (
   // The agent its tag names (paneTag): it needs you, asks what only its screen shows, or ended this turn.
   // terminal: its herdr-core address, when the notification goes once that terminal has ended; created: that
-  // terminal's start; turn: the turns it had ended; asks: the question on its screen (opaque: promptKey);
+  // terminal's start; turn: the turns it had ended; asks, call: the question on its screen (opaque: promptAsks);
   // task: the one it works for, when the notification goes once that task is done.
-  | { kind: 'needs-you' | 'screen', terminal?: string, created?: number, turn?: number, asks?: string }
+  | { kind: 'needs-you' | 'screen', terminal?: string, created?: number, turn?: number, asks?: string, call?: true }
   | { kind: 'finished', turn: number, terminal?: string, created?: number, task?: string }
   // The task its tag names (taskTag): stalled, needs a person now, its plan lines not ticked.
   | TaskUpdate
@@ -35,7 +35,7 @@ export const ABOUT_DECISIONS_MAX = 100
 export const ABOUT_ALERTS_MAX = 50
 const TAG_MAX = 4096 // in characters: a push holds no longer one
 const TERMINAL_MAX = 300
-const KEY = /^[\w-]{12}$/ // decisionKey, promptKey
+const KEY = /^[\w-]{12}$/ // decisionKey, promptAsks
 const text = (v: unknown, max: number) => v === undefined || (typeof v === 'string' && v.length <= max)
 const number = (v: unknown) => v === undefined || Number.isFinite(v)
 
@@ -48,5 +48,6 @@ export function isShownAlert(v: { tag?: unknown, about?: unknown } | null | unde
   if (isTaskUpdate(a)) return !!taggedTask(a.kind, v.tag)
   if (!text(a.terminal, TERMINAL_MAX) || !text(a.task, TERMINAL_MAX) || !number(a.created) || !number(a.turn)) return false
   if (a.asks !== undefined && (typeof a.asks !== 'string' || !KEY.test(a.asks))) return false
+  if (a.call !== undefined && a.call !== true) return false
   return taggedPane(v.tag) !== null && (a.kind === 'needs-you' || a.kind === 'screen' || (a.kind === 'finished' && Number.isInteger(a.turn)))
 }

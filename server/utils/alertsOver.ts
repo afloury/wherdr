@@ -10,8 +10,10 @@ import type { Task } from '../../shared/pm/run'
 import { taskFinishOver } from './pmFinish'
 
 export const decisionKey = (id: string) => createHash('sha256').update(id).digest('base64url').slice(0, 12)
-// A question on an agent's screen, its words left out.
-export const promptKey = (p: Pick<Choices, 'identity' | 'question'>) => decisionKey(p.identity || p.question || '')
+// A question on an agent's screen, its words left out. call: named by its tool call or request, not
+// by how the screen shows it (choices.ts looseIdentity).
+export const promptAsks = (p: Pick<Choices, 'identity' | 'question'>) =>
+  ({ asks: decisionKey(p.identity || p.question || ''), ...(p.identity && !p.identity.startsWith('screen:') ? { call: true as const } : {}) })
 
 // The task updates read in a task's sheet, on any device (useTaskRead.ts). In memory: a restart forgets them.
 const readUpdates = new Set<string>()
@@ -25,8 +27,8 @@ export const taskRead = (task: string, u: TaskUpdate) => readUpdates.has(updateK
 export interface AlertsOverDeps {
   // The agent as herdr-core says it now, undefined when that is not sure.
   agent: (pane: string) => Pick<CoreTerminal, 'labels' | 'status' | 'state' | 'reason' | 'turn' | 'created_ms'> | undefined
-  // What its screen last said: the question on it (promptKey), or its empty input field. Neither when it could not be read.
-  screen: (pane: string) => { asks?: string, input?: boolean }
+  // What its screen last said: the question on it (promptAsks), or its empty input field. Neither when it could not be read.
+  screen: (pane: string) => { asks?: string, call?: boolean, input?: boolean }
   // It asked something else since.
   askedSince: (pane: string, at: number) => boolean
   // When its conversation was last read, on any device (0: not since wherdr started).
@@ -76,8 +78,10 @@ export async function alertsOver(alerts: ShownAlert[], deps: AlertsOverDeps): Pr
     if (about.turn !== undefined && (agent.turn ?? 0) > about.turn) return true
     const now = deps.screen(pane)
     if (about.asks !== undefined && now.input) return true
-    // A screen's next question is a push of its own; within one wait of core's it is not, and the alert stands for it.
-    if (about.kind === 'screen') return about.asks !== undefined && now.asks !== undefined && now.asks !== about.asks
+    // Another question on it. One question is first known by its screen, then by its call once the
+    // transcript names it: those two do not compare.
+    if (about.asks !== undefined && now.asks !== undefined && !about.call === !now.call && now.asks !== about.asks) return true
+    if (about.kind === 'screen') return false
     return ['working', 'idle', 'done'].includes(agent.status?.state ?? '') || deps.askedSince(pane, about.at)
   }))
 }
