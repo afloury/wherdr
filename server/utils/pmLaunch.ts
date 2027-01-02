@@ -36,7 +36,7 @@ import { LABEL, TMP_DIR, WS_FILES_SCRIPT, parseWsFiles, wsFilesSection, agentEnv
 import { ownLast } from '../../shared/pm/attempts'
 import { isOpen, type Incident, type Recovery } from '../../shared/pm/incident'
 import { heldRuns, noteReach, recordGone, type CoreList } from './pmIncidents'
-import { agentIn, askRuns } from './pmPresence'
+import { agentState, askRuns } from './pmPresence'
 import { interruptIf } from './pmRecovery'
 import { pmDir, shortTmps } from './pmHome'
 import { bindOpencodeTerminal, newOpencodeAccess, trackOpencodeSession } from './opencodeApi'
@@ -436,13 +436,6 @@ export async function changeRun(store: PmStore, read: Run, change: Partial<Run>,
   return done
 }
 
-// Busy for callers, but not a competing start: recovery can try the check again.
-export class WorkerUnread extends HerdrError {
-  constructor(r: Run) {
-    super('busy', `Could not confirm that this task's worker ended (${r.program} ${r.model}): its machine does not answer for it. Try again once it does`)
-  }
-}
-
 // A second worker would share its worktree. Even one taken for lost may still be there.
 async function liveWorker(deps: PmLaunchDeps, id: string) {
   const workers = (await deps.store.runs()).filter(r => r.task === id && r.role === 'worker' && !r.gone && (r.state !== 'ended' || r.endedBy === 'lost'))
@@ -456,8 +449,10 @@ async function liveWorker(deps: PmLaunchDeps, id: string) {
   const asked = await askRuns(deps, workers)
   for (const r of workers) {
     const seen = asked.get(r.id)!
-    if (agentIn(seen, r)) return `This task's worker is still running (${r.program} ${r.model}) in ${seen.terminal!.address}: wherdr takes it back, or close its terminal first`
-    if (seen.is === 'unread' && deps.machines().some(m => m.key === r.machine && m.status !== 'offline')) throw new WorkerUnread(r)
+    const state = agentState(seen, r)
+    if (state === 'agent') return `This task's worker is still running (${r.program} ${r.model}) in ${seen.terminal!.address}: wherdr takes it back, or close its terminal first`
+    if (state === 'wait' && deps.machines().some(m => m.key === r.machine && m.status !== 'offline'))
+      return `Could not confirm that this task's worker ended (${r.program} ${r.model}). Try again once its machine can confirm it`
   }
 }
 

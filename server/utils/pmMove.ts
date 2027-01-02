@@ -91,7 +91,7 @@ async function lookAt(deps: PmLaunchDeps, r: Run): Promise<Seen> {
   if (!t.state) return { life: 'unknown' }
   // Another run's: the address was given again since.
   if (t.state === 'finished' || t.labels?.[LABEL.run] !== r.id) return { life: 'ended' }
-  return { life: 'live', terminal, shell: (lostToRestart(t) || !!t.foreground?.argv?.length) && keptHolds(r, t) !== 'agent', report: t.labels?.[LABEL.report] || undefined }
+  return { life: 'live', terminal, shell: lostToRestart(t) || keptHolds(r, t) === 'shell', report: t.labels?.[LABEL.report] || undefined }
 }
 
 // Its agent, killed when there (keep: unless its last answer says so). Only 'ended' is a proof; err: what the kill answered.

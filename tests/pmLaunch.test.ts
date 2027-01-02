@@ -523,21 +523,70 @@ describe('startTask', () => {
     expect(killed).toEqual([])
   })
 
-  it.each(['bash', 'nu', 'pwsh'])('a plain shell (%s) herdr-core left where it could not resume the worker is killed, and the worker starts again', async shell => {
+  async function restartedWorker() {
     const { store, deps, runs, machine } = await setup()
-    const call = deps.call, killed: string[] = []
-    let list: unknown[] = []
-    deps.call = (async (m: string, p: Record<string, unknown>) => m === 'terminal.list' ? { terminals: list }
-      : m === 'terminal.kill' ? (killed.push(p.terminal as string), list = [], {}) : call(m, p)) as never
     await startTask(deps, 'WEB-1')
     const worker = (await store.runs())[0]!
     const [i] = await store.addIncidents([{ at: Date.now(), machine, label: machine, cause: 'restart', evidence: [], tasks: ['WEB-1'], runs: [worker.id] }])
     await store.saveRun({ ...worker, startedAt: Date.now() - 2 * 3_600_000, state: 'ended', endedBy: 'lost' }) // before the core restarted an hour ago
     await interruptTask(deps, (await store.task('WEB-1'))!, i!)
-    list = [{ address: worker.terminal, labels: { 'wherdr.install': await store.install(), 'wherdr.run': worker.id }, state: 'live', reason: null, foreground: { argv: [shell] }, status: null }]
+    const kept = { address: worker.terminal, labels: { 'wherdr.install': await store.install(), 'wherdr.run': worker.id }, state: 'live', reason: null, status: null }
+    return { store, deps, runs, worker, kept }
+  }
+
+  it.each(['bash', 'nu', 'pwsh'])('a plain shell (%s) herdr-core left where it could not resume the worker is killed, and the worker starts again', async shell => {
+    const { deps, runs, worker, kept } = await restartedWorker()
+    const call = deps.call, killed: string[] = []
+    let list = [{ ...kept, foreground: { argv: [shell] } }]
+    deps.call = (async (m: string, p: Record<string, unknown>) => m === 'terminal.list' ? { terminals: list }
+      : m === 'terminal.kill' ? (killed.push(p.terminal as string), list = [], {}) : call(m, p)) as never
     expect((await resumeInterrupted(deps)).resumed).toEqual(['WEB-1'])
     expect(killed).toEqual([worker.terminal])
     expect(runs).toHaveLength(2)
+  })
+
+  it('retries a failed shell kill on the next recovery pass before starting exactly one replacement', async () => {
+    const { store, deps, runs, worker, kept } = await restartedWorker()
+    const call = deps.call, killed: string[] = []
+    let list = [{ ...kept, foreground: { argv: ['/bin/bash'] } }]
+    deps.call = (async (m: string, p: Record<string, unknown>) => {
+      if (m === 'terminal.list') return { terminals: list }
+      if (m !== 'terminal.kill') return call(m, p)
+      killed.push(p.terminal as string)
+      if (killed.length === 1) throw new CoreError('unavailable', 'could not kill terminal')
+      list = []
+      return {}
+    }) as never
+    expect((await resumeInterrupted(deps)).resumed).toEqual([])
+    expect(killed).toEqual([worker.terminal])
+    expect(await store.task('WEB-1')).toMatchObject({ state: 'waiting', run: worker.id, recovery: { waits: true } })
+    expect(runs).toHaveLength(1)
+    expect((await resumeInterrupted(deps)).resumed).toEqual(['WEB-1'])
+    expect(await store.task('WEB-1')).toMatchObject({ state: 'working' })
+    expect((await resumeInterrupted(deps)).resumed).toEqual([])
+    expect(killed).toEqual([worker.terminal, worker.terminal])
+    expect(runs).toHaveLength(2)
+  })
+
+  it('takes back a live worker that reappears at the final launch recheck on the next recovery pass', async () => {
+    const { store, deps, runs, worker, kept } = await restartedWorker()
+    const call = deps.call, killed: string[] = []
+    let back = false
+    deps.call = (async (m: string, p: Record<string, unknown>) => {
+      if (m === 'terminal.kill') { killed.push(p.terminal as string); return {} }
+      if (m !== 'terminal.list') return call(m, p)
+      // The core resumes Claude after recovery claimed the start, before it launches.
+      back ||= !!(await store.task('WEB-1'))?.recovery?.resumedAt
+      return { terminals: back ? [{ ...kept, foreground: { argv: ['/usr/local/bin/claude', '--resume'] } }] : [] }
+    }) as never
+    expect((await resumeInterrupted(deps)).resumed).toEqual([])
+    expect(await store.task('WEB-1')).toMatchObject({ state: 'waiting', run: worker.id, recovery: { waits: true } })
+    expect((await resumeInterrupted(deps)).resumed).toEqual(['WEB-1'])
+    expect(await store.task('WEB-1')).toMatchObject({ state: 'working', run: worker.id })
+    expect(await store.runs()).toMatchObject([{ id: worker.id, state: 'running', terminal: worker.terminal }])
+    expect((await resumeInterrupted(deps)).resumed).toEqual([])
+    expect(killed).toEqual([])
+    expect(runs).toHaveLength(1)
   })
 
   it('a Gemini worker interrupted goes on in its pinned session', async () => {

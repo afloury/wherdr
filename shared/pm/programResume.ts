@@ -95,18 +95,17 @@ export const resumedByCore = <T extends LabelledTerminal>(worker: Pick<Run, 'id'
 export const KEPT_WAIT_MS = 5 * 60_000
 const base = (w: string) => w.slice(w.lastIndexOf('/') + 1)
 
-// Only recovery passes elapsed time. Live checks must not retire an unknown
-// launcher or a terminal whose foreground herdr-core cannot report.
-export function keptHolds(worker: Pick<Run, 'program'>, t: KeptTerminal, waited?: number): 'wait' | 'agent' | 'shell' {
-  const expired = waited !== undefined && waited >= KEPT_WAIT_MS
+// Only a status or the worker's program proves it is back. A launcher still
+// running a command is neither that proof nor a shell we can safely end.
+export function keptHolds(worker: Pick<Run, 'program'>, t: KeptTerminal, waited = 0): 'wait' | 'agent' | 'shell' {
+  const expired = waited >= KEPT_WAIT_MS
   if (lostToRestart(t) && !expired) return 'wait'
   // argv[0], or the script a launcher runs (node …/codex).
   const argv = t.foreground?.argv
   if (t.status || argv?.slice(0, 2).some(w => base(w) === worker.program)) return 'agent'
   if (!argv?.length) return expired ? 'shell' : 'wait'
-  // A kept terminal falls back to the user's shell, whatever its name.
-  // A command or script may still be setting up the worker.
-  const login = base(argv[0]!).startsWith('-')
-  if (argv.length === 1 && (waited !== undefined || login)) return 'shell'
-  return 'agent'
+  // The fallback is the user's shell, bare or with login/interactive flags.
+  for (let i = 1; i < argv.length; i++)
+    if (!/^(?:-[il]+|--login|--interactive)$/.test(argv[i]!)) return 'wait'
+  return 'shell'
 }

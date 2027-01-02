@@ -20,8 +20,8 @@ import { machineOn } from './coreCreate'
 import { HerdrError } from './herdr'
 import { hearsWakes } from './pmCoordinatorRest'
 import { limitOf, readAccounts, type CoreList, type CoreTerminal, type IncidentDeps } from './pmIncidents'
-import { agentIn, askRuns, coreReader, presenceIn, type Presence } from './pmPresence'
-import { beingStarted, exec, startTask, WorkerUnread, type PmLaunchDeps } from './pmLaunch'
+import { agentState, askRuns, coreReader, presenceIn, type Presence } from './pmPresence'
+import { beingStarted, exec, startTask, type PmLaunchDeps } from './pmLaunch'
 import { killTerminal } from './pmProcs'
 import { keptSession, lostNote } from './pmSession'
 import { paceOf, placeFor } from './pmPlace'
@@ -106,7 +106,7 @@ async function foundAgain(deps: PmLaunchDeps, now: number): Promise<Again> {
     }
     if (i.cause === 'restart' && !(p.startedAt !== undefined && p.startedAt <= run.startedAt)) continue
     const terminal = p.is === 'there' ? p.terminal : listed
-    if (!terminal || !agentIn({ is: 'there', terminal }, run)) continue
+    if (!terminal || keptHolds(run, terminal) !== 'agent') continue
     const task = await store.task(run.task), current = await store.runs()
     if (!task || task.stopped || task.step?.done || taskRun(current, task, run.role)?.id !== run.id) continue
     if (claimed(terminal, run, current)) { pending.add(i.id); continue }
@@ -251,14 +251,19 @@ export async function resumeInterrupted(deps: IncidentDeps, now = Date.now()) {
     } else if (taken && (taken.state !== 'ended' || taken.endedBy === 'lost')) {
       // A reviewer or an unended agent: nothing starts beside it.
       const seen = again.seen.get(taken.id)
-      if (!seen || seen.is === 'unread' || agentIn(seen, taken) || (taken.state !== 'ended' && seen.is !== 'gone')) { busy.add(r.incident); continue }
+      const state = seen && agentState(seen, taken)
+      if (state !== 'gone' && !(state === 'shell' && taken.state === 'ended')) { busy.add(r.incident); continue }
     }
     const holds = kept && worker ? keptHolds(worker, kept, now - (keptSince.get(worker.id) ?? now)) : undefined
     // Not respawned yet: a start now would make a second worker beside the one it resumes.
     if (holds === 'wait') { keptSince.set(worker!.id, keptSince.get(worker!.id) ?? now); busy.add(r.incident); continue }
+    // Do not claim the resume until the shell is gone. A timeout can also
+    // mean the kill succeeded; the next pass checks before trying again.
+    if (kept && holds === 'shell') {
+      try { await killTerminal(deps, kept.address) }
+      catch { busy.add(r.incident); continue }
+    }
     if (worker) keptSince.delete(worker.id)
-    // A plain shell where the worker was: it goes, and the worker starts again below.
-    if (kept && holds === 'shell') await killTerminal(deps, kept.address).catch(() => {})
     const back = holds === 'agent' ? kept : undefined
     if (back && worker) {
       const takenBack = await store.updateRun(worker.id, x => x.state === 'ended' && x.endedBy === worker.endedBy && !x.gone
@@ -300,9 +305,9 @@ export async function resumeInterrupted(deps: IncidentDeps, now = Date.now()) {
     const fresh = await store.updateTask(t.id, x => recovering(x) && !x.step?.done && x.run === t.run && x.recovery?.incident === r.incident
       ? { ...x, held: undefined, recovery: { ...x.recovery, waits: undefined, resumedAt: now } } : null)
     if (!fresh) continue
-    // A busy start can also mean the final presence check went unanswered.
-    // Restore only our own claim, never a newer start, stop or user wait.
-    const retryUnread = async () => {
+    // Busy can mean a worker reappeared or a last check went unanswered.
+    // Restore only our own claim, never a competing start, stop or user wait.
+    const retryBusy = async () => {
       await store.updateTask(t.id, x => x.state === 'waiting' && !x.waitKind && !x.stopped && !x.step?.done
         && x.waiting === fresh.waiting && x.run === t.run && x.recovery?.incident === r.incident
         && x.recovery.run === r.run && x.recovery.resumedAt === now && !beingStarted({ task: t.id, role: 'worker' })
@@ -311,8 +316,7 @@ export async function resumeInterrupted(deps: IncidentDeps, now = Date.now()) {
     }
     if (!r.run || !worker) {
       const res = await startTask(deps, t.id, { on: placed.machine }).catch((e: Error) => {
-        if (e instanceof WorkerUnread) return retryUnread()
-        return e instanceof HerdrError && e.code === 'busy' ? null : store.saveTask({ ...fresh, state: 'waiting', waiting: e.message })
+        return e instanceof HerdrError && e.code === 'busy' ? retryBusy() : store.saveTask({ ...fresh, state: 'waiting', waiting: e.message })
       })
       if (!res) continue
       // Out of reach again: held by machineHold (its log says so).
@@ -329,9 +333,7 @@ export async function resumeInterrupted(deps: IncidentDeps, now = Date.now()) {
     const handover = handoverText({ ...fresh, stopped: { by: 'the engine', why: interruptedWhy(r), at: now } }, plan, worker.branch)
       + (said && !session ? `\nWhat to do now:\n\n${said}\n` : '')
     const res = await startTask(deps, t.id, { handover, ...(session ? { resume: session } : {}) }).catch(async (e: Error) => {
-      if (e instanceof WorkerUnread) return retryUnread()
-      // Started another way meanwhile (the user, the coordinator): nothing to do.
-      if (e instanceof HerdrError && e.code === 'busy') return null
+      if (e instanceof HerdrError && e.code === 'busy') return retryBusy()
       // Its machine out of reach again: not a failed resume, it waits for the engine still (no wake).
       if (e instanceof HerdrError && (e.code === 'unreachable' || e.code === 'offline')) { await store.saveTask({ ...(await store.task(t.id))!, state: 'waiting', waiting: t.waiting, run: t.run, recovery: r }); return null }
       return store.saveTask({ ...(await store.task(t.id))!, state: 'waiting', waiting: e.message })

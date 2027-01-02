@@ -13,6 +13,7 @@ import { watchAgents } from '../server/utils/pmWatchdog'
 import { diagnose, isOpen } from '../shared/pm/incident'
 import { incidentReasons } from '../shared/pm/incidentWake'
 import { KILL_SCRIPT, PROCS_SCRIPT } from '../shared/pm/procs'
+import { KEPT_WAIT_MS } from '../shared/pm/programResume'
 import { AGENTLESS_MS } from '../shared/pm/watchdog'
 import type { Template } from '../shared/pm/workflow'
 
@@ -124,6 +125,51 @@ describe('a machine whose agents are not listed', () => {
     await engine()
     expect(await one()).toMatchObject({ state: 'running', terminal: 'host-b/t1' })
     expect([env.killed, env.starts]).toEqual([[], 2])
+  })
+
+  async function lostWorker(cause: 'offline' | 'unreachable' | 'unknown' | 'restart', argv: string[]) {
+    const fixture = await setup()
+    const { store, terms, d } = fixture
+    const task = (await store.task('WEB-1'))!, run = (await store.runs()).find(r => r.id === task.run)!
+    const [incident] = await store.addIncidents([{ at: Date.now(), machine: 'b', label: 'host-b', cause, evidence: [], tasks: [task.id], runs: [run.id] }])
+    await store.saveRun({ ...run, state: 'ended', endedBy: 'lost' })
+    await interruptTask(d, task, incident!)
+    terms.get(run.terminal!)!.foreground = { argv }
+    return { ...fixture, run }
+  }
+
+  const shells = [{ argv: ['/bin/bash'] }, { argv: ['/bin/zsh', '-l'] }]
+  describe.each(shells)('fallback shell $argv', ({ argv }) => {
+    it.each(['offline', 'unreachable', 'unknown', 'restart'] as const)('after %s: replaced once, never taken back', async (cause) => {
+      const { store, d, env, run } = await lostWorker(cause, argv)
+      expect((await resumeInterrupted(d)).resumed).toEqual([run.task])
+      expect((await resumeInterrupted(d)).resumed).toEqual([])
+      expect([env.killed, env.starts]).toEqual([[run.terminal], 3])
+      const task = (await store.task(run.task))!
+      expect(task.state).toBe('working')
+      expect(task.run).not.toBe(run.id)
+      expect((await store.runs()).find(r => r.id === task.run)).toMatchObject({ state: 'running', terminal: 'host-b/t3' })
+      expect((await store.incidents())[0]!.back ?? []).not.toContain(run.id)
+    })
+
+    it('does not block a manual start after a lost worker', async () => {
+      const { d, env, run } = await lostWorker('unknown', argv)
+      const task = await startTask(d, run.task, { by: 'user' })
+      expect(task.state).toBe('working')
+      expect(task.run).not.toBe(run.id)
+      expect(env.starts).toBe(3)
+    })
+  })
+
+  it('an unknown launcher with arguments is neither taken back nor killed, even after the grace', async () => {
+    const { store, d, env, run } = await lostWorker('unknown', ['/opt/bin/launcher', '--prepare'])
+    const now = Date.now()
+    for (const at of [now, now + KEPT_WAIT_MS + 1]) {
+      expect((await resumeInterrupted(d, at)).resumed).toEqual([])
+      expect(await store.task(run.task)).toMatchObject({ state: 'waiting', run: run.id, recovery: { waits: true } })
+      expect((await store.runs()).find(r => r.id === run.id)).toMatchObject({ state: 'ended', endedBy: 'lost' })
+      expect([env.killed, env.starts]).toEqual([[], 2])
+    }
   })
 
   it('an agent really gone: its incident, then resumed in the same pass', async () => {

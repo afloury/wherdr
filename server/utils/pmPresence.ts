@@ -7,7 +7,6 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import type { CoreList, CoreTerminal } from './pmIncidents'
 import type { PmLaunchDeps } from './pmLaunch'
 import { LABEL, type Run } from '../../shared/pm/run'
-import { lostToRestart } from '../../shared/coreInventory'
 import { keptHolds } from '../../shared/pm/programResume'
 
 type Deps = Pick<PmLaunchDeps, 'call' | 'machines' | 'confirmMs'>
@@ -92,9 +91,10 @@ export function presenceIn(own: OwnCore | undefined, r: Pick<Run, 'id' | 'termin
   return { is: settled(own) ? 'gone' : 'unread', ...at }
 }
 
-// It is there, and nothing shows that a plain shell replaced its agent (a restart's, or the one left on its exit).
-export const agentIn = (p: Presence, r: Pick<Run, 'program'>) =>
-  p.is === 'there' && !lostToRestart(p.terminal) && keptHolds(r, p.terminal!) !== 'shell'
+// A terminal can outlive its worker. An unknown foreground blocks a second
+// start but never justifies restoring a run.
+export const agentState = (p: Presence, r: Pick<Run, 'program'>) =>
+  p.is === 'there' ? keptHolds(r, p.terminal!) : p.is === 'unread' ? 'wait' : 'gone'
 
 // Each run as its machine's own herdr-core says; one it does not know is asked for again a little later.
 export async function askRuns(deps: Deps, runs: Pick<Run, 'id' | 'terminal' | 'machine'>[]): Promise<Map<string, Presence>> {

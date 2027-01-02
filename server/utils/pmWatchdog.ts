@@ -5,7 +5,6 @@
 // refused: the status line says why; at the second failure the coordinator is
 // woken once. The rules are in shared/pm/watchdog.ts.
 import { LABEL, staleStarts, taskPlan, type Task } from '../../shared/pm/run'
-import { lostToRestart } from '../../shared/coreInventory'
 import { ownLast, taskRun, taskWorker } from '../../shared/pm/attempts'
 import { MACHINE_OFFLINE, MACHINE_PAUSED } from '../../shared/pm/release'
 import { isReadHold } from '../../shared/pm/sentinel'
@@ -16,7 +15,7 @@ import { reviveWorker } from './pmRelease'
 import { HerdrError } from './herdr'
 import { killTerminal } from './pmProcs'
 import { askRun, type CoreList } from './pmIncidents'
-import { agentIn, askRuns } from './pmPresence'
+import { agentState, askRuns } from './pmPresence'
 import { beingStarted, changeRun, type PmLaunchDeps } from './pmLaunch'
 
 // Task id → its missing agent's watch. In memory: a restart starts the minutes again.
@@ -111,13 +110,14 @@ export async function watchAgents(deps: PmLaunchDeps, wake: (task: Task, why: st
     if (run && !run.gone && (run.state !== 'ended' || run.endedBy === 'lost')) {
       if (away.has(run.id) || beingStarted(run)) continue
       const own = await askRun(deps, run)
-      if (own.is === 'unread' || lostToRestart(own.terminal)) continue
+      const state = agentState(own, run)
+      if (state === 'wait') continue
       // A stop, handoff or replacement while the machine answered wins.
       const fresh = await store.task(task.id)
       if (!fresh || fresh.state !== task.state || fresh.run !== task.run || fresh.step?.since !== task.step?.since || beingStarted(run)) continue
       const current = taskRun(await store.runs(), fresh, run.role)
       if (!current || current.id !== run.id || current.state !== run.state || current.terminal !== run.terminal || current.endedBy !== run.endedBy) continue
-      if (agentIn(own, run)) {
+      if (state === 'agent') {
         if (run.state === 'ended' || run.terminal !== own.terminal!.address)
           await changeRun(store, run, { terminal: own.terminal!.address, state: 'running', endedBy: undefined }, () => !beingStarted(run))
         continue
