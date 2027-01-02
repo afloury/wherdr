@@ -279,9 +279,12 @@ async function perform(deps: ActionDeps, job: ActionJob, resumed = false): Promi
     }
     case 'github.pr': {
       const r = await run(deps, SCRIPT.pr, [wt, branch, a.base!, `${job.shown ?? job.task.id}: ${job.task.title}`], job.task.description || job.task.title)
-      if (r.code === CODE.CHECK_EMPTY) return nothingToMerge((sc, ar) => run(deps, sc, ar), wt, branch, a.base)
-      if (r.code !== 0) return fail(r)
       const moved = /^branch (\S+)$/m.exec(r.out)?.[1]
+      if (r.code === CODE.CHECK_EMPTY) {
+        const empty = await nothingToMerge((sc, ar) => run(deps, sc, ar), wt, moved ?? branch, a.base)
+        return empty.ok && moved ? { ...empty, branch: moved } : empty
+      }
+      if (r.code !== 0) return fail(r)
       return { ok: true, link: lastLine(r.out), ...(moved ? { branch: moved, note: `${branch} already had a merged PR: its later commits go on ${moved}` } : {}) }
     }
     case 'github.merge': {

@@ -38,6 +38,8 @@ describe('a PR its worker linked as proof, at a github.merge step', () => {
     git('init', '-q', '-b', 'task/WH-1')
     git('-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-q', '--allow-empty', '-m', 'work')
     head = git('rev-parse', 'HEAD')
+    execFileSync('git', ['init', '-q', '--bare', file('origin.git')])
+    git('remote', 'add', 'origin', file('origin.git'))
     // open.json, merged.txt: the branch's PRs; view.txt: the linked PR, wherever its branch is.
     fs.writeFileSync(file('home/.local/bin/gh'), `#!/bin/sh
 printf '%s\\n' "$*" >> "${dir}/calls"

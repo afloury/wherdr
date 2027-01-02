@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterAll, describe, expect, it, vi } from 'vitest'
-import { RETRY_MS, SCRIPT, commandState, endsMerged, guardAction, isTransient, leaks, prReady, runsState, taskGuards, type Receipt } from '../shared/pm/actions'
+import { CODE, RETRY_MS, SCRIPT, commandState, endsMerged, guardAction, isTransient, leaks, prReady, runsState, taskGuards, type Receipt } from '../shared/pm/actions'
 import { dropMergedBranch, runAction, watch, type ActionDeps, type ActionJob } from '../server/utils/pmActions'
 import { START_BRANCH_SCRIPT, WORKTREE_SCRIPT } from '../server/utils/pmLaunch'
 import { initialState, onEvent, planSteps, reviewedCommit } from '../shared/pm/steps'
@@ -823,6 +823,82 @@ esac
     expect(git(s.repo, 'ls-remote', 'origin', 'refs/heads/task/A-1')).toBe('')
   })
 
+  // develop ahead of the target, a task started there and never edited.
+  function promotion(name: string) {
+    const s = atBase(name), { repo } = s
+    git(repo, 'commit', '-q', '--allow-empty', '-m', 'to promote')
+    const head = git(repo, 'rev-parse', 'HEAD')
+    git(repo, 'branch', 'develop'); git(repo, 'checkout', '-q', 'develop'); git(repo, 'branch', '-qD', 'task/A-1')
+    git(repo, 'checkout', '-qb', 'task/A-1')
+    git(repo, 'config', 'branch.task/A-1.wherdrstart', head)
+    return { ...s, head, pr: (attempt: number) => s.go('pr', { kind: 'github.pr', base: 'dev' }, attempt) }
+  }
+  // Another use of the same branch name left a merged PR at the live base; the task only fast-forwarded to it.
+  function fastForwarded(name: string) {
+    const s = atBase(name), { repo } = s
+    // Made outside the task's worktree: only the fast-forward is in its reflog.
+    const head = git(repo, 'commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-m', 'someone else')
+    git(repo, 'push', '-q', 'origin', `${head}:refs/heads/dev`)
+    git(repo, 'merge', '-q', '--ff-only', 'origin/dev')
+    fs.writeFileSync(s.merged, `${head} https://pr/old\n`)
+    return { ...s, head }
+  }
+  // A commit on origin's task branch alone.
+  const pushLater = (repo: string, at: string) => {
+    git(repo, 'checkout', '-q', '--detach', at); git(repo, 'commit', '-q', '--allow-empty', '-m', 'later')
+    git(repo, 'push', '-qf', 'origin', 'HEAD:refs/heads/task/A-1'); git(repo, 'checkout', '-q', 'task/A-1')
+  }
+
+  it('compares with the base as origin has it now, not with a tracking branch left behind', async () => {
+    const s = fastForwarded('stale-pr-base'), { repo } = s
+    fs.writeFileSync(s.merged, '')
+    git(repo, 'update-ref', 'refs/remotes/origin/dev', s.start)
+    expect(await s.go('pr', { kind: 'github.pr', base: 'dev' })).toMatchObject({ ok: true, nothingToMerge: expect.stringMatching(/origin\/dev/) })
+    expect(git(repo, 'ls-remote', 'origin', 'refs/heads/task/A-1')).toBe('')
+  })
+
+  it.each(['merge', 'squash'] as const)('opens the PR of a promotion with no edits, and knows it once merged by hand (%s)', async (method) => {
+    const s = promotion(`promotion-${method}`), { repo } = s
+    expect(await s.pr(1)).toEqual({ ok: true, link: 'https://pr/new' })
+    expect(git(repo, 'ls-remote', 'origin', 'refs/heads/task/A-1').split('\t')[0]).toBe(s.head)
+    git(repo, 'checkout', '-q', '--detach', s.start)
+    if (method === 'merge') git(repo, 'merge', '-q', '--no-ff', '-m', 'promote', s.head)
+    else git(repo, 'commit', '-q', '--allow-empty', '-m', 'promote')
+    git(repo, 'push', '-q', 'origin', 'HEAD:dev'); git(repo, 'checkout', '-q', 'task/A-1')
+    fs.writeFileSync(s.merged, `${s.head} https://pr/new\n`)
+    const done = { ok: true, link: 'https://pr/new', commit: s.head, note: 'already merged on GitHub' }
+    expect(await s.merge()).toMatchObject(done)
+    expect(await s.pr(2)).toEqual({ ok: true, link: 'https://pr/new' })
+    expect(await s.go('check', { kind: 'git.verify-merged', target: 'dev' }, 1, 'user')).toMatchObject({ ok: true, commit: s.head })
+  })
+
+  it('opens no PR when origin cannot be read', async () => {
+    const s = promotion('promotion-offline')
+    git(s.repo, 'remote', 'set-url', 'origin', path.join(tmp, 'missing.git'))
+    expect(await s.pr(1)).toEqual({ ok: false, error: 'pr: could not read origin to check task/A-1' })
+  })
+
+  it('never takes an old PR at the very commit it fast-forwarded to for its own', async () => {
+    const s = fastForwarded('fast-forward'), { repo } = s
+    const holds = () => s.sh(SCRIPT.holds, [repo, s.head, 'task/A-1', 'dev'])
+    expect(await s.merge()).toMatchObject({ ok: true, nothingToMerge: expect.any(String) })
+    expect((await holds()).code).toBe(CODE.NOT_MERGED)
+    pushLater(repo, s.head)
+    expect(await s.merge()).toMatchObject({ ok: false, error: expect.stringMatching(/origin\/task\/A-1 has commits beyond/) })
+    expect((await holds()).code).toBe(CODE.NOT_MERGED)
+  })
+
+  it('does not count its own PR as merged once the branch has later commits on origin', async () => {
+    const s = landed('exact-later'), { repo } = s
+    const holds = () => s.sh(SCRIPT.holds, [repo, s.head, 'task/A-1', 'dev'])
+    expect(await s.merge()).toMatchObject({ ok: true, link: 'https://pr/3' })
+    expect((await holds()).code).toBe(0)
+    pushLater(repo, s.head)
+    expect(await s.merge()).toMatchObject({ ok: false })
+    expect((await holds()).code).toBe(CODE.NOT_MERGED)
+    expect(await s.go('pr', { kind: 'github.pr', base: 'dev' })).toMatchObject({ ok: false, error: expect.stringMatching(/later commits/) })
+  })
+
   it('refuses dirty, unpushed and remote-only work, even with no open PR', async () => {
     const s = atBase('pending'), { repo } = s
     git(repo, 'config', 'status.showUntrackedFiles', 'no')
@@ -1213,6 +1289,7 @@ esac
 `, { mode: 0o755 })
     git(tmp, 'init', '-q', '--bare', path.join(dir, 'origin.git'))
     git(tmp, 'init', '-q', '-b', 'task/A-1', repo); git(repo, 'remote', 'add', 'origin', path.join(dir, 'origin.git'))
+    git(repo, 'commit', '-q', '--allow-empty', '-m', 'base'); git(repo, 'push', '-q', 'origin', 'HEAD:refs/heads/dev')
     git(repo, 'commit', '-q', '--allow-empty', '-m', 'task')
     const f = fakeDeps([])
     const deps = { ...f.deps, sleep: (ms: number) => f.deps.sleep!(ms), sh: ((script, args, input) => localSh(`PATH="${bin}:$PATH"\n${script}`, args, input)) as ActionDeps['sh'] }

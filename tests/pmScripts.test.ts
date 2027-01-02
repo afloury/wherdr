@@ -24,7 +24,7 @@ case "$*" in
   "pr view https://github.com/o/r/pull/12 "*headRefName*) echo 'OPEN task/x {"url":"https://github.com/o/r/pull/12","baseRefName":"main"}';;
   *mergeStateStatus*) cat "${tmp}/prs.json";;
   "pr create"*) echo https://github.com/o/r/pull/1;;
-  *"--state merged --json headRefOid -q"*) echo "$h";;
+  *"--state merged --json headRefOid"*) echo "$h";;
   "run list"*) printf '[{"databaseId":1,"status":"completed","conclusion":"success","headSha":"%s","url":"https://run/1"}]\\n' "$h";;
   "api repos"*"/pulls?"*) ;;
   "api"*) echo false;; "repo view"*) echo main;;

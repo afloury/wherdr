@@ -566,8 +566,12 @@ waited 15 min for GitHub to show the PR's latest commits*).
 task has no PR of its own and no commits beyond its base locally or on origin,
 wherdr skips the merge and later PR and pipeline watches. The base may have
 moved ahead since the task started. An old merged PR with the same branch
-name is not proof: it must contain the task's work. A merge, squash or rebase
-of the task's own PR still counts as merged. Syncing the task branch with the
+name is not proof, even at the same commit: it must contain the task's work,
+or be the PR wherdr opened or the worker linked. A task with no edits whose
+start branch is ahead of the base (promoting `develop` to `stable`) still gets
+its PR. A merge, squash or rebase
+of the task's own PR still counts as merged, unless commits were pushed to the
+task branch since. Syncing the task branch with the
 base after the merge keeps the PR and its pipeline watch, even when GitHub's
 **Update branch** made the PR's last commit and the worktree never fetched it.
 Later unmerged commits still need a merge.
