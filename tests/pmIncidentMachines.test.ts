@@ -55,7 +55,7 @@ describe('a machine whose agents are not listed', () => {
     await store.saveTemplate(flow)
     await store.addProject({ key: 'WEB', machine: 'b', path: '/home/user/web', template: 'flow' }, async (_m, p) => p)
     const terms = new Map<string, Record<string, unknown>>()
-    const env = { unlisted: [] as string[], stalled: false, core: 'core-b', starts: 0, killed: [] as string[] }
+    const env = { unlisted: [] as string[], stalled: false, core: 'core-b', starts: 0, killed: [] as string[], missRead: 0, onMiss: undefined as (() => Promise<void>) | undefined }
     const out = (text: string) => ({ code: 0, stdout: Buffer.from(text).toString('base64') })
     const call = async (method: string, p: Record<string, unknown>) => {
       const t = terms.get(String(p.terminal))
@@ -64,6 +64,7 @@ describe('a machine whose agents are not listed', () => {
         if (script === KILL_SCRIPT) { env.killed.push(...args); return out('') }
         if (script === PROCS_SCRIPT) return out(['WEB-1', 'WEB-2'].map((id, i) => `p${100 + i}\nP1\ng${100 + i}\nt01:00\nx0\ncnode\ne/home/user/.wherdr/pm/worktrees/${id}/.wherdr-tmp`).join('\n'))
         if (script!.includes('" connect "')) {
+          if (env.missRead && --env.missRead === 0) { await env.onMiss?.(); return out('') }
           const terminals = env.core === 'core-b' ? [...terms.values()].map(x => ({ ...x, address: String(x.address).split('/')[1] })) : []
           return out(env.stalled ? '' : [{ core: { id: env.core } }, { uptime_ms: 6 * 86_400_000 }, { terminals }].map((result, i) => JSON.stringify({ id: i + 1, result })).join('\n'))
         }
@@ -132,6 +133,39 @@ describe('a machine whose agents are not listed', () => {
     expect(await store.incidents()).toMatchObject([{ cause: 'unknown', tasks: ['WEB-1'], evidence: [expect.stringContaining('terminal not found')] }])
     expect(env.starts).toBe(3)
     expect((await store.task('WEB-1'))!.log!.map(l => l.text).join('\n')).toContain('resumed after incident')
+  })
+
+  it.each([1, 2, 3, 4])('a lost worker resumes exactly once after own-core read %i goes unanswered', async (read) => {
+    const { store, terms, env, d } = await setup()
+    terms.delete('host-b/t1')
+    await reconcileRuns(d)
+    const lost = (await store.task('WEB-1'))!
+    env.missRead = read
+    expect((await resumeInterrupted(d)).resumed).toEqual([])
+    expect(env.starts).toBe(2)
+    expect((await store.task(lost.id))!.recovery).toEqual(lost.recovery)
+    expect((await resumeInterrupted(d)).resumed).toEqual([lost.id])
+    expect((await resumeInterrupted(d)).resumed).toEqual([])
+    const resumed = (await store.task(lost.id))!
+    expect(resumed.state).toBe('working')
+    expect(resumed.run).not.toBe(lost.run)
+    expect(env.starts).toBe(3)
+  })
+
+  it('an unanswered launch check does not retry over a new user wait', async () => {
+    const { store, terms, env, d } = await setup()
+    terms.delete('host-b/t1')
+    await reconcileRuns(d)
+    env.missRead = 4
+    env.onMiss = async () => {
+      await store.updateTask('WEB-1', t => ({ ...t, waiting: 'Needs an answer', waitKind: 'question' }))
+    }
+    await resumeInterrupted(d)
+    await resumeInterrupted(d)
+    const task = (await store.task('WEB-1'))!
+    expect(task).toMatchObject({ state: 'waiting', waiting: 'Needs an answer', waitKind: 'question' })
+    expect(task.recovery?.waits).toBeUndefined()
+    expect(env.starts).toBe(2)
   })
 
   it('a worker kept under the same run id gets a fresh incident on a later loss', async () => {

@@ -93,19 +93,20 @@ export const resumedByCore = <T extends LabelledTerminal>(worker: Pick<Run, 'id'
 // How long a kept terminal still lost to the restart is left to herdr-core,
 // counted from the first tick that sees it: past that, it never respawned it.
 export const KEPT_WAIT_MS = 5 * 60_000
-// What that kept terminal holds. 'wait': still lost to the restart (its reason
-// set), herdr-core respawns it shortly: start nothing yet (for KEPT_WAIT_MS:
-// `waited` ms so far; after that, check its foreground). 'agent': the worker's
-// program is in the foreground (a just-respawned agent may have no status yet),
-// a launcher is still at its setup, or it reports a status. 'shell': herdr-core
-// left a plain shell. Never infer that from a missing foreground or status.
 const base = (w: string) => w.slice(w.lastIndexOf('/') + 1)
-const plainShell = (argv: string[]) => /^-?(?:ba|z|fi|da|k|a|tc|c)?sh$/.test(base(argv[0]!)) && !argv.slice(1).some(w => !w.startsWith('-') || /^-[a-z]*c/.test(w))
-export function keptHolds(worker: Pick<Run, 'program'>, t: KeptTerminal, waited = 0): 'wait' | 'agent' | 'shell' {
-  if (lostToRestart(t) && waited < KEPT_WAIT_MS) return 'wait'
+
+// Only recovery passes elapsed time. Live checks must not retire an unknown
+// launcher or a terminal whose foreground herdr-core cannot report.
+export function keptHolds(worker: Pick<Run, 'program'>, t: KeptTerminal, waited?: number): 'wait' | 'agent' | 'shell' {
+  const expired = waited !== undefined && waited >= KEPT_WAIT_MS
+  if (lostToRestart(t) && !expired) return 'wait'
   // argv[0], or the script a launcher runs (node …/codex).
   const argv = t.foreground?.argv
   if (t.status || argv?.slice(0, 2).some(w => base(w) === worker.program)) return 'agent'
-  if (!argv?.length) return 'wait'
-  return plainShell(argv) ? 'shell' : 'agent'
+  if (!argv?.length) return expired ? 'shell' : 'wait'
+  // A kept terminal falls back to the user's shell, whatever its name.
+  // A command or script may still be setting up the worker.
+  const login = base(argv[0]!).startsWith('-')
+  if (argv.length === 1 && (waited !== undefined || login)) return 'shell'
+  return 'agent'
 }

@@ -523,18 +523,18 @@ describe('startTask', () => {
     expect(killed).toEqual([])
   })
 
-  it('a plain shell herdr-core left where it could not resume the worker is killed, and the worker starts again', async () => {
+  it.each(['bash', 'nu', 'pwsh'])('a plain shell (%s) herdr-core left where it could not resume the worker is killed, and the worker starts again', async shell => {
     const { store, deps, runs, machine } = await setup()
     const call = deps.call, killed: string[] = []
     let list: unknown[] = []
     deps.call = (async (m: string, p: Record<string, unknown>) => m === 'terminal.list' ? { terminals: list }
-      : m === 'terminal.kill' ? (killed.push(p.terminal as string), {}) : call(m, p)) as never
+      : m === 'terminal.kill' ? (killed.push(p.terminal as string), list = [], {}) : call(m, p)) as never
     await startTask(deps, 'WEB-1')
     const worker = (await store.runs())[0]!
     const [i] = await store.addIncidents([{ at: Date.now(), machine, label: machine, cause: 'restart', evidence: [], tasks: ['WEB-1'], runs: [worker.id] }])
     await store.saveRun({ ...worker, startedAt: Date.now() - 2 * 3_600_000, state: 'ended', endedBy: 'lost' }) // before the core restarted an hour ago
     await interruptTask(deps, (await store.task('WEB-1'))!, i!)
-    list = [{ address: worker.terminal, labels: { 'wherdr.install': await store.install(), 'wherdr.run': worker.id }, state: 'live', reason: null, foreground: { argv: ['bash'] }, status: null }]
+    list = [{ address: worker.terminal, labels: { 'wherdr.install': await store.install(), 'wherdr.run': worker.id }, state: 'live', reason: null, foreground: { argv: [shell] }, status: null }]
     expect((await resumeInterrupted(deps)).resumed).toEqual(['WEB-1'])
     expect(killed).toEqual([worker.terminal])
     expect(runs).toHaveLength(2)
@@ -555,19 +555,25 @@ describe('startTask', () => {
     expect((await store.runs()).at(-1)!.session).toBe(worker.session)
   })
 
-  it('a kept terminal herdr-core never respawns (a bare shell, the restart\'s reason still set) is killed after a few minutes, and the worker starts again', async () => {
+  it.each([
+    { shell: 'bash', reason: 'stopped_by_restart' },
+    { shell: 'nu', reason: 'stopped_by_restart' },
+    { shell: 'pwsh', reason: 'stopped_by_restart' },
+    { shell: null, reason: 'stopped_by_restart' },
+    { shell: null, reason: null },
+  ])('a kept terminal herdr-core never respawns ($shell, reason: $reason) is killed after a few minutes, and the worker starts again', async ({ shell, reason }) => {
     const { store, deps, runs, machine } = await setup()
     const call = deps.call, killed: string[] = []
     let list: unknown[] = []
     deps.call = (async (m: string, p: Record<string, unknown>) => m === 'terminal.list' ? { terminals: list }
-      : m === 'terminal.kill' ? (killed.push(p.terminal as string), {}) : call(m, p)) as never
+      : m === 'terminal.kill' ? (killed.push(p.terminal as string), list = [], {}) : call(m, p)) as never
     await startTask(deps, 'WEB-1')
     const worker = (await store.runs())[0]!
     const now = Date.now()
     const [i] = await store.addIncidents([{ at: now, machine, label: machine, cause: 'restart', evidence: [], tasks: ['WEB-1'], runs: [worker.id] }])
     await store.saveRun({ ...worker, startedAt: Date.now() - 2 * 3_600_000, state: 'ended', endedBy: 'lost' }) // before the core restarted an hour ago
     await interruptTask(deps, (await store.task('WEB-1'))!, i!, now)
-    list = [{ address: worker.terminal, labels: { 'wherdr.install': await store.install(), 'wherdr.run': worker.id }, state: 'live', reason: 'stopped_by_restart', foreground: { argv: ['bash'] }, status: null }]
+    list = [{ address: worker.terminal, labels: { 'wherdr.install': await store.install(), 'wherdr.run': worker.id }, state: 'live', reason, foreground: shell ? { argv: [shell] } : null, status: null }]
     // The wait counts from the first tick that sees it, not from the incident (a machine back after hours gets its few minutes too).
     const later = now + 3600_000
     for (const at of [later, later + 60_000]) expect((await resumeInterrupted(deps, at)).resumed).toEqual([])

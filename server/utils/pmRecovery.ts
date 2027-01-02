@@ -21,7 +21,7 @@ import { HerdrError } from './herdr'
 import { hearsWakes } from './pmCoordinatorRest'
 import { limitOf, readAccounts, type CoreList, type CoreTerminal, type IncidentDeps } from './pmIncidents'
 import { agentIn, askRuns, coreReader, presenceIn, type Presence } from './pmPresence'
-import { exec, startTask, type PmLaunchDeps } from './pmLaunch'
+import { beingStarted, exec, startTask, WorkerUnread, type PmLaunchDeps } from './pmLaunch'
 import { killTerminal } from './pmProcs'
 import { keptSession, lostNote } from './pmSession'
 import { paceOf, placeFor } from './pmPlace'
@@ -300,8 +300,20 @@ export async function resumeInterrupted(deps: IncidentDeps, now = Date.now()) {
     const fresh = await store.updateTask(t.id, x => recovering(x) && !x.step?.done && x.run === t.run && x.recovery?.incident === r.incident
       ? { ...x, held: undefined, recovery: { ...x.recovery, waits: undefined, resumedAt: now } } : null)
     if (!fresh) continue
+    // A busy start can also mean the final presence check went unanswered.
+    // Restore only our own claim, never a newer start, stop or user wait.
+    const retryUnread = async () => {
+      await store.updateTask(t.id, x => x.state === 'waiting' && !x.waitKind && !x.stopped && !x.step?.done
+        && x.waiting === fresh.waiting && x.run === t.run && x.recovery?.incident === r.incident
+        && x.recovery.run === r.run && x.recovery.resumedAt === now && !beingStarted({ task: t.id, role: 'worker' })
+        ? { ...x, recovery: r } : null)
+      return null
+    }
     if (!r.run || !worker) {
-      const res = await startTask(deps, t.id, { on: placed.machine }).catch((e: Error) => (e instanceof HerdrError && e.code === 'busy' ? null : store.saveTask({ ...fresh, state: 'waiting', waiting: e.message })))
+      const res = await startTask(deps, t.id, { on: placed.machine }).catch((e: Error) => {
+        if (e instanceof WorkerUnread) return retryUnread()
+        return e instanceof HerdrError && e.code === 'busy' ? null : store.saveTask({ ...fresh, state: 'waiting', waiting: e.message })
+      })
       if (!res) continue
       // Out of reach again: held by machineHold (its log says so).
       if (res.state !== 'working' && (res.recovery?.waits || res.machineWait)) continue
@@ -317,6 +329,7 @@ export async function resumeInterrupted(deps: IncidentDeps, now = Date.now()) {
     const handover = handoverText({ ...fresh, stopped: { by: 'the engine', why: interruptedWhy(r), at: now } }, plan, worker.branch)
       + (said && !session ? `\nWhat to do now:\n\n${said}\n` : '')
     const res = await startTask(deps, t.id, { handover, ...(session ? { resume: session } : {}) }).catch(async (e: Error) => {
+      if (e instanceof WorkerUnread) return retryUnread()
       // Started another way meanwhile (the user, the coordinator): nothing to do.
       if (e instanceof HerdrError && e.code === 'busy') return null
       // Its machine out of reach again: not a failed resume, it waits for the engine still (no wake).
