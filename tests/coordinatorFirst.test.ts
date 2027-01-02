@@ -1,9 +1,10 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it, vi } from 'vitest'
-import { deliverFirst, queuedFirst, resendFirst, resumeFirst, startTurn, type FirstDeps } from '../server/utils/coordinatorFirst'
+import { checkFirst, deliverFirst, queuedFirst, resendFirst, resumeFirst, startTurn, type FirstDeps } from '../server/utils/coordinatorFirst'
 import { FIRST_REPLY } from '../shared/pm/coordinator'
 import type { CoordinatorRecord } from '../server/utils/pmStore'
 import { CoreError } from '../server/utils/core'
+import { inTurn } from '../server/utils/terminalTurns'
 
 // Terminals that become idle at a given time (ms after the start), or end; `flaky`: the
 // first terminal.get of each (or of those named) fails (a timeout).
@@ -158,11 +159,12 @@ describe('first messages of coordinators', () => {
   it('queued messages stay on the record until typed; after a restart the rest is typed, or given up', async () => {
     // Its record says what is left once the first one is typed, then nothing.
     const f = fake({ C: 0 }), saved: unknown[] = []
-    const save = f.deps.store.saveCoordinator
-    f.deps.store.saveCoordinator = async (c) => { saved.push(c.undelivered?.texts); return save(c) }
+    const update = f.deps.store.updateCoordinator
+    f.deps.store.updateCoordinator = async (k, change) => { const c = await update(k, change); saved.push(c?.undelivered?.texts); return c }
     f.recs.get('C')!.undelivered = queuedFirst(['one', 'two'])
     expect(await deliverFirst(f.deps, 'C', 'C', ['one', 'two'])).toBe('sent')
-    expect(saved).toEqual([['two'], undefined])
+    // Each is on the record as given before it is typed.
+    expect(saved).toEqual([['one', 'two'], ['two'], ['two'], undefined])
     // A restart: G still runs and gets what is left (its first lookup times out); H's session ended, given up and logged.
     const g = fake({ G: 0 }, ['H'], ['G'])
     g.recs.get('G')!.undelivered = queuedFirst(['two'])
@@ -172,6 +174,236 @@ describe('first messages of coordinators', () => {
     await expect.poll(() => g.recs.get('G')!.undelivered).toBeUndefined()
     expect(g.log).toContainEqual(['H', 'first message given up: its session ended while wherdr restarted'])
     expect(g.recs.get('H')!.undelivered).toEqual({ texts: ['hi'], why: 'its session ended while wherdr restarted', at: expect.any(Number) })
+  })
+
+  // K's sends are typed or not, their answer lost while `lost`; its conversation holds `lines`
+  // (null: it cannot be read) under `session`, K its terminal.
+  function unsure() {
+    const f = fake({ K: 0 })
+    const call = f.deps.call
+    const s = { ...f, lost: true, lines: [] as { role: string, text: string, ts: string }[] | null, panes: ['K'], session: 's1' as string | undefined, guessed: false }
+    f.deps.call = (async (m: string, p: { terminal: string, text?: string }, t: number) => {
+      const r = await call(m, p, t)
+      if (m === 'terminal.send' && s.lost) throw new CoreError('disconnected', 'connection lost')
+      return r
+    }) as never
+    Object.assign(f.deps, { panes: () => s.panes.map(coreAddress => ({ coreAddress })), readChat: async () => s.lines ? { available: true, items: s.lines, start: 0, session: s.session, guessed: s.guessed } : { available: false } })
+    return s
+  }
+  const said = (text: string, at: number, role = 'user') => ({ role, text, ts: new Date(at).toISOString() })
+
+  it('Check delivery finds a message whose answer was lost, once its conversation reads again; it types nothing', async () => {
+    const s = unsure()
+    await deliverFirst(s.deps, 'K', 'K', ['hello', 'propose'])
+    // Still reconnecting: no terminal listed, then a conversation that cannot be read.
+    s.panes = []
+    expect(await checkFirst(s.deps, 'K')).toEqual({ confirmed: false })
+    s.panes = ['K']
+    s.lines = null
+    expect(await checkFirst(s.deps, 'K')).toEqual({ confirmed: false })
+    s.lines = [said('hello\n', Date.now())]
+    expect(await checkFirst(s.deps, 'K')).toEqual({ confirmed: true })
+    expect(s.sent).toEqual([['K', 'hello']])
+    // The one never typed is left to Send again, which types that one only.
+    expect(s.recs.get('K')!.undelivered).toMatchObject({ texts: ['propose'], why: 'not typed yet' })
+    await expect(checkFirst(s.deps, 'K')).rejects.toMatchObject({ code: 'not_found' })
+    s.lost = false
+    await resendFirst(s.deps, 'K', async () => {})
+    await expect.poll(() => s.recs.get('K')!.undelivered).toBeUndefined()
+    expect(s.sent).toEqual([['K', 'hello'], ['K', 'propose']])
+  })
+
+  it('a message that never arrived stays not confirmed: an earlier line, other words or the agent\'s own prove nothing; a late line does', async () => {
+    const s = unsure()
+    await deliverFirst(s.deps, 'K', 'K', ['hello'])
+    const at = s.recs.get('K')!.undelivered!.given![0]!.at
+    s.lines = [said('hello', at - 1), said('hello there', at + 1), said('hello', at + 1, 'assistant'), { ...said('hello', at), ts: '' }]
+    expect(await checkFirst(s.deps, 'K')).toEqual({ confirmed: false })
+    expect(s.recs.get('K')!.undelivered).toMatchObject({ texts: ['hello'], unsure: 's1', given: [{ text: 'hello', at }] })
+    s.lines.push(said('hello', at + 600_000))
+    expect(await checkFirst(s.deps, 'K')).toEqual({ confirmed: true })
+    expect(s.sent).toHaveLength(1)
+  })
+
+  it('one line never confirms two sends of the same words', async () => {
+    const s = unsure()
+    await deliverFirst(s.deps, 'K', 'K', ['hello'])
+    s.recs.get('K')!.undelivered!.given![0]!.at -= 1000
+    await resendFirst(s.deps, 'K', async () => {})
+    await expect.poll(() => s.sent.length === 2 && !s.recs.get('K')!.undelivered?.queued).toBe(true)
+    const second = s.recs.get('K')!.undelivered!.given![1]!.at
+    for (const lines of [[second - 1], [second + 1], [second + 1, second + 1], [second - 2, second - 1]]) {
+      s.lines = lines.map(at => said('hello', at))
+      expect(await checkFirst(s.deps, 'K')).toEqual({ confirmed: false })
+    }
+    s.lines = [said('hello', second - 1), said('hello', second + 1)]
+    expect(await checkFirst(s.deps, 'K')).toEqual({ confirmed: true })
+    // The first of two same messages was confirmed by herdr-core: its line is not the second's.
+    const t = unsure(), call = t.deps.call
+    t.deps.call = (async (m: string, p: object, ms: number) => { if (m === 'terminal.send') t.lost = t.sent.length > 0; return call(m, p, ms) }) as never
+    await deliverFirst(t.deps, 'K', 'K', ['yes', 'yes'])
+    t.lines = [said('yes', Date.now() + 1)]
+    expect(await checkFirst(t.deps, 'K')).toEqual({ confirmed: false })
+  })
+
+  it('a Send again that types nothing leaves the message as unsure as it was', async () => {
+    const s = unsure()
+    await deliverFirst(s.deps, 'K', 'K', ['hello'])
+    const before = s.recs.get('K')!.undelivered!.unsure
+    Object.assign(s.deps, { queueWatchMs: 20 })
+    const call = s.deps.call
+    s.deps.call = (async (m: string, p: object, ms: number) => m === 'terminal.get' ? { state: 'live', status: 'working' } : call(m, p, ms)) as never
+    await resendFirst(s.deps, 'K', async () => {})
+    await expect.poll(() => s.recs.get('K')!.undelivered?.queued).toBeUndefined()
+    expect(s.recs.get('K')!.undelivered).toMatchObject({ why: expect.stringContaining('was not ready'), unsure: before })
+    expect(s.sent).toHaveLength(1)
+  })
+
+  it('a session or record changed while its conversation is read is left as it is', async () => {
+    for (const change of [{ terminal: 'NEW' }, { undelivered: { texts: ['other'], why: 'x', at: 1 } }, { undelivered: queuedFirst(['hello']) }]) {
+      const s = unsure()
+      await deliverFirst(s.deps, 'K', 'K', ['hello'])
+      const changed = { ...s.recs.get('K')!, ...change }
+      s.deps.readChat = (async () => { s.recs.set('K', changed); return { available: true, items: [said('hello', Date.now())], session: 's1' } }) as never
+      await expect(checkFirst(s.deps, 'K')).rejects.toMatchObject({ code: 'not_found' })
+      expect(s.recs.get('K')).toEqual(changed)
+      expect(s.sent).toHaveLength(1)
+    }
+    // A new session before the check: another terminal's conversation holding the words is not looked at.
+    const s = unsure()
+    await deliverFirst(s.deps, 'K', 'K', ['hello'])
+    s.panes = ['NEW']
+    s.lines = [said('hello', Date.now())]
+    expect(await checkFirst(s.deps, 'K')).toEqual({ confirmed: false })
+  })
+
+  it('only the conversation it was given to confirms it: not another one in the same terminal, nor a guess', async () => {
+    const s = unsure()
+    await deliverFirst(s.deps, 'K', 'K', ['hello'])
+    s.lines = [said('hello', Date.now())]
+    for (const other of [{ session: 's2' }, { guessed: true }, { session: undefined }]) {
+      Object.assign(s, { session: 's1', guessed: false }, other)
+      expect(await checkFirst(s.deps, 'K')).toEqual({ confirmed: false })
+    }
+    Object.assign(s, { session: 's1', guessed: false })
+    expect(await checkFirst(s.deps, 'K')).toEqual({ confirmed: true })
+    // Not known when it was given: nothing to check it against.
+    for (const unknown of [{ guessed: true }, { lines: null }]) {
+      const t = unsure()
+      Object.assign(t, unknown)
+      await deliverFirst(t.deps, 'K', 'K', ['hello'])
+      await expect(checkFirst(t.deps, 'K')).rejects.toMatchObject({ code: 'not_found' })
+    }
+  })
+
+  it('a line typed by the writer before it, while it waited its turn, does not count', async () => {
+    const s = unsure(), writer = Promise.withResolvers<void>(), waits = Promise.withResolvers<void>()
+    void inTurn('K', () => writer.promise, 0)
+    s.deps.inTurn = (terminal, run) => { waits.resolve(); return inTurn(terminal, () => run(s.deps.call), 0) }
+    const done = deliverFirst(s.deps, 'K', 'K', ['hello'])
+    await waits.promise
+    const now = vi.spyOn(Date, 'now')
+    const earlier = Date.now() + 5
+    s.lines = [said('hello', earlier)]
+    now.mockReturnValue(earlier + 5)
+    writer.resolve()
+    await done
+    now.mockRestore()
+    expect(s.sent).toEqual([['K', 'hello']])
+    expect(await checkFirst(s.deps, 'K')).toEqual({ confirmed: false })
+  })
+
+  it('a line from while the send was being put on the record does not count, nor any when its time was never kept', async () => {
+    const s = unsure(), update = s.deps.store.updateCoordinator, now = vi.spyOn(Date, 'now')
+    s.recs.get('K')!.undelivered = queuedFirst(['hello'])
+    let sentAt = 0
+    s.deps.store.updateCoordinator = async (k, change) => {
+      const c = await update(k, change)
+      if (!sentAt) {
+        const t = Date.now()
+        s.lines = [said('hello', t + 5)]
+        now.mockReturnValue(sentAt = t + 11)
+      }
+      return c
+    }
+    await deliverFirst(s.deps, 'K', 'K', ['hello'])
+    now.mockRestore()
+    expect(await checkFirst(s.deps, 'K')).toEqual({ confirmed: false })
+    expect(s.recs.get('K')!.undelivered!.given).toEqual([{ text: 'hello', at: sentAt }])
+    // wherdr stopped before it kept the time of an earlier send.
+    s.recs.get('K')!.undelivered!.given!.unshift({ text: 'hello' })
+    s.lines = [said('hello', sentAt), said('hello', sentAt + 1)]
+    expect(await checkFirst(s.deps, 'K')).toEqual({ confirmed: false })
+    s.recs.get('K')!.undelivered!.given!.shift()
+    expect(await checkFirst(s.deps, 'K')).toEqual({ confirmed: true })
+  })
+
+  it('every earlier send of the same words needs its own line: spaces around them aside, confirmed or not', async () => {
+    const s = unsure()
+    // 'hello ' is confirmed by herdr-core, then 'hello' is not.
+    const call = s.deps.call
+    s.deps.call = (async (m: string, p: object, ms: number) => { if (m === 'terminal.send') s.lost = s.sent.length > 0; return call(m, p, ms) }) as never
+    await deliverFirst(s.deps, 'K', 'K', ['hello ', 'hello'])
+    s.lines = [said('hello', Date.now() + 1)]
+    expect(await checkFirst(s.deps, 'K')).toEqual({ confirmed: false })
+    // Three sends: the first unsure, its Send again confirmed, the next one unsure.
+    const t = unsure(), call3 = t.deps.call
+    t.recs.get('K')!.undelivered = queuedFirst(['hello', 'hello'])
+    t.deps.call = (async (m: string, p: object, ms: number) => { if (m === 'terminal.send') t.lost = t.sent.length !== 1; return call3(m, p, ms) }) as never
+    await deliverFirst(t.deps, 'K', 'K', ['hello', 'hello'])
+    await resendFirst(t.deps, 'K', async () => {})
+    await expect.poll(() => t.sent.length === 3 && !t.recs.get('K')!.undelivered?.queued).toBe(true)
+    const after = Date.now() + 1
+    t.lines = [said('hello', after), said('hello', after + 1)]
+    expect(await checkFirst(t.deps, 'K')).toEqual({ confirmed: false })
+    t.lines.push(said('hello', after + 2))
+    expect(await checkFirst(t.deps, 'K')).toEqual({ confirmed: true })
+  })
+
+  it('a send herdr-core refused needs no line', async () => {
+    const s = unsure(), call = s.deps.call
+    let refused = false
+    s.deps.call = (async (m: string, p: object, ms: number) => {
+      if (m === 'terminal.send' && !refused) { refused = true; throw new Error('refused') }
+      return call(m, p, ms)
+    }) as never
+    await deliverFirst(s.deps, 'K', 'K', ['hello'])
+    expect(s.recs.get('K')!.undelivered!.given).toHaveLength(1)
+  })
+
+  it('two Send again at once send it once, or start one session; a failed start leaves it to Send again', async () => {
+    const s = unsure()
+    await deliverFirst(s.deps, 'K', 'K', ['hello'])
+    const both = await Promise.allSettled([resendFirst(s.deps, 'K', async () => {}), resendFirst(s.deps, 'K', async () => {})])
+    expect(both.map(r => r.status).sort()).toEqual(['fulfilled', 'rejected'])
+    await expect.poll(() => s.recs.get('K')!.undelivered?.queued).toBeUndefined()
+    expect(s.sent).toHaveLength(2)
+    expect(s.recs.get('K')!.undelivered!.given).toHaveLength(2)
+    const g = fake({}, ['G']), was = { texts: ['hello'], why: 'x', at: 1 }
+    g.recs.get('G')!.undelivered = was
+    const restart = vi.fn(async () => { throw new Error('no room') })
+    await Promise.allSettled([resendFirst(g.deps, 'G', restart), resendFirst(g.deps, 'G', restart)])
+    expect(restart).toHaveBeenCalledOnce()
+    expect(g.recs.get('G')!.undelivered).toEqual(was)
+  })
+
+  it('messages on the command line of a program never seen ready cannot be checked, but count as given; not once its session ended', async () => {
+    const s = unsure()
+    Object.assign(s.deps, { queueWatchMs: 20 })
+    const call = s.deps.call
+    let status: string | null = null
+    s.deps.call = (async (m: string, p: object, ms: number) => m === 'terminal.get' ? { state: 'live', status } : call(m, p, ms)) as never
+    expect(await deliverFirst(s.deps, 'K', 'K', ['hello'], () => {}, true)).toBe('failed')
+    await expect(checkFirst(s.deps, 'K')).rejects.toMatchObject({ code: 'not_found' })
+    // Its dialog answered, then sent again: one line may be the command line's.
+    status = 'idle'
+    await resendFirst(s.deps, 'K', async () => {})
+    await expect.poll(() => s.recs.get('K')!.undelivered?.unsure).toBe('s1')
+    s.lines = [said('hello', Date.now() + 1)]
+    expect(await checkFirst(s.deps, 'K')).toEqual({ confirmed: false })
+    const g = fake({}, ['G'])
+    await deliverFirst(g.deps, 'G', 'G', ['hello'], () => {}, true)
+    expect(g.recs.get('G')!.undelivered!.given).toBeUndefined()
   })
 
   it('starts go one after another: each once the one before is up, at most startGapMs', async () => {

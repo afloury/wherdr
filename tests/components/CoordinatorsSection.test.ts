@@ -31,6 +31,8 @@ registerEndpoint('/api/pm/coordinators', async () => { const v = views, h = held
 let handle: ToHandle[] | null = null
 registerEndpoint('/api/pm/handle', () => { if (!handle) throw createError({ statusCode: 503 }); return handle })
 registerEndpoint('/api/pm/coordinator-start', { method: 'POST', handler: async (e) => { posts.push(await readBody(e)); return { terminal: 'host/t9' } } })
+let confirmed = false
+registerEndpoint('/api/pm/coordinator-check', { method: 'POST', handler: async (e) => { posts.push({ check: await readBody(e) }); return { confirmed } } })
 registerEndpoint('/api/pm/project-update', { method: 'POST', handler: async (e) => { posts.push({ update: await readBody(e) }); return {} } })
 let closeHeld: Promise<void> = Promise.resolve()
 registerEndpoint('/api/close', { method: 'POST', handler: async (e) => { posts.push({ close: await readBody(e) }); await closeHeld; return {} } })
@@ -257,6 +259,36 @@ it('Restart with… the agent that ran its conversation resumes it, keeping its 
     ;(document.querySelector('[data-testid="coordinator-restart"]') as HTMLElement).click()
     await vi.waitFor(() => expect(posts).toEqual([{ agent: { project: 'CO', program: 'claude', model: 'm' } }, { project: 'CO', resume: true }]))
   } finally { desk.value = false; coarse.value = false }
+})
+
+it('a first message that may have arrived offers Check delivery before Send again; it only checks, and says when it is still not confirmed', async () => {
+  herdrState.value = { ok: true, workspaces: [], panes: [pane('w:p1', 'host/t1')] }
+  views = [view('CO', { terminal: 'host/t1', undelivered: { why: 'x', at: 1, unsure: true } })]
+  desk.value = true
+  coarse.value = false
+  try {
+    w = await mountSuspended(CoordinatorsSection, { attachTo: document.body })
+    const notice = () => w!.find('[data-testid="coordinator-notice"]')
+    await vi.waitFor(() => expect(notice().text()).toBe('First message not confirmed: Check delivery in its menu'))
+    const items = () => w!.findComponent({ name: 'UContextMenu' }).props('items').flat() as { label: string, onSelect: () => void }[]
+    const check = items()[0]!
+    expect(items().slice(0, 2).map(i => i.label)).toEqual(['Check delivery', 'Send again'])
+    check.onSelect()
+    await vi.waitFor(() => expect(w!.text()).toContain('Still not confirmed, and nothing was sent'))
+    expect(posts).toEqual([{ check: { project: 'CO' } }])
+    // Confirmed: the row is its state again. A menu left open since still only checks.
+    confirmed = true
+    views = [view('CO', { terminal: 'host/t1' })]
+    check.onSelect()
+    await vi.waitFor(() => expect(notice().exists()).toBe(false))
+    expect(w.text()).not.toContain('Still not confirmed')
+    expect(posts).toEqual([{ check: { project: 'CO' } }, { check: { project: 'CO' } }])
+    // Known not to have arrived: only Send again, as before.
+    views = [view('CO', { terminal: 'host/t1', undelivered: { why: 'x', at: 1 } })]
+    await loadCoordinators()
+    await vi.waitFor(() => expect(items()[0]!.label).toBe('Send again'))
+    expect(items().map(i => i.label)).not.toContain('Check delivery')
+  } finally { desk.value = false; confirmed = false }
 })
 
 it('its menu opens the board, settings and autopilot, renames it inline, mutes it and stops it after a confirm (WHR-325)', async () => {
