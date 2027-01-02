@@ -17,10 +17,9 @@ const said = new Map<string, string>()
 
 export async function noteTaskError(store: PmStore, id: string, e: unknown) {
   const text = `the engine hit an error on this task: ${e instanceof Error ? thrownReason(e) : String(e)}`.slice(0, 400)
-  if (said.get(id) === text) return
-  said.set(id, text)
-  const task = await store.task(id).catch(() => null)
-  if (task) await store.logTask(task, 'engine', text).catch(() => {})
+  // On the task as it is now, and said only once written: a failed write is tried again at the next pass.
+  const saved = await store.updateTask(id, t => (said.get(id) === text ? null : t), { by: 'engine', text }).catch(() => null)
+  if (saved) said.set(id, text)
 }
 
 // Why the mechanic cannot follow a working task this tick, on its card and in

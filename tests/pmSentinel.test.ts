@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPmStore } from '../server/utils/pmStore'
 import { startTask, type PmLaunchDeps } from '../server/utils/pmLaunch'
 import { mechanicTick } from '../server/utils/pmMechanic'
-import { sentinelTick } from '../server/utils/pmSentinel'
+import { noteTaskError, sentinelTick } from '../server/utils/pmSentinel'
 import { actionRunning, actionsSettled, startAction } from '../server/utils/pmBoard'
 import { resetGhBudget } from '../server/utils/ghBudget'
 import { cardOf, cardStatus } from '../shared/pm/board'
@@ -73,6 +73,18 @@ describe('engine liveness', () => {
     expect((await log('WH-1')).filter(l => l.includes('the engine hit an error on this task: herdr-core went away'))).toHaveLength(1)
     expect((await store.task('WH-2'))!.held).toBe(`${READ_HOLD}could not read the PR: gh: HTTP 502`)
     expect((await log('WH-2')).filter(l => l.startsWith(READ_HOLD))).toHaveLength(1)
+  })
+
+  it('adds an error to the task as it is now, and says it again only until it is written', async () => {
+    const { store, at, log } = await setup()
+    const real = store.updateTask
+    const update = vi.spyOn(store, 'updateTask').mockRejectedValueOnce(new Error('disk full'))
+      // Another change lands just before the line is written.
+      .mockImplementationOnce(async (...args) => { await at('WH-1', { title: 'Renamed' }); return real(...args) })
+    for (let i = 0; i < 3; i++) await noteTaskError(store, 'WH-1', new Error('no answer'))
+    update.mockRestore()
+    expect((await log('WH-1')).filter(l => l.includes('no answer'))).toHaveLength(1)
+    expect((await store.task('WH-1'))!.title).toBe('Renamed')
   })
 
   // WHR-854: the tasks' PRs are read in one batched call; a base that moves
