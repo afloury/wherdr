@@ -31,6 +31,7 @@ export const SYNCED_SETTINGS = [
   'stopWokenCoordinators',
   // Conversation
   'typewriterSpeed', 'encryptedText', 'defaultViewMode', 'copyOnSelect', 'conversationNotices',
+  'jumpMyMessages', 'pinMyMessage', 'myMessageRail',
   // Board
   'boardGrouping', 'boardDone', 'boardFolds', 'boardProject',
   // Notes panel: its filter (shared/notes.ts)

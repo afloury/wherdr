@@ -47,6 +47,10 @@ import { openTaskSheet } from '~/composables/useTaskSheet'
 import { QUESTIONS_HOST, type QuestionsHost } from '~/utils/questionsCard'
 import { answerTo, givenAnswer, tappedChoice } from '~/utils/choiceTap'
 import { refJump, refTarget, takeRefJump } from '~/utils/refJump'
+import { findMyMessages } from '~/composables/useFindMyMessages'
+import { isMyMessage } from '~/utils/myMessages'
+import type { MessageMark } from '~/utils/messageJump'
+import MyMessageNavigator from './MyMessageNavigator.vue'
 
 const props = defineProps<{ pane: Pane, localQueued: OutboxItem[] }>()
 // A version of a reply replaced while the agent writes takes its question marks with it.
@@ -57,6 +61,7 @@ const searchOpen = defineModel<boolean>('search', { default: false })
 
 const box = ref<HTMLElement | null>(null)
 const listEl = ref<HTMLElement | null>(null)
+const messageNav = ref<InstanceType<typeof MyMessageNavigator> | null>(null)
 
 interface ChatData {
   file: string | null
@@ -108,6 +113,7 @@ const staleGen = (gen: number) => gen !== resetGen
 // byte) is not a reset: the reader keeps its scroll position, its search and
 // what it already knew of the replies.
 function invalidate() {
+  messageNav.value?.cancel()
   resetGen++
   olderBusy.value = false
   search.loading = false
@@ -186,15 +192,18 @@ const atEnd = (b: HTMLElement) => b.scrollHeight - b.scrollTop - b.clientHeight 
 // To the end, remembered at once: a scroll up right after is still seen as one.
 const pin = (b: HTMLElement) => { b.scrollTop = b.scrollHeight; lastTop = b.scrollTop }
 function scrollToEnd(force: boolean) {
+  if (force) messageNav.value?.cancel()
+  if (force || (!held && stick)) followEnd()
+}
+// Following a growing reply is not a request to leave the message picker.
+function followEnd() {
   const b = box.value
   if (!b) return
-  if (force || (!held && stick)) {
-    stick = true
-    held = false
-    // At once (no frame of a conversation opened at its top), and again once laid out.
-    pin(b)
-    requestAnimationFrame(() => { if (!unmounted && stick && !held && box.value === b) pin(b) })
-  }
+  stick = true
+  held = false
+  // At once (no frame of a conversation opened at its top), and again once laid out.
+  pin(b)
+  requestAnimationFrame(() => { if (!unmounted && stick && !held && box.value === b) pin(b) })
 }
 // Updates the conversation while keeping the current reading position: stuck to the bottom if
 // we were there (or on first display), otherwise at the same place.
@@ -227,7 +236,7 @@ async function apply(update: () => void, keepScroll = false) {
     stick = false
     box.value.scrollTop = restoreTop
   }
-  else if (!keepScroll && (wasNear || first)) scrollToEnd(true)
+  else if (!keepScroll && (wasNear || first)) followEnd()
 }
 // Opened on a search result: that is what we show.
 let restoring = typeof route.query.hit !== 'string'
@@ -252,7 +261,10 @@ let gestureUntil = 0
 let pointerHeld = false
 const GESTURE_MS = 400
 const SCROLL_KEYS = new Set(['PageUp', 'PageDown', 'ArrowUp', 'ArrowDown', 'Home', 'End', ' '])
-function onGesture() { gestureUntil = Date.now() + GESTURE_MS }
+function onGesture() {
+  messageNav.value?.cancel()
+  gestureUntil = Date.now() + GESTURE_MS
+}
 function hasGesture(now = Date.now()) { return pointerHeld || now <= gestureUntil }
 function onPointerDown() {
   pointerHeld = true
@@ -279,6 +291,7 @@ let jumpedAt = 0
 const JUMP_MS = 1000
 // A jump leaves the end, and its scroll belongs to it.
 function leaveEnd() {
+  messageNav.value?.cancel()
   stick = false
   jumpedAt = Date.now()
 }
@@ -298,6 +311,7 @@ onMounted(() => {
     const b = box.value
     if (b && stick) pin(b)
     else keepAnchor()
+    messageNav.value?.measure()
   })
   if (box.value) ro.observe(box.value)
   // Content that grows afterwards (images loaded, blocks expanded).
@@ -336,6 +350,7 @@ function onScroll() {
   }
   lastTop = b.scrollTop
   if (!stick) findAnchor()
+  messageNav.value?.update()
   // Infinite scrolling upwards: the blocks not shown yet, then the older pages.
   if (hiddenBlocks.value) { if (b.scrollTop < 1500) revealMore(MORE_BLOCKS * 2); if (!stick) revealLater() }
   else if (b.scrollTop < 400 && rendered.value) loadOlder()
@@ -818,7 +833,7 @@ type Block = ({ k: 'day', key: string, label: string }
   | { k: 'who', key: string, own?: boolean }
   // `shared`: a wake Claude took in one turn with the user's own message (its answer is the user's too).
   // `vkey`: its element's key, a waiting bubble's it continues (listBlocks); `pending`: a bubble still waiting.
-  | { k: 'user', key: string, text: string, pasted?: string[], srcs: string[], files: { path: string, name: string }[], time: string | null, at: string | null, ts: string | null, reply: ReplyTarget | null, origin: string | null, wake: WakeKind | null, ms?: number, shared?: true, vkey?: string, pending?: Bubble }
+  | { k: 'user', key: string, mine?: boolean, text: string, pasted?: string[], srcs: string[], files: { path: string, name: string }[], time: string | null, at: string | null, ts: string | null, reply: ReplyTarget | null, origin: string | null, wake: WakeKind | null, ms?: number, shared?: true, vkey?: string, pending?: Bubble }
   // `rid`: its code in the references to it (shared/reference.ts messageId).
   | { k: 'assistant', key: string, id: string, rid: string, text: string, html: string, time: string | null, ts: string | null, endsTurn: boolean, ms?: number }
   | { k: 'thinking', key: string, id: string, text: string, html: string, ms: number | undefined }
@@ -1043,7 +1058,7 @@ const blocks = computed<Block[]>((old) => {
     if (card !== null) { out.push({ k: 'card', key, text: card, time: it.ts ? fmtTime(it.ts) : null, at: it.ts ? fmtDateTime(it.ts) : null }); return }
     const parsed = parseReply(text)
     const origin = parsed ? findReplyOrigin(replies, parsed.reply)?.key || null : null
-    out.push({ k: 'user', key, text: parsed ? parsed.body : text, pasted: it.pasted, srcs, files, time: it.ts ? fmtTime(it.ts) : null, at: it.ts ? fmtDateTime(it.ts) : null, ts: it.ts || null, reply: parsed?.reply || null, origin, wake: wakeKindOf(text), ...msOf(it), ...(shared ? { shared: true as const } : {}) })
+    out.push({ k: 'user', key, mine: findMyMessages.value && isMyMessage(it, text), text: parsed ? parsed.body : text, pasted: it.pasted, srcs, files, time: it.ts ? fmtTime(it.ts) : null, at: it.ts ? fmtDateTime(it.ts) : null, ts: it.ts || null, reply: parsed?.reply || null, origin, wake: wakeKindOf(text), ...msOf(it), ...(shared ? { shared: true as const } : {}) })
   }
   list.forEach((it, i) => {
     if (it.ts) {
@@ -1251,6 +1266,29 @@ function foldWakes(out: Block[]): Block[] {
   }
   endRun()
   return res
+}
+
+const navigationOn = computed(() => findMyMessages.value && rendered.value && !skeleton.value && !shownUnavailable.value)
+const myMessages = computed(() => {
+  const messages: MessageMark[] = []
+  blocks.value.forEach((b, index) => {
+    // The next turn can be outside the rendered window too.
+    const last = messages.at(-1)
+    if (last?.endIndex === Infinity && (endsWakeTurn(b) || b.k === 'wake' || b.k === 'wakes' || b.k === 'quiet' || (b.k === 'system' && b.full))) last.endIndex = index
+    if (b.k !== 'user' || !b.mine) return
+    messages.push({ index, endIndex: Infinity, key: b.key, time: b.time, preview: b.text.trim().split('\n', 1)[0] || t('Attachment') })
+  })
+  return messages
+})
+async function previousPage() {
+  const before = chat.value.olderCursor
+  await loadOlder()
+  await nextTick()
+  return chat.value.olderCursor !== before
+}
+async function revealMessage(index: number) {
+  if (index < hiddenBlocks.value) await revealMore(hiddenBlocks.value - index + MORE_BLOCKS)
+  else if (letting) untuckRows()
 }
 
 // Command output: collapsed beyond a few lines.
@@ -2210,6 +2248,9 @@ defineExpose({ scrollToEnd, reload: () => setTimeout(loadChat, 400), focusSearch
   </div>
 
   <div class="chat-wrap" data-wherdr="conversation">
+    <MyMessageNavigator v-if="navigationOn && box && listEl" ref="messageNav" :messages="myMessages"
+      :box="box" :list="listEl" :hidden="hiddenBlocks" :more="!readOnly && chat.olderCursor > 0"
+      :busy="olderBusy" :older-count="chat.older.length" :load-older="previousPage" :reveal="revealMessage" @jump="leaveEnd" />
     <OfflineNote v-if="readOnly || netDown" :label="readOnly ? t('Offline reading') : undefined" :at="savedAt" />
     <OfflineNote v-else-if="isStale(misses) && !connecting" :label="t('Conversation not up to date — reconnecting…')" />
     <ConnectingTag />
@@ -2281,7 +2322,7 @@ defineExpose({ scrollToEnd, reload: () => setTimeout(loadChat, 400), focusSearch
               <Transition name="new-sep"><div v-if="b.key === freshKey" class="day-sep new-sep" data-testid="new-sep"><span>{{ t('New') }}</span></div></Transition>
               <div v-if="b.k === 'day'" class="day-sep"><span>{{ b.label }}</span></div>
 
-              <div v-else-if="b.k === 'who'" class="msg-who" :class="agent || ''">
+              <div v-else-if="b.k === 'who'" class="msg-who" :class="agent || ''" :data-own="navigationOn && b.own || undefined">
                 <UIcon :name="agentIcon(agent) || 'i-lucide-bot'" /><span>{{ alfredHere ? alfred?.name || 'Alfred' : kindLabel(agent) }}</span>
               </div>
 
@@ -2411,7 +2452,7 @@ defineExpose({ scrollToEnd, reload: () => setTimeout(loadChat, 400), focusSearch
                 </button>
                 <pre v-if="isOpen(b.key)" class="msg-shell-out">{{ b.full }}</pre>
               </div>
-              <div v-else-if="b.k === 'system'" class="msg-system"><span>{{ b.text }}</span></div>
+              <div v-else-if="b.k === 'system'" class="msg-system" :data-cmd="navigationOn && b.cmd || undefined"><span>{{ b.text }}</span></div>
               <!-- eslint-disable-next-line vue/no-v-html -- HTML sanitized by DOMPurify (utils/markdown.ts) -->
               <div v-else-if="b.k === 'recap'" class="msg-recap" :class="{ latest: b.latest }"><span class="msg-recap-label">{{ t('Recap') }}</span><span class="msg-recap-text" v-html="b.html" /></div>
               <div v-else-if="b.k === 'error'" class="msg-notice msg-error" :class="{ long: b.long, open: isOpen(b.key) }">

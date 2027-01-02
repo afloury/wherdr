@@ -51,7 +51,7 @@ export function ownSends(items: ChatItem[], sent: DeliveredRecord[], keep?: (r: 
     const [r] = waiting.splice(at, 1)
     if (!r!.hc) keep?.(r!, wrapperHash(raw))
     const { name: _, from: __, ...own } = rest
-    out.push({ ...own, role: 'user', text: clip(typedText(raw)) })
+    out.push({ ...own, role: 'user', text: clip(typedText(raw)), sentByUser: true })
   }
   return out
 }

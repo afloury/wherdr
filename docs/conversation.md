@@ -45,6 +45,15 @@ Claude Code, Codex, omp, Devin, Command Code, Antigravity, Hermes Agent, OpenCod
   or scrollbar) and the view stays where you are until you scroll back to the bottom or tap the
   **↓** button; content above that changes height (images, folding) does not move it. A
   conversation still opens at its last message.
+- **Find my messages** in **Settings › Conversation › Display** has three independent switches.
+  Each starts off and follows you across devices. Only your own messages count, not automated
+  prompts or messages from other agents.
+  - **Jump between my messages**: use the arrows to go to your previous or next message.
+    Going back loads older messages as needed.
+  - **Pin my message**: one line of your message stays at the top while you read replies.
+    Tap it to return to the full message.
+  - **Show my message rail**: on a computer, click a square on the right edge to jump to that
+    message. On a phone, tap the bookmark with the message count and pick a message from the list.
 - **Typewriter and *New***: only a reply that arrives while you watch the open conversation is
   typed in (**Settings › Conversation › Typewriter**). A reply already there when you open the
   conversation, or when the app comes back from the background or offline, shows at once; if
@@ -510,7 +519,8 @@ field, so nothing moves when it comes or goes.
 - **Display** (`#/settings?section=conversation&tab=display`, the default): default pane view,
   **Copy on select** (selecting text with the mouse, in a conversation or the terminal, copies it at
   once and shows *Copied*; never in a text field; on by default on a computer, off on a phone),
-  typewriter, reply style, quoted replies and **Notices**. The typewriter's sample reply sits under **Show me**
+  **Find my messages**, typewriter, reply style, quoted replies and **Notices**.
+  The typewriter's sample reply sits under **Show me**
   (closed by default; it plays once on opening, ↻ replays it, **Hide** folds it).
 - **Dictation** (`#/settings?section=conversation&tab=dictation`): off, on this device (its
   models), online, and the rewrite pass ([Dictation design](dictation.md)). A dictation error's

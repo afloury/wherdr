@@ -355,6 +355,8 @@ export interface ChatItem {
   // A message sent with `hc send` (shared/agentMessage.ts): its `from`, and the sender it names.
   from?: string
   sender?: MessageSender
+  // The user pasted a whole hc wrapper themselves (matched by a delivery receipt).
+  sentByUser?: true
   // Its text as typed, wrapper included: the server's only (ownSends).
   raw?: string
 }

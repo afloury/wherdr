@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { flushPromises } from '@vue/test-utils'
+import { flushPromises, type VueWrapper } from '@vue/test-utils'
 import { mountSuspended, registerEndpoint } from '@nuxt/test-utils/runtime'
 import { defineComponent, getCurrentInstance, h, nextTick, shallowRef } from 'vue'
 import { UApp } from '#components'
@@ -7,6 +7,8 @@ import ChatView from '~/components/ChatView.vue'
 import { herdrState } from '~/composables/useHerdr'
 import { outboxAdd, outboxDrop, outboxFor, outboxPrune, outboxSend, outboxSync } from '~/composables/useOutbox'
 import { useDraft } from '~/composables/useDraft'
+import { jumpMyMessages, myMessageRail } from '~/composables/useFindMyMessages'
+import { PHONE_QUERY } from '~/utils/layoutMode'
 import type { ChatItem, ChatResponse, Pane } from '#shared/types'
 
 const idle: Pane = { id: 'w1:p7', workspace: 'w1', tab: 'w1:t1', tabLabel: null, agent: 'claude', name: null, label: null, status: 'idle', title: null, cwd: '/home/user/demo', agentSession: null }
@@ -125,6 +127,37 @@ describe('conversation polling', () => {
       await settle()
       expect(reads).toBe(0)
     } finally { w.unmount() }
+  })
+
+  it('keeps the phone bookmark list open at the end when a poll appends a reply', async () => {
+    const jump = jumpMyMessages.value, rail = myMessageRail.value
+    const matchMedia = window.matchMedia.bind(window)
+    const media = vi.spyOn(window, 'matchMedia').mockImplementation(q => matchMedia(q === PHONE_QUERY ? 'all' : q))
+    jumpMyMessages.value = true
+    myMessageRail.value = true
+    let w: VueWrapper | undefined
+    try {
+      const mounted = await mountIdle()
+      w = mounted.w
+      await expect.poll(() => mounted.w.find('.my-bookmark').exists()).toBe(true)
+      vi.useFakeTimers()
+      await w.get('.my-bookmark').trigger('click')
+      await settle()
+      expect(w.get('.my-bookmark').attributes('aria-expanded')).toBe('true')
+
+      reply = () => ({ ...polling(), token: 'answered', items: [...items, { role: 'assistant', text: 'Tests pass too.', ts: '2026-01-01T00:00:09Z' }] })
+      await mounted.push({ ...idle, preview: 'Tests pass too.' })
+      await settle()
+      await vi.advanceTimersByTimeAsync(1000) // Let the new reply finish typing.
+      expect(w.get('.chat').text()).toContain('Tests pass too.')
+      expect(w.get('.my-bookmark').attributes('aria-expanded')).toBe('true')
+    } finally {
+      w?.unmount()
+      reply = polling
+      jumpMyMessages.value = jump
+      myMessageRail.value = rail
+      media.mockRestore()
+    }
   })
 
   it('stops polling once unmounted', async () => {
