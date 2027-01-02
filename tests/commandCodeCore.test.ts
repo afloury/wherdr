@@ -35,7 +35,7 @@ describe('createCmdCore', () => {
       headers: hdrs({ [F('a', U1)]: { st: st(POSTOBS), body: sess(U1) }, [F('b', U2)]: { st: st(POST2), body: sess(U2) } })
     })
     const r = await createCmdCore(exec, HOME).locate(live({ pid: 9000, argv: ['bash', '-l'], foreground: { pid: 4242 } }))
-    expect(r).toEqual({ file: F('b', U2), session: U2 }) // newest write wins (/clear, /resume shape)
+    expect(r).toEqual({ file: F('b', U2), session: U2, cwd: WORK }) // newest write wins (/clear, /resume shape)
     expect(calls).toEqual({ census: 2, files: 1, headers: 1 }) // ownership census + post-collection census
   })
 
@@ -47,7 +47,7 @@ describe('createCmdCore', () => {
     })
     const c = createCmdCore(exec, HOME)
     for (const argv of [['cmd'], ['command-code'], ['cmdc'], ['node', '/x/bin/cmd'], ['node', PKG]]) {
-      expect(await c.locate(live({ pid: 4242, argv }))).toEqual({ file: F('a', U1), session: U1 })
+      expect(await c.locate(live({ pid: 4242, argv }))).toEqual({ file: F('a', U1), session: U1, cwd: WORK })
     }
   })
 
@@ -72,7 +72,7 @@ describe('createCmdCore', () => {
     // Foreground reports the shell itself; ppid makes the child's own
     // generation the target — the shell's recorded argv is never consulted.
     const r = await createCmdCore(exec, HOME).locate(live({ pid: 9000, argv: ['bash', '-l', '--session', U3], foreground: { pid: 9000 } }))
-    expect(r).toEqual({ file: F('a', U1), session: U1 })
+    expect(r).toEqual({ file: F('a', U1), session: U1, cwd: WORK })
   })
 
   it('refuses ambiguous or unproven wrapper shapes', async () => {
@@ -96,7 +96,7 @@ describe('createCmdCore', () => {
       files: filesWire([[F('a', U1), st(POSTOBS)]]),
       headers: hdrs({ [F('a', U1)]: { st: st(POSTOBS), body: sess(U1) } })
     })
-    expect(await createCmdCore(e2, HOME).locate(live({ pid: 9000, foreground: { pid: 4242 } }))).toEqual({ file: F('a', U1), session: U1 })
+    expect(await createCmdCore(e2, HOME).locate(live({ pid: 9000, foreground: { pid: 4242 } }))).toEqual({ file: F('a', U1), session: U1, cwd: WORK })
   })
 
   it('scopes unclassifiable processes: an unrelated cwd never voids the lookup', async () => {
@@ -110,7 +110,7 @@ describe('createCmdCore', () => {
       files: filesWire([[F('a', U1), st(POSTOBS)]]),
       headers: hdrs({ [F('a', U1)]: { st: st(POSTOBS), body: sess(U1) } })
     })
-    expect(await createCmdCore(exec, HOME).locate(live({ pid: 9000, foreground: { pid: 4242 } }))).toEqual({ file: F('a', U1), session: U1 })
+    expect(await createCmdCore(exec, HOME).locate(live({ pid: 9000, foreground: { pid: 4242 } }))).toEqual({ file: F('a', U1), session: U1, cwd: WORK })
   })
 
   it('never lets a plain interpreter in the project block the conversation', async () => {
@@ -129,7 +129,7 @@ describe('createCmdCore', () => {
         files: filesWire([[F('a', U1), st(POSTOBS)]]),
         headers: hdrs({ [F('a', U1)]: { st: st(POSTOBS), body: sess(U1) } })
       })
-      expect(await createCmdCore(exec, HOME).locate(live({ pid: 9000, foreground: { pid: 4242 } }))).toEqual({ file: F('a', U1), session: U1 })
+      expect(await createCmdCore(exec, HOME).locate(live({ pid: 9000, foreground: { pid: 4242 } }))).toEqual({ file: F('a', U1), session: U1, cwd: WORK })
       expect(calls.files).toBe(1) // collection ran: the other never refused it
     }
   })
@@ -163,7 +163,7 @@ describe('createCmdCore', () => {
       .locate(live({ pid: 9000, foreground: { pid: 4242 } }))).toEqual({ unavailable: 'peers' })
     // An unrelated one cannot: the legitimate launch target still wins.
     expect(await createCmdCore(seeded(S(7701, { argv: null, cwd: '/w/three' })).exec, HOME)
-      .locate(live({ pid: 9000, foreground: { pid: 4242 } }))).toEqual({ file: F('r', U2), session: U2 })
+      .locate(live({ pid: 9000, foreground: { pid: 4242 } }))).toEqual({ file: F('r', U2), session: U2, cwd: OTHER })
   })
 
   it('keeps recordless producer unknowns a global failure', async () => {
@@ -220,19 +220,19 @@ describe('createCmdCore', () => {
     const c = createCmdCore(exec, HOME, { now: cl.now })
     const d = live({ pid: 9000, argv: ['bash', '-l'], foreground: { pid: 9000 } })
     // GAP is pre-observation; POSTOBS is the first write the witness proves.
-    expect(await c.locate(d)).toEqual({ file: F('b', U2), session: U2 })
+    expect(await c.locate(d)).toEqual({ file: F('b', U2), session: U2, cwd: WORK })
     // Machine wall/uptime advance coherently (same generation, unchanged
     // startedAt) PAST the file's mtime: firstSeen must stay the ORIGINAL
     // observation — if it moved to the latest wall, POSTOBS turns
     // pre-bound and this resolves 'empty'. The file does not change.
     cl.advance(1500)
     o.census = H + S(4242, { ppid: 9000, up: '1300.12', wall: '1767226900.123' }) + T(1, 1)
-    expect(await c.locate(d)).toEqual({ file: F('b', U2), session: U2 })
+    expect(await c.locate(d)).toEqual({ file: F('b', U2), session: U2, cwd: WORK })
     // A newer persisted write still supersedes it in a later window.
     cl.advance(1500)
     o.files = filesWire([[F('a', U1), st(GAP)], [F('b', U2), st(POST2)]])
     o.headers = hdrs({ [F('a', U1)]: { st: st(GAP), body: sess(U1) }, [F('b', U2)]: { st: st(POST2), body: sess(U2) } })
-    expect(await c.locate(d)).toEqual({ file: F('b', U2), session: U2 })
+    expect(await c.locate(d)).toEqual({ file: F('b', U2), session: U2, cwd: WORK })
   })
 
   it('never carries an observation bound across generation reuse or prune', async () => {
@@ -285,10 +285,10 @@ describe('createCmdCore', () => {
       files: filesWire([[F('a', U1), st(GAP)], [F('b', U2), st(POSTOBS)]]),
       headers: hdrs({ [F('a', U1)]: { st: st(GAP), body: sess(U1) }, [F('b', U2)]: { st: st(POSTOBS), body: sess(U2) } })
     })
-    expect(await createCmdCore(exec, HOME, { now: behind.now }).locate(d)).toEqual({ file: F('b', U2), session: U2 })
+    expect(await createCmdCore(exec, HOME, { now: behind.now }).locate(d)).toEqual({ file: F('b', U2), session: U2, cwd: WORK })
     const ahead = clock()
     ahead.set(9e15)
-    expect(await createCmdCore(exec, HOME, { now: ahead.now }).locate(d)).toEqual({ file: F('b', U2), session: U2 })
+    expect(await createCmdCore(exec, HOME, { now: ahead.now }).locate(d)).toEqual({ file: F('b', U2), session: U2, cwd: WORK })
   })
 
   it('uses max of two valid bounds when observation precedes the rounded birth upper', async () => {
@@ -314,12 +314,12 @@ describe('createCmdCore', () => {
     cl.advance(1500)
     o.files = filesWire([[F('a', U1), st('1767226100.020')]])
     o.headers = hdrs({ [F('a', U1)]: { st: st('1767226100.020'), body: sess(U1) } })
-    expect(await c.locate(d)).toEqual({ file: F('a', U1), session: U1 })
+    expect(await c.locate(d)).toEqual({ file: F('a', U1), session: U1, cwd: WORK })
     // A later census advancing up/wall coherently keeps the same generation's
     // remembered observation — still resolves.
     cl.advance(1500)
     o.census = H + S(4242, { ppid: 9000, ticks: '50000', up: '1300.001', wall: '1767226900.001' }) + T(1, 1)
-    expect(await c.locate(d)).toEqual({ file: F('a', U1), session: U1 })
+    expect(await c.locate(d)).toEqual({ file: F('a', U1), session: U1, cwd: WORK })
   })
 
   it('never resurrects a foreign-cwd file a live peer may own', async () => {
@@ -336,12 +336,12 @@ describe('createCmdCore', () => {
     const c = createCmdCore(exec, HOME, { now: cl.now })
     const d = live({ pid: 9000, argv: ['cmd', '--session', U2], foreground: { pid: 9000 } })
     // 1. The exact id seed admits foreign-cwd S: no live peer there yet.
-    expect(await c.locate(d)).toEqual({ file: F('b', U2), session: U2 })
+    expect(await c.locate(d)).toEqual({ file: F('b', U2), session: U2, cwd: OTHER })
     // 2. /clear writes own-cwd T newest: the newer file wins.
     cl.advance(1500)
     o.files = filesWire([[F('b', U2), st(POSTOBS)], [F('a', U1), st(POST2)]])
     o.headers = hdrs({ [F('b', U2)]: { st: st(POSTOBS), body: sess(U2, OTHER) }, [F('a', U1)]: { st: st(POST2), body: sess(U1) } })
-    expect(await c.locate(d)).toEqual({ file: F('a', U1), session: U1 })
+    expect(await c.locate(d)).toEqual({ file: F('a', U1), session: U1, cwd: WORK })
     // 3. A retitled live Cmd at OTHER writes S newest: contested — refuse,
     //    argv-lost B is still a peer (no argv subtraction ever).
     cl.advance(1500)
@@ -432,7 +432,7 @@ describe('createCmdCore', () => {
     await began // collection is in-flight inside the header pass
     expect(seq).toEqual(['census', 'files', 'headers']) // postscan has not begun
     headersRelease()
-    expect(await pending).toEqual({ file: F('a', U1), session: U1 })
+    expect(await pending).toEqual({ file: F('a', U1), session: U1, cwd: WORK })
     expect(seq).toEqual(['census', 'files', 'headers', 'census'])
   })
 
@@ -538,7 +538,7 @@ describe('createCmdCore', () => {
       await began // the listing is in-flight and held
       o.census = c2
       release()
-      if (want === 'file') expect(await pending).toEqual({ file: F('a', U1), session: U1 })
+      if (want === 'file') expect(await pending).toEqual({ file: F('a', U1), session: U1, cwd: WORK })
       else expect(await pending).toEqual({ unavailable: 'peers' })
     }
   })
@@ -607,7 +607,7 @@ describe('createCmdCore', () => {
     o.census = H + S(4242, { ppid: 9000, up: '1300.12', wall: '1767226900.123' })
       + S(5555, { cwd: '/w/two', up: '1300.12', wall: '1767226900.123' }) + T(2, 2)
     release()
-    expect(await pA).toEqual({ file: F('a', U1), session: U1 }) // A renders its own file
+    expect(await pA).toEqual({ file: F('a', U1), session: U1, cwd: WORK }) // A renders its own file
     // B's write is persisted only now — after the sample that witnessed B.
     o.files = filesWire([[F('a', U1), st(POSTOBS)], [F('b', U2), st('1767226950.5')]])
     o.headers = hdrs({
@@ -623,7 +623,7 @@ describe('createCmdCore', () => {
     cl.advance(1500)
     o.census = H + S(4242, { ppid: 9000, up: '1600.12', wall: '1767227200.12' })
       + S(5555, { cwd: '/w/two', up: '1600.12', wall: '1767227200.12' }) + T(2, 2)
-    expect(await c.locate(live({ pid: 9001, foreground: { pid: 5555 } }))).toEqual({ file: F('b', U2), session: U2 })
+    expect(await c.locate(live({ pid: 9001, foreground: { pid: 5555 } }))).toEqual({ file: F('b', U2), session: U2, cwd: '/w/two' })
   })
 
   it('shares both census phases and the collection across concurrent lookups', async () => {
@@ -680,11 +680,11 @@ describe('createCmdCore', () => {
     if (phase === 'held') c2Release()
     expect(phase).toBe('held')
     expect(await Promise.all([p1, p2, p3, p4, p5])).toEqual([
-      { file: F('a', U1), session: U1 },
-      { file: F('b', U2), session: U2 },
-      { file: F('a', U1), session: U1 },
-      { file: F('b', U2), session: U2 },
-      { file: F('a', U1), session: U1 }
+      { file: F('a', U1), session: U1, cwd: WORK },
+      { file: F('b', U2), session: U2, cwd: '/w/two' },
+      { file: F('a', U1), session: U1, cwd: WORK },
+      { file: F('b', U2), session: U2, cwd: '/w/two' },
+      { file: F('a', U1), session: U1, cwd: WORK }
     ])
     expect(calls).toEqual({ census: 2, files: 1, headers: 1 })
     expect(maxActive).toBe(1) // real awaited bound: c2 never overlaps c1 or a second scan
@@ -707,25 +707,25 @@ describe('createCmdCore', () => {
       })
     })
     // Exact sampled argv: the seed adds the resumed file, and its newer write wins.
-    expect(await createCmdCore(seeded().exec, HOME).locate(live({ pid: 9000, foreground: { pid: 4242 } }))).toEqual({ file: F('r', U2), session: U2 })
+    expect(await createCmdCore(seeded().exec, HOME).locate(live({ pid: 9000, foreground: { pid: 4242 } }))).toEqual({ file: F('r', U2), session: U2, cwd: OTHER })
     // A pre-birth duplicate of the SAME uuid in another project dir makes the
     // seed non-unique across the full catalog: omitted, cwd rule applies.
     const dup = seeded([[F('s', U2), st(PRE)]])
-    expect(await createCmdCore(dup.exec, HOME).locate(live({ pid: 9000, foreground: { pid: 4242 } }))).toEqual({ file: F('a', U1), session: U1 })
+    expect(await createCmdCore(dup.exec, HOME).locate(live({ pid: 9000, foreground: { pid: 4242 } }))).toEqual({ file: F('a', U1), session: U1, cwd: WORK })
     // Retitled argv is not launch-exact: an argv array alone never seeds.
     const rt = stub({
       census: H + retitled(4242) + T(1, 1),
       files: filesWire([[F('a', U1), st(POSTOBS)], [F('r', U2), st(POST2)]]),
       headers: hdrs({ [F('a', U1)]: { st: st(POSTOBS), body: sess(U1) }, [F('r', U2)]: { st: st(POST2), body: sess(U2, OTHER) } })
     })
-    expect(await createCmdCore(rt.exec, HOME).locate(live({ pid: 9000, foreground: { pid: 4242 } }))).toEqual({ file: F('a', U1), session: U1 })
+    expect(await createCmdCore(rt.exec, HOME).locate(live({ pid: 9000, foreground: { pid: 4242 } }))).toEqual({ file: F('a', U1), session: U1, cwd: WORK })
     // Recorded root argv seeds a root-equal target the same way.
     const { exec: e4 } = stub({
       census: H + S(4242) + T(1, 1),
       files: filesWire([[F('a', U1), st(POST)], [F('r', U2), st(POST2)]]),
       headers: hdrs({ [F('a', U1)]: { st: st(POST), body: sess(U1) }, [F('r', U2)]: { st: st(POST2), body: sess(U2, OTHER) } })
     })
-    expect(await createCmdCore(e4, HOME).locate(live({ pid: 4242, argv: ['cmd', '--session', U2] }))).toEqual({ file: F('r', U2), session: U2 })
+    expect(await createCmdCore(e4, HOME).locate(live({ pid: 4242, argv: ['cmd', '--session', U2] }))).toEqual({ file: F('r', U2), session: U2, cwd: OTHER })
   })
 
   it('coalesces census and header evidence across simultaneous lookups', async () => {
@@ -740,8 +740,8 @@ describe('createCmdCore', () => {
       c.locate(live({ pid: 9001, foreground: { pid: 5555 } })),
       c.locate(live({ pid: 9999, argv: ['bash'] })) // target-rejected: shares census, never needs files
     ])
-    expect(r1).toEqual({ file: F('a', U1), session: U1 })
-    expect(r2).toEqual({ file: F('b', U2), session: U2 })
+    expect(r1).toEqual({ file: F('a', U1), session: U1, cwd: WORK })
+    expect(r2).toEqual({ file: F('b', U2), session: U2, cwd: '/w/two' })
     expect(r3).toEqual({ unavailable: 'target' })
     expect(calls).toEqual({ census: 2, files: 1, headers: 1 }) // ONE machine snapshot across panes: c1 + collection + c2
   })
@@ -756,15 +756,15 @@ describe('createCmdCore', () => {
     const cl = clock()
     const c = createCmdCore(exec, HOME, { now: cl.now })
     const d = live({ pid: 9000, foreground: { pid: 4242 } })
-    expect(await c.locate(d)).toEqual({ file: F('a', U1), session: U1 })
+    expect(await c.locate(d)).toEqual({ file: F('a', U1), session: U1, cwd: WORK })
     cl.advance(500)
-    expect(await c.locate(d)).toEqual({ file: F('a', U1), session: U1 }) // same window: no refetch
+    expect(await c.locate(d)).toEqual({ file: F('a', U1), session: U1, cwd: WORK }) // same window: no refetch
     expect(calls.census).toBe(2) // c1 + c2 inside one window
     cl.advance(1000) // past the ~1s TTL
     // The pid was reused: a NEW generation in another cwd claims it — the
     // fresh census, never a cached by-pid answer, decides.
     o.census = H + S(4242, { ticks: '12400', cwd: OTHER }) + T(1, 1)
-    expect(await c.locate(d)).toEqual({ file: F('b', U2), session: U2 })
+    expect(await c.locate(d)).toEqual({ file: F('b', U2), session: U2, cwd: OTHER })
     expect(calls.census).toBe(4)
     cl.advance(1500)
     o.census = 'H 100 1767225600 0\nT 0 0 0 0\n' // machine evidence unavailable
@@ -773,7 +773,7 @@ describe('createCmdCore', () => {
     expect(calls.census).toBe(5) // the failed window is shared too: no RPC storm
     cl.advance(1500)
     o.census = H + S(4242) + T(1, 1)
-    expect(await c.locate(d)).toEqual({ file: F('a', U1), session: U1 }) // recovery refetches
+    expect(await c.locate(d)).toEqual({ file: F('a', U1), session: U1, cwd: WORK }) // recovery refetches
     expect(calls.census).toBe(7)
   })
 
@@ -786,8 +786,8 @@ describe('createCmdCore', () => {
     const a = mk('/w/a', 'pa', U1)
     const b = mk('/w/b', 'pb', U2)
     const d = live({ pid: 4242, argv: ['cmd'] }) // same pids on both machines
-    expect(await createCmdCore(a.exec, HOME).locate(d)).toEqual({ file: F('pa', U1), session: U1 })
-    expect(await createCmdCore(b.exec, HOME).locate(d)).toEqual({ file: F('pb', U2), session: U2 })
+    expect(await createCmdCore(a.exec, HOME).locate(d)).toEqual({ file: F('pa', U1), session: U1, cwd: '/w/a' })
+    expect(await createCmdCore(b.exec, HOME).locate(d)).toEqual({ file: F('pb', U2), session: U2, cwd: '/w/b' })
   })
 
   it('shares in-flight evidence across TTL expiry, settled or not', async () => {
@@ -812,7 +812,7 @@ describe('createCmdCore', () => {
     release()
     const [r1, r2] = await Promise.all([l1, l2])
     expect(r1).toEqual(r2)
-    expect(r1).toEqual({ file: F('a', U1), session: U1 })
+    expect(r1).toEqual({ file: F('a', U1), session: U1, cwd: WORK })
     // Same for a gated metadata/header phase: files+headers pending joins too.
     const cl2 = clock()
     let release2: () => void = () => {}
@@ -834,7 +834,7 @@ describe('createCmdCore', () => {
     release2()
     const [m1r, m2r] = await Promise.all([m1, m2])
     expect(m1r).toEqual(m2r)
-    expect(m1r).toEqual({ file: F('a', U1), session: U1 })
+    expect(m1r).toEqual({ file: F('a', U1), session: U1, cwd: WORK })
   })
 
   it('expires ttl=0 only after pending work settles, and never serves negative-age hits', async () => {
@@ -857,10 +857,10 @@ describe('createCmdCore', () => {
     expect(censusCalls).toBe(1)
     release()
     const [r1] = await Promise.all([l1, l2])
-    expect(r1).toEqual({ file: F('a', U1), session: U1 })
+    expect(r1).toEqual({ file: F('a', U1), session: U1, cwd: WORK })
     gating = false
     cl.advance(1) // settled + ttl 0 => every new call refreshes
-    expect(await c.locate(d)).toEqual({ file: F('a', U1), session: U1 })
+    expect(await c.locate(d)).toEqual({ file: F('a', U1), session: U1, cwd: WORK })
     expect(censusCalls).toBe(4) // window 1: c1+c2; refreshed window: c1+c2
     // A backwards injected clock can never produce a negative-age cache hit.
     const { exec: e2, calls: c3 } = stub({ census: H + S(4242) + T(1, 1) })

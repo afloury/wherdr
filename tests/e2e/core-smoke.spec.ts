@@ -27,13 +27,17 @@ test('core smoke: home, conversation attach and key bar, terminal attach', async
   const core = await startCore(call =>
     call.method === 'terminal.list' ? { ...fixture.inventory, terminals: [terminal, devin].map(t => ({ ...t, labels: { 'herdr.space': 'sp1', 'herdr.tab': 'tbA' } })) }
     : call.method === 'terminal.read' && call.params.terminal === devin.address ? { text: idle }
-    : call.method === 'terminal.get' && call.params.terminal === devin.address ? { pid: 42424242, argv: devin.argv }
+    : call.method === 'terminal.get' && call.params.terminal === devin.address ? {
+      pid: 42424242, argv: ['bash'], cwd: devin.cwd,
+      foreground: { pid: 42424243, argv: devin.argv, cwd: '/workspace/review/current' }
+    }
     : call.method === 'machine.exec' ? (() => {
       const argv = call.params.argv as string[]
       const script = argv[2] || ''
       const stdout = script === 'printf %s "$HOME"' ? Buffer.from('/home/user')
-        : argv.includes('shots/old plan.png') || argv.includes('workspace/demo/plot.png') ? Buffer.concat([Buffer.from(`${image.length}\n`), image])
-        : argv.includes('workspace/demo/notes.txt') ? Buffer.from('12\nRemote notes')
+        : argv.includes('workspace/shots/old plan.png') || argv.includes('workspace/review/current/plot.png') ? Buffer.concat([Buffer.from(`${image.length}\n`), image])
+        : argv.includes('workspace/review/current/notes.txt') ? Buffer.from('12\nRemote notes')
+        : argv.includes('workspace/demo/notes.txt') ? Buffer.from('11\nWrong notes')
         : argv.includes(file) ? script.includes('tail -c')
           ? transcript.subarray(Number(argv[5]) - 1, Number(argv[5]) - 1 + Number(argv[6]))
           : Buffer.from(`${transcript.length} 1767225601.000000000 1 regular file\n`)

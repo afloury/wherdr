@@ -273,7 +273,7 @@ export function createPiTranscripts(deps: PiTranscriptsDeps) {
           let d: Json = null; if (raw.trim()) try { d = JSON.parse(raw) } catch { /* skip malformed */ }
           if (nl < 0 && (!d || typeof d !== 'object' || Array.isArray(d))) break
           if (d && typeof d === 'object' && !Array.isArray(d)) {
-            if (d.type === 'session' && typeof d.cwd === 'string') target.headerCwd = d.cwd.replace(/\/+$/, '')
+            if (d.type === 'session' && typeof d.cwd === 'string') target.headerCwd = d.cwd ? d.cwd.replace(/\/+$/, '') || '/' : ''
             else if (typeof d.id === 'string' && d.id) { if (!target.nodes.has(d.id)) target.order.push(d.id); target.nodes.set(d.id, { id: d.id, parentId: typeof d.parentId === 'string' && d.parentId ? d.parentId : null, off: bufStart + pos, len: rawEnd - pos, role: d.type === 'message' && typeof d.message?.role === 'string' ? String(d.message.role) : null, line: stripBlobs(raw) }) }
           }
           pos = end + 1; target.indexedBytes = bufStart + Math.min(pos, buf.length)
@@ -335,5 +335,6 @@ export function createPiTranscripts(deps: PiTranscriptsDeps) {
     const r = await readTarget(target, opts); if ('miss' in r) return { hits: [], limited: false, kind: 'pi' }; if ('err' in r) throw r.err
     return searchSteps(r.b.steps, query, deadline, 'pi')
   }
-  return { locate, chat, model, pendingTool, search, forget }
+  function headerCwd(file: string): string | undefined { return fileLru.get(file)?.headerCwd || undefined }
+  return { locate, chat, model, pendingTool, search, forget, headerCwd }
 }

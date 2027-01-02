@@ -59,7 +59,7 @@ export interface CmdTerminalDetail {
   foreground?: { pid?: number } | null
 }
 export type CmdLocateUnavailable = 'detail' | CmdUnavailable
-export type CmdLocate = { file: string, session: string } | { unavailable: CmdLocateUnavailable }
+export type CmdLocate = { file: string, session: string, cwd: string } | { unavailable: CmdLocateUnavailable }
 export interface CmdCore {
   locate(detail: CmdTerminalDetail | null | undefined): Promise<CmdLocate>
 }
@@ -242,7 +242,9 @@ export function createCmdCore(exec: ShellExec, home: string, opts: { root?: stri
         ...(argv ? { argv } : {}),
         candidates: { complete: hdr.complete, items: hdr.items }
       })
-      return sel
+      if ('unavailable' in sel) return sel
+      // A cross-folder resume keeps the original session's validated header cwd.
+      return { ...sel, cwd: hdr.items.find(item => item.file === sel.file)!.cwd }
     }
   }
 }

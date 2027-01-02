@@ -2138,19 +2138,19 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
         // Exact: held locks and descriptors only, never the launch arguments.
         const id = proc ? await devinSession(fs, home, exact ? { ...proc, argvExact: false } : proc, fs === localFs) : pane.agentSession
         const file = id && devin.pathOf(id)
-        if (file) loc = { file, session: id! }
+        if (file) loc = { file, session: id!, cwd: proc?.cwd }
       } else if (pane.agent === 'agy') {
         const proc = await paneProcess(pane.id, 'agy')
         const guess = proc ? await agySession(fs, home, exact ? { ...proc, argvExact: false } : proc, fs === localFs) : null
         const id = guess ? guess.id : pane.agentSession
         const file = id && agy.pathOf(id)
-        if (file) loc = { file, session: id! }
+        if (file) loc = { file, session: id!, cwd: proc?.cwd }
       } else if (pane.agent === 'hermes') {
         // Never the integration's session: only what the pane shows now.
         const proc = await paneProcess(pane.id, 'hermes')
         const screen = async () => String((await herdr('pane.screen', { pane_id: pane.id }, 4000)).text || '')
         const h = proc ? await locateHermes(fs, home, proc, screen) : null
-        if (h) loc = { file: h.db, session: h.session, ...(h.python ? { python: h.python } : {}) }
+        if (h) loc = { file: h.db, session: h.session, cwd: proc?.cwd, ...(h.python ? { python: h.python } : {}) }
       } else if (opencodeLike(pane.agent)) {
         // The session the terminal shows, never a guess; on another machine,
         // read by the pane's own OpenCode (or Kilo) binary.
@@ -2159,7 +2159,7 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
         const pid = fs !== localFs && Number.isSafeInteger(proc?.pid) ? proc!.pid as number : undefined
         try {
           const id = proc && db ? await opencodeSession({ argv: proc.argv, argvExact: proc.argvExact, cwd: proc.cwd || pane.cwd, startedAt: proc.startedAt, title: pane.title }, opencodeSelect(fs, db, pid, undefined, pane.agent)) : null
-          if (id) loc = { file: db!, session: id, ...(pid ? { pid } : {}) }
+          if (id) loc = { file: db!, session: id, cwd: proc?.cwd, ...(pid ? { pid } : {}) }
           opencodeUnsupported.delete(pane.id)
         } catch (e) {
           if (!isSqliteUnsupported(e)) throw e
@@ -2171,20 +2171,20 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
         const root = geminiRoot({}, home)
         const proc = root ? await paneProcess(pane.id, 'gemini') : null
         const file = proc ? await geminiSession(fs, root!, { argv: proc.argv, argvExact: proc.argvExact, cwd: proc.cwd || pane.cwd, startedAt: proc.startedAt }) : null
-        if (file) loc = { file, session: path.basename(file, '.jsonl') }
+        if (file) loc = { file, session: path.basename(file, '.jsonl'), cwd: proc?.cwd }
       } else if (pane.agent === 'qwen') {
         // The session the process names, never a guess.
         const root = qwenRoot({}, home)
         const proc = root ? await paneProcess(pane.id, 'qwen') : null
         const file = proc ? await qwenSession(fs, root!, { pid: proc.pid, argv: proc.argv, argvExact: proc.argvExact, cwd: proc.cwd || pane.cwd, startedAt: proc.startedAt }) : null
-        if (file) loc = { file, session: path.basename(file, '.jsonl') }
+        if (file) loc = { file, session: path.basename(file, '.jsonl'), cwd: proc?.cwd }
       } else if (pane.agent === 'copilot') {
         // The session folder the terminal writes to, never a guess. Copilot's
         // own COPILOT_HOME is not read from its process yet.
         const root = copilotRoot({}, home)
         const proc = root ? await paneProcess(pane.id, 'copilot') : null
         const file = proc ? await copilotSession(fs, root!, { argv: proc.argv, argvExact: proc.argvExact, cwd: proc.cwd || pane.cwd, startedAt: proc.startedAt, reported: pane.agentSession }) : null
-        if (file) loc = { file, session: path.basename(path.dirname(file)) }
+        if (file) loc = { file, session: path.basename(path.dirname(file)), cwd: proc?.cwd }
       } else if (pane.agent === 'codex') loc = await locateCodexPane(pane)
       else if (pane.agent === 'pi') loc = await pi.locate(pane, true)
       else if (pane.agentSession) {
@@ -2622,15 +2622,14 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
     return (pane.agent === 'claude' ? openClaudeJobs : readOmpJobs)(fs, loc.file, since)
   }
 
-  // Bind the public file id to the source actually shown. A resumed JSONL
-  // conversation can have a different cwd from the terminal's start folder.
-  // Only the server's location ever reaches the cached metadata readers.
+  // The terminal may have started elsewhere. Bind the displayed transcript
+  // to its recorded folder or the matched agent process, never a pane default.
   const messageFolders = new Map<string, { file: string, cwd: string | null, source?: string }>()
-  function rememberFolder(pane: TranscriptPane, reply: ChatResponse, loc?: Loc) {
+  function rememberFolder(pane: TranscriptPane, reply: ChatResponse, cwd: string | null | undefined, source?: string) {
     if (!reply.file || !reply.available) return
     const prior = messageFolders.get(pane.id)
-    if (prior?.file === reply.file && prior.source === loc?.file && prior.cwd) return
-    messageFolders.set(pane.id, { file: reply.file, cwd: loc?.cwd ?? pane.cwd, source: loc?.file })
+    if (prior?.file === reply.file && prior.source === source && prior.cwd === (cwd ?? null)) return
+    messageFolders.set(pane.id, { file: reply.file, cwd: cwd ?? null, source })
   }
   async function messageCwd(pane: TranscriptPane, file: string): Promise<string | null> {
     const folder = messageFolders.get(pane.id)
@@ -2661,7 +2660,8 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
     if (pane.agent === 'codex' && codexHistory) {
       const history = await codexHistory.chat(pane, opts)
       if (history) {
-        rememberFolder(pane, history)
+        // The daemon only returns a thread after matching its cwd to this pane.
+        rememberFolder(pane, history, pane.cwd)
         return history
       }
     }
@@ -2669,38 +2669,38 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
     if (!loc) return { available: false, reason: opencodeLike(pane.agent) && opencodeUnsupported.has(pane.id) ? 'unsupported' : 'not_found' }
     if (pane.agent === 'devin') {
       const r = await devin.chat({ ...pane, agentSession: loc.session }, opts)
-      rememberFolder(pane, r)
+      rememberFolder(pane, r, loc.cwd)
       for (const item of r.items || []) if (item.role === 'assistant' && item.ref) replyKeys.set(item, `devin:${r.session}:${item.ref}`)
       return r
     }
     if (pane.agent === 'agy') {
       const r = await agy.chat({ ...pane, agentSession: loc.session }, opts)
-      rememberFolder(pane, r)
+      rememberFolder(pane, r, loc.cwd)
       for (const item of r.items || []) if (item.role === 'assistant' && item.ref) replyKeys.set(item, `agy:${r.session}:${item.ref}`)
       return r
     }
     if (pane.agent === 'hermes') {
       const r = await hermes.chat(hermesLoc(loc), opts)
-      rememberFolder(pane, r)
+      rememberFolder(pane, r, loc.cwd)
       for (const item of r.items || []) if (item.role === 'assistant' && item.ref) replyKeys.set(item, `hermes:${r.session}:${item.ref}`)
       return r
     }
     if (opencodeLike(pane.agent)) {
       const r = await opencode.chat(opencodeLoc(loc, pane.agent), opts)
-      rememberFolder(pane, r)
+      rememberFolder(pane, r, loc.cwd)
       for (const item of r.items || []) if (item.role === 'assistant' && item.ref) replyKeys.set(item, `${pane.agent}:${r.session}:${item.ref}`)
       return r
     }
     if (pane.agent === 'gemini' || pane.agent === 'qwen' || pane.agent === 'copilot') {
       const r = await (pane.agent === 'qwen' ? qwen : pane.agent === 'copilot' ? copilot : gemini).chat(loc, opts)
-      rememberFolder(pane, r)
+      rememberFolder(pane, r, loc.cwd)
       if (!r.available) { locCache.delete(pane.id); lastLoc.delete(pane.id) }
       for (const item of r.items || []) if (item.role === 'assistant' && item.ref) replyKeys.set(item, `${pane.agent}:${r.session}:${item.ref}`)
       return r
     }
     if (pane.agent === 'pi') {
       const r = await pi.chat(loc, opts)
-      rememberFolder(pane, r)
+      rememberFolder(pane, r, pi.headerCwd(loc.file))
       if (!r.available) { locCache.delete(pane.id); lastLoc.delete(pane.id); pi.forget(pane.id) }
       return r
     }
@@ -2737,7 +2737,7 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
     }
     const fileId = path.basename(loc.file)
     const base = { available: true, file: fileId, session: loc.session, guessed: Boolean(loc.guessed) }
-    rememberFolder(pane, base, loc)
+    rememberFolder(pane, base, loc.cwd, loc.file)
     const gen = genOf(st)
     const ctx: CmdCtx | undefined = h ? { h, stamp: h.stamp, memo: `${gen}:s${h.stamp}` } : undefined
     const withGen = <T extends ChatResponse>(r: T): T => {

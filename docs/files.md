@@ -44,8 +44,9 @@
   the machine and must land in an allowed folder; the size limits are the same.
 - <a id="message-pictures"></a>**Pictures and file links in replies** open on the agent's
   machine, including in earlier messages. Markdown pictures, HTML `img` tags and file links
-  use the conversation's recorded folder for relative paths. If the folder is unknown,
-  wherdr says so rather than guessing. Absolute and `~/…` paths work too, including links to
+  use the conversation's recorded folder or the agent process's working folder for relative
+  paths. If neither is known, wherdr says so instead of trying the terminal's start folder.
+  Absolute and `~/…` paths work too, including links to
   [another task's files](#task-files) on its machine. The same folder and size limits apply.
   Tap a picture to enlarge it. Linked HTML files open as source.
 - **How a path in an inline code chip is found**: an absolute or `~/…` path is that file. A relative path
