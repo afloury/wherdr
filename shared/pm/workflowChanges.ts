@@ -2,7 +2,7 @@
 // removed or changed, each changed field with its value before and after.
 // The coordinator's proposal card and review show it; the JSON diff
 // (templateDiff) stays for the details.
-import { isDefaultWorkflow, PREF_KEYS, programName, type Guards, type Prefs, type Step, type StepAction, type Template, type TaskType } from './workflow'
+import { isDefaultWorkflow, PREF_KEYS, programName, retryText, type Guards, type Prefs, type Step, type StepAction, type Template, type TaskType } from './workflow'
 import { lineDiff } from './coordinator'
 
 // before/after: the field's value as text, absent when it was not set.
@@ -54,8 +54,8 @@ const ownFields = (o?: { guards?: Guards, instructions?: string, prefs?: Templat
   ({ ...guardFields(o?.guards), 'instructions': text(o?.instructions), ...prefFields(o?.prefs), ...setupFields(o?.worktree) })
 
 function stepFields(s: Step): Record<string, string | undefined> {
-  const { id: _id, holder, ends, action: a, instructions, ...rest } = s
-  return { holder: holder ?? 'none', ends, action: action(a), instructions, ...Object.fromEntries(Object.entries(rest).map(([k, v]) => [k, text(v)])) }
+  const { id: _id, holder, ends, action: a, instructions, retryWith, ...rest } = s
+  return { holder: holder ?? 'none', ends, action: action(a), instructions, retryWith: retryWith && retryText(retryWith), ...Object.fromEntries(Object.entries(rest).map(([k, v]) => [k, text(v)])) }
 }
 
 // A type's steps, shared ones resolved by id.
@@ -161,7 +161,7 @@ export function changeHeadline(c: WorkflowChanges): string {
 export interface StepMark { kind: ChangeKind, holder: string, ends?: string, fields: FieldChange[], step?: Step }
 // Plain words for the fields named in taskImpact.
 const words = (field: string) => { const prog = modelsProgram(field); return prog ? `model if the task runs ${programName(prog)}` : WORDS[field] ?? field }
-const WORDS: Record<string, string> = { agent: 'agent', model: 'model', reviewAgent: 'agent', reviewModel: 'model', fallbackAgent: 'fallback agent', fallbackModel: 'fallback model', reviewFallbackAgent: 'fallback agent', reviewFallbackModel: 'fallback model', effort: 'effort', reviewEffort: 'effort', ends: 'ending', sendBack: 'send-back step', evidence: 'proofs' }
+const WORDS: Record<string, string> = { agent: 'agent', model: 'model', reviewAgent: 'agent', reviewModel: 'model', fallbackAgent: 'fallback agent', fallbackModel: 'fallback model', reviewFallbackAgent: 'fallback agent', reviewFallbackModel: 'fallback model', effort: 'effort', reviewEffort: 'effort', ends: 'ending', sendBack: 'send-back step', retryWith: 'model after repeated send-backs', evidence: 'proofs' }
 // The per-program models are the worker's (the reviewer's model is reviewModel).
 const HOLDER_PREFS: Record<string, string> = { agent: 'worker', model: 'worker', reviewAgent: 'reviewer', reviewModel: 'reviewer', fallbackAgent: 'worker', fallbackModel: 'worker', reviewFallbackAgent: 'reviewer', reviewFallbackModel: 'reviewer', effort: 'worker', reviewEffort: 'reviewer' }
 const holderOf = (field: string) => HOLDER_PREFS[field] ?? (modelsProgram(field) ? 'worker' : undefined)

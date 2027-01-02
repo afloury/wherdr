@@ -23,6 +23,7 @@ import { uiGuide } from './uiGuide'
 import type { StateEvent } from './onState'
 import type { RepliedMark } from './elsewhere'
 import type { ReleaseIdle } from './releaseIdle'
+import type { Retry } from './retryWith'
 import type { PromptDetail } from '../types'
 
 // Who made a task: the user (the board, their turn), the coordinator in a
@@ -100,6 +101,7 @@ export interface Task {
   sentinel?: Sentinel // the liveness sentinel's tries at its current step (sentinel.ts)
   ownInstall?: string // its worktree setup could not share the clone's install: why (sharedInstall.ts installReason), for its card's badge
   fellBack?: number // the step (its since) at which its worker hit its usage limit and the fallback worker took over: once per step
+  handoff?: number // the step (its since) whose send-back may have reached its worker: never sent again, the worker's report settles it
   picked?: number // the step (its since) at which the user picked its worker's agent (Continue with…, task edit --agent): no fallback for the rest of it
   reviewWait?: string // the reviewer account its review waits on, in that account's queue (reviewQueue.ts)
   files?: string[] // the files or folders it plans to change (files.ts)
@@ -179,6 +181,8 @@ export interface Run {
   attempt: number // 1, or 2 after an agent that exited at once
   state: 'starting' | 'running' | 'ended'
   endedBy?: 'exit' | 'lost' | 'stopped' | 'released' // released: idle while its task waited for the user (release.ts)
+  retry?: Retry // a worker started on a review's retryWith model (retryWith.ts)
+  pending?: number // started for a turn of its task (its step's since, pmTurn.ts), herdr-core not having confirmed it yet: kept until its terminal shows or is known not to be there
   spare?: true // ended while another of its role was the task's: that one is taken up again, never this one (attempts.ts)
   startedAt: number
   endedAt?: number // when the engine released it (release.ts)
@@ -645,7 +649,8 @@ export function checksSection(plan: PlannedStep[]): string[] {
 // feature's plan file, when the task names lines of it (refs).
 export function instructionsText(p: Project, t: Template, task: Task, run: Pick<Run, 'worktree' | 'branch'>, shots?: { base: string, token: string }, leakCheck?: string, ws: string[] = [], plan?: string) {
   const steps = typeSteps(t, task.type)
-  const step = steps.find(s => s.holder === 'worker')
+  const now = task.step?.started ? steps[task.step.at] : undefined
+  const step = now?.holder === 'worker' ? now : steps.find(s => s.holder === 'worker')
   const parts = [t.instructions, t.taskTypes[task.type]?.instructions, step?.instructions].map(s => s?.trim()).filter(Boolean).map(s => fillBase(s!, taskBase(task, p)))
   const visual = shotStep(t, task.type)
   return [

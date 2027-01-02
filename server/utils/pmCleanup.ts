@@ -166,6 +166,7 @@ async function clean(deps: Deps, id: string) {
   const p = (await store.projects()).find(x => x.key === task.project)
   if (!p) return
   const [runs, t] = [await store.runs(), await store.workflow(p.key)]
+  if (runs.some(r => r.task === task.id && r.state !== 'ended' && r.pending !== undefined)) return // it may still start there: tried again once settled (pmAdvance.ts)
   // On each machine its worker there (taskWorker among that machine's runs), the one it is on last.
   const workers = runs.filter(r => r.task === task.id && r.role === 'worker')
   const ran = [...new Set(workers.map(r => r.machine))].map(m => taskWorker(workers.filter(r => r.machine === m), task)!)

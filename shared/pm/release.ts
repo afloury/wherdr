@@ -7,6 +7,7 @@
 // needs it. Only agents that hold a step under way count against a machine's
 // cap. Pure: server/utils/pmRelease.ts reads the terminals and ends the agents.
 import type { Run, Task } from './run'
+import type { Proc } from './procs'
 import { durationMs, type AgentWork, type PlannedStep, type StepState } from './steps'
 import { DONE_CMD } from './advance'
 import { stallTurn, type Stall } from './blocked'
@@ -67,6 +68,29 @@ find "$d" -name 'rollout-*.jsonl' -mmin "-$2" 2>/dev/null | LC_ALL=C sort -r | w
   head -n 80 "$f" | grep -qF "\\"text\\":\\"Read $1 and follow it." || continue
   basename "$f" .jsonl | sed -n 's/.*\\([0-9a-f]\\{8\\}-[0-9a-f]\\{4\\}-[0-9a-f]\\{4\\}-[0-9a-f]\\{4\\}-[0-9a-f]\\{12\\}\\)$/\\1/p'; break
 done`
+
+// The Codex a terminal runs, among the processes under its first one (root): the one no other Codex started
+// (npm's launcher starts the native one as a child). What that one starts in turn is not it: a command of its
+// own, another Codex. None, or several side by side: not known.
+export function codexWorker(procs: Pick<Proc, 'pid' | 'ppid' | 'comm'>[], root: number): number | undefined {
+  const found: number[] = [], seen = new Set<number>()
+  for (let at = [root]; at.length;) {
+    const under: number[] = []
+    for (const pid of at.filter(x => !seen.has(x))) {
+      seen.add(pid)
+      if (/^codex(-|$)/.test(procs.find(p => p.pid === pid)?.comm.split('/').pop() ?? '')) found.push(pid)
+      else under.push(...procs.filter(p => p.ppid === pid).map(p => p.pid))
+    }
+    at = under
+  }
+  return found.length === 1 ? found[0] : undefined
+}
+
+// The Codex conversations one process ($1) writes now (a Codex keeps its rollout file open, to add to it): their
+// ids, one per line. One it only reads is not its own. Linux /proc, else lsof (its access letter, w or u).
+export const CODEX_OPEN_SCRIPT = `if [ -d "/proc/$1/fd" ]; then ls -l "/proc/$1/fd" 2>/dev/null
+elif [ ! -d /proc/self ]; then lsof -a -p "$1" -Fan 2>/dev/null | awk '/^f/ { m = "" } /^a/ { m = substr($0, 2) } /^n/ { print (m ~ /[wu]/ ? "l-w " : "lr- ") substr($0, 2) }'
+fi | sed -n '/^l.w/s/.*rollout-.*\\([0-9a-f]\\{8\\}-[0-9a-f]\\{4\\}-[0-9a-f]\\{4\\}-[0-9a-f]\\{4\\}-[0-9a-f]\\{12\\}\\)\\.jsonl$/\\1/p' | LC_ALL=C sort -u`
 
 // The worker the engine released: started again when the task needs it.
 export const wasReleased = (r?: Pick<Run, 'state' | 'endedBy'>) => r?.state === 'ended' && r.endedBy === 'released'

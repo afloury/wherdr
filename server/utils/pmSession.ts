@@ -3,7 +3,8 @@
 // written it from what omp records for its terminal (transcripts.ts, ompSession): every
 // minute, and right before its agent is ended. The folder's newest file is
 // only a guess (its reviewer works in the same folder), so it is never kept.
-import { sameAgent, workerPlan, type Run } from '../../shared/pm/run'
+import { userPicked, type Run } from '../../shared/pm/run'
+import { retryPlan, sameTalk, startsFresh } from '../../shared/pm/retryWith'
 import type { CoreAdminDeps } from './coreCreate'
 import { AGENT_CHANGED, exec, runOn, sessionNow, type PmLaunchDeps } from './pmLaunch'
 import { namedAgents } from './settings'
@@ -40,10 +41,12 @@ dir=\${1%/*}
 // it cannot (`lost`): another agent or model starts now (checked again at the launch, pmLaunch.ts),
 // none recorded, its file gone from its machine, reached through a link, or not checked (SESSION_CHECK).
 export async function keptSession(deps: PmLaunchDeps, worker: Run): Promise<{ session?: string, lost?: string }> {
-  if (worker.program !== 'omp') return { session: await sessionNow(deps, worker) }
   const task = await deps.store.task(worker.task), t = task && await deps.store.workflow(task.project)
-  const next = task && t ? workerPlan(t, task, await namedAgents()) : undefined
-  if (next && 'program' in next && !sameAgent(next, worker)) return { lost: AGENT_CHANGED }
+  const next = task && t ? retryPlan(t, task, worker, await namedAgents()) : undefined
+  // A new conversation its workflow asks for: none to take up, none lost.
+  if (next && 'program' in next && startsFresh(next, worker)) return {}
+  if (worker.program !== 'omp') return { session: await sessionNow(deps, worker) }
+  if (next && 'program' in next && !sameTalk(next, worker, userPicked(task!))) return { lost: AGENT_CHANGED }
   if (!worker.session) return { lost: 'no omp session of it is known' }
   const seen = await Promise.resolve().then(() => exec(deps, runOn(deps, worker), SESSION_CHECK, [worker.session!])).catch(() => null)
   if (seen?.code === 3) return { lost: 'its omp session file is gone' }

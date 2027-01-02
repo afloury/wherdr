@@ -43,9 +43,9 @@ export const roomWaits = new Map<string, string>()
 // project does not allow it, or the task started elsewhere); offline, a new task goes elsewhere. waits: machines
 // that take nothing now (paceOf). weight: what this start does, when it is not
 // the task's (a worker started again: reviveWeight). A started task only ever
-// goes back to its own; a new one never goes to a machine paused for the project. A task too big for every machine goes anyway, said
+// goes back to its own (replaces: in place of its worker at work, which no longer counts); a new one never goes to a machine paused for the project. A task too big for every machine goes anyway, said
 // once in its log.
-export async function placeFor(deps: PmLaunchDeps, task: Task, { asked, waits = {}, weight }: { asked?: string, waits?: Record<string, string>, weight?: Weight } = {}): Promise<Placement> {
+export async function placeFor(deps: PmLaunchDeps, task: Task, { asked, waits = {}, weight, replaces }: { asked?: string, waits?: Record<string, string>, weight?: Weight, replaces?: boolean } = {}): Promise<Placement> {
   const p = (await deps.store.projects()).find(x => x.key === task.project)
   if (!p) throw new HerdrError('not_found', 'Unknown project')
   const fixed = taskMachine(task, p, asked)
@@ -70,7 +70,7 @@ export async function placeFor(deps: PmLaunchDeps, task: Task, { asked, waits = 
     const wait = paused ? PAUSED : agentsMissing(needed, named, key) ?? waits[key] ?? (fresh ? roomWaits.get(key) : undefined) ?? (notReady ? `not ready (${notReady})` : undefined)
     return {
       key, label: m?.label ?? key, online, ...(wait ? { wait } : {}), settings: settings[key] ?? DEFAULT_MEMORY,
-      capacity: online ? await machineCapacity(deps, key) : null, running: online ? await atWork(deps.store, key) : [],
+      capacity: online ? await machineCapacity(deps, key) : null, running: online ? (await atWork(deps.store, key)).filter(r => !replaces || r.task !== task.id) : [],
     }
   })).catch(() => null)
   if (!candidates) return { machine: fixed.machine }

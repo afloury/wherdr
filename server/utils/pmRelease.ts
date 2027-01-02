@@ -4,9 +4,9 @@
 // its worker starts again in the same worktree when the task needs it: a
 // send-back, a conflict, red CI, or the user opening its conversation
 // (wakeReleased). The rules are in shared/pm/release.ts.
-import { LABEL, type LabelledTerminal, type Run, type Task } from '../../shared/pm/run'
+import { LABEL, programName, type LabelledTerminal, type Run, type Task } from '../../shared/pm/run'
 import { taskWorker } from '../../shared/pm/attempts'
-import { CODEX_SESSION_SCRIPT, PUSH_LEFT_SCRIPT, idleSince, releaseDue, roomWanted, waitsForUser, waitsInQueue, wasReleased } from '../../shared/pm/release'
+import { CODEX_OPEN_SCRIPT, CODEX_SESSION_SCRIPT, PUSH_LEFT_SCRIPT, codexWorker, idleSince, releaseDue, roomWanted, waitsForUser, waitsInQueue, wasReleased } from '../../shared/pm/release'
 import { DEFAULT_RELEASE_IDLE_MIN, releaseIdleMs, releaseIdleText, releasedWhy } from '../../shared/pm/releaseIdle'
 import { roomShort } from '../../shared/pm/placement'
 import { HerdrError } from './herdr'
@@ -14,7 +14,8 @@ import { talkOf } from './pmTalk'
 import { errorText } from '../../shared/pm/actions'
 import { handoverText, revivedText } from '../../shared/pm/stop'
 import { movingNow, movingText } from '../../shared/pm/move'
-import { runOn, startTask, type PmLaunchDeps } from './pmLaunch'
+import { PROCS_SCRIPT, parseProcs } from '../../shared/pm/procs'
+import { exec, runOn, startTask, type PmLaunchDeps } from './pmLaunch'
 import { actionShell } from './pmActions'
 import { endAgents, load } from './pmStop'
 import { forgetMemory } from './pmMemory'
@@ -22,8 +23,8 @@ import { keptSession, lostNote } from './pmSession'
 import { placeFor } from './pmPlace'
 import { reviveWeight, weightOf } from '../../shared/pm/weight'
 
-type StatusTerminal = LabelledTerminal & { status?: string | { state?: string } | null }
-const busyNow = (t?: StatusTerminal) => {
+export type StatusTerminal = LabelledTerminal & { status?: string | { state?: string } | null }
+export const busyNow = (t?: StatusTerminal) => {
   const s = typeof t?.status === 'string' ? t.status : t?.status?.state
   return !t || (t.state !== 'finished' && (s === 'working' || s === 'blocked'))
 }
@@ -86,6 +87,25 @@ export async function codexSession(deps: PmLaunchDeps, run: Run): Promise<string
   const r = await Promise.resolve().then(() => actionShell(deps, runOn(deps, run))(CODEX_SESSION_SCRIPT, [run.instructions, mins])).catch(() => ({ code: 1, out: '' }))
   const id = r.code === 0 ? r.out.trim().split('\n').pop()?.trim() : undefined
   return id && /^[0-9a-f-]{36}$/.test(id) ? id : undefined
+}
+
+// The conversation a worker was in, or why it cannot be taken up again. A Codex worker's is the one its own
+// Codex writes (not one a command it started has open), else the one kept on its run: never one found by its
+// instructions file, which other runs share.
+export async function lastTalk(deps: PmLaunchDeps, worker: Run): Promise<{ session: string } | { lost: string }> {
+  const kept = await keptSession(deps, worker)
+  const open = worker.program === 'codex' && worker.state !== 'ended' && worker.terminal ? await codexOpen(deps, worker).catch(() => undefined) : undefined
+  const session = open ?? kept.session
+  return session ? { session } : { lost: kept.lost ?? `its exact ${programName(worker.program)} conversation is not known` }
+}
+
+async function codexOpen(deps: PmLaunchDeps, worker: Run) {
+  const on = runOn(deps, worker)
+  const root = (await deps.call<{ pid?: number }>('terminal.get', { terminal: worker.terminal }, 3000))?.pid
+  const ps = typeof root === 'number' ? await exec(deps, on, PROCS_SCRIPT, [], undefined, 15) : undefined
+  const pid = ps?.code === 0 ? codexWorker(parseProcs(ps.out), root!) : undefined
+  const r = pid ? await exec(deps, on, CODEX_OPEN_SCRIPT, [String(pid)], undefined, 15) : undefined
+  return r?.code === 0 && /^[0-9a-f-]{36}$/.test(r.out) ? r.out : undefined // exactly one
 }
 
 const heldLogged = new Set<string>()
