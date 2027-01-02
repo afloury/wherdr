@@ -1,0 +1,139 @@
+import { spawn, spawnSync } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
+import { once } from 'node:events'
+import fs from 'node:fs'
+import os from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, expect, it } from 'vitest'
+import type { Checkout } from '../server/utils/sessionCleanup/records'
+import { wrapperFiles } from '../server/utils/sessionCleanup/wrappers'
+
+let home: string, root: string, repo: string, owner: string, generation: string, env: NodeJS.ProcessEnv
+function makeOwner(parent?: string) {
+  const id = randomUUID()
+  const folder = join(root, 'owners', id)
+  fs.mkdirSync(folder, { recursive: true, mode: 0o700 })
+  fs.writeFileSync(join(folder, 'owner.json'), JSON.stringify({ id, generation, parent }))
+  return id
+}
+function receipts(id = owner): Checkout[] {
+  const dir = join(root, 'owners', id)
+  return fs.readdirSync(dir).filter(name => /^tree-.*\.json$/.test(name))
+    .map(name => JSON.parse(fs.readFileSync(join(dir, name), 'utf8')))
+}
+function run(command: string, ...args: string[]) {
+  const result = spawnSync(command, args, { cwd: repo, env, encoding: 'utf8' })
+  if (result.status !== 0) throw new Error(result.stderr || String(result.error))
+  return result.stdout
+}
+function executable(name: string, body: string) {
+  fs.writeFileSync(join(home, 'tools', name), '#!/bin/sh\nset -e\n' + body, { mode: 0o700 })
+}
+
+beforeEach(() => {
+  home = fs.realpathSync(fs.mkdtempSync(join(os.tmpdir(), 'worktree receipts-')))
+  repo = join(home, 'repo')
+  root = join(home, '.cache/wherdr/session-cleanup')
+  fs.mkdirSync(repo)
+  fs.mkdirSync(join(home, 'tools'))
+  fs.mkdirSync(join(root, 'bin'), { recursive: true, mode: 0o700 })
+  for (const [name, content] of Object.entries(wrapperFiles)) fs.writeFileSync(join(root, name), content, { mode: 0o700 })
+  generation = randomUUID()
+  fs.writeFileSync(join(root, 'enabled'), generation + '\n')
+  owner = makeOwner()
+  env = {
+    HOME: home, TMPDIR: home, PATH: `${root}/bin:${home}/tools:${process.env.PATH}`,
+    WHERDR_SESSION_OWNER: owner, GIT_CONFIG_NOSYSTEM: '1', npm_config_offline: 'true',
+  }
+  run('git', 'init', '-q', '-b', 'main')
+  run('git', '-c', 'user.name=test', '-c', 'user.email=test@example.com', 'commit', '--allow-empty', '-qm', 'init')
+})
+afterEach(() => fs.rmSync(home, { recursive: true, force: true }))
+
+it('records the exact directory and Git registration for a successful add', () => {
+  const path = join(home, 'checkout with spaces')
+  run('git', '-C', home, '-C', 'repo', 'worktree', 'add', '-q', '-b', 'feature/a', '../checkout with spaces')
+  const admin = run('git', '-C', path, 'rev-parse', '--absolute-git-dir').trimEnd()
+  const identity = [path, admin].flatMap(dir => {
+    const { dev, ino } = fs.statSync(dir, { bigint: true })
+    return [dev, ino]
+  }).join(':')
+  expect(receipts()).toEqual([{ id: expect.any(String), owner, repo, path, branch: 'feature/a', identity }])
+})
+
+it('attributes scripts and npm lifecycle hooks to their own inherited session or subagent', () => {
+  executable('create', 'git worktree add -qd ../script HEAD')
+  run('create')
+  const child = makeOwner(owner)
+  env.WHERDR_SESSION_OWNER = child
+  fs.writeFileSync(join(repo, 'package.json'), JSON.stringify({ scripts: { pretest: 'git worktree add -q -b hook ../hook', test: 'exit 0' } }))
+  run('npm', 'test', '--silent')
+  expect(receipts()).toEqual([expect.objectContaining({ path: join(home, 'script'), branch: '', owner })])
+  expect(receipts(child)).toEqual([expect.objectContaining({ path: join(home, 'hook'), branch: 'hook', owner: child })])
+})
+
+it('does not adopt existing directories, failed adds or stale, disabled or ended owners', () => {
+  fs.mkdirSync(join(home, 'existing'))
+  run('git', 'worktree', 'add', '-d', '../existing')
+  expect(spawnSync('git', ['worktree', 'add', '../failed', 'missing-ref'], { cwd: repo, env }).status).not.toBe(0)
+  const flag = join(root, 'enabled')
+  fs.utimesSync(flag, 1, 1)
+  run('git', 'worktree', 'add', '-d', '../expired')
+  fs.unlinkSync(flag)
+  run('git', 'worktree', 'add', '-d', '../off')
+  fs.writeFileSync(flag, randomUUID() + '\n')
+  run('git', 'worktree', 'add', '-d', '../previous')
+  fs.writeFileSync(flag, generation + '\n')
+  fs.writeFileSync(join(root, 'owners', owner, 'ended'), owner)
+  run('git', 'worktree', 'add', '-d', '../ended')
+  expect(receipts()).toEqual([])
+})
+
+it('preserves Git stdin, stdout, stderr and exit status on ordinary and intercepted commands', () => {
+  executable('git', 'cat; printf "error:%s" "$*" >&2; exit 39')
+  for (const args of [['status'], ['worktree', 'add', '../new']]) {
+    const result = spawnSync('git', args, { cwd: repo, env, input: 'abc\0def' })
+    expect(result.stdout).toEqual(Buffer.from('abc\0def'))
+    expect(result.stderr.toString()).toBe('error:' + args.join(' '))
+    expect(result.status).toBe(39)
+  }
+  expect(receipts()).toEqual([])
+})
+
+it('forwards termination to an intercepted command and exits by the same signal', async () => {
+  executable('git', 'case "$1" in -C) exit 1;; esac\necho ready; exec cat')
+  const child = spawn('git', ['worktree', 'add', '../new'], { cwd: repo, env })
+  const closed = once(child, 'close')
+  await once(child.stdout, 'data')
+  child.kill('SIGTERM')
+  expect(await closed).toEqual([null, 'SIGTERM'])
+})
+
+it('still creates a checkout silently with a broken recorder', () => {
+  fs.writeFileSync(join(root, 'record.cjs'), 'throw Error("recorder offline")')
+  const result = spawnSync('git', ['worktree', 'add', '-qd', '../new'], { cwd: repo, env, encoding: 'utf8' })
+  expect([result.status, result.stdout, result.stderr]).toEqual([0, '', ''])
+  expect(run('git', '-C', '../new', 'rev-parse', 'HEAD')).toBe(run('git', 'rev-parse', 'HEAD'))
+  expect(receipts()).toEqual([])
+})
+
+it('records an OMP add only once when it delegates to Git', () => {
+  executable('omp', 'exec git "$@"')
+  run('omp', 'worktree', 'add', '-b', 'managed', '../managed')
+  expect(receipts()).toEqual([expect.objectContaining({ path: join(home, 'managed'), branch: 'managed' })])
+})
+
+it('binds Herdr creation to the returned workspace, preserving output and rejecting incomplete evidence', () => {
+  executable('herdr', 'git worktree add -q -b "$4" "$6"; printf "%s\\n" "$REPLY_JSON"')
+  for (const branch of ['linked', 'partial']) {
+    const path = join(home, branch)
+    const result = {
+      type: 'worktree_created', workspace: { workspace_id: 'ws-1' },
+      worktree: { path, branch, open_workspace_id: branch === 'linked' ? 'ws-1' : undefined,
+        is_bare: false, is_detached: false, is_linked_worktree: true, is_prunable: false },
+    }
+    env.REPLY_JSON = JSON.stringify({ result })
+    expect(run('herdr', 'worktree', 'create', '--branch', branch, '--path', path)).toBe(env.REPLY_JSON + '\n')
+  }
+  expect(receipts()).toEqual([expect.objectContaining({ workspace: 'ws-1', path: join(home, 'linked'), branch: 'linked' })])
+})
