@@ -9,8 +9,9 @@
 import { isTransient, prReady, type PrInfo } from './actions'
 import { isProtected, type ResolvedGuards } from './guards'
 import { NOT_PUSHED, mergeGoesOn } from './mergeQueue'
-import { DEFAULT_ROUNDS, WORKERS_ERROR, sendBackTo, waitsToMerge, type PlannedStep } from './steps'
+import { DEFAULT_ROUNDS, RETRY_TRIES, WORKERS_ERROR, retriedAlone, sendBackTo, waitsToMerge, type PlannedStep } from './steps'
 import { linkedMerge, type Task } from './run'
+import { machineLost } from './refusal'
 import { blockOf } from './selfFix'
 
 export interface PrState extends PrInfo { mergeStateStatus?: string }
@@ -22,6 +23,7 @@ export interface MechFacts {
   agentBusy: boolean // the worker's terminal is working: its worktree is not touched
   head?: string // the task's commit
   pr?: PrState // its open PR, else its merged one (merged: true)
+  machineUp?: boolean // the machine of a step cut by it (StepState.cut) answers again
   loggedIn?: boolean // the agent's program answers its login status again
   queue?: number // its place in the merge queue (mergeQueue.ts): only the first merges
   queueOut?: string // why it stepped out of the queue's line: it does not merge, its own updates go on
@@ -41,7 +43,6 @@ export type Move =
   | { kind: 'ci-to-user', checks: string[] }
   | { kind: 'merge', url: string, base: string }
 
-const RETRIED = ['git.push', 'github.pr', 'git.land']
 // Conclusions that say nothing of the code: run again once.
 const INFRA = ['CANCELLED', 'TIMED_OUT', 'STARTUP_FAILURE', 'STALE']
 const GREEN = ['SUCCESS', 'NEUTRAL', 'SKIPPED']
@@ -101,10 +102,12 @@ export function nextMove(f: MechFacts): { move: Move, key: string } | undefined 
   const step = plan[s.at]
   if (!step) return
   const n = s.tries?.[step.id] ?? 0
+  // Cut by its machine: run again once it answers. Its guard is checked again as it runs (guardAction).
+  if (s.cut) return f.machineUp ? pick(`cut:${step.id}:${s.cut.at}`, { kind: 'retry-action', step: step.id }) : undefined
   const failed = step.action && !s.acting && s.yourTurn?.reason === 'action'
   // Refused as behind its remote: the worktree takes the remote's commits, then pushes again.
   // Counted by syncs, not attempts: a sync conflict handed to the worker runs no attempt.
-  if (failed && step.ends === 'action' && RETRIED.includes(step.action!.kind) && !step.guarded && blockOf(task) === 'push') {
+  if (failed && retriedAlone(step) && blockOf(task) === 'push') {
     const syncs = Object.keys(task.mech ?? {}).filter(k => k.startsWith(`sync:${step.id}:`)).length
     return pick(`sync:${step.id}:${syncs}`, { kind: 'sync-push', step: step.id })
   }
@@ -115,9 +118,8 @@ export function nextMove(f: MechFacts): { move: Move, key: string } | undefined 
   if (failed && !s.backs?.[step.id] && WORKERS_ERROR.test(s.yourTurn!.error ?? '') && sendBackTo(plan, s.at) >= 0)
     return pick(`hand-back:${step.id}:${s.since ?? 0}`, { kind: 'retry-action', step: step.id })
   // A push, PR or landing that failed on a passing error, outside a guarded merge.
-  if (step.ends === 'action' && !s.acting && s.yourTurn?.reason === 'action' && RETRIED.includes(step.action!.kind) && !step.guarded
-    && isTransient(1, s.yourTurn.badge) && (s.tries?.[step.id] ?? 0) < 3)
-    return pick(`retry:${step.id}:${s.tries?.[step.id] ?? 0}`, { kind: 'retry-action', step: step.id })
+  if (failed && retriedAlone(step) && (isTransient(1, s.yourTurn!.badge) || machineLost(s.yourTurn!.error)) && n < RETRY_TRIES)
+    return pick(`retry:${step.id}:${n}`, { kind: 'retry-action', step: step.id })
   // The rest needs the task's open PR, at its commit, opened by an earlier step
   // (its base is the step's), or by its worker and linked (its base is its own).
   const prStep = plan.slice(0, s.at).findLast(p => p.action?.kind === 'github.pr')

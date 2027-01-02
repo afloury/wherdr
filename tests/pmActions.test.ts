@@ -1012,6 +1012,22 @@ esac
     expect(t.creates()).toBe(1)
   })
 
+  it('ends a push and a PR that went through before their machine was lost, with no second PR', async () => {
+    const s = setup('pr-line-lost'), repo = path.join(s.dir, 'repo')
+    for (const action of [{ kind: 'git.push' as const }, { kind: 'github.pr' as const, base: 'dev' }]) {
+      let cut = true
+      const sh: ActionDeps['sh'] = async (script, args, input) => {
+        const r = localSh(`PATH="${s.dir}/bin:$PATH"\n${script}`, args, input)
+        if (cut) { cut = false; await r; throw new Error('lost the line') }
+        return r
+      }
+      const go = (attempt: number) => runAction({ ...s.f.deps, sh }, job({ worktree: repo, step: action.kind, attempt, action }))
+      await expect(go(1)).rejects.toThrow('lost the line')
+      expect(await go(2)).toMatchObject({ ok: true })
+    }
+    expect(s.creates()).toBe(1)
+  })
+
   it('a merge started again while it runs merges once', async () => {
     const pr = { code: 0, out: `abc\n${JSON.stringify([{ url: 'https://pr/1', baseRefName: 'dev', headRefOid: 'abc', statusCheckRollup: [{ status: 'COMPLETED', conclusion: 'SUCCESS' }] }])}` }
     const f = fakeDeps([{ code: 1, out: 'You have exceeded a secondary rate limit.' }, pr, { code: 0, out: 'same' }, { code: 0, out: 'https://pr/1' }, { code: 0, out: 'origin/dev' }])

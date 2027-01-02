@@ -23,6 +23,12 @@ export function agentCatchingUp(c: ToldOf): Told | undefined {
 // PR not at the task's latest commit. The approval holds: no Try again (steps.ts).
 export const HOLDS_APPROVAL = /the PR (?:conflicts with|is behind) |merge conflict|cannot be cleanly created|checks still running|waiting for check|check\(s\) failed|GitHub still shows the PR head|still waiting|the PR head is not the task's commit/i
 
+// The task's machine did not answer, or its connection was lost during the call:
+// read from herdr-core's stable kind, which thrownReason keeps in parentheses.
+// The one test of a passing machine error, for the engine's retry (steps.ts) and the card.
+const MACHINE_LOST = /\((?:unavailable|unreachable|disconnected|timeout|machine_unknown)(?:\)|: )/
+export const machineLost = (error: string | undefined) => !!error && MACHINE_LOST.test(error)
+
 // short: the card's status line. long: the sheet, with what to do next.
 // told: where the agent's catch-up stands; waits: nothing for the user to do yet.
 export interface Said { short: string, long: string, waits?: true }
@@ -45,6 +51,10 @@ const watchSaid = (limit: string, cutoff?: string): Said => ({
 })
 const KNOWN: [RegExp, (m: RegExpMatchArray, told?: Told) => Said][] = [
   [WATCH_TIMEOUT, m => watchSaid(m[1]!, m[2])],
+  [MACHINE_LOST, () => ({
+    short: 'The connection to the task\'s machine was lost',
+    long: 'wherdr could not reach the task\'s machine, or lost the connection to it during the action, which may have gone through. Check that the machine is online, then try again.',
+  })],
   [/the PR head is not the task's commit/, () => ({
     short: 'The PR is not at the task\'s latest commit',
     long: 'The PR on GitHub is not at the task\'s latest commit: its branch moved (often the agent fixing a conflict or a check). Press again once the PR has the new commits.',
@@ -117,7 +127,7 @@ const CODE_FIX = /conflicts? (?:with|in) |is behind|cannot be cleanly created|ch
 const OUTSIDE_FIX = /herdr-core|unreachable|offline|machine_unknown|timed out|did not respond|interrupted|(?:HTTP|status|error)[ :]*5\d\d\b|bad gateway|service unavailable|could not resolve host|connection (reset|refused|timed out|closed)|remote end hung up|RPC failed|early EOF|rate limit|unreadable PR details|working branch in Settings|looking for beginning of value|end of JSON input/i
 export function actionFix(error: string | undefined): ActionFix {
   if (!error) return 'unknown'
-  if (OUTSIDE_FIX.test(error)) return 'outside'
+  if (machineLost(error) || OUTSIDE_FIX.test(error)) return 'outside'
   return CODE_FIX.test(error) ? 'code' : 'unknown'
 }
 
@@ -128,7 +138,7 @@ export function thrownReason(e: unknown): string {
   const { message, kind, hint } = (e ?? {}) as { message?: string, kind?: unknown, hint?: unknown }
   const text = message || 'the action failed'
   const why = [typeof kind === 'string' && kind !== 'rpc' ? kind : '', typeof hint === 'string' ? hint : ''].filter(Boolean).join(': ')
-  return why && !text.includes(why) ? `${text} (${why})` : text
+  return why && !text.includes(`(${why})`) ? `${text} (${why})` : text
 }
 
 // The card's call to the user, in words (the board, its Your turn lane, the

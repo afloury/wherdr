@@ -9,7 +9,7 @@ import { taskGuards, type Unapproved } from './actions'
 import { noChangeRefusal, noChangeText, skippedByNoChange, type NoChange, type NoChangeClaim } from './noChange'
 import { needsShots, POINTED_SHOTS, shotsMissing, shotsText, shotMode, type Shot } from './shots'
 import { advise, blocking, weight, reviewText, sendBackText, type Advice, type Choice, type Finding, type Round } from './verdict'
-import { HOLDS_APPROVAL } from './refusal'
+import { HOLDS_APPROVAL, machineLost } from './refusal'
 
 // text: what the holder is told at the start. guarded: a merge only the user may do.
 export interface PlannedStep extends Step { text: string, guarded?: true }
@@ -45,6 +45,7 @@ export interface StepState {
   landYes?: { step: string, commit?: string } // the user's press on that landing, kept while its conflict is solved: it lands by itself after
   rereview?: Rereview // the PR head moved after the review: only that change is reviewed again
   acting?: boolean // an engine action is running
+  cut?: { error: string, at: number } // its action was cut by its machine (machineLost): the engine runs it again once the machine answers
   limited?: number // a merge waiting out a long GitHub rate limit: when it goes on by itself
   watch?: { from: number, next: number, warning?: string } // pipeline.watch or a merge waiting for CI: when it began, next look, last command cutoff
   mergeWait?: string // its merge action is held for the tasks it merges after (mergeQueue.ts mergeHold): the card's reason
@@ -76,6 +77,18 @@ export interface StepState {
   lookAgain?: LookAgain // why an approval was dropped: shown until the user approves again
   goesOn?: GoesOn // an approved merge refused for a mechanical reason (HOLDS_APPROVAL): it merges by itself once the PR is ready
   unseen?: { at: number } // its merge step, waiting for the user's look, ended merged on GitHub without it: in Tasks to review until Approved
+}
+
+// The actions the engine tries again alone on a passing error, this many attempts in all: safe to
+// repeat (a push done, a PR open or a branch landed already ends as done). Never one only the user may start.
+const RETRIED = ['git.push', 'github.pr', 'git.land']
+export const RETRY_TRIES = 3
+export const retriedAlone = (step: PlannedStep | undefined) => step?.ends === 'action' && !step.guarded && RETRIED.includes(step.action?.kind ?? '')
+// The card's words while a cut action waits (StepState.cut).
+export const CUT_WAIT = 'Waits for its machine: the step goes on by itself once it answers'
+// The step waiting for its machine, found offline before its action ran: that attempt is not counted.
+export function waitForMachine(s: StepState, id: string, attempt: number, now: number): StepState {
+  return { ...s, acting: undefined, yourTurn: undefined, tries: { ...s.tries, [id]: attempt - 1 }, cut: { error: 'its machine is offline', at: now } }
 }
 
 // step: the action's step; base: the branch it conflicts with, none for another reason (uncommitted changes).
@@ -312,14 +325,14 @@ function act(s: StepState, step: PlannedStep, effects: Effect[], now: number): S
   effects.push({ kind: 'action', step: step.id, action: step.action!, attempt })
   // A new attempt waits afresh: a merge's earlier wait for CI counts no more.
   const watch = { watch: step.action!.kind === 'pipeline.watch' ? { from: now, next: now } : undefined }
-  return { ...s, acting: true, yourTurn: undefined, ...watch, tries: { ...s.tries, [step.id]: attempt } }
+  return { ...s, acting: true, yourTurn: undefined, cut: undefined, ...watch, tries: { ...s.tries, [step.id]: attempt } }
 }
 
 // Enters step i: a step with no end is passed through (the last one is done),
 // and, after a report of nothing to change, a step that works on the branch or PR.
 function enter(plan: PlannedStep[], prev: StepState, i: number, now: number, effects: Effect[]): StepState {
   const step = plan[i]
-  const s: StepState = { ...prev, at: Math.min(i, plan.length - 1), started: true, since: now, deadline: undefined, paused: undefined, recheckAt: undefined, rechecks: undefined, news: undefined, waitUser: undefined, acting: undefined, watch: undefined, mergeWait: undefined, mergeBy: undefined, yourTurn: undefined, agent: undefined, fix: undefined, rereview: undefined, catchUp: undefined, caughtUp: undefined, goesOn: undefined }
+  const s: StepState = { ...prev, at: Math.min(i, plan.length - 1), started: true, since: now, deadline: undefined, paused: undefined, recheckAt: undefined, rechecks: undefined, news: undefined, waitUser: undefined, acting: undefined, cut: undefined, watch: undefined, mergeWait: undefined, mergeBy: undefined, yourTurn: undefined, agent: undefined, fix: undefined, rereview: undefined, catchUp: undefined, caughtUp: undefined, goesOn: undefined }
   if (!step) return effects.push({ kind: 'done' }), { ...s, done: true }
   if (!step.ends || (s.noChange && skippedByNoChange(step))) return i === plan.length - 1 ? (effects.push({ kind: 'done' }), { ...s, done: true }) : enter(plan, s, i + 1, now, effects)
   if (step.timeout) s.deadline = now + durationMs(step.timeout)
@@ -391,7 +404,7 @@ export function onEvent(plan: PlannedStep[], state: StepState, ev: StepEvent, no
     const merged = ev.pr === 'merged'
     const how = polling ? 'watch ended, closed as done' : merged ? 'its PR is merged on GitHub, closed as done' : 'closed as done (not merged)'
     effects.push({ kind: 'log', text: `${step.id}: ${how} by the user` }, { kind: 'done' })
-    return { state: { ...state, done: true, ...(merged ? {} : { markedDone: true as const }), noChange: undefined, acting: undefined, yourTurn: undefined, deadline: undefined, recheckAt: undefined, waitUser: undefined, paused: undefined, watch: undefined, agent: undefined }, effects }
+    return { state: { ...state, done: true, ...(merged ? {} : { markedDone: true as const }), noChange: undefined, acting: undefined, cut: undefined, yourTurn: undefined, deadline: undefined, recheckAt: undefined, waitUser: undefined, paused: undefined, watch: undefined, agent: undefined }, effects }
   }
   const fromHolder = (from: Holder) => from === step.holder
 
@@ -491,8 +504,8 @@ export function onEvent(plan: PlannedStep[], state: StepState, ev: StepEvent, no
       return refuse(`Unknown choice "${ev.choice}"`)
     }
     case 'user': {
-      // A failed action can be tried again by the user.
-      const retry = step.ends === 'action' && !state.acting && state.yourTurn?.reason === 'action'
+      // A failed action can be tried again by the user, one cut by its machine by the engine.
+      const retry = step.ends === 'action' && !state.acting && (state.yourTurn?.reason === 'action' || !!state.cut)
       if (step.ends !== 'user' && !retry) return refuse(`Step "${step.id}" does not wait for you`)
       if (state.acting) return refuse('Already checking')
       // A second Accept (another device, a stale sheet) goes through the merge queue like the first; a failed merge's retry still runs.
@@ -593,6 +606,11 @@ export function onEvent(plan: PlannedStep[], state: StepState, ev: StepEvent, no
       if (waitsToMerge(step) && state.approved && error && HOLDS_APPROVAL.test(error) && held < GOES_ON_MAX) {
         effects.push({ kind: 'log', text: `${step.id}: ${error}: no need to press again, it merges by itself on the user's approval once the PR is ready` })
         return { state: { ...state, proofs, acting: undefined, watch: undefined, goesOn: { why: error, at: now, n: held + 1 } }, effects }
+      }
+      // Cut by its machine: no one's turn, the engine runs it again once the machine answers (mechanic.ts).
+      if (error && machineLost(error) && retriedAlone(step) && (state.tries?.[step.id] ?? 0) < RETRY_TRIES) {
+        effects.push({ kind: 'log', text: `${step.id}: ${error}: tried again once its machine answers` })
+        return { state: { ...state, proofs, acting: undefined, cut: { error, at: now } }, effects }
       }
       // The step stays open; the badge says what went wrong. Its tries spent, a landing's kept press ends:
       // whatever fixes it later, a branch only the user may land on waits for a new one.

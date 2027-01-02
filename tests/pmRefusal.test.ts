@@ -86,6 +86,9 @@ it('says each block in one plain sentence, with only the buttons that can end it
   expect(blockSaid({ error: 'merge: 2 check(s) failed', fixable: false, pr: false })?.acts).toEqual(['retry'])
   // Nobody knows: a plain sentence, the raw text under Details, Try again only (nothing says it is the agent's).
   expect(blockSaid({ error: 'merge: exit code 1', fixable: true, pr: false })).toEqual({ say: expect.stringMatching(/^The step's action failed for a reason wherdr does not recognize: try again\./), detail: 'merge: exit code 1', acts: ['retry'] })
+  // Its machine lost during the call: the cause is named, never the agent's to fix.
+  const lost = 'lost the line to box during the call (unavailable: it may have happened there; check, then retry)'
+  expect(blockSaid({ error: lost, fixable: true, pr: false })).toEqual({ say: expect.stringContaining('lost the connection to it during the action'), detail: lost, acts: ['retry'] })
   // A model refusal: Continue with the same model.
   expect(blockSaid({ waiting: modelRefusal('x', 'codex'), fixable: true, pr: true })).toMatchObject({ detail: 'The agent refused model x (codex): start it again with another model.', acts: ['continue'] })
   expect(blockSaid({ waiting: 'Its agent asks a question', fixable: false, pr: false })).toBeUndefined()

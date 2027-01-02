@@ -21,7 +21,7 @@ import { NOTIFY_SETTLE_MS } from './env'
 import { HerdrError } from './herdr'
 import { CoreError } from './core'
 import { actionShell, takeUpdate } from './pmActions'
-import { actionRunning, prSeen, startAction } from './pmBoard'
+import { actionRunning, machineOffline, prSeen, startAction } from './pmBoard'
 import type { PmStore } from './pmStore'
 import type { Choices, Pane } from '../../shared/types'
 import { prNow, requiredChecks } from '../../shared/pm/board'
@@ -434,8 +434,7 @@ export async function startWorkerFor(deps: PmLaunchDeps, id: string, by = 'user'
 
 // The task's machine offline, or paused for its project: why it waits; undefined: up.
 async function machineDown(deps: PmLaunchDeps, task: Task, run: Run) {
-  const m = deps.machines().find(x => x.key === run.machine)
-  if (m && !m.local && m.status !== 'online') return MACHINE_OFFLINE
+  if (machineOffline(deps, run)) return MACHINE_OFFLINE
   const p = (await deps.store.projects()).find(x => x.key === task.project)
   return p && isPaused(p, run.machine) ? MACHINE_PAUSED : undefined
 }
@@ -612,6 +611,14 @@ async function followTask(deps: PmLaunchDeps, task: Task, projects: Project[], r
   const run = taskWorker(runs, task)
   if (!run) { await noteCannotFollow(store, task, 'it has no worker run'); return }
   const plan = taskPlan(t, task, p)
+  // Its step action was cut by its machine: nothing else is read, and it runs again once the machine answers a call.
+  if (task.step?.cut && task.state === 'working') {
+    if (machineOffline(deps, run)) return
+    const on = runOn(deps, run)
+    if (!await exec(deps, on, ':', [], undefined, 5).then(r => r.code === 0, () => false)) return
+    task = await noteCannotFollow(store, task)
+    return { facts: { task, plan, guards: taskGuards(t, task.type, hookGuards(task)), branch: run.branch, agentBusy: false, machineUp: true, now }, run, sh: actionShell(deps, on) }
+  }
   // Before the machine is reached: work handed to a worker on a machine gone offline says so.
   const handed = await noteHandedWork(deps, task, plan, run, now)
   if (!handed) return

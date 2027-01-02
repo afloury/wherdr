@@ -1,7 +1,7 @@
 // The board's data, and the user's button on a step that waits for them.
 import { boardColumns, cardOf, shownTexts, unseenMerge, type Board, type BoardMachine, type BoardProject, type Card } from '../../shared/pm/board'
 import { SUMMARY_VERSION, summaryCard, summaryProject, type BoardSummary, type SummaryCards } from '../../shared/pm/boardSummary'
-import { initialState, landsOnYes, onEvent, planSteps, reviewedCommit, reworkSince, staleStep, stepSeen, waitsToMerge, type PlannedStep, type StepEvent } from '../../shared/pm/steps'
+import { initialState, landsOnYes, onEvent, planSteps, retriedAlone, reviewedCommit, reworkSince, staleStep, stepSeen, waitForMachine, waitsToMerge, type PlannedStep, type StepEvent } from '../../shared/pm/steps'
 import { endsMerged, taskGuards, type ActionResult } from '../../shared/pm/actions'
 import type { MergeBy, Template } from '../../shared/pm/workflow'
 import { addShot, isImage, needsShots, POINTED_SHOTS, SEND_BACK_SHOTS, SEND_BACK_SHOTS_TEXT, SHOT_FILE_RE, SHOT_TOKEN_HEADER, SHOT_TYPES, shotUrl, type Shot } from '../../shared/pm/shots'
@@ -257,6 +257,12 @@ const messageOf = (p: Project | undefined, task: Task) => {
 // Done meanwhile (Mark done, its PR merged or not): only a pipeline watch's poll may still run then (onlyPolling); its result is dropped too.
 const endedMeanwhile = (t: Task | null, archived = false) => !!t && ((!archived && !!t.stopped) || !!t.archived || !!t.step?.done)
 
+// The run's machine is known to be offline.
+export function machineOffline(deps: Pick<CoreAdminDeps, 'machines'>, run: Pick<Run, 'machine'>) {
+  const m = deps.machines().find(x => x.key === run.machine)
+  return !!m && !m.local && m.status !== 'online'
+}
+
 // lost: its hold went past its limit; another run of the step may have ended it since.
 // held: its hold, lost once past its limit (another run of the step may have ended it since),
 // extended while the action waits out a GitHub rate limit (the mechanic and the sentinel leave it alone).
@@ -315,8 +321,14 @@ async function stepActionOf(deps: CoreAdminDeps & { store: PmStore }, task: Task
     if (cur.mergeWait) state = { ...state, watch: undefined, mergeWait: undefined, mergeBy: undefined }
     // The user merged on their host before a task it merges after was done: accepted, with a warning.
     const early = act.action.kind === 'git.verify-merged' ? mergeWaits(task, all) : []
+    const run = taskWorker(await store.runs(), task)
+    // Its machine is offline: nothing is tried, the engine runs it once the machine answers (pmMechanic.ts).
+    if (run && retriedAlone(step) && machineOffline(deps, run)) {
+      const held = { ...task, step: waitForMachine(state, act.step, act.attempt, Date.now()) }
+      return cur.cut ? store.saveTask(held) : store.logTask(held, 'engine', `${act.step}: its machine is offline: it runs once the machine answers`)
+    }
     await store.saveTask({ ...task, step: state }) // checking, before the action runs
-    const run = taskWorker(await store.runs(), task), actBy = approved || heldClick ? 'user' : by
+    const actBy = approved || heldClick ? 'user' : by
     let result: ActionResult = run
       ? await runAction({ store, sh: actionShell(deps, runOn(deps, run), actBy === 'user' ? 'user' : undefined), limited: (until, long) => limitedFor(store, held, task.id, until, long).catch(() => {}) }, {
           task, shown: shownTaskId(p ? [p] : [], task.id), ...messageOf(p, task), step: act.step, attempt: act.attempt, action: act.action, by: actBy, guards: taskGuards(t, task.type, hookGuards(task)), worktree: run.worktree, branch: run.branch,

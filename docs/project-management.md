@@ -2482,6 +2482,15 @@ the mechanical blocks itself and wakes it only when that fails:
   interrupted …: check whether the branch is on the remote, then Try again*,
   *The merge check was interrupted …: Try again*. One started again while it waits to try again (its
   30-minute hold ran out during the waits) joins the run under way;
+- **a push, a PR or a landing cut by its machine** (the connection lost during
+  the call, the machine offline, herdr-core not answering): the card says
+  *Waits for its machine: the step goes on by itself once it answers*, with
+  nothing in Tasks to review, no notification and no wake. wherdr runs the step again once the
+  machine answers; what went through before the cut (a branch pushed, a PR
+  open, a branch landed) ends it as done, with no second PR. Time offline uses
+  up no try. After 3 tries with the machine there, it is yours, and the card names the
+  lost connection. A merge, or a landing only you may do, is never run
+  again this way: it goes to you at once;
 - **a GitHub rate limit**: tried again after the wait GitHub states
   (Retry-After), else at the reset time of a spent quota, never sooner than
   1, 2, 4 then 8 minutes and at most an hour apart, as many tries as the
