@@ -185,8 +185,8 @@ with its members' tasks. It counts the coordinator, each running worker and revi
 started, and what a task left running in its worktree, each process once, read every minute. What
 you start by hand never counts, in a task's worktree either: a leftover is known by what it
 inherited from its agent ([Processes an agent leaves behind](project-management.md#processes-an-agent-leaves-behind)). An
-offline machine is left out: *offline* stands under the figure, or alone, its name in the figure's
-tooltip. *–*: the figure could not be read for 3 minutes. Tap the figure for one line per agent: the
+unreadable machine is left out: *partial* appears below the available readings. A dash (*–*) means
+nothing can be read. A failed reading expires after 3 minutes. Tap the figure or dash for one line per agent: the
 coordinator, then each task's worker, reviewer and what it left running, with its machine. What an
 agent started that now runs on its own elsewhere (a shared build daemon) is listed apart, outside
 the total.

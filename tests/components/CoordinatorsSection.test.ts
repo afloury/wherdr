@@ -607,8 +607,9 @@ it('shows the memory of each coordinator and its tasks only with the setting on'
     coordinatorUsage.value = true
     await nextTick()
     const figures = w.findAll('[data-testid="coordinator-usage"]')
-    expect(figures.map(f => f.findAll('span').map(s => s.text()))).toEqual([['2.5 GB'], ['1.6 GB', 'offline'], ['offline'], ['–']])
-    expect(label(figures[1]!)).toMatch(/: 1\.6 GB, laptop offline$/)
+    expect(figures.map(f => f.findAll('span').map(s => s.text()))).toEqual([['2.5 GB'], ['1.6 GB', 'partial'], ['–'], ['–']])
+    expect(label(figures[1]!)).toMatch(/: 1\.6 GB, partial$/)
+    expect(label(figures[2]!)).toMatch(/: no readings$/)
     // A tap lists the agents, and opens no conversation.
     await figures[0]!.trigger('click')
     await vi.waitFor(() => expect(document.querySelectorAll('[data-testid="usage-line"]')).toHaveLength(3))
