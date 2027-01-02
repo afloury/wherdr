@@ -39,6 +39,10 @@ done
 [ "$incomplete" = no ] || printf 'incomplete '
 gh api --hostname github.com "repos/$project/commits/$oid/pulls?per_page=100" --jq '[.[] | select(.merged_at != null and .state == "closed") | .head.sha]'`
 
+// Nothing at this path, not even a broken link. An unreadable parent is no proof.
+const GONE = String.raw`exec node -e '
+if (!require("node:fs").lstatSync(process.argv[1], {throwIfNoEntry:false})) console.log("gone")' -- "$1"`
+
 async function proof(ctx: CleanupContext, tree: Checkout, oid: string, branches: string[], previous?: string) {
   const protectedRefs = branches.map(b => `refs/heads/${b}`)
   const refs = new Set(protectedRefs)
@@ -97,6 +101,9 @@ export async function removeCheckout(ctx: CleanupContext, tree: Checkout, branch
   try {
     if (!path.startsWith('/') || !repo.startsWith('/') || path === repo || !/^\d+:\d+:\d+:\d+$/.test(identity) || workspace === '') return keep(unknown)
     if (!await ctx.canApply()) return keep('Cleanup no longer authorised')
+    const gone = await ctx.exec(GONE, [path])
+    if (gone.code !== 0 || gone.err) return keep(unknown)
+    if (gone.out.trim() === 'gone') return { kind: 'checkout', name, status: 'cleared', reason: 'Checkout already removed' }
     const busy = await activity()
     if (busy) return keep(busy)
     const initial = await files()
