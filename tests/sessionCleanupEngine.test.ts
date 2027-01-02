@@ -1,8 +1,13 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { removeCheckout } from '../server/utils/sessionCleanup/checkouts'
 import { createSessionCleanup, type MachineCleanup } from '../server/utils/sessionCleanup/engine'
+import { harnessFiles } from '../server/utils/sessionCleanup/harness'
+import { JOURNAL } from '../server/utils/sessionCleanup/journal'
 import { endRefusal, mayResume, type Evidence } from '../server/utils/sessionCleanup/lifecycle'
 import type { Observation } from '../server/utils/sessionCleanup/records'
 import type { Run, Task } from '../shared/pm/run'
@@ -84,6 +89,44 @@ describe('session exit receipts', () => {
     await f.observe(next)
     expect(next.view().kept).toEqual([])
     expect(f.mark).toHaveBeenCalledWith(f.row.owner, 'clear', f.row.trees[0])
+  })
+  it('drops a manually removed checkout from Kept on retry without a resume notice', async () => {
+    const f = fixture(); f.enable()
+    const { owner } = f.row
+    owner.id = randomUUID()
+    const tree = f.row.trees[0]!
+    Object.assign(tree, { id: randomUUID(), owner: owner.id, repo: join(dir, 'repo'), path: join(dir, 'side') })
+    mkdirSync(tree.path)
+    const cwd = join(dir, '.cache/wherdr/session-cleanup')
+    const folder = join(cwd, 'owners', owner.id)
+    mkdirSync(folder, { recursive: true, mode: 0o700 })
+    writeFileSync(join(cwd, 'enabled'), owner.generation, { mode: 0o600 })
+    writeFileSync(join(cwd, 'journal.cjs'), JOURNAL)
+    writeFileSync(join(cwd, 'owners.mjs'), harnessFiles['owners.mjs']!)
+    writeFileSync(join(folder, 'owner.json'), JSON.stringify(owner), { mode: 0o600 })
+    writeFileSync(join(folder, `tree-${tree.id}.json`), JSON.stringify(tree), { mode: 0o600 })
+    f.row.tempsDone = true
+    writeFileSync(join(folder, 'temps'), owner.id, { mode: 0o600 })
+    const options = { cwd, env: { HOME: dir, PATH: process.env.PATH }, encoding: 'utf8' } as const
+    f.machine.mark = async (owner, action, tree) => {
+      execFileSync(process.execPath, ['journal.cjs', owner.generation, action, owner.id, tree?.id ?? ''], options)
+    }
+    f.machine.context = () => ({
+      exec: async (script, args) => ({ code: 0, out: execFileSync('/bin/sh', ['-c', script, 'sh', ...args], options), err: '' }),
+      inUse: async () => 'In use',
+    })
+    f.machine.checkout = (ctx, tree) => removeCheckout(ctx, tree, ['main'])
+    await f.observe()
+    expect(f.engine.view().kept).toEqual([{ machine: '', name: 'repo/side', reason: 'In use' }])
+
+    rmSync(tree.path, { recursive: true })
+    f.retry()
+    await f.observe()
+    expect(f.engine.view().kept).toEqual([])
+    expect(existsSync(join(folder, `tree-${tree.id}.json`))).toBe(false)
+    expect.soft(existsSync(join(folder, `cleared-${tree.id}.json`))).toBe(false)
+    const resume = `import { notices } from './owners.mjs'; notices(JSON.parse(process.argv[1]), console.log)`
+    expect(execFileSync(process.execPath, ['--input-type=module', '-e', resume, JSON.stringify({ ...owner, id: randomUUID() })], options)).toBe('')
   })
   it('retries private scratch and processes without showing them alongside kept checkouts', async () => {
     const f = fixture(); f.enable()

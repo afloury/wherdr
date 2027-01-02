@@ -103,7 +103,7 @@ export async function removeCheckout(ctx: CleanupContext, tree: Checkout, branch
     if (!await ctx.canApply()) return keep('Cleanup no longer authorised')
     const gone = await ctx.exec(GONE, [path])
     if (gone.code !== 0 || gone.err) return keep(unknown)
-    if (gone.out.trim() === 'gone') return { kind: 'checkout', name, status: 'cleared', reason: 'Checkout already removed' }
+    if (gone.out.trim() === 'gone') return { kind: 'checkout', name, status: 'gone', reason: 'Checkout already removed' }
     const busy = await activity()
     if (busy) return keep(busy)
     const initial = await files()

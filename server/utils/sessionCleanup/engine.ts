@@ -132,8 +132,8 @@ export function createSessionCleanup(file: string, now = Date.now): CleanupEngin
           continue
         }
         const result = await machine.checkout(ctx, tree)
-        if (result.status === 'cleared') await machine.mark(owner, 'clear', tree)
-        else items.push({ machine: key, name: result.name, reason: result.reason })
+        if (result.status === 'kept') items.push({ machine: key, name: result.name, reason: result.reason })
+        else await machine.mark(owner, result.status === 'gone' ? 'forget' : 'clear', tree)
       }
       tree = undefined
       if (!retryOwner && !items.length && !row.alive) await machine.mark(owner, 'done')

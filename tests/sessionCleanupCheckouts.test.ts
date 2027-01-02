@@ -140,7 +140,7 @@ describe('session cleanup of owned checkouts', () => {
     const { repo, tree, git, main, remove } = fixture()
     if (tool === 'Git') git(repo, 'worktree', 'remove', tree)
     else rmSync(tree, { recursive: true })
-    expect(await remove()).toMatchObject({ status: 'cleared' })
+    expect(await remove()).toMatchObject({ status: 'gone' })
     expect(git(repo, 'rev-parse', 'topic')).toBe(main)
   })
 
@@ -148,7 +148,7 @@ describe('session cleanup of owned checkouts', () => {
     const { tree, receipt, remove } = fixture()
     receipt.workspace = 'ws-1'
     rmSync(tree, { recursive: true })
-    expect(await remove()).toMatchObject({ status: 'cleared' })
+    expect(await remove()).toMatchObject({ status: 'gone' })
   })
 
   it('keeps a checkout whose path is now a broken link, or whose machine cannot answer', async () => {

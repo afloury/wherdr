@@ -127,9 +127,12 @@ function session(name) {
     trees = []
     unreadable = true
   }
-  if (action === 'clear') {
+  if (action === 'clear' || action === 'forget') {
     check(trees.some(t => t.id === tree))
-    fs.renameSync(dir+'/tree-'+tree+'.json',dir+'/cleared-'+tree+'.json')
+    const path = dir+'/tree-'+tree+'.json'
+    // Only a removal by wherdr should leave a notice for the next session.
+    if (action === 'forget') fs.unlinkSync(path)
+    else fs.renameSync(path,dir+'/cleared-'+tree+'.json')
   } else if (action === 'done') {
     check(!trees.length && files.includes('temps'))
     finish(dir, name, files, done)
@@ -163,5 +166,5 @@ exec node journal.cjs "$@"`
 export interface Journal { home: string, rows: Observation[] }
 export interface RemoteJournal {
   read: () => Promise<Journal>
-  mark: (owner: Owner, action: 'clear' | 'temps' | 'done', tree?: Checkout) => Promise<void>
+  mark: (owner: Owner, action: 'clear' | 'forget' | 'temps' | 'done', tree?: Checkout) => Promise<void>
 }
