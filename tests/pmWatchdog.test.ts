@@ -119,6 +119,46 @@ describe('released agents start again', () => {
     else expect(t.stall?.cause).toMatch(/^idle:/)
   })
 
+  // Idle long enough to be nudged, or nudged long enough ago to be restarted: what the user does while it is sent stays.
+  it.each([['terminal.send', 'nudged the worker'], ['terminal.kill', undefined]] as const)('a Stop and a new title given during a stall\'s %s are kept', async (method, line) => {
+    const { store, deps, starts } = await setup()
+    const now = Date.now(), since = now - 20 * 60_000
+    const stalls = method === 'terminal.kill' ? { [`idle:1:${since}`]: { since, nudged: since } } : undefined
+    await store.updateTask('WH-1', t => ({ ...t, idle: since, stalls, step: { ...t.step!, since, told: since } }))
+    let sent = 0
+    const call = async (m: string, p: Record<string, unknown>) => {
+      if (m === method && !sent++) await store.updateTask('WH-1', t => ({ ...t, title: 'New title', state: 'waiting', stopped: { by: 'user', at: now } }), { by: 'user', text: 'stopped' })
+      if (m === 'terminal.get') return { state: 'running', status: { state: 'idle' } }
+      return (deps.call as (m: string, p: unknown) => Promise<unknown>)(m, p)
+    }
+    await mechanicTick({ ...deps, call } as unknown as PmLaunchDeps, now)
+    const t = (await store.task('WH-1'))!
+    expect(sent).toBe(1)
+    expect(t).toMatchObject({ title: 'New title', state: 'waiting', stopped: { by: 'user', at: now }, step: { told: since } })
+    expect(t.log!.slice(t.log!.findIndex(l => l.text === 'stopped') + 1).map(l => l.text)).toEqual(line ? [line] : [])
+    expect(starts()).toBe(1)
+  })
+
+  it.each(['title', 'stop'] as const)('work handed to the worker: a %s given while its terminal is read is kept', async (kind) => {
+    const { store, deps } = await setup()
+    await store.updateTask('WH-1', t => ({ ...t, step: { ...t.step!, told: t.step!.since, agent: { kind: 'catch-up', head: 'abc', since: 1, waits: 'No room' } } }))
+    let following = false, wrote = false
+    const call = async (m: string, p: Record<string, unknown>) => {
+      if (m === 'terminal.get' && following && !wrote) {
+        wrote = true
+        await store.updateTask('WH-1', t => (kind === 'title' ? { ...t, title: 'New title' } : { ...t, state: 'waiting', stopped: { by: 'user', at: 5 } }))
+      }
+      return (deps.call as (m: string, p: unknown) => Promise<unknown>)(m, p)
+    }
+    await mechanicTick({ ...deps, call } as unknown as PmLaunchDeps, Date.now(), (what) => { following = what === 'the tasks\' moves' })
+    const t = (await store.task('WH-1'))!
+    expect(wrote).toBe(true)
+    if (kind === 'title') expect(t.title).toBe('New title')
+    else expect(t.stopped).toEqual({ by: 'user', at: 5 })
+    // Stopped: its step is left as it was.
+    expect(t.step!.agent!.waits).toBe(kind === 'title' ? undefined : 'No room')
+  })
+
   // The workflow is saved, or the worker replaced, while the mechanic reads the worker's terminal,
   // or the worker replaced just after it read the runs (its new one missing there, or without a terminal yet).
   it.each(['workflow', 'run', 'run, missing in the runs read before,', 'run, starting in the runs read before,'] as const)('a timeout stays when the task\'s %s changes while its terminal is read, and goes at the next pass with its own time limit', async (change) => {

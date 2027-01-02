@@ -52,6 +52,8 @@ const pushNotify: Notify = (task, n, shown, again) => pushSend({
   tag: `pm-needs-human-${task.id}`, url: `/#/board?task=${encodeURIComponent(task.id)}`,
 })
 
+const isOver = (t: Task) => !!(t.step?.done || t.stopped || t.archived || !needsHumanOpen(t))
+
 // The pushes due: noted on the task before sending, so a failure never repeats one.
 // Whether it went is noted too: its agent's finish and the grouped push give way to it only then.
 // One that is done, stopped or archived, or whose step moved on, is over.
@@ -61,9 +63,10 @@ export async function needsHumanTick(store: PmStore, now = Date.now(), notify: N
     const n = task.needsHuman
     if (!n) continue
     // Written on the task as it is now, while its ask is still this one: the engine may have recorded a report meanwhile.
+    // Its pushes too: two passes at once (the timer, a worker's report) never both send the same one.
     const note = (needsHuman: Task['needsHuman'], text?: string) =>
-      store.updateTask(task.id, t => (t.needsHuman?.at === n.at ? { ...t, needsHuman } : null), text ? { by: 'engine', text } : undefined)
-    if (task.step?.done || task.stopped || task.archived || !needsHumanOpen(task)) { await note(undefined, `needs a person: over (${n.kind})`); continue }
+      store.updateTask(task.id, t => (t.needsHuman?.at === n.at && t.needsHuman.pushed === n.pushed && isOver(t) === !needsHuman ? { ...t, needsHuman } : null), text ? { by: 'engine', text } : undefined)
+    if (isOver(task)) { await note(undefined, `needs a person: over (${n.kind})`); continue }
     // Its finish gives way for the turn that said it, never a later one (also after a restart).
     if (n.told) handedOver(task.id, n.at)
     if (!needsHumanDue(n, now)) continue
