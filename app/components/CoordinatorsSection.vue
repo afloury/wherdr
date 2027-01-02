@@ -11,8 +11,8 @@
 // its tab group: its members' tasks working and waiting for the user, and their
 // key badges (a small square on one with a task waiting), which a tap expands into
 // the list (one tap opens a member's board), each member with its own counts.
-// Every row, stopped or not started too, says at its end how many of its tasks need the user ("2 need you").
-// That link leads to the waiting task (openWaiting).
+// Every row, stopped or not started too, says how many tasks need the user or are on hold.
+// Only "2 need you" links to the waiting tasks (openWaiting).
 // Each row is one line (#1174): its state square, key badge and name, then a
 // play icon while stopped or not started (no chevron: the whole card opens it,
 // WHR-755); its agent and state are in its tooltip.
@@ -44,7 +44,7 @@ const sorted = computed(() => {
 // Its state for coordinatorActive: its agent's, and its project's task counts (a workspace's: its members' too).
 const rowState = (c: CoordinatorView) => {
   const p = coordinatorPane(c), w = countsOf(c), n = w ? liveCounts(w, taskAgentWorking) : undefined
-  return { status: p && !paneOfflineLabel(p) ? statusKey(p) : undefined, working: n?.working, waiting: n?.waiting.length }
+  return { status: p && !paneOfflineLabel(p) ? statusKey(p) : undefined, working: n?.working, waiting: n?.waiting.length, held: n?.held }
 }
 // Its chips: active rows only, a live task agent making it active at once (a workspace's: its members' tasks too).
 const livePanes = computed(() => (herdrState.value?.panes ?? []).filter(p => !paneStale(p)))
@@ -59,7 +59,7 @@ const chipsOf = (c: CoordinatorView) => (c.main ? [] : coordinatorChips(rowState
 const SHOW: Record<CoordinatorShow, { label: string, tip: string, none?: string }> = {
   all: { label: tl('All'), tip: tl('Every coordinator, stopped ones too') },
   active: { label: tl('Active'), tip: tl('Coordinators that are running, even if idle'), none: tl('No active coordinators') },
-  working: { label: tl('Working'), tip: tl('A coordinator at work or waiting for you, or with a task working or waiting for you'), none: tl('No coordinators working') },
+  working: { label: tl('Working'), tip: tl('A coordinator at work or waiting for you, or with a task working, waiting for you or on hold'), none: tl('No coordinators working') },
 }
 const showItems = computed(() => (Object.keys(SHOW) as CoordinatorShow[]).map(s => ({
   label: SHOW[s].label, tip: SHOW[s].tip, type: 'checkbox' as const, checked: coordinatorsShow.value === s, onUpdateChecked: () => { coordinatorsShow.value = s },
@@ -302,7 +302,7 @@ onUnmounted(() => clearInterval(timer))
           <small v-if="notice(c)" class="coord-notice" data-testid="coordinator-notice">{{ notice(c) }}</small>
         </button>
         </UContextMenu>
-        <WorkspaceCounts v-if="countsOf(c) && renaming !== c.project" :counts="countsOf(c)!" only="waiting" class="coord-needs" @open="ids => openWaiting(ids, c.project, !c.workspace)" />
+        <WorkspaceCounts v-if="countsOf(c) && renaming !== c.project" :counts="countsOf(c)!" only="summary" class="coord-needs" @open="ids => openWaiting(ids, c.project, !c.workspace)" />
         </div>
         <template v-if="c.workspace && hasStrip(c)">
           <div class="ws-strip">
@@ -404,7 +404,7 @@ onUnmounted(() => clearInterval(timer))
 .coord-line > .coord-row { flex: 1; min-width: 0; }
 /* As tall as the row, and clipping: "n need you"'s hit area stays in its own box, never over the
    row's button beside it nor above the card. */
-.coord-needs { flex: none; align-self: stretch; display: flex; align-items: center; overflow: hidden; padding: 0 10px 0 6px; }
+.coord-needs, .ws-member-counts { flex: none; max-width: 55%; align-self: stretch; display: flex; flex-wrap: wrap; align-content: center; align-items: center; justify-content: flex-end; overflow: hidden; padding: 0 10px 0 6px; }
 .dragging .coord-item { transition: transform .15s; }
 .coord-item.moving { z-index: 3; transition: none; box-shadow: 0 4px 12px rgb(0 0 0 / .25); }
 .coord-grip { position: absolute; z-index: 1; left: 0; top: 0; bottom: 0; width: 22px; border: 0; background: var(--surface-2); color: var(--dim); cursor: grab; opacity: 0; touch-action: none; }
@@ -436,7 +436,6 @@ onUnmounted(() => clearInterval(timer))
 .ws-member-list { margin: 0; padding: 0 0 4px; list-style: none; }
 .ws-member-row { display: flex; align-items: center; }
 @media (hover: hover) { .ws-member-row:hover { background: var(--surface); } }
-.ws-member-counts { flex: none; padding-right: 10px; }
 .ws-member { display: flex; flex: 1; align-items: center; gap: var(--badge-gap); min-width: 0; min-height: 40px; padding: 4px 12px 4px 30px; color: var(--text-2); font-size: 13px; }
 .ws-member > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ws-member:hover { color: var(--text); }
