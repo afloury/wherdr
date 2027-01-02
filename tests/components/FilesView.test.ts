@@ -67,6 +67,7 @@ registerEndpoint('/api/files/read', async (event) => {
   reads.push(q)
   // A path written in the conversation comes back absolute.
   const path = String(q.path).replace(/^~(?=\/)/, '/home/user')
+  if (path === '../../tasks/demo/manual.pdf') return { path: '/home/user/tasks/demo/manual.pdf', size: 100, kind: 'pdf', truncated: false }
   if (path.endsWith('.pdf')) return { path, size: 11_000_000, kind: 'pdf', truncated: false }
   if (path.endsWith('.png')) return { path, size: 68, kind: 'image', dataUrl: PNG, truncated: false }
   if (path.endsWith('.zip')) return { path, size: 40, kind: 'binary', truncated: false }
@@ -96,6 +97,15 @@ async function mountTree() {
 describe('FilesView', () => {
   beforeEach(() => { localStorage.clear(); hold = null })
   afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
+
+  it('keeps a relative message PDF on the conversation machine when opening the stream', async () => {
+    const file = '../../tasks/demo/manual.pdf'
+    const w = await mountSuspended(FilesView, { props: { paneId: 'w1:p1', file, messageFile: 'old.jsonl' } })
+    await flushPromises()
+    const url = new URL(w.get('.files-pdf').attributes('data-src')!, 'https://example.org')
+    expect(Object.fromEntries(url.searchParams)).toEqual({ pane: 'w1:p1', path: file, from: 'message', file: 'old.jsonl', inline: '1' })
+    w.unmount()
+  })
 
   it('expands a folder in the tree, shows a file clicked with line numbers, and goes back through the breadcrumb', async () => {
     const w = await mountTree()

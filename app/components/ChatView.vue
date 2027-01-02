@@ -1102,11 +1102,11 @@ const blocks = computed<Block[]>((old) => {
     } else if (it.role === 'assistant') {
       lastReply = it.text
       const time = it.ts ? fmtTime(it.ts) : null
-      lastReplyBlock = lazyHtml({ k: 'assistant' as const, key, id: replyId(it), rid: messageId(it), text: it.text, time, ts: it.ts || null, endsTurn: false, ...(it.ts ? { ms: new Date(it.ts).getTime() } : {}) }, () => withQuestions(md(it.text), { reply: t('Reply'), quoted: t('Quoted'), discuss: t('Discuss'), yes: t('Yes'), no: t('No'), okAll: t('OK to all'), decisions: t('Decisions') }))
+      lastReplyBlock = lazyHtml({ k: 'assistant' as const, key, id: replyId(it), rid: messageId(it), text: it.text, time, ts: it.ts || null, endsTurn: false, ...(it.ts ? { ms: new Date(it.ts).getTime() } : {}) }, () => withQuestions(md(it.text, { message: true }), { reply: t('Reply'), quoted: t('Quoted'), discuss: t('Discuss'), yes: t('Yes'), no: t('No'), okAll: t('OK to all'), decisions: t('Decisions') }))
       out.push(lastReplyBlock)
       replies.push({ key, time, text: it.text, rid: lastReplyBlock.rid })
     } else if (it.role === 'thinking') {
-      out.push(lazyHtml({ k: 'thinking' as const, key, id: replyId(it), text: it.text, ms: it.ms }, () => md(it.text)))
+      out.push(lazyHtml({ k: 'thinking' as const, key, id: replyId(it), text: it.text, ms: it.ms }, () => md(it.text, { message: true })))
     } else if (it.role === 'job' && it.job) {
       out.push({ k: 'job', key, id: it.job.id, tool: it.job.tool, out: it.job.out, ms: it.ms, error: Boolean(it.error) })
     } else if (it.role === 'bash') {
@@ -1118,12 +1118,12 @@ const blocks = computed<Block[]>((old) => {
       const [label, icon] = NOTICE[AGENT_MESSAGE]!, { name, role } = senderOf(it)
       const { text, srcs, files } = userMessageParts(it.text, itemImageSrcs(it))
       const time = it.ts ? fmtTime(it.ts) : null, rid = messageId(it)
-      out.push(lazyHtml({ k: 'notice' as const, key, label: t(label), icon, text, folds: true, long: false, time, rid, from: role ? `${name} ${t(role)}` : name, srcs, files, ts: it.ts, ...msOf(it) }, () => md(showWrappers(text))))
+      out.push(lazyHtml({ k: 'notice' as const, key, label: t(label), icon, text, folds: true, long: false, time, rid, from: role ? `${name} ${t(role)}` : name, srcs, files, ts: it.ts, ...msOf(it) }, () => md(showWrappers(text), { message: true })))
       replies.push({ key, time, text, rid })
     } else if (it.role === 'notice') {
       const [label, icon] = NOTICE[it.name || ''] || [it.name || 'Note', 'i-lucide-info']
       // A scheduled prompt starts folded: it is not what the user wrote.
-      out.push(lazyHtml({ k: 'notice' as const, key, label: t(label), icon, text: it.text, folds: FOLDING_NOTICES.has(it.name || ''), scheduled: it.name === 'scheduled', long: it.name === 'scheduled' || it.text.split('\n').length > SHELL_LINES || it.text.length > 1200, ...msOf(it) }, () => md(it.text)))
+      out.push(lazyHtml({ k: 'notice' as const, key, label: t(label), icon, text: it.text, folds: FOLDING_NOTICES.has(it.name || ''), scheduled: it.name === 'scheduled', long: it.name === 'scheduled' || it.text.split('\n').length > SHELL_LINES || it.text.length > 1200, ...msOf(it) }, () => md(it.text, { message: true })))
     } else if (it.role === 'system' && it.name === 'recap') {
       out.push(lazyHtml({ k: 'recap' as const, key, text: it.text }, () => md(it.text, { inline: true })))
     } else {
@@ -1545,6 +1545,12 @@ function onListClick(e: MouseEvent) {
   if (all) { e.preventDefault(); okAll(refOf(all), click); return }
   const question = target.closest?.('.q-reply, .q-point, .q-tquote') as HTMLElement | null
   if (question) { e.preventDefault(); quote(refOf(question)); return }
+  const link = target.closest?.<HTMLElement>('.md-body a[data-message-href]')
+  if (link?.dataset.messageHref && !target.closest('img[src]')) {
+    e.preventDefault()
+    previewFile(link.dataset.messageHref, chat.value.file)
+    return
+  }
   const pathEl = target.closest?.('.md-body .md-path') as HTMLElement | null
   if (pathEl) { e.preventDefault(); openPathMenu(pathEl); return }
   const cmdEl = target.closest?.('.md-body .md-cmd') as HTMLElement | null
@@ -1760,11 +1766,11 @@ function openPathMenu(el: HTMLElement, path?: string) {
   const p = path || el.dataset.path || (el.textContent || '').trim()
   if (p) openCodeMenu(el, pathMenuItems(p), fileName(p))
 }
-const filePeek = reactive({ open: false, path: '', name: '' })
+const filePeek = reactive({ open: false, path: '', name: '', messageFile: undefined as string | null | undefined })
 // Where the file's folder · size and controls go: under the window's title.
 const filePeekHead = `file-head-${useId()}`
-function previewFile(p: string) {
-  Object.assign(filePeek, { open: true, path: p, name: '' })
+function previewFile(p: string, messageFile?: string | null) {
+  Object.assign(filePeek, { open: true, path: p, name: '', messageFile })
 }
 async function downloadFile(p: string) {
   try { await saveFile(`/api/files/download?pane=${encodeURIComponent(props.pane.id)}&path=${encodeURIComponent(p)}&from=chat`, fileName(stripPosition(p))) }
@@ -2373,7 +2379,7 @@ defineExpose({ scrollToEnd, reload: () => setTimeout(loadChat, 400), focusSearch
                   :ui="aiUi(`msg msg-ai tw-${agent || 'agent'}${canRun ? ' can-run' : ''}`)"
                 >
                   <template #content>
-                    <ChatMarkdown :html="b.html" :typing="typingAt(b.id)" :runs="runButtons" :check="hasTaskList(b) ? { pane: paneId, key: b.rid, at: b.ms ?? 0 } : undefined" @done="typingDone(b.id)" />
+                    <ChatMarkdown :pane="chat.held ? undefined : paneId" :transcript="chat.file" :html="b.html" :typing="typingAt(b.id)" :runs="runButtons" :check="hasTaskList(b) ? { pane: paneId, key: b.rid, at: b.ms ?? 0 } : undefined" @done="typingDone(b.id)" />
                   </template>
                 </UChatMessage>
                 <div v-if="!b.endsTurn && (b.ts || !readOnly || readAloudEngine !== 'off')" class="msg-actions">
@@ -2387,7 +2393,7 @@ defineExpose({ scrollToEnd, reload: () => setTimeout(loadChat, 400), focusSearch
               <UChatReasoning v-else-if="b.k === 'thinking'" class="omp-thinking" :text="b.text"
                 :streaming="thoughtTyping(b.id) !== null" :duration="b.ms === undefined ? undefined : Math.max(1, Math.round(b.ms / 1000))"
                 :auto-close-delay="450" :ui="THINKING_UI">
-                <ChatMarkdown class="md" :html="b.html" :typing="thoughtTyping(b.id)" :speed="reducedMotion ? 'off' : 'fast'" :cipher="false" @done="thoughtDone(b.id)" />
+                <ChatMarkdown class="md" :pane="chat.held ? undefined : paneId" :transcript="chat.file" :html="b.html" :typing="thoughtTyping(b.id)" :speed="reducedMotion ? 'off' : 'fast'" :cipher="false" @done="thoughtDone(b.id)" />
               </UChatReasoning>
 
               <div v-else-if="b.k === 'job'" class="omp-job" :class="{ err: b.error, open: isOpen(b.key) }">
@@ -2440,14 +2446,14 @@ defineExpose({ scrollToEnd, reload: () => setTimeout(loadChat, 400), focusSearch
                   </button>
                 </div>
                 <template v-if="noticeShown(b)">
-                  <ChatMarkdown v-if="b.text" class="msg-notice-body md" :html="b.html" :typing="null" />
+                  <ChatMarkdown v-if="b.text" class="msg-notice-body md" :pane="chat.held ? undefined : paneId" :transcript="chat.file" :html="b.html" :typing="null" />
                   <MsgAttachments v-if="b.from" :srcs="b.srcs!" :files="b.files!" text="" :offline="readOnly" @file="openPathMenu" />
                   <div v-if="b.from" class="msg-actions"><MsgCopyReply :copy-label="t('Copy message')" :reply="!readOnly" @reply="replyTo(b.key)" @copy="copyText(b.text)" /></div>
                 </template>
               </div>
               <div v-else-if="b.k === 'notice'" class="msg-notice" :class="{ long: b.long, open: isOpen(b.key), scheduled: b.scheduled }" :data-hit-key="b.from ? b.key : undefined">
                 <div class="msg-notice-head"><UIcon :name="b.icon" /><span>{{ b.label }}</span><span v-if="b.from" class="msg-notice-from" :title="b.from">{{ b.from }}</span><MsgStamp v-if="b.ts" :ts="b.ts" /></div>
-                <ChatMarkdown v-if="b.text || !b.from" class="msg-notice-body md" :html="b.html" :typing="null" />
+                <ChatMarkdown v-if="b.text || !b.from" class="msg-notice-body md" :pane="chat.held ? undefined : paneId" :transcript="chat.file" :html="b.html" :typing="null" />
                 <MsgAttachments v-if="b.from" :srcs="b.srcs!" :files="b.files!" text="" :offline="readOnly" @file="openPathMenu" />
                 <div v-if="b.from" class="msg-actions"><MsgCopyReply :copy-label="t('Copy message')" :reply="!readOnly" @reply="replyTo(b.key)" @copy="copyText(b.text)" /></div>
                 <button v-if="b.long" type="button" class="msg-shell-more" :aria-expanded="isOpen(b.key)" @click="setOpen(b.key, !isOpen(b.key))">
@@ -2552,7 +2558,7 @@ defineExpose({ scrollToEnd, reload: () => setTimeout(loadChat, 400), focusSearch
     <BackgroundJobsSheet v-if="pane.agent === 'claude'" v-model:open="jobsOpen" :pane-id="pane.id" />
     <AppSheet v-model:open="filePeek.open" :title="filePeek.name || fileName(stripPosition(filePeek.path))" wide full screen>
       <template #sub><div :id="filePeekHead" /></template>
-      <FilesView v-if="filePeek.open" :key="filePeek.path" :pane-id="paneId" :file="filePeek.path" :head="filePeekHead" @name="filePeek.name = $event" />
+      <FilesView v-if="filePeek.open" :key="filePeek.path" :pane-id="paneId" :file="filePeek.path" :message-file="filePeek.messageFile" :head="filePeekHead" @name="filePeek.name = $event" />
     </AppSheet>
   </div>
 </template>

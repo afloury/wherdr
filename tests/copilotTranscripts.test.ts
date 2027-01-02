@@ -1,10 +1,12 @@
-import { appendFileSync, copyFileSync, cpSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
+import { appendFileSync, copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { execFile } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterAll, expect, it } from 'vitest'
 import type { ChatResponse } from '../shared/types'
 import { type ShellExec, createShellFs } from '../server/utils/fsx'
+import { readWrittenPreview } from '../server/utils/files'
+import type { Machine } from '../server/utils/machines'
 import { createCopilotTranscripts } from '../server/utils/copilotTranscripts'
 import { createTranscripts } from '../server/utils/transcripts'
 
@@ -95,18 +97,40 @@ it('checks the read prefix when a whole-second mtime cannot tell a rewrite', asy
   expect((await reader.chat(loc, { since: (await reader.chat(loc)).token })).unchanged).toBe(true)
 })
 
-it('opens the session a Copilot pane of another machine reported', async () => {
-  cpSync(STATES, path.join(home, '.copilot/session-state'), { recursive: true })
+it('opens a reported Copilot session and resolves links from the foreground folder, never the terminal start folder', async () => {
+  const states = path.join(home, '.copilot/session-state')
+  cpSync(STATES, states, { recursive: true })
+  const start = mkdtempSync(path.join(home, 'start-'))
+  const project = mkdtempSync(path.join(home, 'project-'))
+  writeFileSync(path.join(start, 'README.md'), 'Terminal')
+  writeFileSync(path.join(project, 'README.md'), 'Project')
   const exec: ShellExec = (script, args = [], opts = {}) => new Promise(resolve => {
     const child = execFile('sh', ['-c', script, 'sh', ...args], { encoding: 'buffer', maxBuffer: 64 * 1024 * 1024 }, (err, stdout, stderr) =>
       resolve({ code: err ? Number((err as { code?: number }).code ?? 1) : 0, stdout, stderr: stderr.toString() }))
     child.stdin!.end(opts.input)
   })
-  const herdr = async () => ({ process_info: { foreground_processes: [{ pid: 42, name: 'copilot', argv: ['copilot'], cwd: '/work/project' }] } })
-  const reader = createTranscripts({ home, herdr, fs: createShellFs(exec, { statTtlMs: 0 }) })
-  const pane = { id: 'p1', agent: 'copilot', cwd: '/work/project', agentSession: ID }
+  const machine = { home, exec } as Machine
+  const forFolder = (cwd: string | null) => createTranscripts({
+    home, fs: createShellFs(exec, { statTtlMs: 0 }),
+    herdr: async () => ({ process_info: { foreground_processes: [{ pid: 42, name: 'copilot', argv: ['copilot'], cwd }] } })
+  })
+  const reader = forFolder(project)
+  const pane = { id: 'p1', agent: 'copilot', cwd: start, agentSession: ID }
   const r = await reader.chat(pane)
   expect(r.available).toBe(true)
   expect(texts(r).at(-1)).toBe('assistant:The project holds README.md and src.')
   expect(await reader.model(pane)).toMatchObject({ id: 'claude-sonnet-4.5' })
+  const cwd = await reader.messageCwd(pane, r.file!)
+  expect(cwd).toBe(project)
+  expect(await readWrittenPreview(machine, cwd, 'README.md')).toMatchObject({ kind: 'text', text: 'Project' })
+
+  const unknown = { ...pane, agentSession: 'no-folder' }
+  const dir = path.join(states, unknown.agentSession)
+  mkdirSync(dir)
+  writeFileSync(path.join(dir, 'events.jsonl'), ev('session.start', { sessionId: unknown.agentSession })
+    + ev('assistant.message', { messageId: 'm1', content: 'See README.md' }))
+  const withoutFolder = forFolder(null)
+  const chat = await withoutFolder.chat(unknown)
+  expect(texts(chat)).toEqual(['assistant:See README.md'])
+  expect(await withoutFolder.messageCwd(unknown, chat.file!)).toBeNull()
 })

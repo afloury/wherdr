@@ -42,7 +42,14 @@
   Internet (Tailscale Funnel, `WHERDR_TRUSTED_NETWORKS=any`), where choosing everything shows a
   warning. While `settings.json` cannot be read, only the home folder opens. wherdr reads as your user, so Unix permissions still apply; a symlink is followed on
   the machine and must land in an allowed folder; the size limits are the same.
-- **How a written path is found**: an absolute or `~/…` path is that file. A relative path
+- <a id="message-pictures"></a>**Pictures and file links in replies** open on the agent's
+  machine, including in earlier messages. Markdown pictures, HTML `img` tags and file links
+  use the conversation's recorded folder or the agent process's working folder for relative
+  paths. If neither is known, wherdr says so instead of trying the terminal's start folder.
+  Absolute and `~/…` paths work too, including links to
+  [another task's files](#task-files) on its machine. The same folder and size limits apply.
+  Tap a picture to enlarge it. Linked HTML files open as source.
+- **How a path in an inline code chip is found**: an absolute or `~/…` path is that file. A relative path
   (`plans/x.md`, `app/components/X.vue`, a folder such as `src/`) is looked for, in order, in the agent's folder (its home
   when unknown), its project's repository (a task's agent: the task's worktree; a coordinator: its
   project's clone, a workspace's root then each member's clone) and the notes (`plans/…`). The

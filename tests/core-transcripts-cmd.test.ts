@@ -63,7 +63,7 @@ describe('Command Code panes resolve via core detail and per-machine wires', () 
     const core = cmdCore({ t1: liveD({ pid: 9000, argv: ['bash', '-l'], foreground: { pid: 4242 } }) }, okWire())
     const panes = [pane('p1', 't1', 'cmd')]
     const t = createCoreTranscripts({ call: core.call, pane: id => panes.find(p => p.id === id), localHome: HOME })
-    expect(await t.locate(P('p1'))).toEqual({ file: F('a', U1), session: U1, guessed: true })
+    expect(await t.locate(P('p1'))).toEqual({ file: F('a', U1), session: U1, guessed: true, cwd: WORK })
     expect(core.calls.get).toEqual(['t1'])
     for (const e of core.calls.exec) expect(e.hasOn).toBe(false) // local exec: no `on` field, never an empty name
     expect([core.calls.census, core.calls.files, core.calls.headers]).toEqual([2, 1, 1])
@@ -73,7 +73,7 @@ describe('Command Code panes resolve via core detail and per-machine wires', () 
     const core = cmdCore({ 'box/t1': liveD({ pid: 9000, argv: ['bash', '-l'], foreground: { pid: 4242 } }) }, okWire())
     const panes = [pane('r1', 'box/t1', 'cmd')]
     const t = createCoreTranscripts({ call: core.call, pane: id => panes.find(p => p.id === id), localHome: '/unrelated' })
-    expect(await t.locate(P('r1'))).toEqual({ file: F('a', U1), session: U1, guessed: true })
+    expect(await t.locate(P('r1'))).toEqual({ file: F('a', U1), session: U1, guessed: true, cwd: WORK })
     expect(core.calls.get).toEqual(['box/t1']) // the full address, not a suffix
     for (const e of core.calls.exec) expect(e.on).toBe('box')
   })
@@ -91,8 +91,8 @@ describe('Command Code panes resolve via core detail and per-machine wires', () 
     }, on => byMachine[on])
     const panes = [pane('pa', 'box/t1', 'cmd', '/w/a'), pane('pb', 'host-a/t1', 'cmd', '/w/b')]
     const t = createCoreTranscripts({ call: core.call, pane: id => panes.find(p => p.id === id), localHome: '/unrelated' })
-    expect(await t.locate({ id: 'pa', agent: 'cmd', cwd: '/w/a' })).toEqual({ file: F('pa', U1), session: U1, guessed: true })
-    expect(await t.locate({ id: 'pb', agent: 'cmd', cwd: '/w/b' })).toEqual({ file: F('pb', U2), session: U2, guessed: true })
+    expect(await t.locate({ id: 'pa', agent: 'cmd', cwd: '/w/a' })).toEqual({ file: F('pa', U1), session: U1, guessed: true, cwd: '/w/a' })
+    expect(await t.locate({ id: 'pb', agent: 'cmd', cwd: '/w/b' })).toEqual({ file: F('pb', U2), session: U2, guessed: true, cwd: '/w/b' })
   })
 
   it('binds the single direct cmd child of a shell root', async () => {
@@ -103,7 +103,7 @@ describe('Command Code panes resolve via core detail and per-machine wires', () 
     const panes = [pane('p1', 't1', 'cmd')]
     const t = createCoreTranscripts({ call: core.call, pane: id => panes.find(p => p.id === id), localHome: HOME })
     // The child's own generation is the target: the shell's recorded argv is never consulted.
-    expect(await t.locate(P('p1'))).toEqual({ file: F('a', U1), session: U1, guessed: true })
+    expect(await t.locate(P('p1'))).toEqual({ file: F('a', U1), session: U1, guessed: true, cwd: WORK })
   })
 
   it('uses only the recorded root argv, never reconstructed census argv', async () => {
@@ -120,7 +120,18 @@ describe('Command Code panes resolve via core detail and per-machine wires', () 
       headers: hdrs({ [F('a', U1)]: { st: st(POSTOBS), body: sess(U1) }, [F('r', U2)]: { st: st(POST2), body: sess(U2, OTHER) } })
     })
     const t2 = createCoreTranscripts({ call: rt.call, pane: id => panes.find(p => p.id === id), localHome: HOME })
-    expect(await t2.locate(P('p1'))).toEqual({ file: F('a', U1), session: U1, guessed: true }) // cwd file, never the resumed one
+    expect(await t2.locate(P('p1'))).toEqual({ file: F('a', U1), session: U1, guessed: true, cwd: WORK }) // cwd file, never the resumed one
+  })
+
+  it('uses the selected session folder on a cross-folder resume, not the process or terminal folder', async () => {
+    const core = cmdCore({ t1: liveD({ pid: 4242, argv: ['cmd', '--session', U2] }) }, okWire({
+      files: filesWire([[F('r', U2), st(POST)]]),
+      headers: hdrs({ [F('r', U2)]: { st: st(POST), body: sess(U2, OTHER) } })
+    }))
+    const p = pane('p1', 't1', 'cmd', '/start')
+    const t = createCoreTranscripts({ call: core.call, pane: () => p, localHome: HOME })
+    expect(await t.locate(p)).toEqual({ file: F('r', U2), session: U2, guessed: true, cwd: OTHER })
+    expect([core.calls.census, core.calls.files, core.calls.headers]).toEqual([2, 1, 1])
   })
 
   it('refuses two same-cwd cmd peers before any file IO', async () => {
@@ -135,7 +146,7 @@ describe('Command Code panes resolve via core detail and per-machine wires', () 
     const core = cmdCore({ t1: liveD({ pid: 9000, foreground: { pid: 4242 } }) }, okWire())
     const panes = [pane('p1', 't1', 'cmd', '/unrelated/pane-cwd')]
     const t = createCoreTranscripts({ call: core.call, pane: id => panes.find(p => p.id === id), localHome: HOME })
-    expect(await t.locate({ id: 'p1', agent: 'cmd', cwd: '/unrelated/pane-cwd' })).toEqual({ file: F('a', U1), session: U1, guessed: true })
+    expect(await t.locate({ id: 'p1', agent: 'cmd', cwd: '/unrelated/pane-cwd' })).toEqual({ file: F('a', U1), session: U1, guessed: true, cwd: WORK })
   })
 
   it('never resolves a finished or stateless terminal detail', async () => {
@@ -159,7 +170,7 @@ describe('Command Code panes resolve via core detail and per-machine wires', () 
     const core = cmdCore({ t1: liveD({ pid: 9000, foreground: { pid: 4242 } }) }, wires)
     const panes = [pane('p1', 't1', 'cmd')]
     const t = createCoreTranscripts({ call: core.call, pane: id => panes.find(p => p.id === id), localHome: HOME, now: cl.now })
-    expect(await t.locate(P('p1'))).toEqual({ file: F('a', U1), session: U1, guessed: true })
+    expect(await t.locate(P('p1'))).toEqual({ file: F('a', U1), session: U1, guessed: true, cwd: WORK })
     cl.advance(2000) // evidence TTL expired: a fresh census decides again
     wires.census = 'H 100 1767225600 0\nT 0 0 0 0\n' // machine evidence unavailable
     expect(await t.locate(P('p1'))).toBeNull()
@@ -190,7 +201,7 @@ describe('Command Code panes resolve via core detail and per-machine wires', () 
     cl.advance(2000) // TTL expired: the persisted write is re-read
     wires.files = filesWire([[F('a', U1), st(POSTOBS)]])
     wires.headers = hdrs({ [F('a', U1)]: { st: st(POSTOBS), body: sess(U1) } })
-    expect(await t.locate(P('p1'))).toEqual({ file: F('a', U1), session: U1, guessed: true })
+    expect(await t.locate(P('p1'))).toEqual({ file: F('a', U1), session: U1, guessed: true, cwd: WORK })
   })
 
   it('drops any earlier legacy location so a later agent change cannot resurrect it', async () => {
@@ -231,10 +242,10 @@ describe('Command Code panes resolve via core detail and per-machine wires', () 
     // Legacy agents keep the throwing behavior on machine failure.
     await expect(t.locate({ id: 'r3', agent: 'claude', cwd: WORK })).rejects.toThrow()
     // A healthy machine stays isolated.
-    expect(await t.locate(P('r1'))).toEqual({ file: F('a', U1), session: U1, guessed: true })
+    expect(await t.locate(P('r1'))).toEqual({ file: F('a', U1), session: U1, guessed: true, cwd: WORK })
     // The failed entry is not pinned: once the machine answers, the same pane resolves.
     down = false
-    expect(await t.locate(p2)).toEqual({ file: F('a', U1), session: U1, guessed: true })
+    expect(await t.locate(p2)).toEqual({ file: F('a', U1), session: U1, guessed: true, cwd: WORK })
   })
 
   it('without the callback a cmd pane resolves nothing and drops a seeded legacy location', async () => {
@@ -257,7 +268,7 @@ describe('Command Code panes resolve via core detail and per-machine wires', () 
     }
     // No locateCommandCode: the pane's cmd branch must still clear — never serve legacy.
     const t = createTranscripts({ home: '/h', herdr: herdr as never, fs })
-    expect(await t.locate({ id: 'p1', agent: 'claude', cwd: '/w' })).toEqual({ file: '/h/.claude/projects/-w/sess-1.jsonl', session: 'sess-1' })
+    expect(await t.locate({ id: 'p1', agent: 'claude', cwd: '/w' })).toMatchObject({ file: '/h/.claude/projects/-w/sess-1.jsonl', session: 'sess-1' })
     // The same pane id reports as cmd with no callback: null, and the seeded
     // legacy caches are dropped, not served (the session id even matched).
     expect(await t.locate({ id: 'p1', agent: 'cmd', cwd: '/w' })).toBeNull()
@@ -287,8 +298,8 @@ describe('Command Code panes resolve via core detail and per-machine wires', () 
       // caller sees, not "no model" — the wire here answers unreachable.
       t.model(P('p1')).then(() => null, (e: unknown) => e)
     ])
-    expect(r1).toEqual({ file: F('a', U1), session: U1, guessed: true })
-    expect(r2).toEqual({ file: F('b', U2), session: U2, guessed: true })
+    expect(r1).toEqual({ file: F('a', U1), session: U1, guessed: true, cwd: WORK })
+    expect(r2).toEqual({ file: F('b', U2), session: U2, guessed: true, cwd: '/w/two' })
     expect(r3).toBeNull() // unproven root: no location, no storm
     expect(pv).toBeNull() // guarded chat can't stat the dead remote either
     expect(md).toBeInstanceOf(Error)
@@ -329,7 +340,7 @@ describe('Command Code panes resolve via core detail and per-machine wires', () 
     )
     const panes = [pane('r1', 'box/t1', 'cmd')]
     const t = createCoreTranscripts({ call: core.call, pane: id => panes.find(p => p.id === id), localHome: '/unrelated' })
-    expect(await t.locate(P('r1'))).toEqual({ file, session: U1, guessed: true })
+    expect(await t.locate(P('r1'))).toEqual({ file, session: U1, guessed: true, cwd: WORK })
   })
 
   it('rejects home bytes that cannot decode back to themselves', async () => {

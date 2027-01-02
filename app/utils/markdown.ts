@@ -46,12 +46,33 @@ export function onMdDropped(fn: (html: string) => void) { dropListeners.add(fn) 
 // request to the app's own address): FilesView loads it from the folder.
 // `inline`: one quiet line (Claude Code's recap): inline Markdown only (bold, italic, code, links),
 // as in `plain` (no control); a block (list, fence, heading) stays its text, newlines become spaces.
-export interface MdOptions { plain?: boolean, doc?: boolean, inline?: boolean }
+// `message`: ChatView resolves local images and links on the agent's machine.
+// Only that view has the conversation context to open them.
+export interface MdOptions { plain?: boolean, doc?: boolean, inline?: boolean, message?: boolean }
 const INLINE_TAGS = ['strong', 'em', 'code', 'del', 'a']
 const PLAIN = { FORBID_TAGS: ['style', 'form', 'textarea', 'select', 'option', 'optgroup', 'fieldset', 'legend', 'label', 'datalist', 'output', 'dialog'], FORBID_ATTR: ['style'] }
 let plainNow = false
 let docNow = false
+let messageNow = false
 const isRelativeUrl = (u: string) => !/^[a-z][a-z\d+.-]*:/i.test(u) && !u.startsWith('//') && !u.startsWith('#')
+
+// Use only a sanitized destination, never a data attribute from the message.
+// Decode once, without resolving `..` or expanding home on the wrong machine.
+function messageFile(el: Element, attr: 'src' | 'href') {
+  const url = el.getAttribute(attr)?.trim()
+  if (!url || !isRelativeUrl(url) || url.startsWith('?')) return false
+  const suffix = url.search(/[?#]/)
+  let path = suffix < 0 ? url : url.slice(0, suffix)
+  try { path = decodeURIComponent(path) } catch { /* a literal % in a file name */ }
+  el.removeAttribute(attr)
+  el.setAttribute(`data-message-${attr}`, path)
+  if (attr === 'href') {
+    el.removeAttribute('target')
+    el.setAttribute('role', 'link')
+    el.setAttribute('tabindex', '0')
+  }
+  return true
+}
 
 const escHtml = (s: string) => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', '\'': '&#39;' }[c]!))
 // An in-app address as an action button: an icon and a label (the link's
@@ -165,7 +186,8 @@ function wherdrHtml(els: WherdrElement[]): string {
 
 export function md(text: string, options: MdOptions = {}): string {
   // The modes never share a cached result.
-  const key = options.inline ? `\0inline\0${text}` : options.doc ? `\0doc\0${text}` : options.plain ? `\0plain\0${text}` : text
+  const mode = options.inline ? 'inline' : options.doc ? 'doc' : options.plain ? 'plain' : options.message ? 'message' : 'default'
+  const key = `\0${mode}\0${text}`
   const hit = cache.get(key)
   if (hit !== undefined) return hit
   if (!hooked) {
@@ -270,6 +292,25 @@ export function md(text: string, options: MdOptions = {}): string {
       if (!(el.getAttribute('type') === 'checkbox' && el.hasAttribute('disabled'))) el.parentNode?.removeChild(el)
     })
     DOMPurify.addHook('afterSanitizeAttributes', (n) => {
+      n.removeAttribute('data-message-src')
+      n.removeAttribute('data-message-href')
+      if (messageNow) {
+        if (n.tagName === 'A' && messageFile(n, 'href')) return
+        if (n.tagName === 'IMG' && messageFile(n, 'src')) {
+          n.removeAttribute('srcset')
+          return
+        }
+        // A picture's alternate source must not bypass the checked file route.
+        // Keep the comma between a data URL's type and its payload.
+        const candidates = (n.tagName === 'SOURCE' || n.tagName === 'IMG') && n.getAttribute('srcset')
+        if (candidates) {
+          for (const candidate of candidates.matchAll(/(?:^|,)\s*(data:[^,\s]*,[^\s,]*|[^\s,]+)[^,]*/gi)) {
+            if (!isRelativeUrl(candidate[1]!)) continue
+            n.removeAttribute('srcset')
+            break
+          }
+        }
+      }
       if (docNow && n.tagName === 'IMG') {
         const src = n.getAttribute('src')
         if (src && isRelativeUrl(src)) {
@@ -286,8 +327,9 @@ export function md(text: string, options: MdOptions = {}): string {
     })
   }
   let html: string
-  plainNow = Boolean(options.plain || options.doc || options.inline)
-  docNow = Boolean(options.doc)
+  plainNow = mode === 'plain' || mode === 'doc' || mode === 'inline'
+  docNow = mode === 'doc'
+  messageNow = mode === 'message'
   try {
     const parsed = options.inline
       ? marked.parseInline(text.replace(/\s*\n\s*/g, ' '), { gfm: true, async: false }) as string
@@ -297,9 +339,16 @@ export function md(text: string, options: MdOptions = {}): string {
     const config = options.inline
       ? { ALLOWED_TAGS: INLINE_TAGS, ALLOWED_ATTR: ['href', 'target', 'rel', 'data-k'] }
       : { ...(plainNow ? PLAIN : {}), FORBID_TAGS: [...(plainNow ? PLAIN.FORBID_TAGS : []), 'svg'] }
-    html = DOMPurify.sanitize(parsed, config)
+    if (messageNow && /<(?:img|source)\b/i.test(parsed)) {
+      // Template contents are inert even on browsers whose DOMParser can
+      // start loading an image before the sanitizer removes its src.
+      const template = document.createElement('template')
+      template.innerHTML = parsed
+      html = DOMPurify.sanitize(template.content, config)
+    }
+    else html = DOMPurify.sanitize(parsed, config)
   } catch { html = `<p>${escHtml(text)}</p>` }
-  finally { plainNow = false; docNow = false }
+  finally { plainNow = false; docNow = false; messageNow = false }
   for (const old of superseded(key)) {
     const gone = cache.delete(old)
     if (gone !== undefined && gone !== html) for (const fn of dropListeners) fn(gone)

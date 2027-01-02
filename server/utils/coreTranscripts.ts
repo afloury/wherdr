@@ -37,9 +37,10 @@ const sameArgv = (a?: readonly string[], b?: readonly string[]) =>
 export function processInfo(d: CoreDetail) {
   const procs: CoreProcess[] = []
   const fg = d.foreground
-  if (fg && typeof fg.pid === 'number') procs.push({ pid: fg.pid, name: fg.name, argv: fg.argv, argvExact: true })
+  if (fg && typeof fg.pid === 'number') procs.push({ pid: fg.pid, name: fg.name, argv: fg.argv, argvExact: true, cwd: fg.cwd })
   const addRoot = typeof d.pid === 'number' && (!fg?.pid || d.pid !== fg.pid || (Boolean(d.argv?.length) && !sameArgv(d.argv, fg.argv)))
-  if (addRoot) procs.push({ pid: d.pid, name: d.argv?.[0], argv: d.argv, argvExact: true })
+  // A retitled foreground process can also appear under its recorded launch argv.
+  if (addRoot) procs.push({ pid: d.pid, name: d.argv?.[0], argv: d.argv, argvExact: true, cwd: fg?.pid === d.pid ? fg?.cwd : undefined })
   return { process_info: { foreground_processes: procs } }
 }
 
@@ -239,7 +240,7 @@ export function createCoreTranscripts(deps: CoreTranscriptDeps) {
           const d = await detail(address).catch(() => null)
           if (!d) return null
           const r = await cmd.locate({ state: d.state, pid: d.pid, argv: d.argv, foreground: d.foreground ? { pid: d.foreground.pid } : null })
-          return 'file' in r ? { file: r.file, session: r.session, guessed: true } : null
+          return 'file' in r ? { ...r, guessed: true } : null
         }
         return createTranscripts({ home, herdr, fs, locateCommandCode, codexHistory: name ? undefined : deps.codexHistory, ttyOf: ttyOf(shell) })
       })()
@@ -301,6 +302,8 @@ export function createCoreTranscripts(deps: CoreTranscriptDeps) {
       return viaPane('chat')(p, opts)
     }) as Fn<'chat'>,
     preview: viaPane('preview'),
+    messageCwd: async (p: TranscriptPane, file: string) =>
+      resolved.get(machineOfAddress(deps.pane(p.id)?.coreAddress))?.messageCwd(p, file) ?? null,
     latestReply: viaPane('latestReply'),
     locate: viaPane('locate'),
     ompSession: viaPane('ompSession'),

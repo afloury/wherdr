@@ -50,9 +50,10 @@ function webUrl(src: string): URL | null {
   } catch { return null }
 }
 
-export function showImageFallback(img: HTMLImageElement) {
+export function showImageFallback(img: HTMLImageElement, error?: string) {
   if (img.classList.contains('md-img-broken')) return
-  const src = img.currentSrc || img.src
+  const path = img.dataset.messageSrc
+  const src = path || img.currentSrc || img.src
   img.classList.add('md-img-broken')
   const note = document.createElement('span')
   note.className = 'md-img-fallback'
@@ -72,18 +73,25 @@ export function showImageFallback(img: HTMLImageElement) {
   const why = document.createElement('span')
   why.className = 'md-img-fallback-why'
   note.append(why)
-  const url = webUrl(src)
-  if (url) {
+  const url = path ? null : webUrl(src)
+  if (url || path) {
     const link = document.createElement('a')
-    link.href = url.href
-    link.target = '_blank'
-    link.rel = 'noopener noreferrer'
+    if (url) {
+      link.href = url.href
+      link.target = '_blank'
+      link.rel = 'noopener noreferrer'
+    } else {
+      link.dataset.messageHref = path
+      link.setAttribute('role', 'link')
+      link.tabIndex = 0
+    }
     link.textContent = t('Open image')
     const where = document.createElement('span')
     where.className = 'md-img-fallback-url'
-    where.textContent = url.href.replace(/^https?:\/\//, '')
+    where.textContent = path || url!.href.replace(/^https?:\/\//, '')
     note.append(link, where)
   }
-  setWhy(note, isBlocked(src) ? 'blocked' : 'failed')
+  if (path) why.textContent = error || reason('failed')
+  else setWhy(note, isBlocked(src) ? 'blocked' : 'failed')
   img.after(note)
 }

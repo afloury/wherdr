@@ -413,6 +413,20 @@ describe('omp core transcripts', () => {
     expect(texts(r.items)).toEqual(['current question'])
   })
 
+  it('binds a resumed message to its recorded folder, not the terminal start folder or a different transcript', async () => {
+    const born = Date.now() - 60_000
+    const { home, cwd } = homeWithOmp('~/work/omp', '-work-omp', born)
+    const file = '2026-01-01T10-00-00-000Z_new.jsonl'
+    const p = pane('o1', 't5', 'omp', home, { agentSession: path.join(home, '.omp/agent/sessions/-work-omp', file) })
+    const t = createCoreTranscripts({ call: omp(home, born).call, pane: () => p, localHome: home })
+    try {
+      expect((await t.chat(p, {})).file).toBe(file)
+      expect(await t.messageCwd(p, file)).toBe(cwd)
+      expect(await t.messageCwd(p, 'other.jsonl')).toBeNull()
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+    }
+  })
   it('opens it for a folder outside home', async () => {
     const born = Date.now() - 60_000
     const cwd = `/srv/omp-${process.pid}`
@@ -521,12 +535,15 @@ describe('Devin core transcripts', () => {
     mkdirSync(dir, { recursive: true })
     const doc = JSON.parse(fx('devin-atif-v1.7-real.json'))
     writeFileSync(path.join(dir, `${doc.session_id}.json`), JSON.stringify(doc))
-    const core = fakeCore({ t1: { pid: 42424242, argv: ['devin', '-r', doc.session_id] } })
-    const p = pane('devin', 't1', 'devin', '/work/proj')
+    const core = fakeCore({
+      t1: { pid: 10, argv: ['sh'], foreground: { pid: 42424242, name: 'devin', argv: ['devin', '-r', doc.session_id], cwd: '/work/proj' } },
+    })
+    const p = pane('devin', 't1', 'devin', '/work')
     const t = createCoreTranscripts({ call: core.call, pane: () => p, localHome: home })
     const r = await t.chat(p)
     expect(r.available).toBe(true)
     expect(r.session).toBe(doc.session_id)
+    expect(await t.messageCwd(p, r.file!)).toBe('/work/proj')
     expect(r.items?.at(-1)?.text).toContain('all 12 tests pass')
     expect((await t.search(p, 'cart', Date.now() + 5000)).hits).toHaveLength(3)
     expect((await t.model(p))?.id).toBe('claude-sonnet-4-5')
@@ -719,6 +736,7 @@ describe('pi through core transcripts', () => {
       const chat1 = await t.chat(panes[0]!, {})
       expect(chat1.available).toBe(true)
       expect(chat1.file).toBe(path.basename(fixtureFile))
+      expect(await t.messageCwd(panes[0]!, chat1.file!)).toBe('/home/user/acme-shop')
       const dump1 = JSON.stringify(chat1.items)
       expect(dump1).not.toContain('SYS_PROMPT_SENTINEL_INTERNAL_ONLY')
       expect(dump1).not.toContain('COMPACT_SYSTEM_SENTINEL_INTERNAL_ONLY')

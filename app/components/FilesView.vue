@@ -17,7 +17,7 @@ import type { MdView } from '~/utils/filesPrefs'
 // its title, the file's name): the file's folder · size, Back and its controls
 // go there, so one file reads as a document under one header. `name` tells the
 // window the name of the file shown (a link followed opens another one).
-const props = defineProps<{ paneId: string, file?: string, inFolder?: boolean, head?: string, task?: string }>()
+const props = defineProps<{ paneId: string, file?: string, inFolder?: boolean, head?: string, task?: string, messageFile?: string | null }>()
 const emit = defineEmits<{ name: [string] }>()
 const written = computed(() => Boolean(props.file) && !props.inFolder)
 const root = ref('')
@@ -83,15 +83,23 @@ async function pick(n: TreeNode) {
 }
 const fileQuery = (path: string) => props.task
   ? `task=${encodeURIComponent(props.task)}&path=${encodeURIComponent(path)}`
-  : `pane=${pane()}&path=${encodeURIComponent(path)}${written.value ? '&from=chat' : ''}`
+  : `pane=${pane()}&path=${encodeURIComponent(path)}${props.messageFile !== undefined
+      ? `&from=message&file=${encodeURIComponent(props.messageFile ?? '')}`
+      : written.value ? '&from=chat' : ''}`
 // The file asked for last, as asked (a conversation's "~/…" stays so).
 let shown = ''
+// An explicit absolute task path may name a different machine. Keep the
+// original request for streams, downloads and Back, even after normalization.
+const loadedPath = ref('')
 // The file being read: its place (spinner, Back) shows at once, before the answer.
 const opening = ref<string | null>(null)
 async function openFile(path: string) {
   shown = path
   opening.value = path
-  await load<FilePreview>(`/api/files/read?${fileQuery(path)}`, (d) => { preview.value = d })
+  await load<FilePreview>(`/api/files/read?${fileQuery(path)}`, (d) => {
+    loadedPath.value = props.messageFile === undefined ? d.path : path
+    preview.value = d
+  })
   if (opening.value === path) opening.value = null
 }
 // A file opened from a link of a Markdown file: the anchor to show once it is
@@ -104,7 +112,7 @@ const trail = ref<string[]>([])
 // A page cut at the text limit (TEXT_BYTES, 256 KB) stays source only, and says why.
 const htmlView = ref<'preview' | 'source'>('preview')
 const isHtml = computed(() => preview.value?.kind === 'text' && /\.html?$/i.test(preview.value.path))
-const isPage = computed(() => isHtml.value && !preview.value!.truncated)
+const isPage = computed(() => props.messageFile === undefined && isHtml.value && !preview.value!.truncated)
 watch(() => preview.value?.path, (p) => { if (p) emit('name', p.split('/').pop() || p) })
 // The file's folder · size, under the window's title.
 const located = computed(() => {
@@ -117,7 +125,7 @@ const pageShown = computed(() => isPage.value && htmlView.value === 'preview')
 // Preview and Open share the authenticated inline download path.
 // Each refresh reloads it.
 const reloads = ref(0)
-const inlineUrl = computed(() => preview.value?.kind === 'pdf' || preview.value?.kind === 'video' || isPage.value ? `/api/files/download?${fileQuery(preview.value!.path)}&inline=1` : '')
+const inlineUrl = computed(() => preview.value?.kind === 'pdf' || preview.value?.kind === 'video' || isPage.value ? `/api/files/download?${fileQuery(loadedPath.value)}&inline=1` : '')
 // A video the browser cannot decode (codec, or a .mov outside Safari): say so,
 // Open and Download stay.
 const videoFailed = ref(false)
@@ -127,7 +135,7 @@ async function download() {
   const p = preview.value?.path
   if (!p || downloading.value) return
   downloading.value = true
-  try { await saveFile(`/api/files/download?${fileQuery(p)}`, p.split('/').pop() || p) }
+  try { await saveFile(`/api/files/download?${fileQuery(loadedPath.value)}`, p.split('/').pop() || p) }
   catch (e) { toast((e as Error).message, true) }
   finally { downloading.value = false }
 }
@@ -269,7 +277,7 @@ function onDocClick(e: MouseEvent) {
   }
 }
 async function followFile(from: string, path: string, anchor: string) {
-  if (props.file) trail.value.push(from)
+  if (props.file) trail.value.push(props.messageFile === undefined ? from : loadedPath.value)
   pendingAnchor = anchor || null
   // The tree follows the file into its folder.
   if (!props.file) tree.value?.reveal(chain(path).slice(0, -1), path)
