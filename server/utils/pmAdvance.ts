@@ -217,7 +217,7 @@ async function signal(deps: PmLaunchDeps, run: Run, now: number, noChange?: stri
   const said = res.state.noChange && noChangeText(res.state.noChange)
   const skipped = claim ? c.plan.slice(c.task.step!.at + 1).filter(p => p.ends && skippedByNoChange(p)).map(p => p.id) : []
   const what = ev.kind === 'verdict' ? `verdict, ${ev.findings.length} finding(s)${said && res.state.done ? `; ${said}` : ''}`
-    : said ? `${said}${skipped.length ? ` (skipped: ${skipped.join(', ')})` : ''}` : 'done'
+    : claim && said ? `${said}${skipped.length ? ` (skipped: ${skipped.join(', ')})` : ''}` : 'done'
   // Computed from the task read first: one stopped, answered, archived or taken as it is meanwhile is kept.
   unmoved(await deps.store.updateTask(run.task, x => {
     if (!sameTurn(x, c.task)) return null

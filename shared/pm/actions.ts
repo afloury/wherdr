@@ -26,7 +26,7 @@ export function guardAction(g: ResolvedGuards, a: StepAction, ctx: { branch: str
 
 // Exit codes the scripts use. SEND_BACK: the agent has to fix it (conflict,
 // uncommitted changes). NOT_YET: checks still running, try again later.
-export const CODE = { SEND_BACK: 3, NOT_MERGED: 5, NOT_YET: 6 } as const
+export const CODE = { SEND_BACK: 3, NOT_MERGED: 5, NOT_YET: 6, CHECK_EMPTY: 7 } as const
 
 // A script's run: its answer is on stdout (out), never on stderr (err), which
 // only says why it failed. A null code means no exit code (e.g. signal or
@@ -49,9 +49,91 @@ export const RATE_PROBE = `gh api graphql -f query='{rateLimit{used remaining re
 const IN = `cd "$1" || exit 1; shift; _e=$(mktemp) || exit 1; trap 'rm -f "$_e"' EXIT;`
 // What a PR read gives the engine (prInfo): the branch's open PR, or the linked one.
 const PR_FIELDS = 'url,baseRefName,headRefOid,mergeStateStatus,statusCheckRollup,files,additions,deletions,commits'
-// Does merged PR head $p hold HEAD ($h)? A head pushed from elsewhere is fetched first.
-const HOLDS = `{ [ "$p" = "$h" ] || { git cat-file -e "$p^{commit}" 2>/dev/null || git fetch -q origin "$p" 2>/dev/null; git merge-base --is-ancestor "$h" "$p" 2>/dev/null; }; }`
+// HEAD alone can be the base, an ancestor of any number of unrelated PRs.
+// A descendant head needs evidence of work on the task branch: commits in its
+// reflog since creation, or commits it already had when taken over. A fast-
+// forward (even by rebase) is not a commit. Also used by verify-merged.
+const OWN_WORK = `OWN='$2 ~ /^(commit|cherry-pick|revert|am):$/ || / commit \\((initial|amend)\\): / || /\\((pick|reword|edit|squash|fixup|continue)\\): / || (/ \\(finish\\): refs\\/heads\\/[^ ]+ onto [0-9a-f]+$/ && $1 != $NF) { print $1 }'
+# A PR head made elsewhere (GitHub's Update branch) may never have been
+# fetched, and a squash leaves it under the PR's ref alone. A head that cannot
+# be read proves nothing: stop instead of calling the PR foreign.
+pr_head() {
+  git cat-file -e "$1^{commit}" 2>/dev/null || git fetch -q origin "$1" 2>/dev/null || { echo "could not fetch PR head $1 from origin"; exit 1; }
+}
+own_work() {
+  s=$(git config "branch.$b.wherdrstart")
+  tip=\${1:-$h}
+  [ "$s" != "$tip" ] || return 1
+  # When checking a historical PR or lacking a recorded start, use only
+  # the branch reflog. The checkout's HEAD log can include work on the base.
+  for c in $(git config "branch.$b.wherdrtaken"; {
+    git log -g --format='%H %gs' "refs/heads/$b"
+    if [ -z "$1" ] && [ -n "$s" ]; then git log -g --format='%H %gs' HEAD; fi
+  } 2>/dev/null | awk "$OWN"); do
+    if [ -n "$s" ]; then
+      git merge-base --is-ancestor "$c" "$s" 2>/dev/null && continue
+      [ "$?" = 1 ] || continue
+    fi
+    # Only a task with work of its own asks origin for a PR head.
+    [ -z "$1" ] || pr_head "$tip"
+    git merge-base --is-ancestor "$c" "$tip" 2>/dev/null && return 0
+  done
+  return 1
+}`
+const REMOTE_TIPS = `stop() { printf '%s\\n' "$1"; exit 1; }
+ancestor() {
+  git merge-base --is-ancestor "$1" "$2" && return 0
+  [ "$?" = 1 ] || stop "could not compare $b with origin"
+  return 1
+}
+read_tips() {
+  export GIT_TERMINAL_PROMPT=0
+  ref=HEAD; [ -z "$1" ] || ref="refs/heads/$1"
+  seen=$(git ls-remote origin "$ref" "refs/heads/$b" 2>"$_e") || stop "could not read origin to check $b"
+  at() { printf '%s\\n' "$seen" | awk -v r="$1" '$2 == r {print $1; exit}'; }
+  base_tip=$(at "$ref"); remote_tip=$(at "refs/heads/$b")
+  [ -n "$base_tip" ] || stop "could not find origin/\${1:-HEAD}"
+  for tip in "$base_tip" \${remote_tip:+"$remote_tip"}; do
+    git cat-file -e "$tip^{commit}" 2>/dev/null || git fetch -q origin "$tip" 2>"$_e" || stop "could not fetch $tip from origin"
+  done
+}`
+// A PR's exact source commit survives squash and rebase merges. For a head
+// pushed from elsewhere, fetch it before testing ancestry; an unreadable head
+// cannot establish the absence of a PR.
+const PR_HOLDS = `${OWN_WORK}
+holds() {
+  if [ "$p" = "$h" ]; then [ "$(git config "branch.$b.wherdrstart")" != "$h" ]; return; fi
+  if [ -z "$own" ]; then if own_work; then own=yes; else own=no; fi; fi
+  [ "$own" = yes ] || return 1
+  pr_head "$p"
+  git merge-base --is-ancestor "$h" "$p" && return 0
+  [ "$?" = 1 ] || { echo "could not compare PR head $p"; exit 1; }
+  return 1
+}
+${REMOTE_TIPS}
+# A sync can move HEAD off the merged PR, even off its entire history.
+# A catch-up merge or GitHub's Update branch can put the task's commit
+# below the PR head. Prove ownership against the PR history, not today's HEAD.
+merged() {
+  holds && return 0
+  own_work "$p" || return 1
+  [ "$(git symbolic-ref -q HEAD)" = "refs/heads/$b" ] || return 1
+  read_tips "$1"
+  if ! ancestor "$h" "$base_tip"; then
+    # A non-fast-forward sync may add exactly one merge, with no edits.
+    [ "$(git rev-parse "$h^1")" = "$p" ] || return 1
+    second=$(git rev-parse --verify "$h^2" 2>/dev/null) || return 1
+    git rev-parse -q --verify "$h^3" >/dev/null && return 1
+    ancestor "$second" "$base_tip" && git diff --quiet "$second" "$h" -- || return 1
+  fi
+  [ -z "$remote_tip" ] || ancestor "$remote_tip" "$p" || ancestor "$remote_tip" "$base_tip" || return 1
+  [ "$(git rev-parse --verify HEAD)" = "$h" ] || stop "the worktree moved while checking $b"
+  h=$p
+}
+own=`
 const CLEAN = `[ -z "$(git status --porcelain)" ] || { echo "uncommitted changes: commit them, then say you are done"; exit ${CODE.SEND_BACK}; };`
+const MERGE_CLEAN = `changes=$(git status --porcelain --untracked-files=normal --ignore-submodules=none 2>"$_e") || { echo "could not check worktree status"; exit 1; }
+[ -z "$changes" ] || { echo "uncommitted changes: commit them, then say you are done"; exit ${CODE.SEND_BACK}; };`
 // After a merge, the project's own fix (git config wherdr.afterMerge, run at the
 // worktree's root), committed: merges done where its merge drivers do not run
 // (GitHub's Update branch) are fixed before the push. A failed fix leaves HEAD.
@@ -144,16 +226,23 @@ GH_PROMPT_DISABLED=1 gh api "repos/$2/issues/$1" --hostname github.com --jq '{ti
   // Its PR found by REST (GitHub's secondary limit bites GraphQL first), by
   // head first: a run cut after gh pr create takes that PR, never a second one.
   pr: `${IN} ${CLEAN} b=$1 base=$2 h=$(git rev-parse HEAD) || exit 1
+${PR_HOLDS}
 r=$(git config "branch.$b.wherdrroot") || r=$b; c=$(git symbolic-ref -q --short HEAD)
 if [ -n "$c" ] && [ "$c" != "$b" ] && [ "$(git config "branch.$c.wherdrroot")" = "$r" ]; then b=$c; printf 'branch %s\\n' "$b"; fi
 cur=$(gh api "repos/{owner}/{repo}/pulls?head={owner}:$b&state=open" --jq '.[] | .base.ref+" "+.html_url' 2>"$_e") || { cat "$_e"; exit 1; }
 cur=$(printf '%s\\n' "$cur" | head -1)
 if [ -z "$cur" ]; then
-  m=$(gh api "repos/{owner}/{repo}/pulls?head={owner}:$b&state=closed" --jq '.[] | select(.merged_at) | .head.sha+" "+.html_url' 2>"$_e") || { cat "$_e"; exit 1; }
-  if [ -n "$m" ]; then
-    while read -r p u; do ${HOLDS} && { printf '%s\\n' "$u"; exit 0; }; done <<EOF
+  # A full page (30) may hide the task's PR: nothing is decided without the rest.
+  m=$(gh api "repos/{owner}/{repo}/pulls?head={owner}:$b&state=closed" --jq 'if length >= 30 then error("could not check all closed PRs") else .[] | select(.merged_at) | .head.sha+" "+.html_url end' 2>"$_e") || { cat "$_e"; exit 1; }
+  while read -r p u; do [ -n "$p" ] && merged "$base" && { printf '%s\\n' "$u"; exit 0; }; done <<EOF
 $m
 EOF
+  # A task that still points at its start or is already behind the base
+  # needs a fresh comparison before we rotate, push or try to open a PR.
+  if [ "$b" = "$1" ] && { [ "$h" = "$(git config "branch.$b.wherdrstart")" ] || git merge-base --is-ancestor "$h" "refs/remotes/origin/$base" 2>/dev/null; }; then
+    exit ${CODE.CHECK_EMPTY}
+  fi
+  if [ -n "$m" ]; then
     o=; while read -r p u; do [ -z "$o" ] && git merge-base --is-ancestor "$p" HEAD 2>/dev/null && o=$p ou=$u; done <<EOF
 $m
 EOF
@@ -177,9 +266,8 @@ if [ -z "$cur" ]; then out=$(gh pr create --head "$b" --base "$base" --title "$3
 if [ "\${cur%% *}" != "$base" ]; then gh pr edit "\${cur#* }" --base "$base" >/dev/null 2>"$_e" || { cat "$_e"; exit 1; }; fi
 printf '%s\\n' "\${cur#* }"`,
   // The commit, then the open PR as JSON on the last line. None open: the
-  // merged PR of the branch whose head holds HEAD, marked merged (Shepherdr #706);
-  // else its latest merged one, marked stray too: the step ends merged, saying
-  // the task's commit is not in it. printf, never echo: dash's echo turns the
+  // merged PR of the branch whose head holds the task's work (Shepherdr #706),
+  // never another PR of a reused branch. printf, never echo: dash's echo turns the
   // \n of a commit message into a line break, cutting the JSON. Commits are
   // kept to their oids. Only gh's JSON line is read, its stderr apart; none:
   // gh's output as it was, unreadable, tried again.
@@ -189,7 +277,9 @@ printf '%s\\n' "\${cur#* }"`,
   // $3 = base: read for the branch line only, as without a link; when another PR of its
   // repository is the newest open one, the linked one is added after it if open on this
   // branch. A failed lookup adds nothing: asked again at a quiet pace.
-  prInfo: `${IN} h=$(git rev-parse HEAD) || exit 1
+  prInfo: `${IN} b=$1 mode=$3 h=$(git rev-parse HEAD) || exit 1
+${PR_HOLDS}
+clean() { [ "$mode" != base ] || return 0; ${MERGE_CLEAN} }
 o=$(gh pr list --head "$1" --state open -L 1 --json ${PR_FIELDS} -q 'map(.commits |= map({oid}))' 2>"$_e") || { cat "$_e"; exit 1; }
 j=$(printf '%s\\n' "$o" | grep '^\\[' | tail -1)
 [ -n "$j" ] || { printf '%s\\n' "$h" "$o"; exit 0; }
@@ -202,12 +292,12 @@ if [ "$3" = base ]; then
 fi
 if [ -n "$2" ]; then
   case "$j" in *"\\"url\\":\\"$2\\""*) ;; *)
-    v=$(gh pr view "$2" --json state,url,baseRefName,headRefOid -q '.state+" "+.headRefOid+" "+.url+" "+({url,baseRefName,headRefOid,merged:true} | tojson)' 2>"$_e") || { cat "$_e"; exit 1; }
+    v=$(gh pr view "$2" --json state,url,baseRefName,headRefOid -q '.state+" "+.headRefOid+" "+.url+" "+.baseRefName+" "+({url,baseRefName,headRefOid,merged:true} | tojson)' 2>"$_e") || { cat "$_e"; exit 1; }
     v=$(printf '%s\\n' "$v" | grep -E '^[A-Z]+ [0-9a-f]{40} ' | tail -1)
-    read -r s p u pj <<EOF
+    read -r s p u base pj <<EOF
 $v
 EOF
-    if [ "$s" = MERGED ]; then ${HOLDS} || pj=$(printf '%s\\n' "$pj" | sed 's/}$/,"stray":true}/'); j="[$pj]"
+    if [ "$s" = MERGED ]; then merged "$base" || { echo "the linked PR $u was merged without the task's commit"; exit 1; }; clean; j="[$pj]"
     else case "$j" in *"\\"url\\":\\"$u\\""*) ;; *)
       [ "$s" = OPEN ] && [ "$j" != "[]" ] || { printf '%s\\n' "$h" "[]"; exit 0; }
       o=$(gh pr view "$2" --json ${PR_FIELDS} -q '[.] | map(.commits |= map({oid}))' 2>"$_e") || { cat "$_e"; exit 1; }
@@ -215,13 +305,20 @@ EOF
       [ -n "$j" ] || { printf '%s\\n' "$h" "$o"; exit 0; };; esac; fi;;
   esac
 elif [ "$j" = "[]" ]; then
-  m=$(gh pr list --head "$1" --state merged --json url,baseRefName,headRefOid -q '.[] | .headRefOid+" "+(. + {merged: true} | tojson)' 2>"$_e") || { cat "$_e"; exit 1; }
-  m=$(printf '%s\\n' "$m" | grep -E '^[0-9a-f]{40} ')
-  while read -r p pj; do [ -n "$p" ] && ${HOLDS} && { j="[$pj]"; break; }; done <<EOF
+  m=$(gh pr list --head "$1" --state merged -L 30 --json url,baseRefName,headRefOid -q '.[] | .headRefOid+" "+.baseRefName+" "+(. + {merged: true} | tojson)' 2>"$_e") || { cat "$_e"; exit 1; }
+  n=0
+  while read -r p base pj; do
+    [ -n "$p" ] || continue
+    printf '%s\\n' "$p $base $pj" | grep -Eq '^[0-9a-f]{40} [^ ]+ \\{.*\\}$' || { echo "unreadable merged PR"; exit 1; }
+    n=$((n + 1))
+    if merged "$base"; then
+      clean
+      j="[$pj]"; break
+    fi
+  done <<EOF
 $m
 EOF
-  pj=$(printf '%s\\n' "$m" | head -1)
-  if [ "$j" = "[]" ] && [ -n "$pj" ]; then j="[$(printf '%s\\n' "\${pj#* }" | sed 's/}$/,"stray":true}/')]"; fi
+  if [ "$j" = "[]" ] && [ "$n" -ge 30 ]; then echo "could not check all merged PRs of $b"; exit 1; fi
 fi
 printf '%s\\n' "$h" "$j"`,
   // The open PR of many task branches in one GraphQL call (WHR-854): the query
@@ -229,11 +326,38 @@ printf '%s\\n' "$h" "$j"`,
   // repository is the worktree's. gh's JSON on stdout, read by readPrBatch.
   prBatch: `${IN} q=$1; shift; k=$#; i=0; for b do set -- "$@" -f "b$i=$b"; i=$((i + 1)); done; shift $k
 gh api graphql -F owner='{owner}' -F name='{repo}' -f query="$q" "$@" 2>"$_e" || { cat "$_e"; exit 1; }`,
-  // The branch's latest PR closed without a merge (--state closed lists merged ones too): its link.
-  prClosed: `${IN} gh pr list --head "$1" --state closed --json url,state -q '[.[] | select(.state == "CLOSED")][0].url // empty' 2>"$_e" || { cat "$_e"; exit 1; }`,
+  // No PR: prove that neither the worktree nor the branch on origin adds
+  // anything to the live base. Never use stale tracking refs or a local base.
+  emptyBranch: `${IN} b=$1 base=$2
+${REMOTE_TIPS}
+clean() { ${MERGE_CLEAN} }
+clean
+[ "$(git symbolic-ref -q HEAD)" = "refs/heads/$b" ] || stop "the worktree is not on $b"
+h=$(git rev-parse --verify HEAD) || stop "could not read $b"
+read_tips "$base"
+if ! ancestor "$h" "$base_tip"; then
+  [ -n "$remote_tip" ] && ancestor "$h" "$remote_tip" || stop "unpushed commits on $b"
+  stop "$b has commits beyond origin/\${base:-HEAD} but no open PR"
+fi
+[ -z "$remote_tip" ] || ancestor "$remote_tip" "$base_tip" || stop "origin/$b has commits beyond origin/\${base:-HEAD}"
+[ "$(git rev-parse --verify HEAD)" = "$h" ] || stop "the worktree moved while checking $b"
+clean
+echo empty`,
+  // A closed PR of the task, not one from an earlier use of its branch.
+  prClosed: `${IN} b=$1 h=$(git rev-parse HEAD) || exit 1
+${PR_HOLDS}
+rows=$(gh pr list --head "$b" --state closed -L 30 --json url,state,headRefOid -q 'if length >= 30 then error("could not check all closed PRs") else .[] | select(.state == "CLOSED") | .headRefOid+" "+.url end' 2>"$_e") || { cat "$_e"; exit 1; }
+while read -r p url; do
+  [ -n "$p" ] || continue
+  printf '%s\\n' "$p $url" | grep -Eq '^[0-9a-f]{40} [^ ]+$' || { echo "unreadable closed PR"; exit 1; }
+  holds && { printf '%s\\n' "$url"; exit 0; }
+done <<EOF
+$rows
+EOF
+exit 0`,
   // The step's method ($3), else the first the repo allows: merge commit, squash, rebase.
   // A squash takes the commit title $4 when there is one (commitMessageFor).
-  merge: `${IN} m=$3; [ -n "$m" ] || m=$(gh repo view --json mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed -q 'if .mergeCommitAllowed then "merge" elif .squashMergeAllowed then "squash" else "rebase" end' 2>"$_e") || { cat "$_e"; exit 1; }
+  merge: `${IN} ${MERGE_CLEAN} m=$3; [ -n "$m" ] || m=$(gh repo view --json mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed -q 'if .mergeCommitAllowed then "merge" elif .squashMergeAllowed then "squash" else "rebase" end' 2>"$_e") || { cat "$_e"; exit 1; }
 s=; [ "$m" = squash ] && s=$4
 gh pr merge "$1" "--$m" \${s:+--subject "$s"} --match-head-commit "$2" 2>"$_e" || { cat "$_e"; exit 1; }; printf '%s\\n' "$1"`,
   // Merged when GitHub has a merged PR from the branch into the target whose
@@ -245,23 +369,15 @@ gh pr merge "$1" "--$m" \${s:+--subject "$s"} --match-head-commit "$2" 2>"$_e" |
   // at its start, whoever made it. Inspired by Shepherdr's
   // merged_here()/own_work() (mods/tasks/bin/herdr_task/github.py, MIT).
   verify: `${IN} t=$1 b=$2 ghe=; h=$(git rev-parse HEAD) || exit 1
+${PR_HOLDS}
 if command -v gh >/dev/null; then
   if heads=$(gh pr list --head "$b" --base "$t" --state merged --json headRefOid -q '.[].headRefOid' 2>&1); then
-    for p in $heads; do { [ "$p" = "$h" ] || git merge-base --is-ancestor "$h" "$p" 2>/dev/null; } && { echo "$h"; exit 0; }; done
+    for p in $heads; do merged "$t" && { echo "$h"; exit 0; }; done
   else printf '%s\\n' "$heads" | grep -qiE 'known GitHub host|not a git repository' || ghe=$heads; fi
 fi
 git fetch -q origin "$t" 2>"$_e" || { cat "$_e"; exit 1; }
 if git merge-base --is-ancestor HEAD "origin/$t"; then
-  s=$(git config "branch.$b.wherdrstart")
-  mine=$(git rev-list --no-merges \${s:+"$s.."}HEAD)
-  # Reflog entries that made a commit: commit, amend, cherry-pick, revert, am,
-  # a rebase's picks (rebase, rebase -i, pull --rebase...), and a rebase's end
-  # whose tip is not its onto (else it was only a fast-forward).
-  OWN='$2 ~ /^(commit|cherry-pick|revert|am):$/ || / commit \\((initial|amend)\\): / || /\\((pick|reword|edit|squash|fixup|continue)\\): / || (/ \\(finish\\): refs\\/heads\\/[^ ]+ onto [0-9a-f]+$/ && $1 != $NF) { print $1 }'
-  for c in $({ git log -g --format='%H %gs' "refs/heads/$b"; git log -g --format='%H %gs' HEAD; } 2>/dev/null | awk "$OWN"); do
-    case "$mine" in *"$c"*) echo "$h"; exit 0;; esac; done
-  k=$(git config "branch.$b.wherdrtaken")
-  [ -n "$k" ] && [ -n "$(git rev-list -1 \${s:+"$s.."}"$k")" ] && git merge-base --is-ancestor "$k" HEAD && { echo "$h"; exit 0; }
+  own_work && { echo "$h"; exit 0; }
   why="$b has no commit of its own: nothing was merged"
 else why="commit $(git rev-parse --short HEAD) is not in $t"; fi
 [ -z "$ghe" ] || { printf '%s\\n' "$why (GitHub not checked: $(printf '%s\\n' "$ghe" | head -1))"; exit 1; }
@@ -313,9 +429,12 @@ gh run view "$1" --log-failed 2>&1 | tail -n 20`,
   // The same over all its files: a commit that only merges the base is not reviewed again.
   ownChanged: ownChange('.'),
   head: `${IN} git rev-parse HEAD`,
-  // Does merged PR head $1 (a commit, or the start of one) hold HEAD? Prints HEAD.
-  holds: `${IN} h=$(git rev-parse HEAD) || exit 1; p=$(git rev-parse -q --verify "$1^{commit}") || p=$1
-${HOLDS} || exit ${CODE.NOT_MERGED}; echo "$h"`,
+  // Print the task commit proved by merged PR head $1 on branch $2 into $3.
+  holds: `${IN} b=$2 h=$(git rev-parse HEAD) || exit 1; p=$(git rev-parse -q --verify "$1^{commit}") || p=$1
+${PR_HOLDS}
+merged "$3" || exit ${CODE.NOT_MERGED}
+${MERGE_CLEAN}
+echo "$h"`,
   // One Bitbucket Cloud API call on origin's repository: method ($1), path
   // ($2), then a query (GET) or a JSON body. Credentials from the machine's
   // environment, passed to curl on stdin (never on its command line). Prints
@@ -351,7 +470,7 @@ ${DELETE_REF}`,
   // Deletes remote branch $1 only while it is at commit $2.
   deleteRef: `${IN} b=$1 r=$2; ${DELETE_REF}`,
   // Remote branches holding the task's commit, for the protected-branch alert.
-  contains: `${IN} git fetch -q origin 2>"$_e" || { cat "$_e"; exit 1; }; git branch -r --contains HEAD --format='%(refname:short)'`,
+  contains: `${IN} git fetch -q origin 2>"$_e" || { cat "$_e"; exit 1; }; git branch -r --contains "\${1:-HEAD}" --format='%(refname:short)'`,
 }
 
 // Scripts that push or merge get 300 s, not exec's 60: a slow remote, a big push.
@@ -362,9 +481,9 @@ export const GH_READS = new Set<string>([SCRIPT.prInfo, SCRIPT.prBatch, SCRIPT.p
 
 export interface Check { name?: string, context?: string, status?: string, conclusion?: string, state?: string }
 // merged: no PR open, this one of the branch is merged already and holds the
-// task's commit; stray: merged, but at a head without the task's commit.
+// task's commit.
 // commits: the open PR's, for their count.
-export interface PrInfo { url: string, baseRefName: string, headRefOid: string, mergeStateStatus?: string, statusCheckRollup?: Check[], merged?: boolean, stray?: boolean, files?: { path: string }[], additions?: number, deletions?: number, commits?: unknown[] }
+export interface PrInfo { url: string, baseRefName: string, headRefOid: string, mergeStateStatus?: string, statusCheckRollup?: Check[], merged?: boolean, files?: { path: string }[], additions?: number, deletions?: number, commits?: unknown[] }
 
 // SCRIPT.prInfo's output: the commit on the first line, the PRs on the last
 // JSON line (a stderr line may come after it). Unreadable: undefined.
@@ -561,6 +680,6 @@ export function leaks(g: ResolvedGuards, remoteBranches: string[], allowed: stri
 // task's new branch, from a PR opened after its earlier one was merged.
 // A merge found the task's own interface changed since the user's approval: between which commits, in which files.
 export interface Unapproved { since: string, head: string, files: string[] }
-export interface ActionResult { ok: boolean, later?: boolean, report?: string, detail?: string, error?: string, toAgent?: boolean, review?: { since: string, head: string }, catchUp?: string, unapproved?: Unapproved, link?: string, commit?: string, alert?: string, note?: string, base?: string, branch?: string }
+export interface ActionResult { ok: boolean, nothingToMerge?: string, later?: boolean, report?: string, detail?: string, error?: string, toAgent?: boolean, review?: { since: string, head: string }, catchUp?: string, unapproved?: Unapproved, link?: string, commit?: string, alert?: string, note?: string, base?: string, branch?: string }
 export interface Receipt { id: string, task: string, step: string, action: StepAction, state: 'pending' | 'done' | 'uncertain' | 'later', result?: ActionResult, at: number, by?: MergeBy, resumes?: number }
 export const receiptId = (task: string, step: string, attempt: number) => `${task}.${attempt}.${encodeURIComponent(step)}`

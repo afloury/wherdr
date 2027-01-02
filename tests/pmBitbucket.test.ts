@@ -20,7 +20,7 @@ function fakeBitbucket(o: { prs?: object[], statuses?: object[][], merge?: [numb
   const reply = (status: number, body: object) => ({ code: 0, out: `${JSON.stringify(body)}\n${status}` })
   const sh = async (script: string, args: string[]) => {
     calls.push(args.slice(1))
-    if (script === SCRIPT.head) return { code: 0, out: HEAD }
+    if (script === SCRIPT.head || script === SCRIPT.holds && args[1] === HEAD.slice(0, 12)) return { code: 0, out: HEAD }
     if (script === SCRIPT.contains) return { code: 0, out: 'origin/dev' }
     const [, method, path] = args
     if (path?.startsWith('/pullrequests?')) return reply(200, { values: o.prs ?? [pr()] })
@@ -42,7 +42,7 @@ describe('bitbucket.merge', () => {
     expect(await f.go()).toEqual({ ok: false, later: true, error: 'merge: checks still running' })
     expect(await f.go()).toEqual({ ok: true, link: 'https://bitbucket.example/pr/7', base: 'dev', commit: HEAD })
     expect(f.sleeps).toEqual([])
-    expect(f.calls).toContainEqual(['GET', '/pullrequests?state=OPEN&state=MERGED&sort=-updated_on&pagelen=50', 'q=source.branch.name="task/A-1"'])
+    expect(f.calls).toContainEqual(['GET', '/pullrequests?state=OPEN&state=MERGED&state=DECLINED&state=SUPERSEDED&sort=-updated_on&pagelen=50', 'q=source.branch.name="task/A-1"'])
     const merge = f.calls.find(c => c[0] === 'POST')!
     expect(merge[1]).toBe('/pullrequests/7/merge')
     expect(JSON.parse(merge[2]!)).toEqual({ type: 'pullrequest', merge_strategy: 'merge_commit', close_source_branch: false })

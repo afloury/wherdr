@@ -14,13 +14,14 @@ import { inMergeQueue, mergeAfterWake, mergeOrder, ordinal, queueOut } from '../
 import { awaitsHolder, backToWork } from '../../shared/pm/blocked'
 import { MODEL_REFUSED, modelRefusal } from '../../shared/pm/refusal'
 import { caughtUpSettled, onEvent, reviewedCommit, waitsToMerge, type PlannedStep, type StepEvent } from '../../shared/pm/steps'
-import { LABEL, followsPr, hookGuards, isLoginPrompt, refusedModelOf, linkedMerge, linkedPr, prLink, taskPlan, trustKeys, waitOf, type LabelledTerminal, type PermissionAsk, type Run, type Task } from '../../shared/pm/run'
+import { LABEL, followsPr, hookGuards, isLoginPrompt, refusedModelOf, linkedMerge, linkedPr, prLink, startBase, taskPlan, trustKeys, waitOf, type LabelledTerminal, type PermissionAsk, type Run, type Task } from '../../shared/pm/run'
 import { taskRun, taskWorker } from '../../shared/pm/attempts'
+import { isReadHold } from '../../shared/pm/sentinel'
 import { PATH_SETUP } from './coreCreate'
 import { NOTIFY_SETTLE_MS } from './env'
 import { HerdrError } from './herdr'
 import { CoreError } from './core'
-import { actionShell, takeUpdate } from './pmActions'
+import { actionShell, nothingToMerge, takeUpdate } from './pmActions'
 import { actionRunning, prSeen, startAction } from './pmBoard'
 import type { PmStore } from './pmStore'
 import type { Choices, Pane } from '../../shared/types'
@@ -629,11 +630,11 @@ async function followTask(deps: PmLaunchDeps, task: Task, projects: Project[], r
   if (task.state === 'waiting' && task.waitKind === 'auth') {
     facts.loggedIn = (await exec(deps, on, `${PATH_SETUP}\n${LOGIN_SCRIPT}`, [run.program]).catch(() => null))?.code === 0
   } else if (task.step?.noChange) {
-    // Its worker found nothing to change: no PR is its own, none is read.
+    // Nothing to change or to merge: no PR is its own, none is read.
     prSeen.delete(task.id)
     facts.task = task = await noteLimit(store, task, undefined)
   } else if (readsPr(task, plan)) {
-    const r = await readPr(task, run, sh, now, linkedMerge(plan, task.step!))
+    const link = linkedMerge(plan, task.step!), r = await readPr(task, run, sh, now, link)
     const info = r.code === 0 ? readPrInfo(r.out) : undefined
     // Its action ran or started while the PR was read: this copy is old, the next tick follows it.
     if (await changed(deps, task)) return
@@ -644,6 +645,29 @@ async function followTask(deps: PmLaunchDeps, task: Task, projects: Project[], r
     if (!info) { await noteCannotFollow(store, task, `could not read the PR: ${lastLine(r.out) || (r.code === 0 ? 'unreadable answer' : `exit ${r.code}`)}`); return }
     facts.pr = info.prs[0]
     facts.head = info.head
+    if (!facts.pr && !link && checksMerge(task, plan)) {
+      let limited: number | undefined
+      const result = await nothingToMerge(async (script, args) => {
+        const x = await sh(script, args)
+        limited ??= limitUntil(x, now)
+        return x
+      }, run.worktree, run.branch, startBase(t, task, p).base)
+      if (await changed(deps, task)) return
+      if (limited) { task = await noteLimit(store, task, limited); await noteCannotFollow(store, task); return }
+      if (!result.nothingToMerge) {
+        await noteCannotFollow(store, task, result.error ?? 'could not verify the branch')
+        return
+      }
+      const back = onEvent(plan, task.step!, { kind: 'action-result', ok: true, nothingToMerge: result.nothingToMerge }, now)
+      const log = back.effects.find(e => e.kind === 'log')
+      if (log) {
+        prSeen.delete(task.id)
+        await store.updateTask(task.id, x => sameTurn(x, task) && !actionRunning(x.id)
+          ? { ...x, step: back.state, prBase: undefined, ...(isReadHold(x.held) ? { held: undefined } : {}) }
+          : null, { by: 'engine', text: log.text })
+      }
+      return
+    }
     // The worker pushed the work the engine handed it: the step's Your turn, if any, comes back.
     const work = task.step?.agent
     if (work?.head && facts.pr && facts.pr.headRefOid !== work.head) {
@@ -689,8 +713,14 @@ async function followTask(deps: PmLaunchDeps, task: Task, projects: Project[], r
   return { facts, run, sh }
 }
 
-// No PR is read once its worker found nothing to change.
-const readsPr = (task: Task, plan: PlannedStep[]) => !!task.step && !task.step.noChange && followsPr(plan, task.step)
+// At a merge step with no other work under way: without a PR, its branch is
+// checked for anything to merge. A merge that waits for the user too: ending it writes nothing.
+const checksMerge = (task: Task, plan: PlannedStep[]) => {
+  const s = task.step, step = s && plan[s.at]
+  return task.state === 'working' && step?.action?.kind === 'github.merge' && !s!.catchUp && !s!.agent && !s!.watch && (!!s!.acting || waitsToMerge(step))
+}
+// No PR is read once there is nothing to change or to merge.
+const readsPr = (task: Task, plan: PlannedStep[]) => !!task.step && !task.step.noChange && (followsPr(plan, task.step) || checksMerge(task, plan))
 
 // The step's limited for a GitHub rate limit on the PR read (limitNote): saved
 // on the task as it is now, logged only when the wait starts or ends.

@@ -121,7 +121,7 @@ export function nextMove(f: MechFacts): { move: Move, key: string } | undefined 
   // The rest needs the task's open PR, at its commit, opened by an earlier step
   // (its base is the step's), or by its worker and linked (its base is its own).
   const prStep = plan.slice(0, s.at).findLast(p => p.action?.kind === 'github.pr')
-  const base = prStep?.action?.base ?? (linkedMerge(plan, s) ? pr?.baseRefName : undefined)
+  const base = prStep?.action?.base ?? (pr?.merged || linkedMerge(plan, s) ? pr?.baseRefName : undefined)
   if (!pr || !head || !base) return
   // The guards decide, a protected branch too (merge.protected: engine).
   // A merge step waiting for the user: watched while it waits; once the user

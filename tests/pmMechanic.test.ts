@@ -59,6 +59,8 @@ describe('mechanical moves', () => {
     expect(nextMove(facts({ pr: merged, task: task({ step: step(2) }) }))).toBeUndefined()
     const mergedMove = { key: 'merged:https://gh/pr/7', move: { kind: 'merge', url: 'https://gh/pr/7', base: 'v3' } }
     expect(nextMove(facts({ pr: { ...merged, baseRefName: 'v3' } }))).toEqual(mergedMove)
+    // The host confirmed the task's own merge even without a PR-opening step or a link.
+    expect(nextMove(facts({ plan: [plan[3]!], task: task({ step: step(0, { acting: true }) }), pr: { ...merged, baseRefName: 'v3' } }))).toEqual(mergedMove)
     // Merged by hand after the step's own attempt was refused at this head: recorded all the same.
     expect(nextMove(facts({ pr: { ...merged, baseRefName: 'v3' }, task: task({ mech: { 'merge:abc1234': 1 } }) }))).toEqual(mergedMove)
     expect(nextMove(facts({ task: task({ step: step(1) }), pr: pr({ baseRefName: 'main' }) }))).toBeUndefined()

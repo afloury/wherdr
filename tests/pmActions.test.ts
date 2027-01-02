@@ -623,8 +623,9 @@ case "$*" in
   "api "*"state=closed"*) while read -r h u b; do echo "$h $u"; done < "${merged}";;
   "api "*"state=open"*) ;;
   *"--head task/A-1-"*"--state merged"*) ;;
-  *"--state merged"*) while read -r h u b; do echo "$h {\\"url\\":\\"$u\\",\\"baseRefName\\":\\"\${b:-dev}\\",\\"headRefOid\\":\\"$h\\",\\"merged\\":true}"; done < "${merged}";;
+  *"--state merged"*) while read -r h u b; do case "$*" in *tojson*) echo "$h \${b:-dev} {\\"url\\":\\"$u\\",\\"baseRefName\\":\\"\${b:-dev}\\",\\"headRefOid\\":\\"$h\\",\\"merged\\":true}";; *) echo "$h $u";; esac; done < "${merged}";;
   *"--state open"*) echo '[]';;
+  *"--state closed"*) ;;
   "pr create"*) [ -e "${bin}/fail" ] && { rm "${bin}/fail"; echo 'pr create refused' >&2; exit 1; }; echo "https://pr/new";;
   *) echo "unexpected gh $*" >&2; exit 1;;
 esac
@@ -635,19 +636,277 @@ esac
     fs.writeFileSync(merged, `${git(repo, 'rev-parse', 'HEAD')} https://pr/1\n`)
     const sh: ActionDeps['sh'] = (script, args, input) => localSh(`PATH="${bin}:$PATH"\n${script}`, args, input)
     const f = fakeDeps([])
-    const go = (step: string, action: ActionJob['action'], attempt = 1, by: ActionJob['by'] = 'engine') => runAction({ ...f.deps, sh }, job({ worktree: repo, step, attempt, action, by }))
-    return { repo, merged, bin, go }
+    const go = (step: string, action: ActionJob['action'], attempt = 1, by: ActionJob['by'] = 'engine') => runAction({ ...f.deps, sh }, job({ worktree: repo, step, attempt, action, by, taskBase: 'dev' }))
+    return { repo, merged, bin, go, sh }
   }
+
+  function atBase(name: string) {
+    const s = setup(name), { repo } = s
+    const start = git(repo, 'rev-parse', 'HEAD')
+    git(repo, 'push', '-q', 'origin', 'HEAD:refs/heads/dev')
+    git(repo, 'config', 'branch.task/A-1.wherdrstart', start)
+    fs.writeFileSync(s.merged, '')
+    let attempt = 0
+    return { ...s, start, merge: () => s.go('merge', { kind: 'github.merge' }, ++attempt) }
+  }
+
+  function landed(name: string, method: 'merge' | 'squash' | 'rebase' = 'squash') {
+    const s = atBase(name), { repo } = s
+    fs.writeFileSync(path.join(repo, 'work'), 'change')
+    git(repo, 'add', 'work'); git(repo, 'commit', '-qm', 'work')
+    const head = git(repo, 'rev-parse', 'HEAD')
+    git(repo, 'checkout', '-qb', 'dev', s.start)
+    git(repo, 'commit', '-q', '--allow-empty', '-m', 'other work before landing')
+    if (method === 'merge') git(repo, 'merge', '-q', '--no-ff', '-m', 'merge task', head)
+    else if (method === 'rebase') git(repo, 'cherry-pick', head)
+    else {
+      git(repo, 'merge', '-q', '--squash', head)
+      git(repo, 'commit', '-qm', 'squash task')
+    }
+    git(repo, 'commit', '-q', '--allow-empty', '-m', 'base advanced again')
+    git(repo, 'push', '-q', 'origin', 'dev')
+    git(repo, 'checkout', '-q', 'task/A-1')
+    fs.writeFileSync(s.merged, `${head} https://pr/3\n`)
+    return { ...s, head }
+  }
+
+  it.each([
+    ['squash', 'reset'],
+    ['merge', 'fast-forward'],
+    ['rebase', 'reset'],
+    ['squash', 'rebase'],
+    ['squash', 'merge'],
+  ] as const)('keeps the original PR head after %s landing and %s sync', async (method, sync) => {
+    const s = landed(`sync-${method}-${sync}`, method), { repo } = s
+    if (sync === 'reset') git(repo, 'reset', '-q', '--hard', 'origin/dev')
+    else if (sync === 'fast-forward') git(repo, 'merge', '-q', '--ff-only', 'origin/dev')
+    else if (sync === 'rebase') git(repo, 'rebase', '-q', 'origin/dev')
+    else git(repo, 'merge', '-q', '--no-edit', 'origin/dev')
+    expect(await s.merge()).toEqual({ ok: true, link: 'https://pr/3', base: 'dev', commit: s.head, note: 'already merged on GitHub' })
+  })
+
+  it('keeps a taken-over PR head after a squash and sync', async () => {
+    const s = setup('sync-taken'), { repo } = s, wt = path.join(repo, '..', 'wt')
+    git(repo, 'branch', '-m', 'dev')
+    git(repo, 'push', '-q', 'origin', 'dev')
+    git(repo, 'checkout', '-qb', 'bot')
+    fs.writeFileSync(path.join(repo, 'lock'), 'bump')
+    git(repo, 'add', 'lock'); git(repo, 'commit', '-qm', 'bump')
+    const head = git(repo, 'rev-parse', 'HEAD')
+    git(repo, 'push', '-q', 'origin', 'HEAD:task/A-1')
+    git(repo, 'checkout', '-q', 'dev')
+    expect((await localSh(WORKTREE_SCRIPT, [repo, wt, 'task/A-1', 'dev', 'origin/task/A-1'])).code).toBe(0)
+    git(repo, 'merge', '-q', '--squash', head); git(repo, 'commit', '-qm', 'squash bump')
+    git(repo, 'push', '-q', 'origin', 'dev', ':task/A-1')
+    git(wt, 'reset', '-q', '--hard', 'origin/dev')
+    fs.writeFileSync(s.merged, `${head} https://pr/3\n`)
+    const result = await runAction({ ...fakeDeps([]).deps, sh: s.sh }, job({ worktree: wt, taskBase: 'dev', step: 'merge', action: { kind: 'github.merge' } }))
+    expect(result).toEqual({ ok: true, link: 'https://pr/3', base: 'dev', commit: head, note: 'already merged on GitHub' })
+  })
+
+  // The PR head is the merge that brought the base in, made here or by GitHub's
+  // Update branch: no commit of its own in the branch's reflog.
+  it.each([
+    ['local merge', 'squash', 'task commit'],
+    ['local merge', 'merge', 'task commit'],
+    ['Update branch', 'squash', 'task commit'],
+    ['Update branch', 'merge', 'task commit'],
+    ['local merge', 'squash', 'taken-over commit'],
+    ['Update branch never fetched', 'squash', 'task commit'],
+    ['Update branch never fetched', 'squash', 'taken-over commit'],
+    ['Update branch no longer on origin', 'squash', 'task commit'],
+  ] as const)('keeps a PR head made by %s after %s landing and sync of a %s', async (update, method, from) => {
+    const taken = from === 'taken-over commit', name = `updated-${update}-${method}-${from}`.replaceAll(' ', '-')
+    const unfetched = update !== 'local merge' && update !== 'Update branch'
+    let updated = ''
+    const s = taken ? setup(name) : atBase(name), { repo } = s
+    // GitHub's side, in its own clone: nothing it does enters the task's reflogs.
+    const hub = path.join(repo, '..', 'hub')
+    if (taken) {
+      git(repo, 'branch', '-m', 'dev')
+      git(repo, 'push', '-q', 'origin', 'dev')
+    }
+    git(tmp, 'clone', '-q', path.join(repo, '..', 'origin.git'), hub)
+    git(hub, 'checkout', '-q', 'dev')
+    const commit = (at: string, file: string) => { fs.writeFileSync(path.join(at, file), file); git(at, 'add', file); git(at, 'commit', '-qm', file) }
+    let wt = repo
+    if (taken) {
+      git(hub, 'checkout', '-qb', 'bot')
+      commit(hub, 'bump')
+      git(hub, 'push', '-q', 'origin', 'HEAD:task/A-1')
+      git(hub, 'checkout', '-q', 'dev')
+      git(repo, 'fetch', '-q', 'origin')
+      wt = path.join(repo, '..', 'wt')
+      expect((await localSh(WORKTREE_SCRIPT, [repo, wt, 'task/A-1', 'dev', 'origin/task/A-1'])).code).toBe(0)
+    } else commit(wt, 'work')
+    commit(hub, 'base-advanced')
+    git(hub, 'push', '-q', 'origin', 'dev')
+    if (update === 'local merge') {
+      git(wt, 'fetch', '-q', 'origin')
+      git(wt, 'merge', '-q', '--no-edit', 'origin/dev')
+      git(wt, 'push', '-q', 'origin', 'HEAD:task/A-1')
+    } else {
+      git(wt, 'push', '-q', 'origin', 'HEAD:task/A-1')
+      git(hub, 'fetch', '-q', 'origin')
+      git(hub, 'checkout', '-qb', 'updated', 'origin/task/A-1')
+      git(hub, 'merge', '-q', '--no-edit', 'dev')
+      git(hub, 'push', '-q', 'origin', 'HEAD:task/A-1')
+      // As GitHub: the PR's ref keeps its head once the branch is deleted.
+      if (unfetched) git(hub, 'push', '-q', 'origin', 'HEAD:refs/pull/3/head')
+      else {
+        git(wt, 'fetch', '-q', 'origin')
+        git(wt, 'merge', '-q', '--ff-only', 'origin/task/A-1')
+      }
+      updated = git(hub, 'rev-parse', 'HEAD')
+      git(hub, 'checkout', '-q', 'dev')
+    }
+    const head = updated || git(wt, 'rev-parse', 'HEAD')
+    git(hub, 'fetch', '-q', 'origin')
+    if (method === 'merge') git(hub, 'merge', '-q', '--no-ff', '-m', 'merge task', head)
+    else { git(hub, 'merge', '-q', '--squash', head); git(hub, 'commit', '-qm', 'squash task') }
+    git(hub, 'push', '-q', 'origin', 'dev', ...unfetched ? [':task/A-1'] : [])
+    fs.writeFileSync(s.merged, `${head} https://pr/3\n`)
+    git(wt, 'fetch', '-q', '--prune', 'origin')
+    if (method === 'merge') git(wt, 'merge', '-q', '--ff-only', 'origin/dev')
+    else git(wt, 'reset', '-q', '--hard', 'origin/dev')
+    const merge = () => runAction({ ...fakeDeps([]).deps, sh: s.sh }, job({ worktree: wt, taskBase: 'dev', step: 'merge', action: { kind: 'github.merge' } }))
+    if (unfetched) expect(() => git(wt, 'cat-file', '-e', `${head}^{commit}`)).toThrow()
+    if (update === 'Update branch no longer on origin') {
+      // A head origin cannot give: the PR is not called foreign, the task waits.
+      const origin = path.join(repo, '..', 'origin.git')
+      git(origin, 'update-ref', '-d', 'refs/pull/3/head'); git(origin, 'gc', '-q', '--prune=now')
+      expect(await merge()).toEqual({ ok: false, error: `merge: could not fetch PR head ${head} from origin` })
+      return
+    }
+    expect(await merge()).toEqual({ ok: true, link: 'https://pr/3', base: 'dev', commit: head, note: 'already merged on GitHub' })
+  })
+
+  it('refuses later local work even when it restores the synced file', async () => {
+    const s = landed('sync-local'), { repo } = s
+    git(repo, 'reset', '-q', '--hard', 'origin/dev')
+    fs.writeFileSync(path.join(repo, 'work'), 'later')
+    git(repo, 'commit', '-qam', 'later work')
+    git(repo, 'revert', '--no-edit', 'HEAD')
+    expect(await s.merge()).toMatchObject({ ok: false, error: expect.stringMatching(/unpushed/) })
+  })
+
+  it('refuses later remote-only work after syncing a squash merge', async () => {
+    const s = landed('sync-remote'), { repo } = s
+    git(repo, 'reset', '-q', '--hard', 'origin/dev')
+    git(repo, 'checkout', '-qb', 'other', s.head)
+    fs.writeFileSync(path.join(repo, 'work'), 'later')
+    git(repo, 'commit', '-qam', 'later work'); git(repo, 'push', '-q', 'origin', 'HEAD:task/A-1')
+    git(repo, 'checkout', '-q', 'task/A-1')
+    expect(await s.merge()).toMatchObject({ ok: false, error: expect.stringMatching(/origin\/task\/A-1/) })
+  })
+
+  it('ends with nothing to merge at the base, even after it advances and a reused branch has an old merged PR', async () => {
+    const s = atBase('empty'), { repo } = s
+    const empty = { ok: true, nothingToMerge: expect.stringMatching(/no commits.*origin\/dev.*no PR/) }
+    expect(await s.merge()).toEqual(empty)
+    git(repo, 'checkout', '-qb', 'other')
+    git(repo, 'commit', '-q', '--allow-empty', '-m', 'an older use of the branch')
+    const old = git(repo, 'rev-parse', 'HEAD')
+    git(repo, 'commit', '-q', '--allow-empty', '-m', 'new base')
+    git(repo, 'push', '-q', 'origin', 'HEAD:dev')
+    fs.writeFileSync(s.merged, `${old} https://pr/2\n`)
+    git(repo, 'checkout', '-q', 'task/A-1')
+    // Even a descendant of the task's starting commit does not prove task work.
+    expect(await s.merge()).toEqual(empty)
+    git(repo, 'merge', '-q', '--ff-only', 'origin/dev')
+    expect(await s.merge()).toEqual(empty)
+  })
+
+  it('does not push an empty branch or open an empty PR before review', async () => {
+    const s = atBase('empty-pr')
+    expect(await s.go('pr', { kind: 'github.pr', base: 'dev' })).toMatchObject({ ok: true, nothingToMerge: expect.stringMatching(/origin\/dev/) })
+    expect(git(s.repo, 'ls-remote', 'origin', 'refs/heads/task/A-1')).toBe('')
+  })
+
+  it('refuses dirty, unpushed and remote-only work, even with no open PR', async () => {
+    const s = atBase('pending'), { repo } = s
+    git(repo, 'config', 'status.showUntrackedFiles', 'no')
+    fs.writeFileSync(path.join(repo, 'work'), 'pending')
+    expect(await s.merge()).toMatchObject({ ok: false, error: expect.stringMatching(/uncommitted/) })
+    git(repo, 'add', 'work')
+    expect(await s.merge()).toMatchObject({ ok: false, error: expect.stringMatching(/uncommitted/) })
+    git(repo, 'commit', '-qm', 'work')
+    expect(await s.merge()).toMatchObject({ ok: false, error: expect.stringMatching(/unpushed/) })
+    git(repo, 'push', '-q', 'origin', 'HEAD:refs/heads/task/A-1')
+    git(repo, 'reset', '-q', '--hard', s.start)
+    expect(await s.merge()).toMatchObject({ ok: false, error: expect.stringMatching(/origin\/task\/A-1/) })
+  })
+
+  it('never substitutes a stale base or unchecked worktree for a successful comparison', async () => {
+    const s = atBase('unavailable')
+    git(s.repo, 'remote', 'set-url', 'origin', path.join(tmp, 'missing.git'))
+    expect(await s.merge()).toMatchObject({ ok: false, error: expect.stringMatching(/origin/) })
+    fs.writeFileSync(path.join(s.bin, 'git'), `#!/bin/sh\nif [ "$1" = status ]; then exit 1; fi\nPATH=\${PATH#*:}; exec git "$@"\n`, { mode: 0o755 })
+    expect(await s.merge()).toMatchObject({ ok: false, error: expect.stringMatching(/status/) })
+  })
+
+  it('rechecks a successful empty comparison on receipt replay and refuses a failed PR lookup', async () => {
+    const s = atBase('replay')
+    expect(await s.merge()).toMatchObject({ ok: true, nothingToMerge: expect.any(String) })
+    fs.writeFileSync(path.join(s.repo, 'pending'), 'work')
+    expect(await s.go('merge', { kind: 'github.merge' }, 1)).toMatchObject({ ok: false, error: expect.stringMatching(/uncommitted/) })
+    fs.rmSync(path.join(s.repo, 'pending'))
+    fs.writeFileSync(path.join(s.bin, 'gh'), '#!/bin/sh\ncase "$*" in *"--state open"*) echo "[]";; *"--state closed"*) echo "cannot read closed PRs" >&2; exit 1;; esac\n')
+    expect(await s.merge()).toEqual({ ok: false, error: 'merge: cannot read closed PRs' })
+  })
+
+  it('checks origin’s default branch and refuses an unfetchable new tip', async () => {
+    const s = atBase('remote-default'), origin = path.join(tmp, 'remote-default', 'origin.git')
+    git(origin, 'symbolic-ref', 'HEAD', 'refs/heads/dev')
+    const action = job({ worktree: s.repo, step: 'merge', action: { kind: 'github.merge' } })
+    const go = () => runAction({ ...fakeDeps([]).deps, sh: s.sh }, action)
+    expect(await go()).toMatchObject({ ok: true, nothingToMerge: expect.any(String) })
+    const other = path.join(tmp, 'remote-default', 'other')
+    git(tmp, 'clone', '-q', origin, other)
+    git(other, 'commit', '-q', '--allow-empty', '-m', 'new tip')
+    git(other, 'push', '-q', 'origin', 'HEAD:dev')
+    fs.writeFileSync(path.join(s.bin, 'git'), `#!/bin/sh\nif [ "$1" = fetch ]; then exit 1; fi\nPATH=\${PATH#*:}; exec git "$@"\n`, { mode: 0o755 })
+    expect(await go()).toMatchObject({ ok: false, error: expect.stringMatching(/fetch/) })
+    fs.rmSync(path.join(s.bin, 'git'))
+    expect(await go()).toMatchObject({ ok: true, nothingToMerge: expect.any(String) })
+  })
+
+  it('requires complete PR evidence and the same empty Git branch on Bitbucket', async () => {
+    const s = atBase('bb-empty')
+    const go = (body: object) => {
+      const sh: ActionDeps['sh'] = async (script, args) => script === SCRIPT.bitbucket ? { code: 0, out: `${JSON.stringify(body)}\n200` } : s.sh(script, args)
+      return runAction({ ...fakeDeps([]).deps, sh }, job({ worktree: s.repo, taskBase: 'dev', step: 'merge', action: { kind: 'bitbucket.merge' } }))
+    }
+    expect(await go({ values: [], next: 'page2' })).toMatchObject({ ok: false })
+    expect(await go({ values: [{ state: 'DECLINED', source: { commit: { hash: s.start } } }] })).toMatchObject({ ok: false })
+    expect(await go({ values: [] })).toEqual({ ok: true, nothingToMerge: expect.stringMatching(/origin\/dev/) })
+    git(s.repo, 'commit', '-q', '--allow-empty', '-m', 'work')
+    expect(await go({ values: [] })).toMatchObject({ ok: false, error: expect.stringMatching(/unpushed/) })
+  })
+
+  it('keeps the task’s own squash merge even though its head is not in the base', async () => {
+    const s = atBase('squash'), { repo } = s
+    fs.writeFileSync(path.join(repo, 'work'), 'change')
+    git(repo, 'add', 'work'); git(repo, 'commit', '-qm', 'work')
+    const head = git(repo, 'rev-parse', 'HEAD')
+    git(repo, 'checkout', '-qb', 'squashed', s.start)
+    git(repo, 'merge', '-q', '--squash', head); git(repo, 'commit', '-qm', 'squash')
+    git(repo, 'push', '-q', 'origin', 'HEAD:dev')
+    git(repo, 'checkout', '-q', 'task/A-1')
+    fs.writeFileSync(s.merged, `${head} https://pr/3\n`)
+    expect(await s.merge()).toMatchObject({ ok: true, link: 'https://pr/3', base: 'dev', commit: head })
+    fs.appendFileSync(path.join(repo, 'work'), 'pending')
+    expect(await s.merge()).toMatchObject({ ok: false, error: expect.stringMatching(/uncommitted/) })
+  })
 
   it('counts as done at the merge step', async () => {
     const s = setup('merged-merge'), head = git(s.repo, 'rev-parse', 'HEAD')
     expect(await s.go('merge', { kind: 'github.merge' })).toEqual({ ok: true, link: 'https://pr/1', base: 'dev', commit: head, note: 'already merged on GitHub' })
-    // Merged by hand at a head without the task's commit (a later local commit):
-    // the step ends merged, recording what GitHub merged, and says what it left out.
-    const at = 'f'.repeat(40)
-    fs.writeFileSync(s.merged, `${at} https://pr/1\n`)
-    expect(await s.go('merge', { kind: 'github.merge' }, 2)).toEqual({ ok: true, link: 'https://pr/1', base: 'dev', commit: at, note: `already merged on GitHub at fffffff, without the task's commit ${head.slice(0, 7)}`,
-      alert: `A-1's commit ${head.slice(0, 7)} was not merged: its PR was merged on GitHub at fffffff without it. Its later commits need a new branch` })
+    // An older merge never disposes of later local work.
+    git(s.repo, 'push', '-q', 'origin', 'HEAD:refs/heads/dev')
+    git(s.repo, 'commit', '-q', '--allow-empty', '-m', 'later')
+    expect(await s.go('merge', { kind: 'github.merge' }, 2)).toMatchObject({ ok: false, error: expect.stringMatching(/unpushed/) })
+    git(s.repo, 'reset', '-q', '--hard', head)
     // Merged into protected main outside your gesture: recorded, with the alert.
     fs.writeFileSync(s.merged, `${head} https://pr/1 main\n`)
     git(s.repo, 'push', '-q', 'origin', 'HEAD:refs/heads/main')

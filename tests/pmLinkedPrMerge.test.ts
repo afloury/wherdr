@@ -58,8 +58,8 @@ exit 0
   afterEach(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }))
 
   const pr = (more: object = {}) => ({ url: URL, baseRefName: 'staging', headRefOid: head, ...more })
-  function linked(state: 'OPEN' | 'MERGED', oid = head) {
-    fs.writeFileSync(file('view.txt'), `${state} ${oid} ${URL} ${JSON.stringify(pr({ headRefOid: oid, merged: true }))}\n`)
+  function linked(state: 'OPEN' | 'MERGED', oid = head, details: object = {}) {
+    fs.writeFileSync(file('view.txt'), `${state} ${oid} ${URL} staging ${JSON.stringify(pr({ headRefOid: oid, ...(state === 'MERGED' ? { merged: true } : details) }))}\n`)
     fs.writeFileSync(file('view.json'), `${JSON.stringify(pr({ state, headRefOid: oid }))}\n`)
     fs.writeFileSync(file('full.json'), `${JSON.stringify([pr({ headRefOid: oid, mergeStateStatus: 'CLEAN', statusCheckRollup: [], commits: [] })])}\n`)
   }
@@ -87,7 +87,7 @@ exit 0
 
   it('merged by the merge queue: the step ends as merged and the task goes on, with no stall wake', async () => {
     linked('MERGED')
-    fs.writeFileSync(file('merged.txt'), `${head} ${JSON.stringify(pr({ merged: true }))}\n`)
+    fs.writeFileSync(file('merged.txt'), `${head} staging ${JSON.stringify(pr({ merged: true }))}\n`)
     const { tick } = await setup()
     const t = await tick()
     expect(t.step).toMatchObject({ done: true, proofs: { merge: { link: URL, commit: head } } })
@@ -100,6 +100,16 @@ exit 0
     linked('MERGED')
     const { tick } = await setup({ yourTurn: { reason: 'user', badge: 'Merge into staging' } })
     expect((await tick()).step).toMatchObject({ done: true, unseen: { at: expect.any(Number) }, proofs: { merge: { link: URL } } })
+  })
+
+  it('does not end the merge for a linked PR that lacks the task commit', async () => {
+    git('-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-q', '--allow-empty', '-m', 'later')
+    linked('MERGED')
+    const { tick } = await setup()
+    const task = await tick()
+    expect(task.step?.at).toBe(3)
+    expect(task.step?.proofs.merge).toBeUndefined()
+    expect(task.step?.noChange).toBeUndefined()
   })
 
   it('task check accepts it, open then merged', async () => {
@@ -115,7 +125,7 @@ exit 0
   it('never takes another PR of the branch for the linked one, and merges the linked one open next to it', async () => {
     linked('OPEN')
     const other = pr({ url: 'https://github.com/o/r/pull/1' })
-    fs.writeFileSync(file('merged.txt'), `${head} ${JSON.stringify({ ...other, merged: true })}\n`)
+    fs.writeFileSync(file('merged.txt'), `${head} staging ${JSON.stringify({ ...other, merged: true })}\n`)
     const { tick } = await setup()
     expect((await tick()).step).toMatchObject({ at: 3 })
     fs.writeFileSync(file('open.json'), `${JSON.stringify([{ ...other, mergeStateStatus: 'CLEAN', statusCheckRollup: [], commits: [] }])}\n`)
@@ -150,6 +160,13 @@ exit 0
       const { tick } = await early()
       expect((await tick(NOW)).prBase).toEqual({ base: 'staging', commits: 1 })
       expect(count('pr ')).toBe(1)
+    })
+
+    it('the linked PR is merged already: its base is read even with uncommitted work', async () => {
+      fs.writeFileSync(file('merged.txt'), `${head} staging ${JSON.stringify(pr({ merged: true }))}\n`)
+      fs.writeFileSync(file('wt/draft'), 'next')
+      const { tick } = await early()
+      expect((await tick(NOW)).prBase).toEqual({ base: 'staging' })
     })
 
     it('a newer PR of the branch is open: the linked one gives the base', async () => {

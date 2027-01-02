@@ -66,6 +66,87 @@ describe('allowNoChange in a workflow', () => {
   })
 })
 
+describe('nothing to merge from an engine action', () => {
+  const reason = 'No commits beyond dev and no pull request of its own'
+  const empty: StepEvent = { kind: 'action-result', ok: true, nothingToMerge: reason }
+  const run: Step[] = [{ ...work, evidence: undefined }, { ...merge, ends: 'action' }]
+  const after = (later: Step[]) => planSteps(flow({ allowNoChange: false }, [...run, ...later, { id: 'done' }]), { type: 'issue' })
+  const finishWork = (p: PlannedStep[]) => onEvent(p, start(p), { kind: 'report', from: 'worker' }, 2).state
+
+  it('ends without a merge or a pipeline even when the worker cannot claim no change', () => {
+    const p = after([{ id: 'watch', ends: 'action', action: { kind: 'pipeline.watch', source: 'command', command: 'check-pr' } }])
+    const result = onEvent(p, finishWork(p), empty, 3)
+    expect(result.effects).toEqual([{ kind: 'log', text: `merge: nothing to merge: ${reason}` }, { kind: 'done' }])
+    expect(result.state.done).toBe(true)
+    expect(landed(result.state)).toBe(false)
+    expect(cardStatus({ plan: p, state: result.state } as Parameters<typeof cardStatus>[0])).toEqual({ text: `nothing to merge: ${reason}`, tone: 'ok' })
+  })
+
+  it.each(['github.pr', 'bitbucket.merge'] as const)('keeps a review after an empty %s step', kind => {
+    const p = planSteps(flow({}, [run[0]!, { id: 'host', ends: 'action', action: { kind } }, review, merge, { id: 'done' }]), { type: 'issue' })
+    const reviewing = onEvent(p, finishWork(p), empty, 3).state
+    expect(at(p, reviewing)).toBe('review')
+    expect(onEvent(p, reviewing, verdict(), 4).state.done).toBe(true)
+  })
+
+  it('keeps the review and unrelated human and agent steps, not later PR, merge or pipeline actions', () => {
+    const p = after([
+      { id: 'pr', ends: 'action', action: { kind: 'github.pr' } }, review,
+      { id: 'verify', ends: 'user', action: { kind: 'git.verify-merged' } },
+      { id: 'approve', ends: 'user', userLabel: 'Approve notes' },
+      { id: 'bb', ends: 'action', action: { kind: 'bitbucket.merge' } },
+      { id: 'notes', holder: 'coordinator', ends: 'report' },
+      { id: 'land', ends: 'action', action: { kind: 'git.land' } },
+      { ...merge, id: 'publish' }, { id: 'ci', ends: 'action', action: { kind: 'pipeline.watch' } },
+    ])
+    const reviewing = onEvent(p, finishWork(p), empty, 3).state
+    expect(at(p, reviewing)).toBe('review')
+    expect(dueText(p, reviewing)?.text).toContain(reason)
+    const waiting = onEvent(p, reviewing, verdict(), 4).state
+    expect(at(p, waiting)).toBe('approve')
+    expect(waiting.yourTurn?.reason).toBe('user')
+    const notes = onEvent(p, waiting, { kind: 'user' }, 5).state
+    expect(at(p, notes)).toBe('notes')
+    const closed = onEvent(p, notes, { kind: 'report', from: 'coordinator' }, 6)
+    expect(closed.effects).toEqual([{ kind: 'done' }])
+    expect(landed(closed.state)).toBe(false)
+  })
+
+  it('accepts read-only proof before a merge click, never for an unrelated button or during catch-up', () => {
+    const p = planSteps(flow({}, [merge, { id: 'done' }]), { type: 'issue' })
+    const waiting = start(p)
+    expect(onEvent(p, waiting, empty, 2).state).toMatchObject({ done: true, noChange: { nothingToMerge: true } })
+    expect(onEvent(p, waiting, { kind: 'action-result', ok: true }, 2).refused).toBeTruthy()
+    const updating = onEvent(p, waiting, { kind: 'catch-up', base: 'dev', head: 'aaa' }, 2).state
+    expect(onEvent(p, updating, empty, 3).refused).toBeTruthy()
+    const other = after([{ id: 'approve', ends: 'user' }])
+    expect(onEvent(other, onEvent(other, finishWork(other), empty, 3).state, empty, 4).refused).toBeTruthy()
+  })
+
+  it('re-enables the next merge when later work changes the head', () => {
+    const p = after([{ id: 'edit', holder: 'worker', ends: 'report' }, { ...merge, id: 'publish' }])
+    const reported = onEvent(p, start(p), { kind: 'report', from: 'worker', evidence: { commit: 'abc1233' } }, 2).state
+    const editing = onEvent(p, reported, empty, 3).state
+    expect(at(p, editing)).toBe('edit')
+    const unchanged = onEvent(p, editing, { kind: 'report', from: 'worker', evidence: { commit: 'abc1233' } }, 5).state
+    expect(unchanged.done).toBe(true)
+    expect(landed(unchanged)).toBe(false)
+    const changed = onEvent(p, editing, { kind: 'report', from: 'worker', evidence: { commit: 'abc1234' } }, 5).state
+    expect(changed.noChange).toBeUndefined()
+    expect(changed.yourTurn?.reason).toBe('user')
+  })
+
+  it.each([review, { id: 'approve', ends: 'user' } as Step])('a send-back from $id re-enables the merge', step => {
+    const p = after([step])
+    const waiting = onEvent(p, finishWork(p), empty, 3).state
+    const back = onEvent(p, waiting, step.ends === 'verdict' ? verdict(true) : { kind: 'back', note: 'Still broken' }, 4).state
+    expect(at(p, back)).toBe('work')
+    expect(back.noChange).toBeUndefined()
+    const retry = onEvent(p, back, { kind: 'report', from: 'worker' }, 5)
+    expect(retry.effects).toContainEqual(expect.objectContaining({ kind: 'action', step: 'merge', attempt: 2 }))
+  })
+})
+
 describe('a no-change report', () => {
   const plan = planSteps(flow({}, branchSteps), { type: 'issue' })
 

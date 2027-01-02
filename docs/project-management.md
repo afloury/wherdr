@@ -561,6 +561,25 @@ merge never delays another task's start, in its project or another. Past the
 15 minutes, the step comes to you with what it still waited for (*The merge
 waited 15 min for GitHub to show the PR's latest commits*).
 
+<a id="nothing-to-merge"></a>**Nothing to merge.** At a GitHub PR step
+(`github.pr` or `github.merge`) or a Bitbucket merge (`bitbucket.merge`), if the
+task has no PR of its own and no commits beyond its base locally or on origin,
+wherdr skips the merge and later PR and pipeline watches. The base may have
+moved ahead since the task started. An old merged PR with the same branch
+name is not proof: it must contain the task's work. A merge, squash or rebase
+of the task's own PR still counts as merged. Syncing the task branch with the
+base after the merge keeps the PR and its pipeline watch, even when GitHub's
+**Update branch** made the PR's last commit and the worktree never fetched it.
+Later unmerged commits still need a merge.
+
+wherdr first checks the worktree and fetches the branches. With uncommitted
+or unpushed work, or if it cannot check (for example, the machine is offline,
+the fetch fails or a merged PR's last commit cannot be fetched), it waits or
+asks for help and says why. Otherwise the log says *nothing to merge:
+<reason>*. Required reviews and unrelated steps that need you still run before
+the task closes. This happens by itself, even without the worker option
+[below](#nothing-to-change).
+
 After a merge (`github.merge`, `bitbucket.merge`, or `git.verify-merged` once
 you merged on the Git host), wherdr deletes the task's remote branch, unless
 the project's General tab says to keep branches. It deletes it only when the
@@ -1687,7 +1706,7 @@ with no title, question or log line:
 | `needs-you` | the task waits for you | `stopped`, `question`, `permission`, `auth` (its agent waits), `review` (a step ends with you), `timeout`, `rounds`, `action`, `waiting` |
 | `failed` | it waits because an action failed, or for no reason it knows (also sent as a `needs-you`) | `action`, `waiting` |
 | `resumed` | it goes on after a wait | none |
-| `done` | it ended | `end`: `landed` (what it was for), `marked` (done where it stood), `no-change` (its worker found [nothing to change](#nothing-to-change)), `abandoned` |
+| `done` | it ended | `end`: `landed` (what it was for), `marked` (done where it stood), `no-change` (the worker found [nothing to change](#nothing-to-change) or wherdr found [nothing to merge](#nothing-to-merge)), `abandoned` |
 
 Waits are classified by the code of the automations' events (*needs-you*,
 *failed*), with one difference: a stop is a `needs-you` here, where automations

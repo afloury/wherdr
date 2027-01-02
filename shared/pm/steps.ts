@@ -3,7 +3,7 @@
 // the effects for the server to carry out (send a step's instructions to its
 // holder, run an engine action). It knows no tool and no workflow: only who
 // holds a step, how it ends, the proofs it needs and its deadline.
-import { WATCH, actionField, type Evidence, type Holder, type MergeBy, type Step, type StepAction, type Template, type TaskInput } from './workflow'
+import { WATCH, actionField, isPrMerge, type Evidence, type Holder, type MergeBy, type Step, type StepAction, type Template, type TaskInput } from './workflow'
 import { mayMerge } from './guards'
 import { taskGuards, type Unapproved } from './actions'
 import { noChangeRefusal, noChangeText, skippedByNoChange, type NoChange, type NoChangeClaim } from './noChange'
@@ -67,7 +67,7 @@ export interface StepState {
   swapped?: Record<string, true> // verdict steps after which the agent was changed
   done?: boolean
   abandoned?: true
-  noChange?: NoChange // its worker found nothing to change: its branch steps are skipped, the others run, then it is done (noChange.ts)
+  noChange?: NoChange // its worker found nothing to change, or the engine nothing to merge: its branch steps are skipped, the others run, then it is done (noChange.ts)
   markedDone?: true // done where it stood (Mark done): closed, not merged; what waits on it starts, nothing counts it as merged
   approved?: Approval // the user accepted: it stays, the merge queue merges it once the PR is clean
   approvalRound?: number // moves on with each new screenshot and each dropped approval: a press from before is stale (stepSeen)
@@ -149,7 +149,7 @@ export type StepEvent =
   // catchUp: the merge was refused because the PR conflicts with or is behind its base.
   // unapproved: the task's interface files changed since the user approved: they look again.
   // later: a watched pipeline still runs. detail: the tail of a failed one's output.
-  | { kind: 'action-result', ok: boolean, later?: boolean, detail?: string, error?: string, evidence?: Partial<Record<Evidence, string>>, toAgent?: boolean, by?: MergeBy, review?: Rereview, catchUp?: { base: string, head: string }, unapproved?: Unapproved }
+  | { kind: 'action-result', ok: boolean, nothingToMerge?: string, later?: boolean, detail?: string, error?: string, evidence?: Partial<Record<Evidence, string>>, toAgent?: boolean, by?: MergeBy, review?: Rereview, catchUp?: { base: string, head: string }, unapproved?: Unapproved }
   // A merge step waiting for the user: its PR is updated with its base (catch-up), then
   // caught up (head: the pushed commit; review: what the agent changed, else a clean merge).
   | { kind: 'catch-up', base: string, head: string }
@@ -316,7 +316,7 @@ function act(s: StepState, step: PlannedStep, effects: Effect[], now: number): S
 }
 
 // Enters step i: a step with no end is passed through (the last one is done),
-// and, after a report of nothing to change, a step that works on the branch or PR.
+// and, with nothing to change or to merge, a step that works on the branch or PR.
 function enter(plan: PlannedStep[], prev: StepState, i: number, now: number, effects: Effect[]): StepState {
   const step = plan[i]
   const s: StepState = { ...prev, at: Math.min(i, plan.length - 1), started: true, since: now, deadline: undefined, paused: undefined, recheckAt: undefined, rechecks: undefined, news: undefined, waitUser: undefined, acting: undefined, watch: undefined, mergeWait: undefined, mergeBy: undefined, yourTurn: undefined, agent: undefined, fix: undefined, rereview: undefined, catchUp: undefined, caughtUp: undefined, goesOn: undefined }
@@ -431,6 +431,12 @@ export function onEvent(plan: PlannedStep[], state: StepState, ev: StepEvent, no
       }
       if (fewer) effects.push({ kind: 'log', text: `${step.id}: ${shown} screenshots of the result instead of ${last}, because: ${fewer}` })
       if (needsShots(step)) state = { ...state, shotsShown: { ...state.shotsShown, [step.id]: shown } }
+      // A later worker may have changed what the engine checked. Keep the
+      // outcome only when its report still names the same commit.
+      if (state.noChange?.nothingToMerge && ev.from === 'worker') {
+        const previous = plan.findLast((p, i) => i < state.at && state.proofs[p.id]?.commit)
+        if (!previous || ev.evidence?.commit !== state.proofs[previous.id]?.commit) state = { ...state, noChange: undefined }
+      }
       return { state: enter(plan, { ...state, proofs, reviews, backFrom: undefined }, state.at + 1, now, effects), effects }
     }
     case 'verdict': {
@@ -518,6 +524,14 @@ export function onEvent(plan: PlannedStep[], state: StepState, ev: StepEvent, no
       return { state: act(state, step, effects, now), effects }
     }
     case 'action-result': {
+      // A read-only check can also settle a user merge before approval: no
+      // merge will run. It cannot complete another button or a catch-up.
+      if (ev.ok && ev.nothingToMerge && !state.catchUp && (state.acting || waitsToMerge(step))
+        && (isPrMerge(step.action?.kind) || step.action?.kind === 'github.pr')) {
+        const noChange: NoChange = { reason: ev.nothingToMerge, at: now, nothingToMerge: true }
+        effects.push({ kind: 'log', text: `${step.id}: ${noChangeText(noChange)}` })
+        return { state: enter(plan, { ...state, ...unapprove(state), noChange, handedBack: undefined }, state.at + 1, now, effects), effects }
+      }
       if (!state.acting) return refuse('No action is running')
       let { error, toAgent } = ev
       const w = step.action?.kind === 'pipeline.watch' ? step.action : undefined

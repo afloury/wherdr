@@ -57,6 +57,8 @@ describe.each(SHELLS)('the engine scripts under %s', (...shell) => {
     expect(info).toEqual({ head, prs: PRS })
     expect(readPrInfo((await sh(SCRIPT.prInfo, [wt, 'task/x', 'https://github.com/o/r/pull/12', 'base'])).out)).toEqual({ head, prs: [...PRS, { url: 'https://github.com/o/r/pull/12', baseRefName: 'main' }] })
     expect(info!.prs[0]!.commits!.every(c => SHA.test((c as { oid: string }).oid))).toBe(true)
+    // Each shell starts before the landing below, with work still ahead of dev.
+    git(wt, 'push', '-q', 'origin', '+main:dev')
     expect((await sh(SCRIPT.pr, [wt, 'task/x', 'dev', 'A-1: x'], 'body')).out).toBe('https://github.com/o/r/pull/1')
     expect((await sh(SCRIPT.remoteHead, [wt, 'task/x'])).out).toBe(head)
     expect((await sh(SCRIPT.remoteHead, [wt, 'none'])).out).toBe('')
