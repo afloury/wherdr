@@ -27,6 +27,9 @@
 // On a computer: one fixed size, only the task's content scrolls. While open,
 // the list keeps its order: what arrives goes at the end, and the task on screen
 // never changes by itself (handled elsewhere, it stays with a muted line).
+// The list reads the board's summary (boardSummary.ts); only the task on screen
+// reads its whole card, and shows no action until that card agrees with the list
+// (an agent's question stays meanwhile, disabled: what is typed is kept).
 // Snooze (a clock: 1 hour, 4 hours, until tomorrow) and Dismiss (an eye) hide an
 // item for the user only, never the task, its step or its agent: kept on the
 // server (POST /api/pm/review-hide), so the counts and every device follow. A
@@ -41,7 +44,8 @@
 // A task merged on GitHub before the user looked (unseenMerge): done, its badge, screenshots and
 // report as for an approval, and only Approve, which takes it off the list (POST /api/pm/seen).
 // Opens at once: skeletons until the board is read.
-import { linkLabel, mayAccept, prLink, taskRow, unseenMerge, UNSEEN, type Board, type Card, type ToHandle } from '#shared/pm/board'
+import { linkLabel, mayAccept, prLink, unseenMerge, UNSEEN, type Card } from '#shared/pm/board'
+import type { BoardSummary, SummaryCard } from '#shared/pm/boardSummary'
 import { reviewLine, reviewNote, workerNote } from '#shared/pm/report'
 import { shotMode } from '#shared/pm/shots'
 import type { MenuItem } from '~/composables/useUi'
@@ -51,12 +55,42 @@ import { focusSplit } from '~/utils/projectTabs'
 
 const emit = defineEmits<{ closed: [] }>()
 const open = ref(true)
-const data = ref<Board | null>(null)
-// Only the newest read lands: an older answer arriving late never replaces it.
-let reads = 0
-function load() {
+const data = ref<BoardSummary | null>(null)
+// Whole cards read while open, by id, and those whose last read failed.
+const full = shallowRef<Record<string, Card>>({})
+const unread = ref<Record<string, boolean>>({})
+// The wait a task is ended on.
+const pressedOn = (c: Card | SummaryCard) => [c.yourTurn ?? '', c.asks?.text ?? '', c.needsHuman?.at ?? '', c.state?.unseen?.at ?? ''].join('|')
+// What the summary and a whole card must agree on before the card's actions show.
+const stamp = (c: Card | SummaryCard) => JSON.stringify([pressedOn(c), c.column, c.step, !!c.state?.done, !!c.stopped, c.terminal, c.asks?.kind])
+// Reads are numbered as asked: an older answer arriving late never replaces a newer one.
+let reads = 0, boardRead = 0
+const cardReads: Record<string, number> = {}
+function askCard(id: string) {
   const n = ++reads
-  return api<Board>('/api/pm/board').then((b) => { if (n === reads) data.value = b }, () => {})
+  return api<{ card: Card | null }>(`/api/pm/archived?id=${encodeURIComponent(id)}`)
+    .then(r => ({ id, n, card: r.card }), () => ({ id, n, card: null }))
+}
+// Kept only as the list has it now: one handled elsewhere stays as last read.
+function keep({ id, n, card }: Awaited<ReturnType<typeof askCard>>) {
+  if (n < (cardReads[id] ?? 0)) return
+  cardReads[id] = n
+  const listed = live.value.find(c => c.id === id)
+  if (!listed) return
+  unread.value[id] = !card || stamp(card) !== stamp(listed)
+  if (card && !unread.value[id]) full.value = { ...full.value, [id]: card }
+}
+const readFull = (id: string) => askCard(id).then(keep)
+// The list and the card on screen, applied together so the two agree.
+async function load() {
+  const n = ++reads
+  const id = held.value ? undefined : item.value?.id
+  const [board, read] = await Promise.all([
+    api<BoardSummary>('/api/pm/board?view=summary').catch(() => null),
+    id ? askCard(id) : undefined,
+  ])
+  if (board && n > boardRead) { boardRead = n; data.value = board }
+  if (read) keep(read)
 }
 let timer: ReturnType<typeof setInterval> | undefined
 onMounted(() => { load(); timer = setInterval(() => { if (!document.hidden) load() }, 10_000); addEventListener('keydown', onKey) })
@@ -85,14 +119,13 @@ const fixing = ref<Record<string, string>>({})
 // off the list with the wait it was ended on, until a read shows it left that wait; a new wait
 // (the agent's next permission, a later failure, something new on a dismissed one) brings it back.
 const passed = ref<Record<string, string>>({})
-const pressedOn = (c: Card) => [c.yourTurn ?? '', c.asks?.text ?? '', c.needsHuman?.at ?? '', c.state?.unseen?.at ?? ''].join('|')
-const stillPassed = (c: Card | undefined) => !!c && reviewWaits(c) && passed.value[c.id] === pressedOn(c)
+const stillPassed = (c: SummaryCard | undefined) => !!c && reviewWaitsSummary(c) && passed.value[c.id] === pressedOn(c)
 // Pressed and not confirmed yet: the ones a read showed out of their wait meanwhile (a failure
 // arriving during the confirmation is then a new wait, never hidden).
 const starting = new Set<string>()
 const departed = new Set<string>()
 watch(data, (b) => {
-  for (const id of starting) { const c = b?.cards.find(x => x.id === id); if (!c || !reviewWaits(c)) departed.add(id) }
+  for (const id of starting) { const c = b?.cards.find(x => x.id === id); if (!c || !reviewWaitsSummary(c)) departed.add(id) }
   const keep = Object.entries(passed.value).filter(([id]) => stillPassed(b?.cards.find(x => x.id === id)))
   if (keep.length !== Object.keys(passed.value).length) passed.value = Object.fromEntries(keep)
 })
@@ -100,7 +133,7 @@ watch(data, (b) => {
 // elsewhere. Only the task on screen, after an action that went through (a refusal clears it).
 let acted = ''
 // Tasks that need the user now (a login, a payment… NeedsYouCard) come first, the rest keep the board's order.
-const waiting = computed(() => (data.value?.cards ?? []).filter(c => reviewWaits(c) && !handled.value.includes(c.id) && !stillPassed(c) && fixing.value[c.id] !== (c.yourTurn ?? '')).sort((a, b) => +!!b.needsHuman - +!!a.needsHuman))
+const waiting = computed(() => (data.value?.cards ?? []).filter(c => reviewWaitsSummary(c) && !handled.value.includes(c.id) && !stillPassed(c) && fixing.value[c.id] !== (c.yourTurn ?? '')).sort((a, b) => +!!b.needsHuman - +!!a.needsHuman))
 // The project tab's focus, read live: a tab changed while open applies at once.
 const focus = computed(() => (reviewFocused.value ? projectFocus.value : null))
 const showOthers = ref(false)
@@ -119,7 +152,7 @@ const hiddenCards = computed(() => (data.value?.cards ?? []).filter(c => ((c.you
 // the one on screen stays, as last read, with its Handled elsewhere line until
 // the user moves on.
 const order = ref<string[]>([])
-const seen = shallowRef<Record<string, Card>>({})
+const seen = shallowRef<Record<string, SummaryCard>>({})
 const items = computed(() => order.value.map(id => seen.value[id]!))
 // items.length: past the last one, All done.
 const at = ref(0)
@@ -141,9 +174,27 @@ watch(live, sync)
 const held = ref<Card>()
 const done = ref<'' | 'approved' | 'sent' | 'answered' | 'fixing'>('')
 const heldAt = ref('')
-const card = computed<Card | undefined>(() => held.value ?? items.value[index.value])
+const item = computed(() => items.value[index.value])
+// The one on screen as the list tells it (its header), then its whole card (the rest).
+const top = computed<Card | SummaryCard | undefined>(() => held.value ?? item.value)
+const card = computed<Card | undefined>(() => {
+  if (held.value) return held.value
+  const c = item.value, whole = c && full.value[c.id]
+  return c && whole && stamp(whole) === stamp(c) ? whole : undefined
+})
+// What the body draws: the card, or a question as last read while it is read again.
+const view = computed(() => {
+  if (card.value) return card.value
+  const whole = item.value && full.value[item.value.id]
+  return whole?.asks?.kind === 'question' && item.value?.asks?.text === whole.asks.text ? whole : undefined
+})
+// A refresh already reads the displayed card alongside the list.
+watch(() => held.value ? undefined : item.value?.id, (id) => { if (id) readFull(id) })
 // What happened to the one on screen, once it left the list elsewhere.
-const gone = computed(() => (card.value && !held.value && !live.value.some(c => c.id === card.value!.id) ? handledElsewhere(card.value, data.value?.cards.find(c => c.id === card.value!.id)) : ''))
+const gone = computed(() => {
+  const c = held.value ? undefined : item.value
+  return c && !live.value.some(x => x.id === c.id) ? handledElsewhere(c, data.value?.cards.find(x => x.id === c.id)) : ''
+})
 // Another filter, or another home tab followed: the list again, from its first one.
 // The focus by its keys: projectFocus is a new Set each time the coordinators reload (every 30 s).
 const focusKey = computed(() => (focus.value ? [...focus.value].sort().join(' ') : null))
@@ -158,14 +209,13 @@ const go = (step: number) => {
 const progress = computed(() => (held.value ? heldAt.value : tl(`${index.value + 1} of ${items.value.length}`)))
 const still = ref(false)
 onMounted(() => { still.value = matchMedia('(prefers-reduced-motion: reduce)').matches })
-const motion = computed(() => (still.value || !card.value ? 'review-fade' : dir.value > 0 ? 'review-slide-next' : 'review-slide-prev'))
+const motion = computed(() => (still.value || !top.value ? 'review-fade' : dir.value > 0 ? 'review-slide-next' : 'review-slide-prev'))
 
 const kind = computed(() => (card.value ? taskTodo(card.value) : undefined))
 // Only a merge to accept: another step of the user's (Create these tasks…) keeps its own button, in the task's sheet.
 const approves = computed(() => !!card.value && (kind.value === 'merge' || kind.value === 'step') && mayAccept(card.value))
 const acts = computed(() => approves.value && !gone.value)
 const unseen = computed(() => !!card.value && unseenMerge(card.value))
-const row = computed<ToHandle | undefined>(() => (card.value ? taskRow(card.value) : undefined))
 const shotStep = computed(() => (card.value ? shotSteps(card.value)[0] : undefined))
 const shots = computed(() => (shotStep.value ? card.value!.state!.shots![shotStep.value.id]! : []))
 const pr = computed(() => (card.value ? prLink(card.value) : undefined))
@@ -181,7 +231,7 @@ const rejecting = ref(false)
 const ending = ref<TaskEnding>()
 // The phone scrolls the sheet's body, outside the task: the next one starts at its top.
 const root = ref<HTMLElement>()
-watch(() => card.value?.id, async () => {
+watch(() => top.value?.id, async () => {
   rejecting.value = false; ending.value = undefined; acted = ''
   await nextTick()
   const body = root.value?.closest<HTMLElement>('[data-slot="body"]')
@@ -197,13 +247,13 @@ async function watched(c: Card, fn: () => Promise<void>) {
 // Off the list with the wait it was ended on, while it never left it; once seen out of it, it just drops out.
 function pass(c: Card) {
   const now = data.value?.cards.find(x => x.id === c.id)
-  if (!departed.has(c.id) && now && reviewWaits(now) && pressedOn(now) === pressedOn(c)) passed.value = { ...passed.value, [c.id]: pressedOn(c) }
+  if (!departed.has(c.id) && now && reviewWaitsSummary(now) && pressedOn(now) === pressedOn(c)) passed.value = { ...passed.value, [c.id]: pressedOn(c) }
 }
 // Done with one: its confirmation while it is still on screen, then off the list, the next one shows.
 // A late answer on a task the user moved away from only takes it off the list.
 async function leave(c: Card, how: 'approved' | 'sent' | 'answered' | 'fixing') {
   if (failed(c.id)) return
-  const shown = card.value?.id === c.id && !held.value
+  const shown = top.value?.id === c.id && !held.value
   if (shown) {
     heldAt.value = progress.value
     held.value = c
@@ -215,7 +265,7 @@ async function leave(c: Card, how: 'approved' | 'sent' | 'answered' | 'fixing') 
   if (how === 'fixing') fixing.value = { ...fixing.value, [c.id]: c.yourTurn ?? '' }
   else pass(c)
   if (shown) { held.value = undefined; done.value = '' }
-  if (card.value?.id === c.id) acted = c.id
+  if (top.value?.id === c.id) acted = c.id
   sync()
 }
 async function approve() {
@@ -244,7 +294,7 @@ async function see() {
 // The step's button or Try again: a step action runs to its end in its request (a merge waits
 // for its checks), so it went through once the task is seen to leave the list (Handled elsewhere):
 // a check on the button, then the next one. A failure later brings it back to the list.
-watch(gone, (g) => { if (g && card.value) moved(card.value.id) })
+watch(gone, (g) => { if (g && top.value) moved(top.value.id) })
 async function pressStep() {
   const c = card.value
   if (!c || busy.value || done.value) return
@@ -255,7 +305,7 @@ async function reject(note: string, shots: string[]) {
   if (!c || busy.value || done.value) return
   await watched(c, async () => {
     await sendBack(note, shots)
-    if (!failed(c.id) && card.value?.id === c.id) rejecting.value = false
+    if (!failed(c.id) && top.value?.id === c.id) rejecting.value = false
     await leave(c, 'sent')
   })
 }
@@ -289,7 +339,7 @@ async function end(act: () => Promise<void>) {
   await act()
   if (failed(c.id)) return
   if (how === 'done') { handled.value = [...handled.value, c.id]; sync() }
-  if (card.value?.id === c.id && ending.value === how) ending.value = undefined
+  if (top.value?.id === c.id && ending.value === how) ending.value = undefined
 }
 // Snooze or dismiss the one on screen: off the list at once, the server keeps it.
 const hiding = doingNow('hide')
@@ -309,7 +359,7 @@ async function hide(how: { until: number } | { dismiss: true }) {
   const c = card.value
   if (!c || hiding.value || busy.value || done.value || answering.value) return
   if (!await own(c, 'hide', () => api('/api/pm/review-hide', { id: c.id, ...how }))) return
-  if (card.value?.id === c.id) dir.value = 1
+  if (top.value?.id === c.id) dir.value = 1
   passed.value = { ...passed.value, [c.id]: pressedOn(c) }
 }
 async function showHidden() {
@@ -336,7 +386,7 @@ async function answerWith(act: () => Promise<void>) {
 }
 
 // An agent's question answered here: typed to the agent, then the next one.
-const asked = computed(() => card.value?.asks?.kind === 'question')
+const asked = computed(() => view.value?.asks?.kind === 'question')
 const answering = doingNow('answer')
 // The answer sent, said on its own task only.
 const sent = ref<{ id: string, text: string }>()
@@ -354,7 +404,7 @@ async function reply(text: string) {
 
 // Where the user answers anything else: the task's sheet.
 function answer() {
-  const c = card.value
+  const c = top.value
   if (!c) return
   open.value = false
   openTaskSheet(c.id)
@@ -385,22 +435,22 @@ function onKey(e: KeyboardEvent) {
 
       <div class="review-stage" :data-motion="still ? 'fade' : 'slide'" data-testid="review-stage">
         <Transition :name="motion">
-      <article v-if="card && row" :key="card.id" class="review-item" :data-task="card.id" :data-kind="approves ? 'approve' : 'answer'" data-testid="review-item">
+      <article v-if="top" :key="top.id" class="review-item" :data-task="top.id" :data-kind="card ? (approves ? 'approve' : 'answer') : undefined" :aria-busy="!card && !unread[top.id]" data-testid="review-item">
         <header class="review-head">
-          <ProjectBadge :text="card.shown" :color="card.color" copy />
-          <h3>{{ card.title }}</h3>
-          <SpaceMenu v-if="!gone" :items="snoozeItems" :title="tl('Snooze')" icon="i-lucide-alarm-clock" :label="tl('Snooze')" size="lg" data-testid="review-snooze" />
-          <UButton v-if="!gone" icon="i-lucide-eye-off" color="neutral" variant="ghost" size="lg" class="icon-btn" :disabled="hiding" :aria-label="tl('Dismiss')" :title="tl('Dismiss until something new happens')" data-testid="review-dismiss" @click="hide({ dismiss: true })" />
+          <ProjectBadge :text="top.shown" :color="top.color" copy />
+          <h3>{{ top.title }}</h3>
+          <SpaceMenu v-if="card && !gone" :items="snoozeItems" :title="tl('Snooze')" icon="i-lucide-alarm-clock" :label="tl('Snooze')" size="lg" data-testid="review-snooze" />
+          <UButton v-if="card && !gone" icon="i-lucide-eye-off" color="neutral" variant="ghost" size="lg" class="icon-btn" :disabled="hiding" :aria-label="tl('Dismiss')" :title="tl('Dismiss until something new happens')" data-testid="review-dismiss" @click="hide({ dismiss: true })" />
         </header>
         <p v-if="otherProject" class="muted review-other" data-testid="review-other-project">{{ tl(`Other project: ${otherProject}`) }}</p>
         <p v-if="gone" class="muted review-gone" data-testid="review-gone">{{ tl(`Handled elsewhere: ${gone}`) }}</p>
-        <p v-if="card.needsHuman" class="review-needs" data-testid="review-needs">
+        <p v-if="card?.needsHuman" class="review-needs" data-testid="review-needs">
           <b>{{ tl(`Needs you now: ${card.needsHuman.kind}`) }}</b>
           <a v-if="/^https?:\/\//.test(card.needsHuman.url ?? '')" :href="card.needsHuman.url" target="_blank" rel="noopener" data-testid="review-needs-url">{{ card.needsHuman.url }}</a>
         </p>
-        <div class="review-scroll">
-        <TaskReplied v-if="card.replied" :replied="card.replied" />
-        <template v-if="approves || unseen">
+        <div v-if="view" class="review-scroll">
+        <TaskReplied v-if="view.replied" :replied="view.replied" />
+        <template v-if="card && (approves || unseen)">
           <p v-if="unseen" class="review-unseen" role="status" data-testid="review-unseen"><UIcon name="i-lucide-git-merge" />{{ tl(UNSEEN) }}</p>
           <LookAgainBanner v-else-if="card.state?.lookAgain" :look="card.state.lookAgain" />
           <TaskTldr :card="card" :worker="notes.worker" :review="notes.review" @comments="answer()">
@@ -413,15 +463,20 @@ function onKey(e: KeyboardEvent) {
             <span v-if="verdict" data-testid="review-verdict">{{ tl(verdict) }}</span>
           </p>
         </template>
-        <ReviewQuestion v-else-if="asked" :card="card" :busy="answering || !!gone" :sent="answered" @send="reply" />
-        <TaskTodo v-else-if="kind" :card="card" :kind="kind" :pane="pane" :busy="busy || !!gone" :pressing="pressing" :refused="refused" :failed="!!error || !!refused"
+        <ReviewQuestion v-else-if="asked" :card="view" :busy="!card || answering || !!gone" :sent="answered" @send="reply" />
+        <TaskTodo v-else-if="card && kind" :card="card" :kind="kind" :pane="pane" :busy="busy || !!gone" :pressing="pressing" :refused="refused" :failed="!!error || !!refused"
           @press="pressStep" @start="start" @resume="resume" @decide="decide" @back="reject($event, [])" @review="restartReview" @ask="askCoordinator" @fix="fix" @continue="continueModel" @permission="answerWith(() => permit($event))" @human="answerWith(humanDone)" @worker="answerWith(startWorker)" @done="askEnd('done')" @comments="answer()" />
         <!-- Hidden, not closed, while Mark done or Stop asks: its note stays. -->
-        <ReviewReject v-if="acts && rejecting" v-show="!ending" :card="card" :busy="busy" @send="reject" @cancel="rejecting = false" />
-        <TaskEnd v-if="ending && endings.includes(ending)" :key="ending" :card="card" :how="ending" :busy="busy" :cards="data?.cards" @stop="why => end(() => stop(why))" @done="end(markDone)" @cancel="ending = undefined" />
+        <ReviewReject v-if="card && acts && rejecting" v-show="!ending" :card="card" :busy="busy" @send="reject" @cancel="rejecting = false" />
+        <TaskEnd v-if="card && ending && endings.includes(ending)" :key="ending" :card="card" :how="ending" :busy="busy" :cards="data?.cards" @stop="why => end(() => stop(why))" @done="end(markDone)" @cancel="ending = undefined" />
         <p v-if="error" class="error" role="alert" data-testid="review-error">{{ error }}</p>
         <p v-if="approves && refused" class="error" role="alert" data-testid="review-refused">{{ stepRefusalText(refused) }}</p>
         </div>
+        <p v-if="!card && unread[top.id]" class="error review-unread" role="alert" data-testid="review-unread">
+          <span>{{ tl('This task could not be read.') }}</span>
+          <UButton color="neutral" variant="link" size="lg" class="hit-44" data-testid="review-reread" @click="load">{{ tl('Try again') }}</UButton>
+        </p>
+        <USkeleton v-else-if="!view && !gone" class="review-skel-body" role="status" :aria-label="tl('Loading…')" />
       </article>
 
       <div v-else-if="data" key="done" class="review-done" data-testid="review-done">
@@ -444,7 +499,7 @@ function onKey(e: KeyboardEvent) {
     </div>
 
     <template #footer>
-      <div v-if="card" class="review-foot">
+      <div v-if="top" class="review-foot">
         <p v-if="done === 'fixing'" class="muted review-fixing" role="status" data-testid="review-fixing">{{ tl('The agent is fixing it') }}</p>
         <div class="review-buttons">
           <div class="review-choices" aria-live="polite">
@@ -455,9 +510,9 @@ function onKey(e: KeyboardEvent) {
             <template v-else>
               <UButton color="neutral" variant="outline" size="xl" icon="i-lucide-square-arrow-out-up-right" data-testid="review-answer" @click="answer()">{{ tl('Open the task') }}</UButton>
             </template>
-            <AgentButton :card="card" :primary="card.asks?.unread" @opened="open = false" />
+            <AgentButton v-if="card" :card="card" :primary="card.asks?.unread" @opened="open = false" />
           </div>
-          <span class="review-actions" data-testid="review-actions"><SpaceMenu :items="more" :title="card.title" :label="tl('More actions')" size="lg" /></span>
+          <span v-if="card" class="review-actions" data-testid="review-actions"><SpaceMenu :items="more" :title="card.title" :label="tl('More actions')" size="lg" /></span>
         </div>
         <nav class="review-nav" :aria-label="tl('Progress')">
           <UButton icon="i-lucide-chevron-left" color="neutral" variant="ghost" size="lg" class="icon-btn" :disabled="index === 0 || !!done" :aria-label="tl('Previous')" data-testid="review-prev" @click="go(-1)" />
@@ -487,6 +542,7 @@ function onKey(e: KeyboardEvent) {
 .review-choices .confirmed { pointer-events: none; border-color: var(--done); background: var(--done); color: var(--bg); }
 .review-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .review-head h3 { flex: 1; min-width: 0; margin: 0; font: 600 16px/1.3 var(--display); overflow-wrap: anywhere; }
+.review-unread { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
 .review-gone { font: 12px/1.4 var(--mono); }
 .review-head .icon-btn { flex: none; }
 @media (pointer: coarse) { .review-head .icon-btn { width: 44px; height: 44px; } .review-hidden button, .review-more button { min-height: 44px; min-width: 44px; } }
