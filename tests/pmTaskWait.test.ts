@@ -1,7 +1,8 @@
 import { expect, it } from 'vitest'
-import { IDLE_WAIT_MS, WAIT_LEASE_MS, stallOf, taskWait } from '../shared/pm/blocked'
+import { HANDLE_AFTER_MS, IDLE_WAIT_MS, WAIT_LEASE_MS, stallOf, taskWait } from '../shared/pm/blocked'
 import { github } from '../shared/pm/examples'
 import { prWaitOf, type PrState } from '../shared/pm/mechanic'
+import { mergeHold, queueOut } from '../shared/pm/mergeQueue'
 import type { Run, Task } from '../shared/pm/run'
 import { planSteps, type StepState } from '../shared/pm/steps'
 import { taskAgents } from '../shared/pm/taskAgents'
@@ -92,9 +93,63 @@ it('a resting agent whose PR waits is not stalled; one that must act, or whose w
   expect(stallOf({ ...waits, step: at(1, { since: 3000, told: 3000 }) }, plan, 3000 + IDLE_WAIT_MS + now)).toBeDefined()
 })
 
+const run = (id: string, more: Partial<Run> = {}): Run => ({ id, task: 'CO-1', role: 'worker', program: 'claude', model: 'm', machine: '', worktree: '/w', branch: 'b', instructions: '/i', terminal: id, attempt: 1, state: 'running', startedAt: 1, ...more })
+const runs = [run('old', { state: 'ended' }), run('w', { startedAt: 2 }), run('r', { role: 'reviewer' })]
+const agents = (t: Task, others: Task[] = [], when = now) => taskAgents([t, ...others], runs, () => plan, id => id.replace('CO', 'AC'), when)
+
+it('shows only unfinished merge dependencies, by displayed ID, until they finish or disappear', () => {
+  const up = task({ id: 'CO-2' }), next = task({ id: 'CO-3' })
+  const merging = task({ step: at(4, { acting: true }), mergeAfter: 'CO-2,CO-3', queue: 2 })
+  const green = pr({ statusCheckRollup: [check('COMPLETED', 'SUCCESS')] })
+  const out = queueOut({ task: merging, plan, pr: green, head: 'abc', agentBusy: false }, [up, next])
+  const held = { ...merging, queueOut: out }
+  const rows = agents(held, [up, next])
+  expect(rows.w!.waiting).toEqual({ kind: 'dependency', since: 1000, detail: 'AC-2, AC-3' })
+  expect(rows.r!.waiting).toBeUndefined()
+  expect(rows['CO-1#worker']!.waiting).toBeUndefined()
+  const done = { ...up, step: at(5, { done: true }) }
+  expect(agents(held, [done, next]).w!.waiting).toMatchObject({ detail: 'AC-3' })
+  expect(agents(held, [done]).w!.waiting).toBeUndefined()
+  const abandoned = { ...up, step: at(5, { done: true, abandoned: true }) }
+  expect(agents(held, [abandoned]).w!.waiting).toMatchObject({ detail: 'AC-2' })
+  expect(agents({ ...held, queueOut: 'conflict with its base' }, [up]).w!.waiting).toBeUndefined()
+  const again = mergeHold('github.merge', held, [up], held.step!, now, 'engine')
+  expect(agents({ ...held, step: again }, [up]).w!.waiting).toMatchObject({ since: 1000 })
+  expect(agents({ ...merging, queue: undefined, step: again }, [up]).w!.waiting).toEqual({ kind: 'dependency', since: now, detail: 'AC-2' })
+  const turn = (reason: 'user' | 'action') => agents({ ...held, step: at(4, { yourTurn: { reason, badge: 'Merge' } }) }, [up]).w!
+  const yours = turn('user')
+  expect(yours.intervention).toBe(true)
+  expect(yours.interventionSince).toBeUndefined()
+  expect(yours.waiting).toBeUndefined()
+  expect(turn('action').waiting).toMatchObject({ kind: 'dependency', detail: 'AC-2' })
+})
+
+it('shows running checks before the queue holds a merge for its dependencies', () => {
+  const up = task({ id: 'CO-2' })
+  const merging = task({ step: at(4, { acting: true }), mergeAfter: 'CO-2', queue: 1 })
+  const pending = pr()
+  const out = queueOut({ task: merging, plan, pr: pending, head: 'abc', agentBusy: false }, [up])
+  const t = read({ ...merging, queueOut: out }, pending)
+  expect(agents(t, [up]).w!.waiting).toEqual({ kind: 'ci', since: now })
+  expect(agents(t, [up], now + WAIT_LEASE_MS).w!.waiting).toBeUndefined()
+})
+
+it('dates the current agent’s intervention from its request or stall hand-over', () => {
+  const asking = agents(task({ state: 'waiting', run: 'r', waitKind: 'permission', waitAt: now - 1000, step: at(3) }))
+  expect(asking.r!.interventionSince).toBe(now - 1000)
+  expect(asking.w!.interventionSince).toBeUndefined()
+  expect(asking['CO-1#reviewer']!.interventionSince).toBeUndefined()
+  const human = task({ needsHuman: { kind: 'login', at: 3000, step: 1, pushed: 1 } })
+  expect(agents(human).w!.interventionSince).toBe(3000)
+  expect(agents({ ...human, step: at(3) }).w!.interventionSince).toBeUndefined()
+  const stall = stallOf(task(), plan, now)!
+  const handover = stall.since + HANDLE_AFTER_MS
+  expect(agents(task({ stall }), [], handover - 1).w!.interventionSince).toBeUndefined()
+  expect(agents(task({ stall }), [], handover + 1000).w!.interventionSince).toBe(handover)
+  expect(agents(read(task({ stall }), pr())).w!.interventionSince).toBeUndefined()
+})
+
 it('only the task\'s own worker shows the wait, and not while the user or an agent must act', () => {
-  const run = (id: string, more: Partial<Run> = {}): Run => ({ id, task: 'CO-1', role: 'worker', program: 'claude', model: 'm', machine: '', worktree: '/w', branch: 'b', instructions: '/i', terminal: id, attempt: 1, state: 'running', startedAt: 1, ...more })
-  const runs = [run('old', { state: 'ended' }), run('w', { startedAt: 2 }), run('r', { role: 'reviewer' })]
   const waiting = (t: Task, when = now) => Object.entries(taskAgents([t], runs, () => plan, id => id, when)).filter(([k, a]) => a.waiting && !k.includes('#')).map(([k, a]) => [k, a.waiting!.kind])
   const merging = task({ step: at(4) })
   expect(waiting(read(merging, pr()))).toEqual([['w', 'ci']])

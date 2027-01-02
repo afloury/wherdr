@@ -9,6 +9,7 @@ import type { Pane } from '#shared/types'
 import { readKeys } from '#shared/pm/coordinatorOrder'
 import { saveHomeSection } from '~/utils/offlineCache'
 import { safeStorage } from '~/utils/safeStorage'
+import { coordinatorPaneOf } from '~/utils/homeGrouping'
 import { flag, syncedRef } from './useSyncedSettings'
 
 export const coordinators = ref<CoordinatorView[]>([])
@@ -82,7 +83,7 @@ export function alfredModel(program: string | undefined): string | undefined {
   const live = alfredPane.value && alfred.value?.ran === program ? alfredPane.value.model?.label : undefined
   return live || alfred.value?.models?.[program as AlfredProgram]
 }
-export const alfredPane = computed(() => (alfred.value?.terminal ? herdrState.value?.panes.find(p => p.coreAddress === alfred.value!.terminal && !p.lostToRestart) : undefined))
+export const alfredPane = computed(() => coordinatorPaneOf(herdrState.value?.panes, alfred.value?.terminal))
 
 // The coordinator a pane is, by its herdr-core address.
 export const coordinatorOf = (p?: Pane | null) => (p?.coreAddress ? coordinators.value.find(c => c.terminal === p.coreAddress) : undefined)
@@ -155,7 +156,7 @@ export function paneCoordinatorItems(p?: Pane | null): MenuItem[] {
 }
 // The pane of a coordinator's kept conversation, while it runs: a shell kept
 // across a herdr-core restart is none (its program is gone).
-export const coordinatorPane = (c: CoordinatorView) => (c.terminal ? herdrState.value?.panes.find(p => p.coreAddress === c.terminal && !p.lostToRestart) : undefined)
+export const coordinatorPane = (c: CoordinatorView) => coordinatorPaneOf(herdrState.value?.panes, c.terminal)
 // Its conversation stopped (its terminal ended, or herdr-core restarted and kept only a shell):
 // it can be resumed. Unknown until herdr-core's panes are read live (ok), and
 // while the offline copy shows: a running one would look stopped.

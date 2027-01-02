@@ -15,6 +15,7 @@ export function coreAdminDeps(): CoreAdminDeps {
     machines: () => getState().machines ?? [],
     panes: () => getState().panes,
     workspaces: () => getState().workspaces,
+    tabs: () => getState().tabs,
     // Machine list and documents are cached for a few seconds: drop them so the
     // rename/forget/connect that just ran shows in the pushed state at once.
     settle: () => { staleCoreDocs(); return poll() },

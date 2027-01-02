@@ -8,6 +8,10 @@ import { opencodeLike } from '../../shared/agentKind'
 import { Holds } from './pmHold'
 import { projectPlace } from '../../shared/pm/places'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
+import { dirname } from 'node:path/posix'
+import { WHERDR_SCRIPT } from '../../shared/pm/coordinator'
+import { newRunToken } from './pmRunAccess'
+import { shq } from './fsx'
 import { CoreError } from './core'
 import { HerdrError } from './herdr'
 import { PATH_SETUP, coreCaps, homeOf, kindsOf, launchFailure, machineOn, runTerminal, type CoreAdminDeps } from './coreCreate'
@@ -103,7 +107,16 @@ done
   rm -f "$link" 2>/dev/null && ln -s "$tgt" "$link" 2>/dev/null && { use=$link; break; }
   why="$link could not be made"
 done
-if [ -n "$use" ]; then echo "tmp $use"; else echo "tmp-none $why"; fi
+if [ -n "$use" ]; then
+  # Never put a checkout or the link into it on PATH. Replace the script
+  # atomically: other agents can be using this private bin at the same time.
+  b=$own/bin
+  mkdir -p "$b" && [ ! -L "$b" ] && [ -O "$b" ] && chmod 700 "$b" || exit 1
+  [ ! -L "$b/wherdr" ] && [ ! -d "$b/wherdr" ] || exit 1
+  tmp=$(mktemp "$b/.wherdr.XXXXXXXX") || exit 1
+  cat > "$tmp" && chmod 700 "$tmp" && mv -f "$tmp" "$b/wherdr" || { rm -f "$tmp"; exit 1; }
+  echo "tmp $use"
+else echo "tmp-none $why"; fi
 x=$(git -C "$dir" rev-parse --git-path info/exclude) || exit 1
 case $x in /*) ;; *) x=$dir/$x;; esac
 if ! grep -qxF "/$name/" "$x" 2>/dev/null; then
@@ -262,10 +275,11 @@ export const CREATE_SCRIPT = `if [ -e "$1" ]; then cat > /dev/null; else ${WRITE
 // task's log saying why.
 export async function prepareTmp(deps: Pick<CoreAdminDeps, 'call'>, on: string | undefined, worktree: string) {
   const names = shortTmps(worktree)
-  const r = await exec(deps, on, TMP_SCRIPT, [worktree, TMP_DIR, ...names])
+  const r = await exec(deps, on, TMP_SCRIPT, [worktree, TMP_DIR, ...names], WHERDR_SCRIPT)
   const why = r.code !== 0 ? `Could not make the agents' temp folder ${TMP_DIR} in the worktree` : tmpRefusal(r.out)
   if (why) console.warn(`[pm] ${worktree}: ${why}`)
-  const link = /^tmp (\/.+)$/m.exec(r.out)?.[1]
+  const selected = /^tmp (\/.+)$/m.exec(r.out)?.[1]
+  const link = selected && names.includes(selected) ? selected : undefined
   const none = /^tmp-none (.*)$/m.exec(r.out)?.[1]
   const note = link ? undefined : `TMPDIR is the temp folder's own path: its short link could not be made (${none || 'no reason given'}); headless Chrome may not start`
   return { why, link, tmp: link ?? `${worktree}/${TMP_DIR}`, note }
@@ -384,6 +398,17 @@ export interface PmLaunchDeps extends CoreAdminDeps { store: PmStore, origin?: s
 export function wherdrBase(machine: string, origin = '', appUrl = process.env.APP_URL || '', port = process.env.NITRO_PORT || process.env.PORT || '3000') {
   if (!machine) return `http://127.0.0.1:${port}`
   return (appUrl || origin).replace(/\/+$/, '')
+}
+
+// Only issue credentials when the agent can reach wherdr and prepareTmp
+// installed the CLI outside the checkout. Use the actual link, not a guess.
+export function runCli(deps: PmLaunchDeps, run: Run, link: string | undefined) {
+  const url = URL.parse(wherdrBase(run.machine, deps.origin))
+  if (!link || link.includes(':') || !url || !/^https?:$/.test(url.protocol) || (run.machine && /^(localhost|127\.|\[::1\])/.test(url.hostname)))
+    return { run: { ...run, tokenHash: undefined }, env: {}, setup: PATH_SETUP }
+  const { token, tokenHash } = newRunToken(run.id)
+  const bin = shq(`${dirname(link)}/bin`)
+  return { run: { ...run, tokenHash }, env: { WHERDR_PM_TOKEN: token, WHERDR_URL: url.origin }, setup: `${PATH_SETUP}; export PATH=${bin}:"$PATH"` }
 }
 
 // The herdr-core target of the machine a run is on (undefined: the wherdr
@@ -666,6 +691,8 @@ async function startOnce(deps: PmLaunchDeps, id: unknown, { handover, revive, mo
   const gem = program === 'gemini' ? await prepareGemini(deps, on, paths.worktree, outsideDirs(paths.instructions, dirs)) : {}
   if (gem.why) return wait(store, task, gem.why)
   for (;;) {
+    const cli = runCli(deps, run, tmp.link)
+    run = cli.run
     await store.saveRun(run) // the receipt, before the terminal exists
     await store.saveTask({ ...task, state: 'working', waiting: undefined, waitKind: undefined, stopped: undefined, held: undefined, sameFiles: undefined, machineWait: undefined, run: run.id, step, base, branch: paths.branch, branchStart: task.branchStart ?? paths.branch, ...(shotToken ? { shotToken } : {}) })
     // OpenCode: its local API on a port of its own, with a password of its own (opencodeApi.ts).
@@ -674,15 +701,15 @@ async function startOnce(deps: PmLaunchDeps, id: unknown, { handover, revive, mo
     const start = agentLine(plan, plan.model, paths.instructions, run.session ? { id: run.session, ...(taken && run.session === taken.session ? { resume: taken.text ?? true } : {}) } : undefined, undefined, dirs, own)
     // A fresh Codex's id is found by the reporter once Codex opens its conversation.
     const kept = coreResumes
-      ? withResume({ program, setup: PATH_SETUP, start, cwd: paths.worktree, sessionFile: sessionFile(run), ...(run.session ? { id: run.session } : {}),
+      ? withResume({ program, setup: cli.setup, start, cwd: paths.worktree, sessionFile: sessionFile(run), ...(run.session ? { id: run.session } : {}),
           resume: idArg(agentLine(plan, plan.model, paths.instructions, { id: ID, resume: resumeText({ cause: 'restart' }, paths.instructions) }, undefined, dirs, extra)) })
       : undefined
     let address: string
     try {
       address = await runTerminal(deps.call, {
         cwd: paths.worktree, ...(on ? { on } : {}), no_parent: true, wait: false,
-        env: { ...agentEnv(paths.worktree, tmp.tmp, oc && { password: oc.password, kilo: program === 'kilo', allow: outsideDirs(paths.instructions, dirs) }, program), ...(program === 'claude' ? { [SESSION_VAR]: sessionFile(run) } : {}), ...(gate ? gateEnv(gate) : {}), ...kept?.env }, labels: runLabels(install, run),
-        line: kept?.line ?? `${PATH_SETUP}; ${start}`,
+        env: { ...agentEnv(paths.worktree, tmp.tmp, oc && { password: oc.password, kilo: program === 'kilo', allow: outsideDirs(paths.instructions, dirs) }, program), ...(program === 'claude' ? { [SESSION_VAR]: sessionFile(run) } : {}), ...(gate ? gateEnv(gate) : {}), ...kept?.env, ...cli.env }, labels: runLabels(install, run),
+        line: kept?.line ?? `${cli.setup}; ${start}`,
       })
     } catch (e) {
       // Unconfirmed: it may run anyway. The watchdog finds it by its labels, or ends the run (staleStarts).

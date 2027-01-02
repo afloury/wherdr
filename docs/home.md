@@ -27,8 +27,10 @@
   agent whose PR waits for its checks or for a review GitHub requires, or whose review waits for
   its reviewer account, is under **Waiting**, between Working and Ready, with the reason
   (*CI checks pending*, *Review pending*) and how long it has waited; a fourth counter counts them.
-  A question, a permission or work under way always wins. The row goes back to Ready once the wait
-  ends, a check fails, or the project engine has not confirmed it for 5 minutes.
+  A check or review wait ends if a check fails or the engine has not confirmed the wait for
+  5 minutes. A [merge held for other tasks](project-management.md#the-merge-queue) also puts
+  the agent here, naming those tasks until they finish. A question, a permission or work
+  under way always wins.
 - **Quick answers**: a waiting agent's card shows its question and options; **answer in one tap**
   without opening it. The question is read again before the answer is sent; if the agent now
   asks something else, the answer is refused. The same request still takes it, whatever the
@@ -88,6 +90,22 @@
   shows no error: the shapes stay, and what failed is read again as soon as the connection returns
   and each time the app comes back to the foreground. Each read gives up after 8 seconds.
   The list kept on this device shows alone only while the network is down.
+
+### Home status
+
+**Your turn** means the user needs to act. **Working** means the agent is active, even during checks. **Waiting** means work has paused for a confirmed event, such as checks, review or another task’s merge. **Ready** means idle, done or no reported status.
+
+Run `wherdr pm show --status` for your group, reason and start time. Coordinators can also run `wherdr pm show <task> --status` for tasks they can read.
+
+Answer questions about wherdr from `wherdr pm docs` (the running version), then `wherdr pm docs <page>#<section>` and its “Needs” sections, never from a repository copy or memory.
+
+For example, `wherdr pm show WEB-7 --status` reports the task's Home row, not its
+board column. It returns `group`, `reason` and `since` (milliseconds since the Unix
+epoch, or `null` if unknown). With no card, `group` and `since` are `null`.
+The command reports **Waiting** even if you leave the Waiting group off.
+
+Workers and reviewers can read only their own task's status and the running docs,
+only while their run is active and their machine can reach wherdr.
 
 ### Alfred
 

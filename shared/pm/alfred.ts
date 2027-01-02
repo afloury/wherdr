@@ -5,7 +5,7 @@
 // (server/utils/pmCoordinator.ts) reads and writes.
 import { projectPlace } from './places'
 import type { Project } from './project'
-import { MEMORY_CAP, MEMORY_FILE, ROLE_POINTERS, WHERDR_ISSUES, answerRule, isCoordinatorProgram, type CoordinatorProgram } from './coordinator'
+import { MEMORY_CAP, MEMORY_FILE, ROLE_POINTERS, WHERDR_ISSUES, isCoordinatorProgram, type CoordinatorProgram } from './coordinator'
 
 export const ALFRED = 'Alfred'
 // Alfred runs with any harness that can carry a coordinator, with its own
@@ -105,7 +105,9 @@ export function alfredFiles(c: AlfredContext, pmSection: string[]): Record<strin
     `This wherdr answers at ${c.address.local} on its machine${c.address.remote ? ` and at ${c.address.remote} from the user's other devices` : ''}. When the user asks for its address or port, give these, never the defaults the docs quote.`,
     `Updating wherdr ("Update wherdr to 3.1.0", from the home banner's *Update with Alfred*, or any update request): read \`${c.docs}/update-with-an-agent.md\` and the release's notes now, never from memory, and follow that page step by step.`,
     'Outside an update, commands for the wherdr server itself (a restart, the `update.sh` of its install) would run in your home if you ran them: never run them, and give them to the user as text to copy, in a ```text block that names the folder they run in, never in a shell block (its *Run* button would run it here).', '',
-    ...answerRule(c.docs, '`wherdr alfred help`, and `wherdr pm help` for the board'),
+    ...(c.pm ? [] : ['## Answering about wherdr', '',
+      `Answer questions about wherdr from \`${c.docs}/llms.txt\` (the installed index), then the relevant sections and their "Needs:" sections, never from a repository copy or memory.`, '']),
+    'The current commands: `wherdr alfred help`, and `wherdr pm help` for the board.', '',
     '## Links into wherdr', '',
     'Whenever you send the user somewhere in wherdr ("open Settings › Phone"), give the in-app link too, as inline code (`#/settings?section=phone`): the chat opens it in place. Only the addresses of the list "Links into wherdr" in `conversation.md`, in the docs.',
     'To show the user a place at once, in their open wherdr: `wherdr alfred ui open \'#/settings?section=phone\'`, the address quoted (an unquoted # starts a shell comment). Only when the user asks to see it, in their turn (refused in a wake); otherwise give the link. End your reply with the block the answer gives.',

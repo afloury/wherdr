@@ -19,7 +19,7 @@ import { isPublic, publicWorkerSection } from './visibility'
 import { CODEX_NO_UPDATE } from '../codexLaunch'
 import type { Recovery } from './incident'
 import type { Parked } from './park'
-import { uiGuide } from './uiGuide'
+import { HOME_GUIDE, uiGuide } from './uiGuide'
 import type { StateEvent } from './onState'
 import type { RepliedMark } from './elsewhere'
 import type { ReleaseIdle } from './releaseIdle'
@@ -32,10 +32,11 @@ export type TaskOrigin = 'user' | 'coordinator' | 'automation' | 'mission' | 'we
 // origin: the issue or PR the task was added from (githubLink.ts), never the task's own PR.
 export interface TaskLink { label: string, url: string, origin?: true }
 
-// What a resting worker waits on outside wherdr, and since when: its PR's checks or a review.
-export interface AgentWait { kind: 'ci' | 'review', since: number }
+// Only CI and review waits are observed on a PR. Merge dependencies come from the current tasks.
+export interface CheckWait { kind: 'ci' | 'review', since: number }
+export type AgentWait = CheckWait | { kind: 'dependency', since: number, detail: string }
 // Read on this PR, at this commit, step and run (place); a wait no later read confirms ends at `until`.
-export interface PrWait extends AgentWait { pr: string, head: string, place: string, until: number }
+export interface PrWait extends CheckWait { pr: string, head: string, place: string, until: number }
 
 export interface Task {
   id: string // <project key>-<n>
@@ -191,6 +192,7 @@ export interface Run {
   state: 'starting' | 'running' | 'ended'
   endedBy?: 'exit' | 'lost' | 'stopped' | 'released' // released: idle while its task waited for the user (release.ts)
   spare?: true // ended while another of its role was the task's: that one is taken up again, never this one (attempts.ts)
+  tokenHash?: string // SHA-256 of its own `wherdr pm` token, never the token
   startedAt: number
   endedAt?: number // when the engine released it (release.ts)
   stalled?: true // ended by the stall restart (pmStall.ts): its conversation is never taken up again
@@ -666,6 +668,7 @@ export function instructionsText(p: Project, t: Template, task: Task, run: Pick<
     ...ws,
     ...checksSection(taskPlan(t, task, p)),
     ...(visual && shots ? shotsSection(visual, task, shots) : []),
+    ...HOME_GUIDE,
     ...uiGuide('task', { key: p.key }),
     ...(isPublic(p) ? publicWorkerSection(leakCheck) : []),
     `You work in ${run.worktree} on branch ${run.branch} of project ${p.name}. If you push your work to another branch, add a line \`Branch: <its name>\` to your note: the engine then follows that branch.`, '',

@@ -1720,7 +1720,7 @@ Limits to know:
   state to reconcile with. A task that started before this read has no `cause`
   or `end` on its older marks.
 - With a passkey on, only the browser session passes the lock (`/api/pm/cli`
-  alone takes a token, for the coordinators' own commands): a headless consumer
+  takes an agent token for [its permitted commands](home.md#home-status)): a headless consumer
   cannot call this route. Without one, it is open to this computer and the
   tailnet like the other reads.
 
@@ -2422,7 +2422,9 @@ you](#agents-of-a-task-that-waits-for-you); wherdr starts the worker again
 only if the queue hands it work.
 
 The card shows the place (*2nd in merge queue*) or why the PR stepped out
-(*in merge queue, out of line: conflict with its base*); a refused merge in the
+(*in merge queue, out of line: conflict with its base*). When the only hold is
+another task, Home's optional [Waiting group](home.md#agents-on-herdr-core) names
+that task until it finishes, even if it is stopped or abandoned. A refused merge in the
 queue stays off *Your turn*, and the log says when a task enters the queue and
 when it comes first.
 

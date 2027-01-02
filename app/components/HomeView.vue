@@ -10,7 +10,7 @@
 // One row per agent terminal (individualAgentRows), as in v2.5; rows without
 // a status (plain shells) list as Ready.
 import type { MachineInfo, Pane } from '#shared/types'
-import { type ReadySort, type Row, type RowGroup, createRowReuse, paneGroup, readyLists, rowGroup, sortReady, spaceRows, urgency } from '#shared/spaces'
+import { type ReadySort, type Row, createRowReuse, readyLists, sortReady, spaceRows } from '#shared/spaces'
 import { claudeApiShown, machineQuotaRows, quotaBlocks, quotaRows, tabQuotaRows } from '~/utils/quotas'
 import { LIST_DEFAULT, LIST_MAX, LIST_MIN, LIST_RAIL, clampListWidth, listWidthCss, readListCollapsed, readListWidth, saveListCollapsed, saveListWidth } from '~/utils/sideWidth'
 import { headerFold } from '~/utils/headerFold'
@@ -18,14 +18,13 @@ import { hasHeaderActions, registerHeaderActionsSlot } from '~/utils/headerActio
 import { quietPeriodEnd } from '~/utils/quietPeriodEnd'
 import { onceEvery } from '~/utils/onceEvery'
 import { listMode } from '~/utils/layoutMode'
-import { byProject, stateMachines } from '~/utils/homeGrouping'
+import { HOME_GROUP_TITLE, byProject, coordinatorGroup, homeEntries, rowUrgency, stateMachines } from '~/utils/homeGrouping'
 import { orderKeys } from '#shared/pm/coordinatorOrder'
 import { BAR_ALL, barMachineSelection, machineCodes } from '~/utils/machineBar'
 import { type CountGroup, countsTotal, projectFocusKeys, tabCounts, taskProject } from '~/utils/projectTabs'
 import type { TabEntry } from '~/components/HomeTabRow.vue'
 import { individualAgentRows, individualAgentTitle, isIndividualAgentRow } from '~/utils/homeAgentRows'
 import { BOARD_PATH } from '~/utils/boardEntry'
-import { groupTaskAgents } from '~/utils/taskAgentRow'
 import { FIRST_LAUNCH_URL, coreNoticeHint } from '~/utils/coreNotice'
 const emit = defineEmits<{ search: [] }>()
 onMounted(loadUpdate)
@@ -134,12 +133,12 @@ const stats = computed(() => ([
 // Herdr's order stays that of each repository list. The Ready group may
 // show unread before read, and be sorted differently (readySort).
 function groupsOf(list: Row[]) {
-  return ([
-    { key: 'blocked', title: t('Your turn'), list: list.filter(r => groupOfRow(r) === 'blocked') },
-    { key: 'working', title: t('Working'), list: list.filter(r => groupOfRow(r) === 'working') },
-    { key: 'waiting', title: t('Waiting'), list: list.filter(r => groupOfRow(r) === 'waiting') },
-    { key: 'ready', title: tl('Ready', 'Prêts'), list: list.filter(r => groupOfRow(r) === 'ready') },
-  ] as const).filter(g => g.list.length).map(g => ({ ...g, lists: g.key === 'ready' ? readyLists(g.list, autoReorderReady.value).map(l => sortReady(l, readySort.value, rowTitle)) : [g.list] }))
+  const rows: Record<CountGroup, Row[]> = { blocked: [], working: [], waiting: [], ready: [] }
+  for (const r of list) rows[stateCardByKey.value.get(r.key)!.group].push(r)
+  return (Object.keys(rows) as CountGroup[]).filter(key => rows[key].length).map(key => ({
+    key, title: t(HOME_GROUP_TITLE[key]), list: rows[key],
+    lists: key === 'ready' ? readyLists(rows[key], autoReorderReady.value).map(l => sortReady(l, readySort.value, rowTitle)) : [rows[key]],
+  }))
 }
 const rowTitle = (r: Row) => isIndividualAgentRow(r) ? paneTaskTitle(r.lead) || individualAgentTitle(r.lead) : homeTitle(r.lead, st.value.workspaces.find(w => w.id === r.lead.workspace))
 // Same row object for a card whose row did not change: it does not re-render.
@@ -187,14 +186,15 @@ const stateAway = computed(() => stateShown.value.away.map(m => ({
 // A machine label on each card only when the list mixes several machines.
 const mixed = computed(() => stateShown.value.online.length > 1)
 // A task's agent on an offline machine keeps its card, marked offline (AgentCard).
-const stateCards = computed(() => [...stateShown.value.online, ...stateShown.value.away].flatMap(m =>
-  standaloneRows(spaceRows(st.value, m.key)).filter(row => (m.status === 'online' || (isIndividualAgentRow(row) && !!taskAgentOf(row.lead))) && (!projectFocus.value || projectInFocus(rowProject(row))))
-    .map(row => ({ row, machine: mixed.value ? machineName(m.key) || m.label : undefined }))))
-// Agents of the same task share one row, in the group of the most urgent one.
-const stateEntries = computed(() => groupTaskAgents(stateCards.value, c => (isIndividualAgentRow(c.row) ? taskAgentOf(c.row.lead)?.task : undefined), c => rowUrgency(c.row)))
+const stateEntries = computed(() => homeEntries(st.value, stateShown.value, taskAgents.value, (rows) => {
+  const all = standaloneRows(rows)
+  return projectFocus.value ? all.filter(row => projectInFocus(rowProject(row))) : all
+}, showWaiting.value && !offlineView.value))
+const machineBadge = (m: MachineInfo) => (mixed.value ? machineName(m.key) || m.label : undefined)
 const stateCardByKey = computed(() => new Map(stateEntries.value.map(e => [e.lead.row.key, {
-  machine: e.lead.machine,
-  agents: e.agents.length > 1 ? e.agents.map(c => ({ pane: c.row.lead, machine: c.machine })) : undefined,
+  group: e.lead.status.group,
+  machine: machineBadge(e.lead.machine),
+  agents: e.agents.length > 1 ? e.agents.map(c => ({ pane: c.row.lead, machine: machineBadge(c.machine) })) : undefined,
 }])))
 const stateGroups = computed(() => groupsOf(stateEntries.value.map(e => e.lead.row)))
 // Group by (this device): the Agents section's sub-groups, one per state, or one per project (the
@@ -223,23 +223,22 @@ const groupByItems = computed(() => (Object.keys(GROUP_BY) as HomeGroupBy[]).map
 // with its state and the number of agents the list counts.
 // A tab counts what it lists (the same helper as the counters): the rows of
 // the list, not the terminals, and its running coordinators.
-const countGroup = (g: RowGroup): CountGroup => (g === 'unknown' ? 'ready' : g)
-const groupOfRow = (r: Row): CountGroup => (isIndividualAgentRow(r) && paneWait(r.lead) ? 'waiting' : countGroup(rowGroup(r)))
-// Waiting comes after Working and before Ready.
-const rowUrgency = (r: Row) => (groupOfRow(r) === 'waiting' ? 1.5 : urgency(r.lead))
 // A task agent's row belongs to its task's project (project tabs); any other row to none.
 const rowProject = (r: Row) => (isIndividualAgentRow(r) ? taskProject(taskAgentOf(r.lead)?.task) : undefined)
 // Every row the list could show; tabCounts keeps an offline machine's task agents and groups a task's agents per tab.
-const countedRows = computed(() => standaloneRows(spaceRows(st.value)).map(r => ({
-  base: baseOfPane(r.lead), group: groupOfRow(r), project: rowProject(r),
-  task: isIndividualAgentRow(r) ? taskAgentOf(r.lead)?.task : undefined, urgency: rowUrgency(r), offline: paneStale(r.lead),
-})))
+const countedRows = computed(() => standaloneRows(spaceRows(st.value)).map(r => {
+  const group = homeAgentState(r.lead, isIndividualAgentRow(r)).group
+  return {
+    base: baseOfPane(r.lead), group, project: rowProject(r),
+    task: isIndividualAgentRow(r) ? taskAgentOf(r.lead)?.task : undefined, urgency: rowUrgency(r, group), offline: paneStale(r.lead),
+  }
+}))
 const countedCoordinators = computed(() => [
-  ...(alfredPane.value && !paneStale(alfredPane.value) ? [{ tabMachines: null, group: countGroup(paneGroup(alfredPane.value)), project: undefined }] : []),
+  ...(alfredPane.value && !paneStale(alfredPane.value) ? [{ tabMachines: null, group: coordinatorGroup(alfredPane.value), project: undefined }] : []),
   ...projectCoordinators.value.flatMap((c) => {
     const p = coordinatorPane(c)
     return p && !paneStale(p)
-      ? [{ tabMachines: projectTabPlaces.value.get(c.project) ?? null, group: c.proposal ? 'blocked' as const : countGroup(paneGroup(p)), project: c.project as string | undefined }]
+      ? [{ tabMachines: projectTabPlaces.value.get(c.project) ?? null, group: coordinatorGroup(p, !!c.proposal), project: c.project as string | undefined }]
       : []
   }),
 ])

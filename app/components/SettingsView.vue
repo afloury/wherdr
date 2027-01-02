@@ -481,7 +481,7 @@ onMounted(() => {
               <USwitch v-model="countersOn" size="xl" />
             </label>
             <label class="settings-toggle">
-              <span><b>{{ t('Waiting group') }}</b><small>{{ t('Show task agents that wait for CI or a review in their own group, with the reason and how long.') }}</small></span>
+              <span><b>{{ t('Waiting group') }}</b><small>{{ t('Show task agents waiting for CI, a review or another task’s merge in their own group, with the reason and how long.') }}</small></span>
               <USwitch v-model="waitingOn" size="xl" data-testid="show-waiting" />
             </label>
             <label class="settings-toggle">

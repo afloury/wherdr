@@ -15,6 +15,8 @@ const agents = {
   'host/t2': agent('CO-1', { role: 'review', reserve: true }), // finished, unread: more urgent than a plain idle agent
   'host/t3': agent('CO-2', { waiting: { kind: 'review', since } }),
   'host/t4': agent('CO-3'),
+  'host/t5': agent('CO-4', { waiting: { kind: 'dependency', since, detail: 'CO-2, CO-3' } }),
+  'host/t6': agent('CO-5', { intervention: true, interventionSince: since }),
 }
 registerEndpoint('/api/pm/agents', () => agents)
 registerEndpoint('/api/pm/coordinators', () => [])
@@ -26,6 +28,18 @@ const publish = (...status: string[]) => {
 }
 let w: Awaited<ReturnType<typeof mountSuspended>> | null = null
 afterEach(() => { w?.unmount(); w = null; showWaiting.value = false; homeListReady.value = false; homeGroupBy.value = 'status'; taskAgents.value = {}; herdrState.value = { ok: false, workspaces: [], panes: [] } })
+
+it('names the tasks holding a merge and dates Your turn from the request, not the idle pane', async () => {
+  homeListReady.value = true
+  publish('idle', 'done', 'working', 'idle', 'idle', 'idle')
+  const pass = { template: '<div><slot /></div>' }
+  w = await mountSuspended(HomeView, { global: { stubs: { UContextMenu: pass, UTooltip: pass, AlfredRow: true, ReviewCard: true, CoordinatorsSection: true } } })
+  await vi.waitFor(() => expect(w!.find('.ready [data-pane="w1:p6"]').text()).toContain('Title CO-5'))
+  showWaiting.value = true
+  await nextTick()
+  expect(w.find('.waiting [data-pane="w1:p5"]').text()).toContain('Waiting for CO-2, CO-3')
+  expect(w.find('.blocked [data-pane="w1:p6"] .card-age').text()).toBe('12 min')
+})
 
 it('lists a task\'s resting agent that waits for CI or a review under Waiting, with the reason and how long', async () => {
   homeListReady.value = true

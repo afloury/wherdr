@@ -8,8 +8,9 @@
 // at once, not here. Pure: the engine's pass records what it reads (task.ci,
 // task.idle, task.stalls), the board computes from it.
 import { durationMs, type PlannedStep } from './steps'
-import { followsPr, prUrl, waitPr, type AgentWait, type Task } from './run'
+import { followsPr, prUrl, waitPr, type CheckWait, type Task } from './run'
 import { recovering } from './incident'
+import { QUEUE_CI_WAIT } from './mergeQueue'
 
 // Red CI sent to the agent, still red on that same commit, no other engine move.
 export const RED_CI_WAIT_MS = 10 * 60_000
@@ -43,9 +44,11 @@ export const waitPlace = (task: Task) => [task.step?.at, task.step?.since, task.
 
 // What the task's worker rests for, as the engine last read it: its PR's checks or review (prWaitOf),
 // or its turn in the reviewer account's queue. Not when something is the agent's or the user's to do.
-export function taskWait(task: Task, plan: PlannedStep[], now: number): AgentWait | undefined {
+export function taskWait(task: Task, plan: PlannedStep[], now: number, view: 'engine' | 'agent' = 'engine'): CheckWait | undefined {
   const c = current(task, plan), w = task.prWait
-  if (!c?.step || c.s.acting || c.s.agent || c.s.catchUp) return
+  if (!c?.step || c.s.agent || c.s.catchUp) return
+  // The queue can be acting on a merge while the worker rests. This is not an engine idle exemption.
+  if (c.s.acting && !(view === 'agent' && c.step.action?.kind === 'github.merge' && task.queue && task.queueOut === QUEUE_CI_WAIT && w?.kind === 'ci')) return
   if (c.step.holder === 'reviewer') {
     const seen = task.reviewWaitAt ?? 0, since = c.s.since ?? 0
     return task.reviewWait && c.s.told !== c.s.since && seen >= since && now < seen + WAIT_LEASE_MS ? { kind: 'review', since } : undefined

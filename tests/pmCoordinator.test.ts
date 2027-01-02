@@ -6,6 +6,7 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Quotas } from '../shared/types'
 import { createPmStore } from '../server/utils/pmStore'
+import { newRunToken } from '../server/utils/pmRunAccess'
 import { alfredView, answerProposal, coordinatorsView, issueToken, runCommand, setCoordinatorAgent, startCoordinator, takeUpdateNotice, userMessageTo } from '../server/utils/pmCoordinator'
 import { noteTurn } from '../server/utils/coordinatorTurn'
 import { CoreError } from '../server/utils/core'
@@ -46,7 +47,7 @@ vi.mock('../server/utils/quotas', async orig => ({ ...(await orig<object>()), re
 afterEach(() => { quotas.q = null; vi.unstubAllEnvs() })
 
 let dir = '', store: ReturnType<typeof createPmStore>, token = ''
-const deps = () => ({ store, machines: () => [] }) as unknown as CoreAdminDeps & { store: typeof store }
+const deps = () => ({ store, machines: () => [], panes: () => [], workspaces: () => [] }) as unknown as CoreAdminDeps & { store: typeof store }
 const cli = (argv: string[], input?: string, tk = token) => runCommand(deps(), tk, { argv, ...(input !== undefined ? { input } : {}) })
 const refused = (p: Promise<unknown>, message: RegExp | string) => expect(p).rejects.toThrow(message)
 const state = (at: number, more: Partial<StepState> = {}): StepState => ({ at, started: true, proofs: {}, rounds: {}, ...more })
@@ -70,9 +71,12 @@ describe('the token', () => {
   it('works for its own project only, and a new one replaces it', async () => {
     const other = await store.addTask({ project: 'ST', title: 'Study', type: 'study' })
     await refused(cli(['show', other.id]), 'project CO only')
+    await refused(cli(['show', other.id, '--status']), 'project CO only')
     await refused(cli(['list'], undefined, 'f'.repeat(64)), 'Unknown coordinator token')
     const mine = await store.addTask({ project: 'CO', title: 'Fix', type: 'feature' })
     expect((await cli(['list']) as { tasks: { id: string }[] }).tasks.map(t => t.id)).toEqual([mine.id])
+    expect(await cli(['show', '--status'])).toEqual({ group: null, reason: 'Not started', since: null })
+    expect(await cli(['show', mine.id, '--status'])).toEqual({ group: null, reason: 'No card on Home', since: null })
     // A finished task reads done, not the state it kept while working.
     await store.saveTask({ ...mine, state: 'working', step: { at: 5, started: true, done: true, proofs: {}, rounds: {} } })
     expect((await cli(['list']) as { tasks: { state: string }[] }).tasks[0]!.state).toBe('done')
@@ -183,7 +187,7 @@ describe('workspaces (WHR-314)', () => {
     expect((await store.task(pa.id))!.log!.at(-1)).toMatchObject({ by: 'coordinator WS', text: 'tag X-1' })
     await refused(cli(['show', st.id]), 'project WS only')
     // Its instructions list its members.
-    expect(roleFiles((await store.projects()).find(x => x.key === 'WS')!, null, [], undefined, k => k, { members: [{ key: 'PA', path: '/w/pa' }, { key: 'QA', path: '/w/qa' }] })['AGENTS.md']).toContain('member projects: PA, QA')
+    expect(roleFiles((await store.projects()).find(x => x.key === 'WS')!, null, [], k => k, { members: [{ key: 'PA', path: '/w/pa' }, { key: 'QA', path: '/w/qa' }] })['AGENTS.md']).toContain('member projects: PA, QA')
   })
 
   it('reads which workflow a member runs, the workspace\'s or its own; never edits a member\'s (WHR-444)', async () => {
@@ -1206,8 +1210,8 @@ it('the folder\'s wherdr script sends any words and stdin, and fails on a refusa
   const url = `http://127.0.0.1:${(server.address() as { port: number }).port}`
   const script = path.join(dir, 'wherdr')
   await fs.writeFile(script, WHERDR_SCRIPT, { mode: 0o755 })
-  const run = (args: string[], input = '') => new Promise<{ code: number, out: string }>((resolve) => {
-    const child = execFile(script, args, { env: { PATH: process.env.PATH, WHERDR_URL: url, WHERDR_PM_TOKEN: token } }, (e, out) => resolve({ code: e ? Number(e.code) : 0, out }))
+  const run = (args: string[], input = '', auth = token) => new Promise<{ code: number, out: string }>((resolve) => {
+    const child = execFile(script, args, { env: { PATH: process.env.PATH, WHERDR_URL: url, WHERDR_PM_TOKEN: auth } }, (e, out) => resolve({ code: e ? Number(e.code) : 0, out }))
     // A script that exits before reading stdin (`list`) closes the pipe first: not a failure.
     child.stdin!.on('error', () => {})
     child.stdin!.end(input)
@@ -1219,7 +1223,7 @@ it('the folder\'s wherdr script sends any words and stdin, and fails on a refusa
     const tag = await run(['pm', 'task', 'tag', task.id, 'say "hi" \\ ünï'])
     expect(tag.code).toBe(0)
     // Told once, as the first line of its next command; never again.
-    expect(tag.out).toMatch(new RegExp(`^wherdr was updated to ${pkg.version.replace(/\./g, '\\.')} since your session started: re-read AGENTS.md and check docs/llms.txt[^\n]*\n\\{`))
+    expect(tag.out).toMatch(new RegExp(`^wherdr was updated to ${pkg.version.replace(/\./g, '\\.')} since your session started: re-read AGENTS.md and run wherdr pm docs[^\n]*\n\\{`))
     expect((await run(['pm', 'list'])).out).toMatch(/^\{/)
     // Another coordinator's record is not touched.
     expect((await store.coordinator('ST'))!.told).toBeUndefined()
@@ -1228,6 +1232,24 @@ it('the folder\'s wherdr script sends any words and stdin, and fails on a refusa
     expect(edit.code).not.toBe(0)
     expect(edit.out).toContain('only for a turn that comes from the user')
     expect((await run(['list'])).code).toBe(2)
+    const other = await store.addTask({ project: 'CO', title: 'Another task', type: 'feature' })
+    for (const role of ['worker', 'reviewer'] as const) {
+      const id = role === 'worker' ? '000000000001' : '000000000002'
+      const auth = newRunToken(id)
+      const record = { id, task: task.id, role, program: 'claude', model: 'opus', machine: '', worktree: '/w', branch: 'fix', instructions: '', attempt: 1, state: 'running', startedAt: 1, tokenHash: auth.tokenHash } as const
+      await store.saveRun(record)
+      const ask = (...args: string[]) => run(['pm', ...args], '', auth.token)
+      expect(JSON.parse((await ask('docs')).out).page).toBe('llms.txt')
+      expect(JSON.parse((await ask('docs', 'home.md#home-status')).out).text).toContain('wherdr pm show --status')
+      for (const args of [[], [task.id]]) {
+        const status = await ask('show', ...args, '--status')
+        expect(JSON.parse(status.out)).toEqual({ group: null, reason: 'No card on Home', since: null })
+      }
+      for (const args of [['show', other.id, '--status'], ['show', task.id], ['list'], ['task', 'stop', task.id, '--reason', 'stop']])
+        expect((await ask(...args)).code).not.toBe(0)
+      await store.saveRun({ ...record, state: 'ended', endedBy: 'exit' })
+      expect((await ask('docs')).code).not.toBe(0)
+    }
   }
   finally { server.close() }
 })

@@ -72,6 +72,8 @@ import type { CoordinatorRecord, PmStore } from './pmStore'
 import { ALFRED, OWN_FILES, alfredFiles, alfredName, isAlfredProgram, startPrompt } from '../../shared/pm/alfred'
 import { APP_URL_FILE, DATA_DIR, ENV_APP_URL, HOME } from './env'
 import { findDocsDir, readDocs } from './wherdrDocs'
+import { coordinatorHomeStatus, taskHomeStatus } from './pmHomeStatus'
+import { runAccess } from './pmRunAccess'
 import { projectsDataDir, projectsHome } from '../../bin/lib/userpath.mjs'
 import { readV2Projects, type V2Candidate } from './v2Board'
 import pkg from '../../package.json'
@@ -206,10 +208,22 @@ export const inScope = (projects: Project[], scope: string, project: string) =>
 
 async function command(deps: Deps, token: unknown, body: CliBody, visit: { on?: string, by?: string, what?: string } = {}) {
   const { store } = deps
-  const scope = await scopeOf(store, token)
-  if (!scope) throw new HerdrError('forbidden', 'Unknown coordinator token')
-  const main = scope === MAIN
   if (Array.isArray(body.argv64)) body = { argv: body.argv64.map(unb64), input: unb64(body.input64) }
+  const scope = await scopeOf(store, token)
+  // A run never enters coordinator dispatch, even for its own project.
+  if (!scope) {
+    const id = typeof token === 'string' && await runAccess(store, token)
+    if (!id) throw new HerdrError('forbidden', 'Unknown coordinator token or expired task token')
+    const cmd = parseCommand(body.argv)
+    if ('error' in cmd) throw new HerdrError('bad_input', cmd.error)
+    if (cmd.name === 'docs') return readDocs(findDocsDir(), cmd.page)
+    if (cmd.name !== 'show' || !cmd.status || ('task' in cmd && storedTaskId(await store.projects(), cmd.task) !== id))
+      throw new HerdrError('refused', 'A task agent can only read docs and show its own status')
+    const task = await store.task(id)
+    if (!task) throw new HerdrError('not_found', 'Unknown task')
+    return taskHomeStatus(deps, task)
+  }
+  const main = scope === MAIN
   const words = Array.isArray(body.argv) ? body.argv.filter(a => typeof a === 'string' && !a.startsWith('--')) : []
   const userOnly = USER_ONLY[words.slice(0, 2).join(' ')] ?? USER_ONLY[words[0] ?? '']
   if (userOnly) throw new HerdrError('refused', userOnly)
@@ -315,7 +329,12 @@ async function command(deps: Deps, token: unknown, body: CliBody, visit: { on?: 
       // A feature's state is derived from its sub-tasks.
       return { tasks: (cmd.archived ? tasks.sort((a, b) => b.archived! - a.archived!) : boardOrder(tasks)).map(x => ({ ...summary(ts.get(x.project) ?? null, x, projects.find(y => y.key === x.project)), ...(x.kind === 'feature' ? { state: featureState(x, all) } : {}), ...(x.feature ? { feature: x.feature } : {}) })) }
     }
-    case 'show': { const task = await taskOf(cmd.task); return { task: { ...summary(t, task, p), ...(t ? effortsOf(t, task, await namedAgents()) : {}), weight: weightText(weightOf(t, task)), machine: machineOf(task, p, deps.machines()), description: task.description, log: task.log ?? [] }, plan: t ? planOf(t, task, p) : [] } }
+    case 'show': {
+      if (!('task' in cmd)) return coordinatorHomeStatus(deps, scope)
+      const task = await taskOf(cmd.task)
+      if (cmd.status) return taskHomeStatus(deps, task)
+      return { task: { ...summary(t, task, p), ...(t ? effortsOf(t, task, await namedAgents()) : {}), weight: weightText(weightOf(t, task)), machine: machineOf(task, p, deps.machines()), description: task.description, log: task.log ?? [] }, plan: t ? planOf(t, task, p) : [] }
+    }
     case 'docs': return readDocs(findDocsDir(), cmd.page)
     case 'plan': return { template: t && { id: t.id, version: t.version }, ...await runsOf(p), workingBranch: workingBranch(p), plans: Object.fromEntries(Object.keys(needPlan().taskTypes).map(type => [type, planSteps(t!, { type }, p?.base)])) }
     case 'template show': return {
@@ -887,7 +906,7 @@ export async function writeRoleFiles(deps: Deps, key: string) {
       return r.code === 0 && r.out ? { file, text: r.out } : undefined
     }))).filter(r => !!r),
   } : {}
-  for (const [file, text] of Object.entries(roleFiles(p, t, EXAMPLES, m.local ? docsDir() : undefined, k => { const x = projects.find(y => y.key === k); return x && shownKey(x) }, ws)))
+  for (const [file, text] of Object.entries(roleFiles(p, t, EXAMPLES, k => { const x = projects.find(y => y.key === k); return x && shownKey(x) }, ws)))
     if ((await exec(deps, on, WRITE_SCRIPT, [`${folder}/${file}`], text)).code !== 0) throw new HerdrError('core', `Could not write ${file}`)
   for (const [file, text] of Object.entries(OWN_ROLE_FILES))
     if ((await exec(deps, on, CREATE_SCRIPT, [`${folder}/${file}`], text)).code !== 0) throw new HerdrError('core', `Could not create ${file}`)

@@ -631,7 +631,7 @@ describe('advanceTick (store and a fake herdr-core)', () => {
       await tick(deps)
       task = (await store.task(t.id))!
       const started = calls.find(([m]) => m === 'terminal.run')![1]
-      expect(started).toMatchObject({ cwd: '/w', labels: { 'wherdr.role': 'reviewer', 'wherdr.task': t.id }, env: { DISABLE_AUTOUPDATER: '1' } })
+      expect(started).toMatchObject({ cwd: '/w', labels: { 'wherdr.role': 'reviewer', 'wherdr.task': t.id }, env: { DISABLE_AUTOUPDATER: '1', WHERDR_PM_TOKEN: expect.stringMatching(/^[0-9a-f]{64}$/), WHERDR_URL: expect.stringMatching(/^http:\/\/127\.0\.0\.1:/) } })
       expect(started.line).toContain(`exec claude '--add-dir' '${shortTmps('/w')[0]}' '--model' 'opus' 'Read /h/.wherdr/pm/tasks/CO-1/review.md and follow it.'`)
       expect(task.run).not.toBe('r1')
       expect(task.step!.told).toBe(task.step!.since)
