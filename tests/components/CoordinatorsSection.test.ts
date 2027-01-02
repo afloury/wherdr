@@ -607,7 +607,8 @@ it('shows the memory of each coordinator and its tasks only with the setting on'
     coordinatorUsage.value = true
     await nextTick()
     const rows = w.findAll('[data-testid="coordinator-row"]')
-    expect(rows.map(r => r.findAll('[data-testid="coordinator-usage"] > span').map(s => s.text()))).toEqual([['2.5 GB'], ['1.6 GB', 'offline'], ['offline'], ['–'], []])
-    expect(label(rows[1]!)).toMatch(/Memory: 1\.6 GB, laptop offline$/)
+    expect(rows.map(r => r.findAll('[data-testid="coordinator-usage"] > span').map(s => s.text()))).toEqual([['2.5 GB'], ['1.6 GB', 'partial'], ['–'], ['–'], []])
+    expect(label(rows[1]!)).toMatch(/Memory: 1\.6 GB, partial$/)
+    expect(label(rows[2]!)).toMatch(/: no readings$/)
   } finally { coordinatorUsage.value = false }
 })

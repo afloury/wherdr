@@ -422,8 +422,9 @@ onUnmounted(() => clearInterval(timer))
 }
 .coord-row:disabled { cursor: progress; }
 .coord-name { flex: 1; min-width: 0; overflow: hidden; font: 600 13.5px/1.25 var(--display); text-overflow: ellipsis; white-space: nowrap; }
-/* A second line (offline) goes under the figure: the name keeps its room. */
+/* Keep the partial marker below the reading so the name keeps its room. */
 .coord-usage { display: grid; flex: none; justify-items: end; color: var(--muted); font: 12px/1.3 var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.coord-usage > span + span { font-size: 10px; }
 .coord-go { flex: none; width: 14px; height: 14px; color: var(--text-2); }
 /* A failed start or an undelivered first message: under the name, until handled. */
 .coord-notice { flex: 0 0 100%; padding: 2px 0 2px 18px; color: var(--blocked); font: 12px/1.4 var(--mono); overflow-wrap: anywhere; }

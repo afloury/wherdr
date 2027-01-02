@@ -185,9 +185,8 @@ with its members' tasks. It counts the coordinator, each running worker and revi
 started, and what a task left running in its worktree, each process once, read every minute. What
 you start by hand never counts, in a task's worktree either: a leftover is known by what it
 inherited from its agent ([Processes an agent leaves behind](project-management.md#processes-an-agent-leaves-behind)). An
-offline machine is left out: *offline* stands under the figure, or alone, its name in the row's
-tooltip. *–*: the figure could not be read for 3 minutes.
-
+unreadable machine is left out: *partial* appears below the available readings. A dash (*–*) means
+nothing can be read. A failed reading expires after 3 minutes.
 A [workspace](workspaces.md)'s coordinator is its **workspace row**, in the same list (its
 members have none of their own): its key badge and name, its coordinator's state, then its
 members' key badges with how many tasks are *working*; *n need you* stands on the row itself (both count

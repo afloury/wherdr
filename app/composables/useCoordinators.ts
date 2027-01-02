@@ -29,11 +29,12 @@ watch(coordinatorsShow, (v) => { if (v === 'all') safeStorage.remove('coordinato
 export const stopWokenCoordinators = syncedRef('stopWokenCoordinators', flag.read(false), flag.write)
 // Each row shows the memory it and its tasks use; off, the server does not read it either.
 export const coordinatorUsage = syncedRef('coordinatorUsage', flag.read(false), flag.write)
-// Its figure, a dash when nothing can be read, and the machines left out of it: "1.6 GB, laptop offline".
-const usageFigure = (u: UsageTotal) => (u.mb !== undefined ? gb(u.mb) : u.offline ? '' : '–')
-export const usageText = (u: UsageTotal) => [usageFigure(u), u.offline ? tl(`${u.offline.join(', ')} offline`) : ''].filter(Boolean).join(', ')
-// The same in short lines, for its row.
-export const usageLines = (u: UsageTotal) => [usageFigure(u), u.offline ? tl('offline') : ''].filter(Boolean)
+// The same readings in the row and its accessible name. Machine details stay out of both.
+export const usageLines = (u: UsageTotal) => {
+  if (u.mb === undefined) return ['–']
+  return u.offline?.length || u.stale ? [gb(u.mb), tl('partial')] : [gb(u.mb)]
+}
+export const usageText = (u: UsageTotal) => (u.mb === undefined ? tl('no readings') : usageLines(u).join(', '))
 // The removed ACT · IDL · HID toggles kept their state here: forgotten.
 if (import.meta.client) { try { localStorage.removeItem('coordinatorGroups') } catch { /* storage unavailable */ } }
 let loading: Promise<void> | null = null

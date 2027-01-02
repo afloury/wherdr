@@ -110,6 +110,7 @@ describe('the sampler', () => {
     await w.look(61_000)
     expect(usageOf(WS, 181_000)).toEqual({ mb: 750 })
     expect(usageOf(WS, 181_001)).toEqual({})
+    expect(usageOf(['DEMO', ...WS], 181_001)).toEqual({ ...usageOf(['DEMO'], 181_001), stale: true })
     w.fails = false, w.listFails = true
     await w.look(241_000)
     expect(usageOf(WS, 241_000)).toEqual({})
