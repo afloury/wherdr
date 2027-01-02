@@ -54,7 +54,7 @@ export interface TranscriptPane {
   title?: string | null
 }
 
-export interface Loc { file: string, session: string, guessed?: boolean, python?: string, pid?: number }
+export interface Loc { file: string, session: string, guessed?: boolean, python?: string, pid?: number, cwd?: string }
 const hermesLoc = (loc: Loc): HermesLoc => ({ db: loc.file, session: loc.session, ...(loc.python ? { python: loc.python } : {}) })
 const opencodeLoc = (loc: Loc, kind: string | null | undefined): OpencodeLoc => ({ db: loc.file, session: loc.session, ...(loc.pid ? { pid: loc.pid } : {}), ...(kind === 'kilo' ? { kind } : {}) })
 interface CodexRollout { file: string, id: string, ts: number, mtimeMs: number }
@@ -1866,11 +1866,11 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
     }
     if (!sess.sessionId) return null
     const direct = path.join(home, '.claude/projects', encodeCwd(sess.cwd || ''), `${sess.sessionId}.jsonl`)
-    if (await exists(direct)) return { file: direct, session: sess.sessionId }
+    if (await exists(direct)) return { file: direct, session: sess.sessionId, cwd: sess.cwd }
     // Folder encoding different from the assumed one: we look for the file.
     const root = path.join(home, '.claude/projects')
     const f = await firstExisting((await listDir(root)).map(d => path.join(root, d, `${sess.sessionId}.jsonl`)))
-    return f ? { file: f, session: sess.sessionId } : null
+    return f ? { file: f, session: sess.sessionId, cwd: sess.cwd } : null
   }
 
   async function rolloutMeta(file: string) {
@@ -2065,7 +2065,7 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
     activity.prune(id => live.has(id))
     // Agents come and go all day (the board's tasks): what was kept for a pane
     // that is gone leaves with it, or the server's memory grows with every run.
-    for (const id of new Set([...locCache.keys(), ...lastLoc.keys(), ...modelCache.keys(), ...pendingCache.keys(), ...askCache.keys(), ...claudeAskCache.keys()])) {
+    for (const id of new Set([...locCache.keys(), ...lastLoc.keys(), ...messageFolders.keys(), ...modelCache.keys(), ...pendingCache.keys(), ...askCache.keys(), ...claudeAskCache.keys()])) {
       if (!live.has(id)) forget(id)
     }
     for (const p of panes) activity.observe({ id: p.id, agent: p.agent, status: p.status ?? null })
@@ -2622,6 +2622,30 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
     return (pane.agent === 'claude' ? openClaudeJobs : readOmpJobs)(fs, loc.file, since)
   }
 
+  // Bind the public file id to the source actually shown. A resumed JSONL
+  // conversation can have a different cwd from the terminal's start folder.
+  // Only the server's location ever reaches the cached metadata readers.
+  const messageFolders = new Map<string, { file: string, cwd: string | null, source?: string }>()
+  function rememberFolder(pane: TranscriptPane, reply: ChatResponse, loc?: Loc) {
+    if (!reply.file || !reply.available) return
+    const prior = messageFolders.get(pane.id)
+    if (prior?.file === reply.file && prior.source === loc?.file && prior.cwd) return
+    messageFolders.set(pane.id, { file: reply.file, cwd: loc?.cwd ?? pane.cwd, source: loc?.file })
+  }
+  async function messageCwd(pane: TranscriptPane, file: string): Promise<string | null> {
+    const folder = messageFolders.get(pane.id)
+    if (!folder || folder.file !== file) return null
+    if (folder.source) {
+      const kind = transcriptKind(folder.source) || pane.agent
+      if (kind === 'omp') return (await ompCwd(folder.source)) || null
+      if (kind === 'codex') {
+        const meta = await rolloutMeta(folder.source)
+        return typeof meta?.cwd === 'string' ? meta.cwd : null
+      }
+    }
+    return folder.cwd
+  }
+
   // opts.since : token of the last state seen ("unchanged" reply if it has not moved)
   // opts.from  : re-read the bottom from this byte (continuity with older pages)
   // opts.before: load the older slice ending at this byte
@@ -2636,38 +2660,47 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
     if (opts.exact && !confirmsConversation(pane)) return { available: false, reason: 'not_found' }
     if (pane.agent === 'codex' && codexHistory) {
       const history = await codexHistory.chat(pane, opts)
-      if (history) return history
+      if (history) {
+        rememberFolder(pane, history)
+        return history
+      }
     }
     const loc = await locate(pane, Boolean(opts.fresh), Boolean(opts.exact))
     if (!loc) return { available: false, reason: opencodeLike(pane.agent) && opencodeUnsupported.has(pane.id) ? 'unsupported' : 'not_found' }
     if (pane.agent === 'devin') {
       const r = await devin.chat({ ...pane, agentSession: loc.session }, opts)
+      rememberFolder(pane, r)
       for (const item of r.items || []) if (item.role === 'assistant' && item.ref) replyKeys.set(item, `devin:${r.session}:${item.ref}`)
       return r
     }
     if (pane.agent === 'agy') {
       const r = await agy.chat({ ...pane, agentSession: loc.session }, opts)
+      rememberFolder(pane, r)
       for (const item of r.items || []) if (item.role === 'assistant' && item.ref) replyKeys.set(item, `agy:${r.session}:${item.ref}`)
       return r
     }
     if (pane.agent === 'hermes') {
       const r = await hermes.chat(hermesLoc(loc), opts)
+      rememberFolder(pane, r)
       for (const item of r.items || []) if (item.role === 'assistant' && item.ref) replyKeys.set(item, `hermes:${r.session}:${item.ref}`)
       return r
     }
     if (opencodeLike(pane.agent)) {
       const r = await opencode.chat(opencodeLoc(loc, pane.agent), opts)
+      rememberFolder(pane, r)
       for (const item of r.items || []) if (item.role === 'assistant' && item.ref) replyKeys.set(item, `${pane.agent}:${r.session}:${item.ref}`)
       return r
     }
     if (pane.agent === 'gemini' || pane.agent === 'qwen' || pane.agent === 'copilot') {
       const r = await (pane.agent === 'qwen' ? qwen : pane.agent === 'copilot' ? copilot : gemini).chat(loc, opts)
+      rememberFolder(pane, r)
       if (!r.available) { locCache.delete(pane.id); lastLoc.delete(pane.id) }
       for (const item of r.items || []) if (item.role === 'assistant' && item.ref) replyKeys.set(item, `${pane.agent}:${r.session}:${item.ref}`)
       return r
     }
     if (pane.agent === 'pi') {
       const r = await pi.chat(loc, opts)
+      rememberFolder(pane, r)
       if (!r.available) { locCache.delete(pane.id); lastLoc.delete(pane.id); pi.forget(pane.id) }
       return r
     }
@@ -2704,6 +2737,7 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
     }
     const fileId = path.basename(loc.file)
     const base = { available: true, file: fileId, session: loc.session, guessed: Boolean(loc.guessed) }
+    rememberFolder(pane, base, loc)
     const gen = genOf(st)
     const ctx: CmdCtx | undefined = h ? { h, stamp: h.stamp, memo: `${gen}:s${h.stamp}` } : undefined
     const withGen = <T extends ChatResponse>(r: T): T => {
@@ -3085,6 +3119,7 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
     opencodeUnsupported.delete(paneId)
     locCache.delete(paneId)
     lastLoc.delete(paneId)
+    messageFolders.delete(paneId)
     selections.delete(paneId)
     selSeq.delete(paneId)
     modelCache.delete(paneId)
@@ -3093,7 +3128,7 @@ export function createTranscripts({ home, herdr, fs = localFs, now = Date.now, l
     claudeAskCache.delete(paneId)
   }
 
-  return { chat, preview, latestReply, image, forget, locate, ompSession, model, jobs, openJobs, observe, wasActive: activity.was, search, pendingTool, pendingAsk, pendingClaudeQuestions, current, live }
+  return { chat, preview, latestReply, image, messageCwd, forget, locate, ompSession, model, jobs, openJobs, observe, wasActive: activity.was, search, pendingTool, pendingAsk, pendingClaudeQuestions, current, live }
 }
 
 export type Transcripts = ReturnType<typeof createTranscripts>

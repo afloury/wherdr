@@ -15,6 +15,7 @@ import { findPane } from './state'
 import { chatFilesPolicy } from './chatFiles'
 import { answer, cutOnError, openVideo, openVideoUnder, openWrittenVideo } from './videoStream'
 import { PAGE_CSP } from './csp'
+import { messageFileSource } from './messageFiles'
 import { taskFileElsewhere } from './taskFiles'
 import { taskFileAt } from './pmTaskFiles'
 
@@ -23,6 +24,7 @@ import type { Pane } from '../../shared/types'
 // Where the file asked for is: a path written in a conversation into the folder
 // of a task that ran elsewhere is on that machine (taskFiles.ts).
 async function source(p: Pane, q: Record<string, unknown>) {
+  if (q.from === 'message') return messageFileSource(p, q)
   const own = await coreFilesMachine(p.machine)
   const t = q.from === 'chat' ? await taskFileElsewhere(own, q.path) : null
   return { m: t?.machine ?? own, path: t?.path ?? q.path }
@@ -40,7 +42,7 @@ async function serveVideo(event: H3Event, p: Pane | null, q: Record<string, unkn
   if (res.destroyed) closed.abort()
   const v = task
     ? await openVideoUnder(m, task.root, task.rel, closed.signal)
-    : q.from === 'chat'
+    : q.from === 'chat' || q.from === 'message'
       ? await openWrittenVideo(m, p!.cwd, path, closed.signal, await chatFilesPolicy())
       : await openVideo(m, p!.cwd!, path, closed.signal)
   if (closed.signal.aborted) {
@@ -83,21 +85,22 @@ async function bytesOf(p: Pane | null, q: Record<string, unknown>) {
     return readBytesUnder(t.m, t.root, t.rel)
   }
   const { m, path } = await source(p, q)
-  return q.from === 'chat'
+  return q.from === 'chat' || q.from === 'message'
     ? readWrittenBytes(m, p.cwd, path, await chatFilesPolicy())
     : readFileBytes(m, p.cwd!, path)
 }
 
 export const fileDownload = defineApi(async (event) => {
   const q = getQuery(event)
-  const p = q.task ? null : findPane(String(q.pane || '')) ?? null
-  if (!q.task && !p) throw new HerdrError('bad_pane', 'Pane not found')
-  if (p && q.from !== 'chat' && !p.cwd) throw new HerdrError('bad_cwd', 'This agent’s folder is unknown')
+  const task = q.task && q.from !== 'message'
+  const p = task ? null : findPane(String(q.pane || '')) ?? null
+  if (!task && !p) throw new HerdrError('bad_pane', 'Pane not found')
+  if (p && q.from !== 'chat' && q.from !== 'message' && !p.cwd) throw new HerdrError('bad_cwd', 'This agent’s folder is unknown')
   const video = q.inline === '1' ? videoType(String(q.path || '')) : undefined
   if (video) return serveVideo(event, p, q, video)
   const f = await bytesOf(p, q)
   setResponseHeader(event, 'x-content-type-options', 'nosniff')
-  if (q.inline === '1' && isHtmlPage(f.name)) {
+  if (q.inline === '1' && q.from !== 'message' && isHtmlPage(f.name)) {
     if (f.body.length > TEXT_BYTES) throw new HerdrError('too_large', 'Page too large to preview (256 KB max).')
     setResponseHeader(event, 'content-type', 'text/html; charset=utf-8')
     setResponseHeader(event, 'content-security-policy', PAGE_CSP)

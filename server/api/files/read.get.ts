@@ -1,21 +1,28 @@
 import { chatFilesPolicy } from '../../utils/chatFiles'
 import { readFilePreview, readPreviewUnder, readWrittenPreview } from '../../utils/files'
+import { messageFileSource } from '../../utils/messageFiles'
 import { taskFileAt } from '../../utils/pmTaskFiles'
 import { taskFileElsewhere } from '../../utils/taskFiles'
 
 // `from=chat`: a path as written in a conversation (where the Security
 // setting allows, utils/chatFiles.ts; a task's file on the task's machine,
 // utils/taskFiles.ts),
+// `from=message`: an explicit link, relative to the recorded conversation
+// folder or an absolute or ~/ path with the same task routing as chat,
 // `task=<ID>`: a file of that task's folder (pmTaskFiles.ts), no pane;
 // otherwise a path relative to the browsed project.
 export default defineApi(async (event) => {
   const q = getQuery(event)
-  if (q.task) {
+  if (q.task && q.from !== 'message') {
     const t = await taskFileAt(q.task, q.path)
     return readPreviewUnder(t.m, t.root, t.rel)
   }
   const p = findPane(String(q.pane || ''))
   if (!p) throw new HerdrError('bad_pane', 'Pane not found')
+  if (q.from === 'message') {
+    const { m, path } = await messageFileSource(p, q)
+    return readWrittenPreview(m, null, path, await chatFilesPolicy())
+  }
   if (q.from === 'chat') {
     const own = await coreFilesMachine(p.machine)
     const t = await taskFileElsewhere(own, q.path)

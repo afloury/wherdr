@@ -18,7 +18,11 @@ test('core smoke: home, conversation attach and key bar, terminal attach', async
   // ctrl+o hint, no quota line).
   const devin = { ...terminal, address: 'host-a/t8', name: 'devin-idle-agent', template: 'devin', argv: ['devin', '-r', 'devin-idle'], status: { state: 'idle', app: 'devin' } }
   const idle = readFileSync(new URL('../fixtures/devin-idle-edits.txt', import.meta.url), 'utf8')
-  const transcript = Buffer.from(JSON.stringify({ schema_version: 'ATIF-v1.7', session_id: 'devin-idle', steps: [{ step_id: 1, source: 'agent', message: 'Saved Devin reply' }] }))
+  const message = 'Saved Devin reply\n\n<img src="../../shots/old%20plan.png" width="100" alt="Old plan">\n\n![Plot](plot.png) [Notes](notes.txt)'
+  const transcript = Buffer.from(JSON.stringify({ schema_version: 'ATIF-v1.7', session_id: 'devin-idle', steps: [{ step_id: 1, source: 'agent', message }] }))
+  const image = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64')
+  const siteRequests: string[] = []
+  page.on('request', r => { if (/\/(?:old%20plan|plot)\.png$/.test(r.url())) siteRequests.push(r.url()) })
   const file = '/home/user/.local/share/devin/cli/transcripts/devin-idle.json'
   const core = await startCore(call =>
     call.method === 'terminal.list' ? { ...fixture.inventory, terminals: [terminal, devin].map(t => ({ ...t, labels: { 'herdr.space': 'sp1', 'herdr.tab': 'tbA' } })) }
@@ -28,6 +32,8 @@ test('core smoke: home, conversation attach and key bar, terminal attach', async
       const argv = call.params.argv as string[]
       const script = argv[2] || ''
       const stdout = script === 'printf %s "$HOME"' ? Buffer.from('/home/user')
+        : argv.includes('shots/old plan.png') || argv.includes('workspace/demo/plot.png') ? Buffer.concat([Buffer.from(`${image.length}\n`), image])
+        : argv.includes('workspace/demo/notes.txt') ? Buffer.from('12\nRemote notes')
         : argv.includes(file) ? script.includes('tail -c')
           ? transcript.subarray(Number(argv[5]) - 1, Number(argv[5]) - 1 + Number(argv[6]))
           : Buffer.from(`${transcript.length} 1767225601.000000000 1 regular file\n`)
@@ -100,6 +106,20 @@ test('core smoke: home, conversation attach and key bar, terminal attach', async
     if (await toChat.count() && await toChat.getAttribute('aria-pressed') === 'false') await toChat.click()
     const reply = page.locator('article').getByText('Saved Devin reply', { exact: true })
     await expect(reply).toBeVisible()
+    for (const name of ['Old plan', 'Plot']) {
+      const img = page.getByAltText(name, { exact: true })
+      await expect(img).toHaveAttribute('src', /^data:image\/png;base64,/)
+      await expect.poll(() => img.evaluate(e => (e as HTMLImageElement).naturalWidth)).toBe(1)
+    }
+    expect(siteRequests).toEqual([])
+    const plan = page.getByAltText('Old plan')
+    await expect(plan).toHaveAttribute('width', '100')
+    await plan.click()
+    await expect(page.locator('.lightbox img')).toBeVisible()
+    await page.locator('.lightbox-close').click()
+    await page.locator('.md-body').getByRole('link', { name: 'Notes' }).click()
+    await expect(page.locator('.files-preview')).toContainText('Remote notes')
+    await page.locator('.hw-sheet-close').last().click()
     await expect(page.getByRole('button', { name: 'Photo, file, paste, commands', exact: true })).toBeEnabled()
     await expect.poll(async () => {
       const state = await (await page.request.get(core.url + '/api/state')).json()

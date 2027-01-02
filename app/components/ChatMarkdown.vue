@@ -12,6 +12,7 @@ import { SVG_THEME_VARS, svgPreview } from '~/utils/svgPreview'
 import type { SvgColors } from '~/utils/svgPreview'
 import { appRoute, isAppLink, linkedTask } from '#shared/appLinks'
 import type { StatusKind } from '#shared/statusBlock'
+import type { FilePreview } from '#shared/types'
 import { runKey, type RunMark } from '~/composables/useCodeRun'
 import StatusCard from './StatusCard.vue'
 import UiOpenCard from './UiOpenCard.vue'
@@ -27,7 +28,7 @@ import { taskBoxes, taskItems, wrapTaskRow } from '~/utils/checklistDom'
 // `cipher` must default to undefined, not false: Vue casts a missing Boolean
 // prop to false, which would switch the encrypted text off everywhere.
 // `runs`: state of the Run buttons, by command (composables/useCodeRun.ts).
-const props = withDefaults(defineProps<{ html: string, typing: number | null, speed?: TypingSpeed, cipher?: boolean, runs?: Record<string, RunMark>, check?: { pane: string, key: string, at: number } }>(), { speed: undefined, cipher: undefined, runs: undefined, check: undefined })
+const props = withDefaults(defineProps<{ html: string, pane?: string, transcript?: string | null, typing: number | null, speed?: TypingSpeed, cipher?: boolean, runs?: Record<string, RunMark>, check?: { pane: string, key: string, at: number } }>(), { speed: undefined, cipher: undefined, runs: undefined, check: undefined })
 const emit = defineEmits<{ done: [] }>()
 // Two roots (the task cards' teleports): a class given to this component goes on the body.
 defineOptions({ inheritAttrs: false })
@@ -178,7 +179,8 @@ function syncSvgTheme(force = false) {
   }
 }
 function onKey(e: KeyboardEvent) {
-  if ((e.key !== 'Enter' && e.key !== ' ') || !(e.target instanceof HTMLImageElement) || !e.target.classList.contains('svg-preview')) return
+  if (e.key !== 'Enter' && e.key !== ' ') return
+  if (!(e.target instanceof HTMLElement) || !e.target.matches('img.svg-preview, img[data-message-src], a[data-message-href]')) return
   e.preventDefault()
   // Reuse ChatView's existing image click/lightbox delegation.
   e.target.click()
@@ -186,6 +188,44 @@ function onKey(e: KeyboardEvent) {
 // An image of the reply that cannot show (refused by the security policy,
 // unreachable): a note with a link instead of a broken icon (utils/imageFallback.ts).
 watchImageViolations()
+// Keep only this reply's reads, including pending reads, while streaming replaces v-html.
+type Picture = { src: string } | { error: string }
+const pictures = new Map<string, Promise<Picture>>()
+async function readPicture(path: string): Promise<Picture> {
+  const file = props.transcript ? `&file=${encodeURIComponent(props.transcript)}` : ''
+  try {
+    const p = await api<FilePreview>(`/api/files/read?from=message&pane=${encodeURIComponent(props.pane!)}&path=${encodeURIComponent(path)}${file}`)
+    if (p.kind === 'image' && p.dataUrl) return { src: p.dataUrl }
+    return { error: p.kind === 'large' ? t('Image too large to preview.') : t('The image could not be loaded.') }
+  } catch (e) { return { error: (e as Error).message } }
+}
+watch([el, () => props.html, () => props.pane, () => props.transcript], ([body, html, pane, file], [, , oldPane, oldFile]) => {
+  if (pane !== oldPane || file !== oldFile) {
+    pictures.clear()
+    if (body && html.includes('data-message-src')) {
+      for (const img of body.querySelectorAll<HTMLImageElement>('img[data-message-src]')) {
+        img.removeAttribute('src')
+        if (img.classList.contains('md-img-broken')) {
+          img.classList.remove('md-img-broken')
+          if (img.nextElementSibling?.matches('.md-img-fallback')) img.nextElementSibling.remove()
+        }
+      }
+    }
+  }
+  if (!body || !pane || !html.includes('data-message-src')) return
+  for (const img of body.querySelectorAll<HTMLImageElement>('img[data-message-src]')) {
+    img.tabIndex = 0
+    img.setAttribute('role', 'button')
+    const path = img.dataset.messageSrc!
+    const result = pictures.get(path) ?? readPicture(path)
+    pictures.set(path, result)
+    result.then((picture) => {
+      if (!el.value?.contains(img) || pictures.get(path) !== result) return
+      if ('src' in picture) img.src = picture.src
+      else showImageFallback(img, picture.error)
+    })
+  }
+}, { flush: 'post' })
 function onImageError(e: Event) {
   if (e.target instanceof HTMLImageElement && !revealSvgSource(e.target)) showImageFallback(e.target)
 }
@@ -400,6 +440,7 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.md-body :deep(a[data-message-href]) { cursor: pointer; }
 /* GitHub-style task items: the box stands where the bullet was, wrapped words line up under the words. */
 .md-body :deep(li.md-task) { list-style: none; }
 .md-body :deep(li.md-task > :is(ul, ol)) { margin-bottom: 0; }

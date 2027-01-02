@@ -413,6 +413,20 @@ describe('omp core transcripts', () => {
     expect(texts(r.items)).toEqual(['current question'])
   })
 
+  it('binds a resumed message to its recorded folder, not the terminal start folder or a different transcript', async () => {
+    const born = Date.now() - 60_000
+    const { home, cwd } = homeWithOmp('~/work/omp', '-work-omp', born)
+    const file = '2026-01-01T10-00-00-000Z_new.jsonl'
+    const p = pane('o1', 't5', 'omp', home, { agentSession: path.join(home, '.omp/agent/sessions/-work-omp', file) })
+    const t = createCoreTranscripts({ call: omp(home, born).call, pane: () => p, localHome: home })
+    try {
+      expect((await t.chat(p, {})).file).toBe(file)
+      expect(await t.messageCwd(p, file)).toBe(cwd)
+      expect(await t.messageCwd(p, 'other.jsonl')).toBeNull()
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+    }
+  })
   it('opens it for a folder outside home', async () => {
     const born = Date.now() - 60_000
     const cwd = `/srv/omp-${process.pid}`

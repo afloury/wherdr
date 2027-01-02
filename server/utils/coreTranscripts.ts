@@ -301,6 +301,8 @@ export function createCoreTranscripts(deps: CoreTranscriptDeps) {
       return viaPane('chat')(p, opts)
     }) as Fn<'chat'>,
     preview: viaPane('preview'),
+    messageCwd: async (p: TranscriptPane, file: string) =>
+      resolved.get(machineOfAddress(deps.pane(p.id)?.coreAddress))?.messageCwd(p, file) ?? null,
     latestReply: viaPane('latestReply'),
     locate: viaPane('locate'),
     ompSession: viaPane('ompSession'),

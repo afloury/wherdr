@@ -257,7 +257,7 @@ describe('Command Code panes resolve via core detail and per-machine wires', () 
     }
     // No locateCommandCode: the pane's cmd branch must still clear — never serve legacy.
     const t = createTranscripts({ home: '/h', herdr: herdr as never, fs })
-    expect(await t.locate({ id: 'p1', agent: 'claude', cwd: '/w' })).toEqual({ file: '/h/.claude/projects/-w/sess-1.jsonl', session: 'sess-1' })
+    expect(await t.locate({ id: 'p1', agent: 'claude', cwd: '/w' })).toMatchObject({ file: '/h/.claude/projects/-w/sess-1.jsonl', session: 'sess-1' })
     // The same pane id reports as cmd with no callback: null, and the seeded
     // legacy caches are dropped, not served (the session id even matched).
     expect(await t.locate({ id: 'p1', agent: 'cmd', cwd: '/w' })).toBeNull()
