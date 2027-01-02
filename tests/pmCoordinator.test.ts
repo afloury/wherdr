@@ -797,7 +797,9 @@ describe('role files', () => {
     await store.saveTask({ ...task, state: 'working', step: state(5, { since: 1, yourTurn: { reason: 'timeout', badge: 'Check deploy: over 90m' } }) })
     await askCoordinator({ ...deps, call } as typeof deps, task.id, urls)
     expect(runs.map(r => r.method)).toEqual(['terminal.run', 'terminal.kill'])
-    expect(runs[0]!.line).toMatch(/exec 'claude' .*'Check where CO-1 \(Fix\) stands at its deploy step/)
+    // The same conversation, the message typed once it is ready.
+    expect(runs[0]!.line).toMatch(/exec 'claude' .*'--continue'/)
+    expect((await store.coordinator('CO'))!.undelivered!.texts).toEqual([expect.stringMatching(/^Check where CO-1 \(Fix\) stands at its deploy step/)])
     expect(runs[1]).toMatchObject({ terminal: 'host/t2' })
   })
 
@@ -821,11 +823,12 @@ describe('role files', () => {
     await startCoordinator(d, 'CO', {}, urls)
     expect(await store.coordinator('CO')).toMatchObject({ terminal: 'host/new' })
     expect(runs.at(-1)).toMatchObject({ method: 'terminal.kill', terminal: 'host/t5' })
-    // A real refusal: the live session before is not taken for the new one.
+    // A real refusal: the live session before is not taken for the new one, and stays on the record.
     started = false
     live.splice(0, live.length, { ...old, address: 'host/new', labels: live[1]!.labels })
     await expect(startCoordinator(d, 'CO', {}, urls)).rejects.toMatchObject({ code: 'unreachable' })
-    expect((await store.coordinator('CO'))!.terminal).toBeUndefined()
+    expect((await store.coordinator('CO'))!.terminal).toBe('host/new')
+    expect(runs.at(-1)).toMatchObject({ method: 'terminal.run' })
   })
 
   it('start with the project\'s default agent, remember the agent that ran, and a new conversation replaces the old one', async () => {

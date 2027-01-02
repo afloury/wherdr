@@ -34,7 +34,8 @@ import { cardNotesMessage, tellCardOutcome } from './cardOutcome'
 import { answeredTask, clearQuestion } from './pmAnswer'
 import { PATH_SETUP, homeOf, machineOn, runTerminal, type CoreAdminDeps } from './coreCreate'
 import { startFailure } from './coreInput'
-import { deliverFirst, queuedFirst, startTurn } from './coordinatorFirst'
+import { deliverFirst, queuedFirst, startTurn, undeliveredOf, withUnsure } from './coordinatorFirst'
+import { settleEnd } from './pmCoordinatorRest'
 import { CREATE_SCRIPT, WRITE_SCRIPT, exec, launched, startTask } from './pmLaunch'
 import { actionShell } from './pmActions'
 import { SCRIPT } from '../../shared/pm/actions'
@@ -111,9 +112,12 @@ const sha = (s: string) => createHash('sha256').update(s).digest()
 export async function issueToken(store: PmStore, key: string) {
   const token = randomBytes(32).toString('hex')
   // Its settings stay (default agent, autopilot, pending change…); its turn,
-  // terminal and agent that ran are the old conversation's.
-  const { turn: _turn, terminal: _terminal, ran: _ran, tokenHash: _hash, ...keep } = (await store.coordinator(key)) ?? {}
-  await store.saveCoordinator({ ...keep, project: key, tokenHash: sha(token).toString('hex') })
+  // terminal and agent that ran are the old conversation's, and so is what was told of its turns.
+  const change = (c?: CoordinatorRecord): CoordinatorRecord => {
+    const { turn: _turn, terminal: _terminal, ran: _ran, tokenHash: _hash, pushed: _pushed, wroteAt: _wrote, ...keep } = c ?? {}
+    return { ...keep, project: key, tokenHash: sha(token).toString('hex') }
+  }
+  if (!(await store.updateCoordinator(key, change))) await store.saveCoordinator(change())
   return token
 }
 
@@ -851,6 +855,7 @@ export async function coordinatorsView(store: PmStore): Promise<CoordinatorView[
           }),
       project: p.key, name: p.name, ...('coordinatorName' in p && p.coordinatorName ? { coordinatorName: p.coordinatorName } : {}), ...('machine' in p ? { machines: allowedMachines(p) } : {}), ...(paused.length ? { paused } : {}), ...(busy.length ? { busy } : {}), ...('git' in p && p.git === false ? { git: false as const } : {}), ...(c?.agent ? { agent: agentOf(c.agent) ?? FALLBACK } : {}), ...('from' in p && p.from ? { template: p.from.template } : {}),
       ...(c?.ran ? { ran: agentOf(c.ran) ?? FALLBACK } : {}), ...(c?.terminal ? { terminal: c.terminal } : {}),
+      ...(c?.terminal && c.rested?.idle && c.rested.terminal === c.terminal ? { idleStopped: true as const } : {}),
       ...(c?.undelivered && !c.undelivered.queued ? { undelivered: { why: c.undelivered.why, at: c.undelivered.at } } : {}),
       ...(c?.proposal ? { proposal: { diff: c.proposal.diff, at: c.proposal.at, changes, template: c.proposal.template, by: c.proposal.by ?? (p.key === MAIN ? 'main' : p.key), ...(c.proposal.said ? { said: c.proposal.said } : {}), ...(c.proposal.saidAt ? { saidAt: c.proposal.saidAt } : {}) } } : {}),
       ...('label' in p && p.label ? { label: p.label } : {}), ...('color' in p && p.color ? { color: p.color } : {}),
@@ -1028,10 +1033,11 @@ export async function prepareCoordinator(deps: Deps, key: string, program: Coord
 // the agent that ran it, instead of a new one.
 // woken: a wake starts it, so it stops again after it (pmCoordinatorRest.ts).
 // user: `first` is the user's own message.
+// check: run once no other start of it is under way; it throws to give this one up.
 type StartAgent = { program?: unknown, model?: unknown, resume?: unknown }
-export async function startCoordinator(deps: Deps, key: unknown, agent: StartAgent, urls: CoordinatorUrls, first: string[] = [], user = false) {
+export async function startCoordinator(deps: Deps, key: unknown, agent: StartAgent, urls: CoordinatorUrls, first: string[] = [], user = false, check?: () => Promise<void>) {
   if (typeof key !== 'string') throw new HerdrError('not_found', 'Unknown project')
-  return coordinatorLock(key, () => startCoordinatorHeld(deps, key, agent, urls, first, undefined, user))
+  return coordinatorLock(key, async () => { await check?.(); return startCoordinatorHeld(deps, key, agent, urls, first, undefined, user) })
 }
 type Woken = Omit<WokenBy, 'terminal' | 'userAt'>
 
@@ -1048,8 +1054,20 @@ export function coordinatorLock<T>(key: string, run: () => Promise<T>): Promise<
   return mine
 }
 
-// startCoordinator, its project's lock already held.
+// startCoordinator, its project's lock already held. A start that fails before its terminal is on the record leaves
+// the conversation before it as it was (issueToken dropped it): the next try takes it up again.
 export async function startCoordinatorHeld(deps: Deps, key: string, agent: StartAgent, urls: CoordinatorUrls, first: string[] = [], woken?: Woken, user = false) {
+  // Its stop's last read, still to do, would go with the record this start replaces.
+  if (agent.resume === true) await settleEnd(deps, key)
+  const was = await deps.store.coordinator(key)
+  try { return await launch(deps, key, agent, urls, first, woken, user) }
+  catch (e) {
+    if (was?.terminal) await deps.store.updateCoordinator(key, f => (f && !f.terminal ? { ...f, terminal: was.terminal, ran: was.ran, tokenHash: was.tokenHash, turn: f.turn ?? was.turn } : null)).catch(() => {})
+    throw e
+  }
+}
+
+async function launch(deps: Deps, key: string, agent: StartAgent, urls: CoordinatorUrls, first: string[], woken?: Woken, user = false) {
   const projects = await deps.store.projects()
   const ws = coordinatorKey(key, projects)
   if (ws !== key) throw new HerdrError('refused', `${key} is a member of workspace ${ws}, whose coordinator handles its tasks: it has none of its own`)
@@ -1075,12 +1093,15 @@ export async function startCoordinatorHeld(deps: Deps, key: string, agent: Start
     : git && fresh && isDefaultWorkflow(await deps.store.workflow(key)) ? [FIRST_REPLY] : []
   // First messages its last session never got (coordinatorFirst.ts): given again, once.
   // Alfred's start prompt is made anew at each start: an old one is not given again.
-  const pending = c.prompt.length ? [] : (before?.undelivered?.texts ?? []).filter(x => !c.prompt.includes(x) && !first.includes(x) && !proposes.includes(x))
+  // One it may have got stays on the record, for Send again alone.
+  const lost = undeliveredOf(before), notGiven = (x: string) => !first.includes(x) && !proposes.includes(x)
+  const pending = c.prompt.length ? [] : (lost?.texts ?? []).filter(notGiven)
+  const unsure = c.prompt.length ? [] : (lost?.unsure ?? []).filter(notGiven)
   const prompt = [...c.prompt, ...first, ...proposes, ...pending, ...notes]
   // The user's own among them: their message, their start's proposal, their clicks on its cards
   // (notes, or card notes still pending): its answer is told as one to them (pmFinish.ts).
   const replayed = [...proposes, ...pending]
-  const fromUser = user || notes.length > 0 || (replayed.length > 0 && firstTurnKind(replayed) !== 'relay') || (pending.length > 0 && !!before?.undelivered?.user)
+  const fromUser = user || notes.length > 0 || (replayed.length > 0 && firstTurnKind(replayed) !== 'relay') || (pending.length > 0 && !!lost?.user)
   // A resumed Codex reads a word after `resume --last` as a session: its messages are typed.
   const asArg = promptAsArg(program, key) && !resume
   // Codex takes one [PROMPT] argument: its messages go as one.
@@ -1103,14 +1124,18 @@ export async function startCoordinatorHeld(deps: Deps, key: string, agent: Start
   // Alfred keeps the agent the user picked as its own (a project coordinator keeps its default).
   // version: what this session knows (takeUpdateNotice tells it of an update).
   // Typed messages stay queued on its record until each is sent (a restart delivers the rest).
-  const current: CoordinatorRecord = (await deps.store.coordinator(key)) ?? { project: key, tokenHash: '' }
-  const { told: _told, cardNotes: _said, undelivered: _lost, wokenBy: _woken, rested: _rested, ...rec } = current
-  await deps.store.saveCoordinator({
-    ...rec, terminal: address, ran: a, version: wherdrVersion(),
-    ...(key === MAIN ? { agent: a } : {}),
-    ...(!asArg && prompt.length ? { undelivered: queuedFirst(prompt, fromUser) } : {}),
-    // userAt as before this start: the user who wrote meanwhile keeps it up.
-    ...(woken ? { wokenBy: { ...woken, terminal: address, ...(before?.userAt !== undefined ? { userAt: before.userAt } : {}) } } : {}),
+  const undelivered = withUnsure(!asArg && prompt.length ? queuedFirst(prompt, fromUser) : undefined, unsure, lost)
+  await deps.store.updateCoordinator(key, (current) => {
+    const { told: _told, cardNotes, undelivered: _lost, wokenBy: _woken, rested: _rested, ...rec } = current
+    // Noted since this start read them: said later (tellKeptNotes).
+    const kept = cardNotes?.filter(x => !before?.cardNotes?.includes(x))
+    return {
+      ...rec, terminal: address, ran: a, version: wherdrVersion(), ...(kept?.length ? { cardNotes: kept } : {}),
+      ...(key === MAIN ? { agent: a } : {}),
+      ...(undelivered ? { undelivered } : {}),
+      // userAt as before this start: the user who wrote meanwhile keeps it up.
+      ...(woken ? { wokenBy: { ...woken, terminal: address, ...(before?.userAt !== undefined ? { userAt: before.userAt } : {}) } } : {}),
+    }
   })
   // Its turn follows the user's clicks (issueToken cleared it): it may propose the next card.
   // Its first reply's workflow proposal follows the user's start (firstTurnKind).

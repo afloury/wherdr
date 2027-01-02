@@ -22,7 +22,8 @@ import type { Template } from '../../shared/pm/workflow'
 import type { CoreAdminDeps } from './coreCreate'
 import type { PmStore } from './pmStore'
 import { noteTurn } from './coordinatorTurn'
-import { hearsWakes, isGone, noteStopped, restCoordinators, startForWake } from './pmCoordinatorRest'
+import { isGone } from './coordinatorFirst'
+import { hearsWakes, noteStopped, restCoordinators, startForWake } from './pmCoordinatorRest'
 import { pushSend } from './push'
 import { projectNotificationAllowed } from './notificationRules'
 import { HerdrError } from './herdr'
@@ -31,6 +32,7 @@ import { coordinatorKey, handledBy } from '../../shared/pm/workspace'
 import { typingInto } from './terminalTurns'
 import { noticeLines } from './pmReply'
 import { noControls } from '../../shared/pm/hooks'
+import { tellKeptNotes } from './cardOutcome'
 
 export interface WakeDeps extends CoreAdminDeps { store: PmStore, notify?: (title: string, body: string, project: string) => Promise<unknown> }
 // Is this coordinator terminal on a usage limit (wakeHeld)? Set by
@@ -180,6 +182,8 @@ export async function runNow(deps: WakeDeps, key: string, now = Date.now()) {
 
 export async function wakeTick(deps: WakeDeps, now = Date.now()) {
   const { store } = deps
+  // Alfred's too, with project management off.
+  await tellKeptNotes(deps)
   if (!(await store.enabled())) return []
   await noteStopped(deps, now)
   const reasons = await gather(deps, now)

@@ -12,11 +12,11 @@ import type { PmStore } from './pmStore'
 // a relay's or a card's, for the log only.
 const SAID_MAX = 8000
 // tab: the home tab the user has open (Alfred's `groups` and `brief` read it).
-export async function noteTurn(store: Pick<PmStore, 'coordinator' | 'saveCoordinator'>, key: string, kind: NotedTurn, said?: string, look = false, tab?: string) {
-  const c = await store.coordinator(key)
-  if (!c) throw new HerdrError('not_found', 'No coordinator for this project')
+export async function noteTurn(store: Pick<PmStore, 'updateCoordinator'>, key: string, kind: NotedTurn, said?: string, look = false, tab?: string) {
   const at = Date.now()
-  await store.saveCoordinator({ ...c, turn: { kind, at, ...(kind !== 'wake' && said ? { said: said.slice(0, SAID_MAX) } : {}), ...(kind === 'wake' && look ? { look: true as const } : {}) }, ...(kind !== 'wake' ? { userAt: at } : {}), ...(kind === 'relay' || kind === 'card' ? { relayedAt: at } : {}), ...(tab ? { openTab: tab } : {}) })
+  // On the record as it is on disk: a start at the same moment keeps its new terminal.
+  const noted = await store.updateCoordinator(key, c => c && { ...c, turn: { kind, at, ...(kind !== 'wake' && said ? { said: said.slice(0, SAID_MAX) } : {}), ...(kind === 'wake' && look ? { look: true as const } : {}) }, ...(kind !== 'wake' ? { userAt: at } : {}), ...(kind === 'relay' || kind === 'card' ? { relayedAt: at } : {}), ...(tab ? { openTab: tab } : {}) })
+  if (!noted) throw new HerdrError('not_found', 'No coordinator for this project')
 }
 
 // A start's first messages (replayed or sent again): starting the coordinator is the

@@ -24,7 +24,8 @@ export default defineApi(async (_event, body) => {
   }
   // Saved by the user: already one schedule, never migrated again (Every off stays off).
   // On the record as it is in the store's queue: what the engine wrote meanwhile (its terminal, cards) stays.
-  const change = (c?: CoordinatorRecord): CoordinatorRecord => ({ project: key, tokenHash: '', ...c, autopilot: r.autopilot, oneWake: true, routineRan: routineRan(c), atRan: undefined })
+  // Stop after … hours idle counts from when it is set, at the earliest: visits before it were not kept.
+  const change = (c?: CoordinatorRecord): CoordinatorRecord => ({ project: key, tokenHash: '', ...c, autopilot: r.autopilot, oneWake: true, routineRan: routineRan(c), atRan: undefined, ...(r.autopilot.idleStop !== c?.autopilot?.idleStop ? { visitedAt: Date.now() } : {}) })
   if (!(await store.updateCoordinator(key, change))) await store.saveCoordinator(change())
   return r
 })

@@ -140,8 +140,9 @@ conversation when its session ended; either way it counts as your request, so
 the first reply may still propose the workflow), and Alfred tells you
 (`wherdr alfred coordinator resend <KEY>`). Its next start, whichever, gives
 it the message again. When herdr-core does not confirm the message was typed
-(it did not answer in time), it is never typed a second time on its own: it
-shows as not delivered, so check the conversation before *Send again*.
+(it did not answer in time), it is never typed a second time on its own, a
+later start included: it shows as not delivered, so check the conversation
+before *Send again*.
 
 Along the way, the coordinator (and Alfred) may suggest a setting you may like,
 or one that solves a problem you mention: once, highlighted with
@@ -1355,9 +1356,48 @@ counts, as those the conversation gives a Reply button. The project's log says *
 coordinator for wake* and *stopped again after wake … : nothing to coordinate*.
 It stays up once you open its conversation or write to it (through Alfred
 too), and one you started is never stopped, by your report or
-*Ask the coordinator* included. A start that fails is logged and not tried
+*Ask the coordinator* included, unless [*Stop after … hours idle*](#stop-an-idle-coordinator)
+is set. With those hours set, one that another agent writes to after the wake
+follows them, counted from that message. A start that fails is logged and not tried
 again until something new wakes it. Not covered: Alfred, and a coordinator
 whose program cannot resume a conversation.
+
+### Stop an idle coordinator
+
+A coordinator keeps its memory while it does nothing. *Stop after … hours idle*,
+in the project's Autopilot settings under *When it wakes*, stops it after 1, 2,
+4, 8 or 24 hours idle (2 suggested) and keeps its conversation. It is off by
+default, each project has its own, and only you can change it. A link with the
+target `project.stop-idle` opens it.
+
+The hours count from the last message to it, from you or another agent, or from
+the last time its conversation or terminal was open in wherdr; at the earliest,
+from when you set them. A restart of wherdr keeps the count. Wakes do not count:
+one stopped for being idle starts again for any later wake, whatever *When it is
+stopped, wake it* says and without counting toward the 12 starts a day, and stops
+again about 2 minutes after it handled it.
+
+It never stops while a turn runs, a message is being typed or waits, a wake is
+open, a background job or a pull request watch of its own runs (or cannot be
+read), a question, card or proposal waits for you, its last message has no
+answer, text waits in its field, or its conversation or terminal is open. When
+something in its conversation keeps it up, wherdr looks again every 10 minutes.
+The project's log says *stopped after 2 h idle*, and its row's tooltip *Stopped
+while idle*.
+
+A wake, a report on a task, *Ask the coordinator*, a message through Alfred or a
+tap on its row takes the same conversation up again. That takes about half a
+minute and uses tokens to read the conversation again. One you stopped yourself
+stays stopped.
+
+Before the stop, wherdr's own messages wait their turn, and one sent after it goes to
+the conversation taken up again. A message another agent sends to the coordinator's
+terminal while it is stopped is refused there, and does not start it: leave the
+setting off for a coordinator that agents write to directly. One that arrives
+from outside wherdr at the very moment of the stop starts it again; only what the
+program had taken in but not yet written to its conversation is lost. An attach
+from outside wherdr does not count as open. Not covered: Alfred, agents you
+started by hand, and Antigravity, which cannot resume its conversation.
 
 ### Who sends a wake
 

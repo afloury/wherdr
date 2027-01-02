@@ -68,6 +68,8 @@ export interface CoordinatorRecord {
   // userAt: the user's last message. seen: each task's status at the last tick; ranAt: the last interval wake.
   // wroteAt: when the user's own last message reached it (userWroteTo); relayedAt: a relay's or a card's. pushed: what was told of its turns (pmFinish.ts).
   wroteAt?: number, relayedAt?: number, pushed?: Pushed
+  // For "Stop after … hours idle" (pmCoordinatorRest.ts). visitedAt: when the user last had its conversation open, or set those hours; heardAt: the last message read in it that wherdr did not send.
+  visitedAt?: number, heardAt?: number
   userAt?: number, autopilot?: Autopilot, seen?: Record<string, TaskStatus>, ranAt?: number
   atRan?: number // before routines: the last wake at autopilot.at, read as routine 'at''s
   routineRan?: Record<string, number> // each routine's last slot (run or skipped), or when its time was set
@@ -83,12 +85,12 @@ export interface CoordinatorRecord {
   cards?: UiCard[] // the action buttons it put in its replies (shared/uiActions.ts), newest first
   cardNotes?: string[] // what the user did with its cards while it did not run, said at its next start (cardOutcome.ts)
   visits?: { at: number, by: string, what: string }[] // what other coordinators did on its project since its last wake (reach.ts)
-  undelivered?: { texts: string[], why: string, at: number, queued?: true, user?: true } // first messages its session never got; queued: still being typed; user: the user's own among them (coordinatorFirst.ts)
+  undelivered?: { texts: string[], why: string, at: number, queued?: true, user?: true, unsure?: string[] } // first messages its session never got; queued: still being typed; user: the user's own among them; unsure: maybe typed, only Send again types them once more (coordinatorFirst.ts)
   openTab?: string // Alfred's: the home tab the user had open at their last message (a note scope: all, *group:…, machine:…)
   briefs?: Record<string, number> // Alfred's: when it last ran `brief` for each scope
   wokenBy?: WokenBy // started by a wake while stopped: stops again once at rest (pmCoordinatorRest.ts)
   wakeStarts?: DayCount & { full?: true } // those starts that day; full: the log said the cap (WAKE.STARTS_PER_DAY) was reached
-  rested?: { terminal: string, at: number, guessed?: true } // its terminal ended (the user's Stop, or stopped again after a wake): only a wake that came since `at` starts it again. guessed: only seen ended (noteStopped), when is not known
+  rested?: { terminal: string, at: number, guessed?: true, idle?: true, unread?: true } // its terminal ended (the user's Stop, or stopped again after a wake): only a wake that came since `at` starts it again. guessed: only seen ended (noteStopped), when is not known. idle: stopped after its hours idle, any later wake starts it. unread: wherdr is stopping it, its end or its last messages not seen yet
 }
 
 // A whole-record save from an older copy does not drop the Stop saved meanwhile.
@@ -546,7 +548,8 @@ export function createPmStore(dir = path.join(DATA_DIR, 'projects')) {
     saveCoordinator: (c: CoordinatorRecord) => (c.project === MAIN ? serial : write)(async () => {
       const file = path.join(files.coordinators, `${c.project}.json`)
       const now = await readJson<CoordinatorRecord>(file)
-      await writeJson(file, keepPushed(keepPast(keepRested(c, now), now), now))
+      // visitedAt, heardAt: written by updateCoordinator alone, never put back by an older copy.
+      await writeJson(file, keepPushed(keepPast(keepRested(now ? { ...c, visitedAt: now.visitedAt, heardAt: now.heardAt } : c, now), now), now))
     }),
     // Its record back as it was, when what changed it is undone (Make Home): it held its terminal all along.
     // A Stop saved meanwhile stays, and so does what was told of its turns.

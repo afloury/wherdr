@@ -152,7 +152,7 @@ it('shows a coordinator whose terminal ended as stopped, and resumes its convers
   await row.trigger('click')
   await vi.waitFor(() => expect(document.querySelector('[data-testid="coordinator-stopped-new"]')).not.toBeNull())
   ;(document.querySelector('[data-testid="coordinator-stopped-resume"]') as HTMLElement).click()
-  await vi.waitFor(() => expect(posts).toEqual([{ project: 'CO', resume: true }]))
+  await vi.waitFor(() => expect(posts).toEqual([{ project: 'CO', resume: true, ifStopped: true }]))
 })
 
 it('shows the coordinator whose conversation is open as selected on its card box, one at a time, following navigation (WHR-755)', async () => {
@@ -594,4 +594,16 @@ it('Show: All, Active (running ones) or Working, coordinators and members, count
     expect(names()).toEqual(['co app'])
     expect(readCoordinatorsShow()).toBe('all')
   } finally { coordinatorsShow.value = 'all' }
+})
+
+it('resumes a coordinator stopped while idle in one tap, without the Resume / New sheet', async () => {
+  herdrState.value = { ok: true, workspaces: [], panes: [] }
+  views = [view('IDLE', { terminal: 'host/t1', ran: { program: 'codex' }, idleStopped: true })]
+  w = await mountSuspended(CoordinatorsSection, { attachTo: document.body })
+  await vi.waitFor(() => expect(w!.findAll('[data-testid="coordinator-row"]')).toHaveLength(1))
+  const row = w.find('[data-testid="coordinator-row"]')
+  expect(label(row)).toContain('Codex · Stopped while idle')
+  await row.trigger('click')
+  await vi.waitFor(() => expect(posts).toEqual([{ project: 'IDLE', resume: true, ifStopped: true }]))
+  expect(document.querySelector('[data-testid="coordinator-stopped"]')).toBeNull()
 })

@@ -14,6 +14,7 @@ import { allowedMachines, cleanProjectInput, cleanProjectUpdate, machinesOf } fr
 import { keyClash, projectOf as findProject, shownKey } from '../../shared/pm/projectKey'
 import { HerdrError } from './herdr'
 import { alfredTokenOk, appendCoordinatorMemory, coordinatorsView, startCoordinator, v2Projects, type CoordinatorUrls } from './pmCoordinator'
+import { sendOrStart, takenUp } from './pmCoordinatorRest'
 import type { V2Candidate } from './v2Board'
 import type { CoreAdminDeps } from './coreCreate'
 import { resendFirst } from './coordinatorFirst'
@@ -310,19 +311,19 @@ async function alfredCommand(deps: Deps, argv: unknown, input: unknown, card?: s
     case 'tell': {
       await needPm()
       const p = coordinatorOf(cmd.key)
-      const pane = await coordinatorPane(p.key)
-      const started = !pane
       // Alfred relaying the user's message: a relay turn, never the user's own (the
       // user's yes to Alfred is no yes to the coordinator); a wake's otherwise.
       const turn = await alfredTurn()
       const said = tellText(cmd.text)
       const text = `From ${ALFRED}${turn?.kind === 'user' ? ', for the user' : ''}: ${said}`
-      // Not running: started with the message, typed once it is ready (coordinatorFirst.ts).
-      const terminal = pane?.coreAddress ?? (await startCoordinator(deps, p.key, await projectAgent(p.key), deps.urls, [text])).terminal
       const relayedAt = (await store.coordinator(p.key))?.relayedAt
-      await noteTurn(store, p.key, turn?.kind === 'user' ? 'relay' : 'wake', turn?.said)
+      const note = () => noteTurn(store, p.key, turn?.kind === 'user' ? 'relay' : 'wake', turn?.said)
+      // Not running: its conversation taken up again (or a first one) with the message, typed once it is ready (coordinatorFirst.ts).
+      const start = async (c: Awaited<ReturnType<PmStore['coordinator']>>, check: () => Promise<void>) =>
+        startCoordinator(deps, p.key, takenUp(c) ?? await projectAgent(p.key), deps.urls, [text], false, check)
       // Refused, nothing typed: its open questions stay open (pmFinish.ts).
-      if (!started) await deps.call('terminal.send', { terminal, text }, 30000).catch(async (e) => { if (!mayHaveReached(e)) await store.updateCoordinator(p.key, f => f && { ...f, relayedAt }); throw e })
+      const started = await sendOrStart(deps, p.key, text, start, note).catch(async (e) => { if (!mayHaveReached(e)) await store.updateCoordinator(p.key, f => f && { ...f, relayedAt }); throw e }) === 'started'
+      if (started) await note()
       await store.logProject(p.key, { by: ALFRED, text: `told the coordinator: ${said.slice(0, 300)}`, ...(turn?.said ? { said: turn.said } : {}) })
       return { told: p.key, ...(started ? { started: `its coordinator was not running: started on ${machineName(p.machine)}, the message goes once it is ready` } : {}), next: `Read its answer later with wherdr alfred last ${p.key}` }
     }
