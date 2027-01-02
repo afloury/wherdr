@@ -48,7 +48,7 @@ import { isNoChange, noChangeCmd, noChangeText, parseNoChange, skippedByNoChange
 import { isNeedsHuman } from '../../shared/pm/needsHuman'
 import { needsHumanReport } from './pmNeedsHuman'
 import { blockedOn } from './pmPark'
-import { movingNow } from '../../shared/pm/move'
+import { movingNow, sameTurn } from '../../shared/pm/move'
 
 // The task's commit, its diff size since the branch started, the worker's note, the verdict file,
 // its branch, then its own commits (no merges) and files per line count since its fork from the base ($5), the report file before this round, the uncommitted changes, then the report file's checksum (taken before its content: an edit in between shows; failed: it could not be read).
@@ -281,9 +281,6 @@ async function noChangeClaim(deps: PmLaunchDeps, c: Ctx, run: Run, read: SignalR
   return { reason, ...(ahead !== undefined ? { ahead } : {}) }
 }
 
-// The task's step, state, stop and run are still those a copy read before its awaits; not on the move since.
-const sameTurn = (fresh: Task, read: Task) => !movingNow(fresh) && JSON.stringify(fresh.step) === JSON.stringify(read.step)
-  && fresh.state === read.state && fresh.stopped?.at === read.stopped?.at && fresh.run === read.run
 // Not written (the task moved meanwhile): the signal stays for the next pass, which reads the task again.
 const unmoved = (saved: Task | null) => { if (!saved) throw new NextPass('the task changed while its signal was read') }
 
