@@ -11,7 +11,7 @@
 // a status (plain shells) list as Ready.
 import type { MachineInfo, Pane } from '#shared/types'
 import { type ReadySort, type Row, type RowGroup, createRowReuse, paneGroup, readyLists, rowGroup, sortReady, spaceRows, urgency } from '#shared/spaces'
-import { claudeApiShown, machineQuotaRows, quotaBlocks, quotaCardRows, quotaRows, tabQuotaRows } from '~/utils/quotas'
+import { claudeApiShown, homeQuotaRows, quotaBlocks, quotaCardRows, tabQuotaRows } from '~/utils/quotas'
 import { LIST_DEFAULT, LIST_MAX, LIST_MIN, LIST_RAIL, clampListWidth, listWidthCss, readListCollapsed, readListWidth, saveListCollapsed, saveListWidth } from '~/utils/sideWidth'
 import { headerFold } from '~/utils/headerFold'
 import { hasHeaderActions, registerHeaderActionsSlot } from '~/utils/headerActions'
@@ -160,7 +160,8 @@ const readySortItems = computed(() => [[
   })),
 ]])
 // Rows of a machine: the state groups of its agents and shells, in Herdr's order.
-const topQuotas = computed(() => (showQuotas.value ? quotaRows(homeQuotas.value, hiddenAgents.value, quotaNow.value, quotaLayout.value) : []))
+const quotaDisplayRows = computed(() => homeQuotaRows(showQuotas.value ? homeQuotas.value : null, hiddenAgents.value, quotaLayout.value, quotaNow.value))
+const topQuotas = computed(() => quotaDisplayRows.value.top)
 // Claude on API billing (no quota): a label instead of gauges.
 const topApi = computed(() => showQuotas.value && claudeApiShown(homeQuotas.value, null, hiddenAgents.value))
 const machineApi = (key: string) => showQuotas.value && claudeApiShown(homeQuotas.value, key, hiddenAgents.value)
@@ -176,7 +177,7 @@ const stateShown = computed(() => stateMachines(machines.value.length ? machines
 // and Reconnect on one line at the bottom.
 const onlineMachines = computed(() => stateShown.value.online.map(m => ({
   m, name: machineName(m.key) || m.label || t('This machine'),
-  quotas: showQuotas.value ? machineQuotaRows(homeQuotas.value, baseKeyOf(m), hiddenAgents.value, quotaNow.value) : [],
+  quotas: quotaDisplayRows.value.machines.get(baseKeyOf(m)) ?? [],
   api: machineApi(baseKeyOf(m)),
 })))
 const stateAway = computed(() => stateShown.value.away.map(m => ({

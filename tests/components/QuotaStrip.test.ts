@@ -2,7 +2,8 @@
 // each window's label and percentage together, then a thin bar, then the
 // reset time; every piece must still be there, with the urgency and
 // unknown-value states.
-import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { enableAutoUnmount } from '@vue/test-utils'
 import { mountSuspended } from '@nuxt/test-utils/runtime'
 import { UApp } from '#components'
 import QuotaStrip from '~/components/QuotaStrip.vue'
@@ -21,6 +22,7 @@ function rows(): QuotaRow[] {
   ]
 }
 
+enableAutoUnmount(afterEach)
 afterEach(() => { quotaDisplay.value = 'left'; quotaLayout.value = 'classic' })
 
 describe('QuotaStrip cards', () => {
@@ -28,9 +30,7 @@ describe('QuotaStrip cards', () => {
     quotaNow.value = now
     quotaLayout.value = 'cards'
     const Host = defineComponent({ render: () => h(UApp, null, () => h(QuotaStrip, { rows, api })) })
-    const w = await mountSuspended(Host)
-    onTestFinished(() => w.unmount())
-    return w
+    return mountSuspended(Host)
   }
 
   const tip = () => document.querySelector('[data-slot="content"] [data-slot="text"]')?.textContent
@@ -181,6 +181,13 @@ describe('QuotaStrip', () => {
 
 describe('QuotaStrip with a Codex limit', () => {
   const limited = (q: Partial<QuotaRow['q']>): QuotaRow[] => [{ key: 'codex', agent: 'codex', q: { five: null, week: null, at: now - 60000, limited: { resetsAt: now + 3600000 }, ...q } }]
+
+  it('keeps the Codex limit and its reset visible in Cards without a weekly window', async () => {
+    quotaLayout.value = 'cards'
+    quotaNow.value = now
+    const w = await mountSuspended(QuotaStrip, { props: { rows: limited({}) } })
+    expect(w.get('.quota-card').text()).toMatch(/Limit reached · resets .+/)
+  })
 
   it('an expired limit no longer reads as blocked, and an old reading says how to refresh on hover', async () => {
     quotaNow.value = now

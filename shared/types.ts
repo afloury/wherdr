@@ -506,10 +506,11 @@ export interface Quota { five: QuotaWindow | null, week: QuotaWindow | null, mon
 export interface AccountQuota extends Quota { machines: { key: string, label: string }[], key: string, name?: string }
 // One account read on the machines (machine keys, '' = local), whether or not
 // it gets its own block: the (machine, program) -> account table.
-export interface QuotaAccount { key: string, program: 'claude' | 'codex', name?: string, machines: string[] }
+// Home only: unidentified marks a remembered login, not a current fingerprint.
+export interface QuotaAccount { key: string, program: 'claude' | 'codex', name?: string, machines: string[], unidentified?: true }
 export interface Quotas {
   // Home only. An account key means the server verified the match.
-  omp?: { agent: 'claude' | 'codex' | 'glm' | 'gemini', q: Quota, account?: string }[]
+  omp?: { agent: 'claude' | 'codex' | 'glm' | 'gemini', q: Quota, account?: string, identified?: true }[]
   // Most recent reading, across all machines.
   claude: Quota | null
   codex: Quota | null

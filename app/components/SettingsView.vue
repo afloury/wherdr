@@ -496,7 +496,9 @@ onMounted(() => {
             <h3>{{ t('Quotas') }}</h3>
             <SettingsChoice v-model="quotaStyle" :items="quotaLayoutItems" :label="t('Quota layout')" />
             <SettingsChoice v-model="quotaMode" :items="quotaItems" :label="t('Quotas')" />
-            <p class="muted settings-hint">{{ t('The color always flags a nearly exhausted quota. Follows you on every device.') }}</p>
+            <p class="muted settings-hint">{{ quotaStyle === 'cards'
+              ? t('The line shows quota and the outline shows time. Tap the bar for both values. Follows you on every device.')
+              : t('The color always flags a nearly exhausted quota. Follows you on every device.') }}</p>
           </div>
 
           <!-- Computer layout only (same threshold as the app: 900 px). -->

@@ -6,7 +6,7 @@
 //  - omp's readings (optional): one for a native account takes its row when newer;
 //    the others get their own rows at the top.
 import type { ClaudeSetup, Quota, QuotaCredits, QuotaWindow, Quotas } from '../../shared/types'
-import { defaultAccountName } from '../../shared/quotaAccount'
+import { defaultAccountName, sameWeeklyReset } from '../../shared/quotaAccount'
 import { limitEnds, STALE_MS } from '../../shared/quotaLimit'
 import installer from '../../scripts/install-claude-statusline.sh?raw'
 
@@ -14,19 +14,7 @@ import installer from '../../scripts/install-claude-statusline.sh?raw'
 // `omp`: this reading comes from omp.
 export interface QuotaRow { key: string, agent: 'claude' | 'codex' | 'glm' | 'gemini', q: Quota, account?: string, name?: string, omp?: boolean }
 
-type OmpQuota = NonNullable<Quotas['omp']>[number]
-// A native row takes the whole verified reading only when strictly newer.
-function newest(row: QuotaRow, account: string | undefined, omp: readonly OmpQuota[] | undefined, now: number): QuotaRow {
-  if (!account || !omp) return row
-  const match = omp.find(o => o.agent === row.agent && o.account === account)
-  if (!match || match.q.at <= row.q.at) return row
-  // A weekly reading cannot clear a Codex limit or replace a live short window.
-  if (row.agent === 'codex' && !match.q.five) {
-    const { five, at } = row.q
-    if ((limitEnds(row.q) ?? 0) > now || (five && (five.resetsAt ?? at + five.minutes * 60000) > now)) return row
-  }
-  return { ...row, q: match.q, omp: true }
-}
+const providerOrder = ['claude', 'codex', 'glm', 'gemini'] as const
 
 // Machines whose Claude Code runs on API billing (usage without quota).
 const claudeApiKeys = (q: Quotas) => (q.claudeSetup || []).filter(s => s.state === 'api').map(s => s.key)
@@ -47,37 +35,108 @@ export function claudeApiShown(q: Quotas | null, key: string | null, hidden: rea
   return key === null ? !q.claude : claudeSplit(q) && api.includes(key)
 }
 
-// Rows at the top of the home screen.
-export function quotaRows(q: Quotas | null, hidden: readonly string[] = [], now = Date.now(), layout: 'classic' | 'cards' = 'classic'): QuotaRow[] {
-  if (!q) return []
-  const rows: QuotaRow[] = []
-  const omp = q.omp && !hidden.includes('omp') ? q.omp : undefined
-  // A native row at the top: its program has a single account.
-  const account = (agent: 'claude' | 'codex') => q.accounts?.find(a => a.program === agent)?.key
-  if (q.claude && !hidden.includes('claude') && !claudeSplit(q)) rows.push(newest({ key: 'claude', agent: 'claude', q: q.claude }, account('claude'), omp, now))
-  if (q.codex && !hidden.includes('codex') && !((q.codexAccounts?.length || 0) > 0)) rows.push(newest({ key: 'codex', agent: 'codex', q: q.codex }, account('codex'), omp, now))
-  omp?.forEach((o, i) => {
-    if (!o.account && (o.agent === 'gemini' ? layout === 'cards' : !hidden.includes(o.agent))) rows.push({ key: `omp:${o.agent}:${i}`, agent: o.agent, q: o.q, omp: true })
-  })
-  return rows
+function splitAccounts(q: Quotas, agent: 'claude' | 'codex') {
+  return agent === 'claude' ? (claudeSplit(q) ? q.claudeAccounts : undefined) : q.codexAccounts
 }
 
-// Rows specific to a machine (key '' = local): its Claude account, its Codex
-// account, when accounts differ or a Codex identity cannot be established
-// (see mergeQuotas).
-export function machineQuotaRows(q: Quotas | null, key: string, hidden: readonly string[] = [], now = Date.now()): QuotaRow[] {
-  if (!q) return []
-  const rows: QuotaRow[] = []
-  const omp = q.omp && !hidden.includes('omp') ? q.omp : undefined
-  for (const agent of ['claude', 'codex'] as const) {
-    const list = agent === 'claude' ? q.claudeAccounts : q.codexAccounts
-    if (hidden.includes(agent) || !(agent === 'claude' ? claudeSplit(q) : (list?.length || 0) > 0)) continue
-    const a = list!.find(a => a.machines.some(m => m.key === key))
-    if (!a) continue
-    const { machines: _, key: account, name, ...quota } = a
-    rows.push(newest({ key: `${agent}:${key}`, agent, q: quota, ...(account ? { account } : {}), ...(name ? { name } : {}) }, account, omp, now))
+// Resolve identity before choosing a snapshot. In particular, an anonymous
+// reading must not bridge two different fingerprints with the same reset.
+interface DisplayAccount {
+  row: QuotaRow
+  identified: boolean
+  machines?: { key: string }[]
+}
+
+function combine(group: DisplayAccount, next: DisplayAccount, now: number) {
+  const a = group.row, b = next.row
+  const current = quotaKnown(a.q, now), incoming = quotaKnown(b.q, now)
+  // A weekly overlay must never hide an active Codex limit or short window.
+  const live = (row: QuotaRow) => {
+    const { five, at } = row.q
+    return row.agent === 'codex' && !row.omp && ((limitEnds(row.q) ?? 0) > now || (five?.resetsAt ?? (five ? at + five.minutes * 60000 : 0)) > now)
   }
-  return rows
+  const prefer = a.omp && live(b) ? true : b.omp && live(a) ? false : incoming !== current ? incoming : b.q.at > a.q.at
+  if (prefer) {
+    a.q = b.q
+    if (b.omp) a.omp = true
+    else delete a.omp
+  }
+  if (next.machines) {
+    group.machines = group.machines ? group.machines.concat(next.machines) : next.machines
+    a.account ??= b.account
+    a.name ??= b.name
+  }
+}
+
+// The same projection handles a cached Home response and a fresh one. Never
+// change the account table used by scheduling or combine individual windows.
+export function homeQuotaRows(q: Quotas | null, hidden: readonly string[], layout: 'classic' | 'cards', now: number) {
+  const top: QuotaRow[] = []
+  const machines = new Map<string, QuotaRow[]>()
+  if (!q) return { top, machines }
+  for (const agent of providerOrder) {
+    if (agent === 'gemini' ? layout === 'classic' : hidden.includes(agent)) continue
+    const groups: DisplayAccount[] = []
+    const anonymous: DisplayAccount[] = []
+    function add(entry: DisplayAccount) {
+      const { account } = entry.row
+      const match = account && groups.find(g => g.row.account === account)
+      if (match) combine(match, entry, now)
+      else if (entry.identified) groups.push(entry)
+      else anonymous.push(entry)
+    }
+    if (agent === 'claude' || agent === 'codex') {
+      const split = splitAccounts(q, agent)
+      if (split?.length) {
+        for (const { machines, key: account, name, ...quota } of split) {
+          const identified = !!account && !/:(reset|machine)-/.test(account) && !q.accounts?.find(a => a.key === account)?.unidentified
+          add({ row: { key: agent, agent, q: quota, account, name }, identified, machines })
+        }
+      } else if (q[agent]) {
+        const a = q.accounts?.find(a => a.program === agent)
+        add({ row: { key: agent, agent, q: q[agent], account: a?.key }, identified: !!a && !a.unidentified && !/:(reset|machine)-/.test(a.key) })
+      }
+    }
+    if (q.omp && !hidden.includes('omp')) {
+      for (const [i, r] of q.omp.entries()) {
+        if (r.agent !== agent) continue
+        add({ row: { key: `omp:${agent}:${i}`, agent, q: r.q, omp: true, account: r.account },
+          identified: !!r.account || !!r.identified || agent === 'glm' || agent === 'gemini' })
+      }
+    }
+    for (const entry of anonymous) {
+      const reset = entry.row.q.week?.resetsAt
+      const match = reset && groups.find(g => g.row.q.week?.resetsAt && sameWeeklyReset(reset, g.row.q.week.resetsAt))
+      if (match) {
+        // Keep the native position even when the identified reading came from omp.
+        if (!entry.row.omp && !entry.machines) match.row.key = agent
+        combine(match, entry, now)
+      } else groups.push(entry)
+    }
+    for (const { row, machines: members } of groups) {
+      if (!members) {
+        if (row.key === agent || layout === 'classic') delete row.account
+        top.push(row)
+        continue
+      }
+      // Legacy cached machine readings may predate account keys.
+      if (!row.account && members.length > 1) row.account = `${agent}:machine-${members[0]!.key || 'local'}`
+      for (const { key } of members) {
+        const rows = machines.get(key) ?? []
+        rows.push({ ...row, key: `${agent}:${key}` })
+        machines.set(key, rows)
+      }
+    }
+  }
+  return { top, machines }
+}
+
+export function quotaRows(q: Quotas | null, hidden: readonly string[] = [], now = Date.now(), layout: 'classic' | 'cards' = 'classic'): QuotaRow[] {
+  return homeQuotaRows(q, hidden, layout, now).top
+}
+
+export function machineQuotaRows(q: Quotas | null, key: string, hidden: readonly string[] = [], now = Date.now()): QuotaRow[] {
+  return homeQuotaRows(q, hidden, 'classic', now).machines.get(key) ?? []
 }
 
 // Machine quotas below the shared ones: one block per account, titled with
@@ -105,13 +164,11 @@ export function quotaBlocks(machines: readonly { key: string, name: string, quot
   return blocks.sort((a, b) => codexOnly(a) - codexOnly(b))
 }
 
-const order = { claude: 0, codex: 1, glm: 2, gemini: 3 }
-
 // A machine bar tab showing one machine: the shared rows and that machine's
 // own rows together, Claude first, then Codex.
 export function tabQuotaRows(top: readonly QuotaRow[], machine: readonly QuotaRow[]): QuotaRow[] {
   const rows = [...top, ...machine]
-  return rows.sort((a, b) => order[a.agent] - order[b.agent])
+  return rows.sort((a, b) => providerOrder.indexOf(a.agent) - providerOrder.indexOf(b.agent))
 }
 
 // Cards span all selected machines, with no machine headers. Only a known
@@ -125,8 +182,8 @@ export function quotaCardRows(top: readonly QuotaRow[], machines: readonly { quo
   }
   for (const row of top) add(row)
   for (const machine of machines) for (const row of machine.quotas) add(row)
-  return [...rows.values()].filter(r => r.q.week ?? r.q.month)
-    .sort((a, b) => order[a.agent] - order[b.agent])
+  return [...rows.values()].filter(r => r.q.week ?? r.q.month ?? r.q.limited)
+    .sort((a, b) => providerOrder.indexOf(a.agent) - providerOrder.indexOf(b.agent))
 }
 
 // Claude quota status line of a machine (key '' = local), as the server read it.

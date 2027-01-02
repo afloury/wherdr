@@ -12,7 +12,7 @@ import type { MachineInfo, Pane, Quotas } from '#shared/types'
 const now = Date.now()
 const win = (used: number, minutes: number) => ({ used, resetsAt: now + 3600000, minutes })
 const account = (key: string, label: string, five: number, week: number) =>
-  ({ five: win(five, 300), week: win(week, 10080), at: now, account: key.padEnd(16, 'a'), machines: [{ key, label }] })
+  ({ five: win(five, 300), week: win(week, 10080), at: now, key: `claude:${key.padEnd(8, 'a')}`, machines: [{ key, label }] })
 // Two machines on different Claude accounts, both read from an older status line.
 const quotas: Quotas = {
   claude: { five: win(4, 300), week: win(43, 10080), at: now },

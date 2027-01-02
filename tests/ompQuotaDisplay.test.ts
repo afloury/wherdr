@@ -25,18 +25,21 @@ it('uses the full fingerprint and provider, never a short key, even across cache
   const display = homeQuotaDisplay(first, omp)
   expect(display.omp).toEqual([
     { agent: 'claude', account: 'claude:11111111-2', q: high },
-    { agent: 'codex', q: high }, { agent: 'claude', q: high },
+    { agent: 'codex', identified: true, q: high }, { agent: 'claude', q: high },
   ])
   expect(JSON.stringify(display)).not.toContain(other)
 })
 
-it('keeps omp separate when native Codex grouped a machine by windows alone', () => {
+it('uses a current fingerprint from any member of a shared Codex group', () => {
   const a = { key: 'a', label: 'A', claude: null, codex: reading }
   const b = { ...a, key: 'b', codex: { ...reading, account: null, lastAccount: fingerprint } }
   const native = mergeQuotas([a, b])
   expect(native.accounts?.[0]?.machines).toEqual(['a', 'b'])
   const omp = [{ agent: 'codex' as const, fingerprint, q: high }]
-  expect(homeQuotaDisplay(native, omp).omp?.[0]).not.toHaveProperty('account')
+  expect(homeQuotaDisplay(native, omp).omp?.[0]?.account).toBe('codex:11111111')
+  const remembered = mergeQuotas([b])
+  expect(homeQuotaDisplay(remembered, omp).accounts?.[0]?.unidentified).toBe(true)
+  expect(remembered.accounts?.[0]).not.toHaveProperty('unidentified')
   expect(homeQuotaDisplay(mergeQuotas([a]), omp).omp?.[0]?.account).toBe('codex:11111111')
 })
 

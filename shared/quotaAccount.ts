@@ -11,6 +11,14 @@ export type QuotaProgram = QuotaAccount['program']
 const DAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat']
 const HOUR = 3600000
 
+const WEEK_MS = 7 * 86400000
+
+// A stale reading can refer to an earlier week of the same account.
+export function sameWeeklyReset(x: number, y: number): boolean {
+  const d = Math.abs(x - y) % WEEK_MS
+  return Math.min(d, WEEK_MS - d) <= 5 * 60000
+}
+
 export function accountKey(program: QuotaProgram, fingerprint: string | null | undefined, week: QuotaWindow | null | undefined, machine: string): string {
   if (fingerprint && /^[0-9a-f]{8,}$/.test(fingerprint)) return `${program}:${fingerprint.slice(0, 8)}`
   if (week?.resetsAt) {

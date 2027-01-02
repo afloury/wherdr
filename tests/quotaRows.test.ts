@@ -86,6 +86,53 @@ describe('quota split (top / machines)', () => {
   })
 })
 
+describe('Home weekly account matching', () => {
+  const now = 1_800_000_000_000
+  const reset = now + 86400000
+  const week = (used: number, resetsAt = reset) => ({ used, resetsAt, minutes: 10080 })
+  const stale = { five: five(50), week: week(80), at: now - 7200000 }
+  const current = { five: null, week: week(29), at: now - 60000 }
+
+  it.each(['claude', 'codex'] as const)('collapses a cached stale %s row and its fresh overlay in either layout', (agent) => {
+    const q: Quotas = { claude: null, codex: null, [agent]: stale,
+      accounts: [{ program: agent, key: `${agent}:reset-mon08`, machines: [''] }],
+      omp: [{ agent, q: current }] }
+    for (const layout of ['cards', 'classic'] as const) {
+      expect(quotaRows(q, [], now, layout).map(r => r.q)).toEqual([current])
+      expect(quotaRows(q, ['omp'], now, layout).map(r => r.q)).toEqual([stale])
+    }
+  })
+
+  it('keeps the whole known reading over a newer unknown, and one unknown when neither is known', () => {
+    const unknown = { five: null, week: { ...week(0), fresh: true }, at: now }
+    const q: Quotas = { claude: current, codex: null, omp: [{ agent: 'claude', q: unknown }] }
+    expect(quotaRows(q, [], now).map(r => r.q)).toEqual([current])
+    expect(quotaRows({ ...q, claude: stale }, [], now).map(r => r.q)).toEqual([unknown])
+    expect(quotaRows({ ...q, claude: { ...current, at: now, five: five(12) }, omp: [{ agent: 'claude', q: current }] })[0]!.q.five).toEqual(five(12))
+  })
+
+  it('matches across weeks at five minutes, not beyond or without reset evidence', () => {
+    for (const [delta, count] of [[300000, 1], [-300000, 1], [300001, 2]] as const) {
+      const q: Quotas = { claude: { ...stale, week: week(80, reset - 604800000 + delta) }, codex: null, omp: [{ agent: 'claude', q: current }] }
+      expect(quotaRows(q, [], now)).toHaveLength(count)
+    }
+    expect(quotaRows({ claude: { ...stale, week: null }, codex: null, omp: [{ agent: 'claude', q: current }] })).toHaveLength(2)
+  })
+
+  it('joins anonymous machines without bridging distinct fingerprints or losing machine selection', () => {
+    const keys = ['codex:machine-a', 'codex:aaaaaaaa', 'codex:bbbbbbbb']
+    const q: Quotas = { claude: null, codex: stale,
+      codexAccounts: keys.map((key, i) => ({ ...stale, key, machines: [{ key: String(i), label: 'Host' }] })),
+      omp: [{ agent: 'codex', account: keys[1], q: current }] }
+    const machines = keys.map((_, i) => ({ key: String(i), name: `Host ${i}`, quotas: machineQuotaRows(q, String(i), [], now), api: false }))
+    expect(quotaRows(q, [], now)).toEqual([])
+    expect(quotaBlocks(machines).map(b => b.machines)).toEqual([['Host 0', 'Host 1'], ['Host 2']])
+    expect(quotaCardRows([], machines).map(r => r.q)).toEqual([current, stale])
+    expect(tabQuotaRows([], machines[0]!.quotas).map(r => r.q)).toEqual([current])
+    expect(quotaCardRows([], machines.slice(2)).map(r => r.q)).toEqual([stale])
+  })
+})
+
 describe('compact quota cards', () => {
   const native = { five: five(60), week: null, at: 20 }
   const reading = { five: null, week: { ...five(15), minutes: 10080 }, at: 30 }
@@ -282,6 +329,7 @@ describe('omp quotas', () => {
     for (const rows of [(t: number) => quotaRows(q, [], t), (t: number) => machineQuotaRows(split, '', [], t)]) {
       const [before] = rows(reset - 1)
       expect([before!.q, Boolean(before!.omp)]).toEqual([native, false])
+      if ('limited' in native) expect(quotaCardRows([before!], [])).toEqual([before])
       const [after] = rows(reset)
       expect([after!.q, after!.omp]).toEqual([week, true])
     }

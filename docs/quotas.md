@@ -31,7 +31,7 @@ or when you tap or focus the bar, the tooltip shows both.
 The daily budget always divides what remains by the days until reset: 13% left with
 2.1 days to go gives **6%/day remaining**. With less than a day to go, the whole remaining share
 is that last day's budget. A stale or unknown reading is not a zero. Cards hide the
-5-hour limit without changing how Pace uses it.
+5-hour gauge without changing how Pace uses it. A Codex limit still shows its reset instead of a gauge.
 
 - **Codex**: nothing to do, Codex writes its limits in its session files. Machines on different
   Codex accounts get one block each (told apart by a short hash of the account ID found in the
@@ -116,10 +116,12 @@ stops the checks. A failed check leaves the last good reading at its original ag
 
 Home shows Claude and Z.AI/GLM (5 hours and week) and Codex (week). Cards also show
 Gemini’s monthly allowance when reported. Hiding the Gemini CLI does not hide
-this allowance; hiding omp does. For a verified
-account match, Home uses the newer reading as a whole, except that it keeps the
+this allowance; hiding omp does. Home shows each account once. When a reading has no current identity, weekly
+resets within five minutes of the same point in the week count as a match. Different
+known accounts stay separate. Home prefers a known reading, then the newer reading
+as a whole, except that it keeps the
 entire Codex reading while a limit or 5-hour window is still active, even if omp’s
-weekly reading is newer. Without a verified match, omp gets a separate row.
+weekly reading is newer.
 These readings never affect Pace or reviewer fallback.
 
 ## An agent at its usage limit
