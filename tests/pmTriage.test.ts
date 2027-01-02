@@ -4,7 +4,11 @@ import path from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { github } from '../shared/pm/examples'
 import { handToAgent } from '../shared/pm/release'
-import { blockOf, noteFix } from '../shared/pm/selfFix'
+import { taskPlan } from '../shared/pm/run'
+import { blockOf, escalation, noteFix } from '../shared/pm/selfFix'
+import { actionShell } from '../server/utils/pmActions'
+import type { PmLaunchDeps } from '../server/utils/pmLaunch'
+import { noteStall } from '../server/utils/pmStall'
 import { initialState } from '../shared/pm/steps'
 import { createPmStore, type PmStore } from '../server/utils/pmStore'
 import { wakeTick, type WakeDeps } from '../server/utils/pmWakes'
@@ -141,6 +145,68 @@ it('hands a repeated failure straight to the user after the coordinator sent a w
   expect((await decisions(store))[0]?.failed).toBe(true)
 })
 
+it('keeps a handoff visible as failure kinds alternate in one visit', async () => {
+  const task = await wake((await failed()).id)
+  const released = 'Please pick a branch.'
+  await store.saveTask({ ...task, triage: { ...task.triage!, released } })
+  await tick()
+  const [decision] = await decisions(store)
+  expect(decision?.text).toContain(released)
+  for (const waiting of [true, false, true]) {
+    const next = await store.saveTask(waiting
+      ? { ...task, state: 'waiting', waiting: 'Worker failed', step: { ...failure, yourTurn: undefined } }
+      : task)
+    await tick()
+    expect(await decisions(store)).toMatchObject([{ id: decision!.id, text: expect.stringContaining(released) }])
+    expect(next.triage).toMatchObject({ queued: true, since: task.triage!.since })
+  }
+  expect(notify).toHaveBeenCalledTimes(1)
+})
+
+it('sends a second red commit straight to the user after recovery in one visit', async () => {
+  const start = Date.now(), clock = vi.spyOn(Date, 'now').mockReturnValue(start)
+  await store.saveCoordinator({ project: 'GH', tokenHash: '', terminal: 'm1/t1' })
+  const task = await store.addTask({ project: 'GH', title: 'Build', type: 'simple' })
+  let current = await store.saveTask({ ...task, state: 'working', step: { ...failure, yourTurn: undefined } })
+  const plan = taskPlan(github, current)
+  const deps = { store, call: vi.fn(async () => ({ code: 0, stdout: '' })) } as unknown as PmLaunchDeps
+  const stall = async (minute: number) => {
+    const now = start + minute * 60_000
+    clock.mockReturnValue(now)
+    current = (await noteStall(deps, current, plan, [], '', actionShell(deps, 'm1'), now, async () => 0))!
+    if (escalation(current, now))
+      current = await store.saveTask({ ...current, selfFix: { ...current.selfFix!, woke: now } })
+  }
+  for (const [head, minute] of [['aaa1111', 0], ['bbb2222', 45]] as const) {
+    current = await store.saveTask({ ...current, ci: { head, red: true }, mech: { [`red:${head}`]: Date.now() } })
+    await stall(minute)
+    expect(await decisions(store)).toEqual([])
+    for (const elapsed of [10, 20, 30]) await stall(minute + elapsed)
+    if (!minute) {
+      expect(current.triage?.since).toBe(Date.now())
+      expect(await decisions(store)).toEqual([])
+      await stall(45)
+      await tick()
+      current = (await store.task(task.id))!
+      expect((await decisions(store))[0]?.text).toContain('did not answer')
+    }
+  }
+  await tick()
+  expect((await decisions(store))[0]?.failed).toBe(true)
+  expect(notify).toHaveBeenCalledTimes(2)
+})
+
+it('gives a new visit to the same step its own deadline', async () => {
+  const task = await failed()
+  const now = task.triage!.since + TRIAGE_MS
+  vi.spyOn(Date, 'now').mockReturnValue(now)
+  await tick()
+  expect(await decisions(store)).toHaveLength(1)
+  const next = await store.saveTask({ ...task, step: { ...failure, since: now } })
+  expect(next.triage?.since).toBe(now)
+  expect(await decisions(store)).toEqual([])
+})
+
 it('does not hide the failure when there is no coordinator', async () => {
   await failed(false)
   await tick()
@@ -177,7 +243,7 @@ it.each(['question', 'permission', 'auth'] as const)('leaves an agent %s with th
 
 it('holds an exhausted step without an action, then notifies on timeout', async () => {
   const task = await failed()
-  const stuck = await store.saveTask({ ...task, state: 'waiting', waiting: 'The worker could not start', step: { ...failure, at: 1, yourTurn: undefined } })
+  const stuck = await store.saveTask({ ...task, state: 'waiting', waiting: 'The worker could not start', step: { ...failure, at: 1, since: 200, yourTurn: undefined } })
   await tick()
   expect(await decisions(store)).toEqual([])
   expect(stuck.stateRan?.waits).toBeUndefined()

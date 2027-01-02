@@ -33,7 +33,7 @@ import { parseFiles } from '../../shared/pm/files'
 import type { Receipt } from '../../shared/pm/actions'
 import { SHOT_FILE_RE } from '../../shared/pm/shots'
 import { withMark } from '../../shared/pm/times'
-import { stepFailure, triageOf, type Triage } from '../../shared/pm/triage'
+import { stepFailure, stepVisit, triageOf, type Triage } from '../../shared/pm/triage'
 import { HerdrError } from './herdr'
 import { forgetOpencodeAccess } from './opencodeApi'
 import type { FolderOptions } from '../../shared/pm/newProject'
@@ -314,33 +314,32 @@ export function createPmStore(dir = path.join(DATA_DIR, 'projects')) {
   // Decide ownership in the write that records the failure, before a board
   // read or a push can see it. Only this occurrence can advance its claims.
   async function routeFailure(task: Task, disk: Task | null, now: number): Promise<Triage | undefined> {
-    const prior = disk?.triage
-    const failure = stepFailure(task, prior)
-    if (!failure) {
-      if (prior && task.step?.started && !task.step.done && disk?.step?.since === task.step.since)
-        return prior.resolved ? prior : { ...prior, resolved: true }
-      return
-    }
-    if (prior?.key === failure.key && !prior.resolved) {
+    const key = stepVisit(task)
+    if (!key) return
+    const prior = disk?.triage?.key === key ? disk.triage : undefined
+    const retry = disk?.step?.yourTurn?.reason === 'action' || disk?.step?.acting
+    const reason = stepFailure(task, retry ? prior : undefined)
+    if (!reason) return prior && !prior.resolved ? { ...prior, resolved: true } : prior
+    if (prior && !prior.resolved) {
       const update = task.triage?.id === prior.id ? task.triage : undefined
       const current = triageOf(disk!, now)!
-      return { ...current, reason: failure.reason, queued: current.queued || update?.queued,
+      return { ...current, reason, queued: current.queued || update?.queued,
         released: current.released || update?.released, releasedAt: current.releasedAt ?? (update?.released ? update.releasedAt ?? now : undefined),
         notified: current.notified || update?.notified }
     }
     // Finish existing holds after switching off, but never start another.
     if (process.env.WHERDR_COORDINATOR_FIRST !== '1') return
     // Enabling the setting must not take an existing decision away.
-    if (!prior && disk && stepFailure(disk)?.key === failure.key) return
+    if (!prior && disk && stepVisit(disk) === key && stepFailure(disk)) return
     const list = await projects(), project = projectOf(list, task.project)
     if (!project) return
     const ws = workspaceOf(project, list), owner = ws?.key ?? project.key
     const workflow = await workflowOf(project.key, list)
     const step = workflow && taskPlan(workflow, task, effectiveProject(project, ws))[task.step!.at]
     if (!step || step.guarded || step.ends === 'user') return
-    const released = prior?.key === failure.key ? 'The same failure returned after a fix attempt.'
+    const released = prior ? 'The same failure returned after a fix attempt.'
       : await readCoordinator(owner) ? undefined : 'There is no coordinator for this project.'
-    return { ...failure, id: randomUUID().slice(0, 8), owner, step: step.id, since: now, released, releasedAt: released ? now : undefined }
+    return { key, reason, id: randomUUID().slice(0, 8), owner, step: step.id, since: now, released, releasedAt: released ? now : undefined }
   }
   // The task with the marks on disk (a caller's copy may be older) and a new one if its step or turn changed.
   // Its state changes since (onState.ts) are kept on it, and told once it is saved.

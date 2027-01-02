@@ -5,6 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPmStore } from '../server/utils/pmStore'
 import { startTask, type PmLaunchDeps } from '../server/utils/pmLaunch'
 import { mechanicTick } from '../server/utils/pmMechanic'
+import { advanceTick } from '../server/utils/pmAdvance'
+import { issueToken, runCommand } from '../server/utils/pmCoordinator'
+import { wakeTick } from '../server/utils/pmWakes'
 import { sentinelTick } from '../server/utils/pmSentinel'
 import { actionRunning, actionsSettled, startAction } from '../server/utils/pmBoard'
 import { resetGhBudget } from '../server/utils/ghBudget'
@@ -30,10 +33,10 @@ describe('engine liveness', () => {
 
   // Two tasks at their merge step; prInfo(branch) answers each task's PR read.
   // batch(branches): the batched read's answer (SCRIPT.prBatch), when given; head: the worktrees' commit.
-  async function setup(prInfo: (branch: string) => { code: number, text: string } = () => ({ code: 1, text: '' }), batch?: (branches: string[]) => string, head = '') {
+  async function setup(prInfo: (branch: string) => { code: number, text: string } = () => ({ code: 1, text: '' }), batch?: (branches: string[]) => string, head = '', workflow = flow) {
     const store = createPmStore(dir)
     await store.setEnabled(true)
-    await store.saveTemplate(flow)
+    await store.saveTemplate(workflow)
     await store.addProject({ key: 'WH', machine: 'm1', path: '/home/u/wh', template: 'flow' }, async (_m, p) => p)
     const out = (code: number, text: string) => ({ code, stdout: Buffer.from(text).toString('base64') })
     let n = 0
@@ -41,6 +44,7 @@ describe('engine liveness', () => {
       if (method === 'machine.exec') {
         const [, , script, , , branch] = p.argv as string[]
         if (batch && script!.includes('-F owner=')) return out(0, batch((p.argv as string[]).slice(6)))
+        if (script!.includes('gh pr create')) return out(0, 'https://github.com/o/r/pull/9')
         if (script!.includes('gh pr list')) { const r = prInfo(String(branch)); return out(r.code, r.text) }
         if (head && /git rev-parse HEAD$/.test(script!)) return out(0, head)
         if (script!.includes('command -v')) return out(0, 'claude')
@@ -51,7 +55,7 @@ describe('engine liveness', () => {
       if (method === 'terminal.list') return { terminals: [] }
       return { state: 'running' }
     }
-    const deps = { call, store, machines: () => [{ key: 'm1', label: 'm1', local: false, status: 'online' }], launchWatchMs: 0, graceMs: 0 } as unknown as PmLaunchDeps
+    const deps = { call, store, panes: () => [], machines: () => [{ key: 'm1', label: 'm1', local: false, status: 'online' }], launchWatchMs: 0, graceMs: 0 } as unknown as PmLaunchDeps
     for (const id of ['WH-1', 'WH-2']) {
       await store.addTask({ project: 'WH', title: `Fix ${id}`, type: 'simple' })
       await startTask(deps, id)
@@ -98,6 +102,29 @@ describe('engine liveness', () => {
     tip = 'tip2' // a merge moved v3
     await mechanicTick(deps, t0 + 4000)
     expect(calls).toEqual(['batch WH-1', 'batch WH-2'])
+  })
+
+  it('keeps a quiet coordinator step working so step done can run the next action', async () => {
+    vi.stubEnv('WHERDR_COORDINATOR_FIRST', '1')
+    try {
+      const workflow = structuredClone(flow)
+      workflow.taskTypes.simple!.steps.splice(2, 0, { id: 'deploy', column: 'Working', holder: 'coordinator', ends: 'report', recheck: '5m', timeout: '3h' })
+      const { store, deps, at } = await setup(undefined, undefined, '', workflow)
+      await at('WH-2', { state: 'waiting', waiting: 'asked' })
+      const token = await issueToken(store, 'WH')
+      await store.saveCoordinator({ ...(await store.coordinator('WH'))!, terminal: 'm1/t3' })
+      const since = Date.now(), quiet = since + SENTINEL_MS + 60_000
+      await at('WH-1', { step: { ...(await store.task('WH-1'))!.step!, at: 2, since, recheckAt: since + 5 * 60_000, deadline: since + 3 * 60 * 60_000 } })
+      await wakeTick(deps, quiet)
+      expect(await sentinelTick(deps, quiet)).toEqual(['WH-1'])
+      const task = (await store.task('WH-1'))!
+      expect.soft(task.state).toBe('working')
+      expect.soft(task.triage).toBeUndefined()
+      await runCommand(deps, token, { argv: ['step', 'done', task.id] })
+      await advanceTick(deps, quiet)
+      await actionsSettled()
+      expect((await store.task(task.id))!.step!.proofs.pr?.link).toBe('https://github.com/o/r/pull/9')
+    } finally { vi.unstubAllEnvs() }
   })
 
   it('gives back a spent merge move once, backs off, and wakes the coordinator once', async () => {

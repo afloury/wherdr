@@ -2550,8 +2550,12 @@ cause and what was tried. The task stays out of **Your turn**, **Tasks to
 review** and their notifications while the coordinator looks into it. The
 usual limits on what a wake can do still apply.
 
-- If the step recovers, there's nothing for you to do. If the same failure
-  returns after the coordinator sends a worker to fix it, it goes straight to you.
+- The coordinator gets one chance per visit to a step. A different error or
+  another failed build doesn't restart the clock. If the step recovers and
+  then fails again during that visit, it goes straight to you. Returning to
+  the step after a send-back starts a new visit.
+- A coordinator checking a step can still use the step's full time limit.
+  A reminder after 20 quiet minutes doesn't stop the task or start this clock.
 - The coordinator can ask you sooner with
   `wherdr pm handoff <task> "Please choose a target branch."` You see its reason.
 - After **15 minutes**, the task goes to you with a notification. Acknowledging
