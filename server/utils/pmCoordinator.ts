@@ -47,7 +47,7 @@ import { moveBack, moveTask } from './pmMove'
 import { endAgents, pauseForRoom, archiveTask, removeTask, resumeTask, stopTask } from './pmStop'
 import { checkOnGithub } from './pmGhCheck'
 import { noteBack } from './pmStall'
-import { reviveWorker } from './pmRelease'
+import { reviveWorker, startQueuedRevive } from './pmRelease'
 import { noteSession } from './pmSession'
 import { restartReview } from './pmWatchdog'
 import { handFix } from '../../shared/pm/release'
@@ -287,7 +287,9 @@ async function command(deps: Deps, token: unknown, body: CliBody, visit: { on?: 
       const split = await splitFeature(deps, p, await taskOf(cmd.task), body.input, { by, origin: wake ? 'coordinator' : 'user', ...(self ? { actor: self } : {}), ...(cmd.from ? { from: cmd.from } : {}) }, async (t) => {
         const refused = wake ? coordinatorStartRefusal(pilot, t, await mineOf(), await store.runs(), Date.now(), true, { holds: await slotsOf(store, held), every: await store.tasks() }) : undefined
         if (refused) throw new Error(refused)
-        await store.logTask(await startTask(deps, t.id, { by }), by, 'started the task')
+        const started = await startTask(deps, t.id, { by, ...(wake ? { auto: 'held' as const } : {}) })
+        if (started.held) throw new Error(started.held)
+        await store.logTask(started, by, 'started the task')
       })
       if (split.adopted) await writeRoleFiles(deps, pk).catch(() => {})
       return split
@@ -479,6 +481,10 @@ async function command(deps: Deps, token: unknown, body: CliBody, visit: { on?: 
         const why = tellRefusal(task, wake, fix)
         if (why) throw new HerdrError('refused', why)
         const started = await reviveWorker(deps, task.id, cmd.fix ? `a fix of the coordinator: ${cmd.reason}` : 'a message of the coordinator', said)
+        if (started?.state === 'todo' && started.startWait?.kind === 'revive') {
+          const saved = await noted(await handed(await store.logTask(fixed(started), by, `queued for the worker${fixNote}: ${cmd.text.slice(0, 300)}`)))
+          return { task: saved, held: saved.held, sentTo: 'worker (queued for restart)' }
+        }
         if (started?.state !== 'working') throw new HerdrError('refused', 'The task\'s worker could not start again now (short on memory?): try again later')
         const told = await noted(await handed(await store.logTask(fixed(started), by, `told the worker, started again${fixNote}: ${cmd.text.slice(0, 300)}`)))
         return { task: t ? await noteBack(store, told, planOf(t, told, p), by, `the ${by} told the worker`) : told, sentTo: 'worker (started again with your message)' }
@@ -528,6 +534,10 @@ async function command(deps: Deps, token: unknown, body: CliBody, visit: { on?: 
       const why = (task.stopped ? resumeRefusal(task, 'continue', who, undefined) : undefined)
         ?? coordinatorStartRefusal(pilot, task, mine, runs, now, wake, { pace: pace?.verdict, holds, every: await store.tasks() })
       if (why) throw new HerdrError('refused', why)
+      if (task.startWait?.kind === 'revive') {
+        const revived = await startQueuedRevive(deps, task) ?? (await store.task(task.id))!
+        return { task: revived, held: revived.held }
+      }
       // The user's start goes past the autopilot's limits, and says so.
       const past = wake ? undefined : pastLimit(pilot, mine, runs, now, holds)
       // No room on any allowed machine: a wake's start waits for it (the engine starts it then); the user's goes, with a word.
@@ -537,9 +547,13 @@ async function command(deps: Deps, token: unknown, body: CliBody, visit: { on?: 
       // Started in a wake: the autopilot's own task, which it may stop in a wake.
       if (wake && !task.autopilot) await store.saveTask({ ...(await store.task(task.id) ?? task), autopilot: true })
       const said = { ...(short ? { memory: `${short}: started anyway, as the user asked` } : {}), ...(past ? { note: `started; ${past}` } : {}) }
-      if (task.stopped) return { task: await resumeTask(deps, task.id, 'continue', who, by), ...said }
+      if (task.stopped) {
+        const resumed = await resumeTask(deps, task.id, 'continue', who, by)
+        return { task: resumed, ...(resumed.held ? { held: resumed.held } : said) }
+      }
       if (on !== undefined) forgetMemory(on)
-      const started = await startTask(deps, task.id, { by, ...(on !== undefined ? { on } : {}) })
+      const started = await startTask(deps, task.id, { by, on: on ?? placed?.machine, ...(wake ? { auto: 'held' as const } : {}) })
+      if (started.held) return { task: started, held: started.held }
       if (started.sameFiles) return { task: started, held: `${sameFilesText(started.sameFiles)}: it starts by itself once that task no longer touches them` }
       return { task: await store.logTask(started, by, started.state === 'working' ? (!wake ? 'started the task' : await launched(store, started) ? AUTOPILOT_STARTED.wake : UNCONFIRMED) : `could not start the task: ${started.waiting ?? ''}`), ...said }
     }

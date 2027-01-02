@@ -37,13 +37,15 @@ import { advanceTick } from './pmAdvance'
 import { sameTurn } from '../../shared/pm/move'
 import { forgetMemory } from './pmMemory'
 import { samplePeaks } from './pmPeaks'
-import { releaseIdle, reviveWorker } from './pmRelease'
+import { releaseIdle, reviveWorker, startQueuedRevive } from './pmRelease'
 import { resumeParked } from './pmPark'
 import { noteSessions } from './pmSession'
 import { watchAgents } from './pmWatchdog'
 import { startFileWaits, syncFiles } from './pmFiles'
 import { agentBack, agentWaits, fixWatch, handToAgent, handedWatch, MACHINE_OFFLINE, MACHINE_PAUSED, retriesAction, roomWakeDue, type WorkerNow } from '../../shared/pm/release'
-import { isRoomHold } from '../../shared/pm/placement'
+import { isRoomHold, isThrottleHold } from '../../shared/pm/placement'
+import { byBoardOrder } from '../../shared/pm/boardOrder'
+import { resumeTask } from './pmStop'
 import { isPaused, type Project } from '../../shared/pm/project'
 import { noteStall, writeTurn } from './pmStall'
 import { asksTrust } from './coreScreen'
@@ -274,7 +276,7 @@ async function perProject(store: PmLaunchDeps['store'], key: string, fn: () => P
 export async function startChained(deps: PmLaunchDeps, now = Date.now()) {
   const { store } = deps
   const tasks = await store.tasks(), started: string[] = [], projects = await store.projects()
-  for (const t of tasks.filter(x => x.after && !x.step?.started)) {
+  for (const t of tasks.filter(x => x.after && !x.step?.started && !x.recovery?.waits)) {
     const c = chainState(t, tasks, projects)
     const held = c && c !== 'go' && 'wait' in c ? c.wait : undefined
     // One before it is resumed by the engine after an incident: it waits quietly, still to do.
@@ -293,7 +295,7 @@ export async function startChained(deps: PmLaunchDeps, now = Date.now()) {
     const mine = all.filter(t => t.project === p.key)
     // A chain the coordinator or an automation made is automatic work: held by the pace.
     let next: typeof mine[number] | undefined, pace: Awaited<ReturnType<typeof paceOf>> | undefined
-    for (const t of mine.filter(x => x.after && x.state === 'todo' && !x.sameFiles)) {
+    for (const t of mine.filter(x => x.after && x.state === 'todo' && !x.sameFiles && !x.step?.started && !x.recovery?.waits && !x.startWait)) {
       pace = pacedStart(t, 'engine') ? await paceOf(store, p, t, now) : undefined
       const why = coordinatorStartRefusal(ap, t, all, runs, now, false, { pace: pace?.verdict, engine: true, holds, every })
       if (!why) { next = t; break }
@@ -307,8 +309,8 @@ export async function startChained(deps: PmLaunchDeps, now = Date.now()) {
     if (machines.has(placed.machine)) return
     machines.add(placed.machine)
     forgetMemory(placed.machine)
-    const r = await startTask(deps, next.id, { on: placed.machine }).catch((e: Error) => startedElsewhere(e) ? null : ({ ...next, state: 'waiting' as const, waiting: e.message }))
-    if (!r) return
+    const r = await startTask(deps, next.id, { on: placed.machine, auto: 'held' }).catch((e: Error) => startedElsewhere(e) ? null : ({ ...next, state: 'waiting' as const, waiting: e.message }))
+    if (!r || (r.state === 'todo' && isThrottleHold(r.held))) return
     if (!r.sameFiles) await store.logTask((await store.task(next.id))!, 'engine', r.state === 'working' ? `started: ${next.after} done` : `could not start after ${next.after}: ${r.waiting ?? r.held ?? ''}`)
     started.push(next.id)
   })
@@ -324,24 +326,48 @@ export async function startChained(deps: PmLaunchDeps, now = Date.now()) {
 export async function startHeld(deps: PmLaunchDeps, now = Date.now()) {
   const { store } = deps
   const projects = await store.projects(), started: string[] = [], machines = new Set<string>()
-  for (const t of ((await store.tasks()).filter(x => x.held && x.state === 'todo' && !x.after && !x.sameFiles))) await perProject(store, t.project, async () => {
-    const p = projects.find(x => x.key === t.project), runs = await store.runs() // a start above counts in the limits
+  const held = (t: Task) => t.held && t.state === 'todo' && (!t.after || t.startWait || t.step?.started) && !t.sameFiles && !t.recovery?.waits && !t.step?.done && t.startWait?.kind !== 'busy' && t.startWait?.kind !== 'reviewer'
+  const queue = (await store.tasks()).filter(held)
+  if (queue.some(t => t.startWait || isThrottleHold(t.held))) queue.sort(byBoardOrder)
+  for (const pick of queue) await perProject(store, pick.project, async () => {
+    const t = await store.task(pick.id)
+    if (!t || !held(t)) return
+    const p = projects.find(x => x.key === t.project)
     if (!p) return
-    const pace = pacedStart(t, 'wake') ? await paceOf(store, p, t, now) : undefined
+    const pending = t.startWait
+    if (pending?.kind === 'revive' || pending?.kind === 'continue') {
+      const on = t.machine ?? p.machine
+      if (machines.has(on) || (pending.kind === 'revive' && t.parked)) return
+      const r = pending.kind === 'revive'
+        ? await startQueuedRevive(deps, t)
+        : await resumeTask(deps, t.id, 'continue', { who: 'user' }, 'engine')
+      if (r?.state === 'working') { machines.add(on); started.push(t.id) }
+      return
+    }
+    const manual = pending?.kind === 'manual' ? pending : undefined
+    if (manual && t.after && !t.step?.started && chainState(t, await store.tasks(), projects) !== 'go') return
+    const pace = !manual && pacedStart(t, 'wake') ? await paceOf(store, p, t, now) : undefined
     // An engine start its machine was out of reach for: already decided, it only waits for a machine.
     // A webhook's task: the engine's own start, held by the autopilot's limits and pace, its autopilot on or not.
     const hooked = originOf(t) === 'webhook'
-    const why = t.machineWait ? undefined : originOf(t) === 'automation' ? paceRefusal(pace?.verdict)
-      : await pilotOf(store, projects, p.key).then(o => coordinatorStartRefusal(o.ap, t, o.all, runs, now, !hooked, { pace: pace?.verdict, engine: hooked, holds: o.holds, every: o.every }))
+    const why = manual || t.machineWait !== undefined ? undefined : originOf(t) === 'automation' ? paceRefusal(pace?.verdict)
+      : await pilotOf(store, projects, p.key).then(async o => coordinatorStartRefusal(o.ap, t, o.all, await store.runs(), now, !hooked, { pace: pace?.verdict, engine: hooked, holds: o.holds, every: o.every }))
     if (why && /autopilot on/.test(why)) { await store.logTask({ ...t, held: undefined }, 'engine', `no longer held: ${why}`); return }
-    const placed = why ? { hold: `Waits: ${why}` } : await placeFor(deps, t, { waits: pace?.waits })
-    if ('hold' in placed) { if (placed.hold !== t.held) await store.saveTask({ ...t, held: placed.hold }); return }
-    if (machines.has(placed.machine)) return
-    machines.add(placed.machine)
-    forgetMemory(placed.machine)
-    const r = await startTask(deps, t.id, { on: placed.machine }).catch((e: Error) => startedElsewhere(e) ? null : ({ ...t, state: 'waiting' as const, waiting: e.message }))
-    if (!r) return
-    if (!r.sameFiles) await store.logTask((await store.task(t.id))!, 'engine', r.state === 'working' ? (t.machineWait ? 'started: a machine is back' : t.autopilot && !(await launched(store, r)) ? UNCONFIRMED : AUTOPILOT_STARTED.room) : `could not start: ${r.waiting ?? r.held ?? ''}`)
+    const placed = why ? { hold: `Waits: ${why}` } : await placeFor(deps, t, { asked: manual?.on, waits: pace?.waits }).catch((e: Error) => {
+      if (manual && e instanceof HerdrError && e.code === 'refused') return { hold: e.message, best: undefined }
+      throw e
+    })
+    const on = 'machine' in placed ? placed.machine : manual && isRoomHold(placed.hold) ? placed.best : undefined
+    if (on === undefined) {
+      if ('hold' in placed && placed.hold !== t.held) await store.saveTask({ ...t, held: placed.hold })
+      return
+    }
+    if (machines.has(on)) return
+    machines.add(on)
+    forgetMemory(on)
+    const r = await startTask(deps, t.id, { on, ...(manual ? (manual.anyway ? { anyway: true } : {}) : { auto: 'held' }) }).catch((e: Error) => startedElsewhere(e) ? null : store.saveTask({ ...t, state: 'waiting', waiting: e.message, held: undefined }))
+    if (!r || (!manual && r.state === 'todo' && isThrottleHold(r.held))) return
+    if (!r.sameFiles) await store.logTask((await store.task(t.id))!, 'engine', r.state === 'working' ? (manual ? 'started: below the project limit' : t.machineWait ? 'started: a machine is back' : t.autopilot && !(await launched(store, r)) ? UNCONFIRMED : AUTOPILOT_STARTED.room) : `could not start: ${r.waiting ?? r.held ?? ''}`)
     started.push(t.id)
   })
   return started
@@ -395,7 +421,8 @@ async function noteHandedWork(deps: PmLaunchDeps, task: Task, plan: PlannedStep[
   let hold: string | undefined
   await reviveWorker(deps, task.id, `${s.agent.kind}: its agent ended`, s.agent.text, h => { hold = h })
   const fresh = (await deps.store.task(task.id))!
-  if (hold) return sameTurn(fresh, task) ? handedWaits(deps, fresh, hold, now) : null
+  // A throttled revival is queued in To do, not waiting on this turn.
+  if (hold) return !isThrottleHold(hold) && sameTurn(fresh, task) ? handedWaits(deps, fresh, hold, now) : null
   if (!fresh.step?.agent) return fresh
   // Started (or not: the task waits with why): never started again for this work.
   return deps.store.updateTask(task.id, (x) => {
@@ -409,6 +436,7 @@ async function noteHandedWork(deps: PmLaunchDeps, task: Task, plan: PlannedStep[
 // on work handed to it at any step whose worker ended (board.ts workerEnded):
 // the worker, started again in its worktree when it ended, gets the work the
 // engine handed it, else the conflict or the red checks. The step goes on once it is in.
+// Throttled, the work is kept on the queued task, handed once it starts (reviveWorker).
 export async function startWorkerFor(deps: PmLaunchDeps, id: string, by = 'user'): Promise<Task> {
   const { store } = deps
   const task = await store.task(id), s = task?.step
@@ -419,16 +447,23 @@ export async function startWorkerFor(deps: PmLaunchDeps, id: string, by = 'user'
     ? `The PR conflicts with ${base}. Merge origin/${base} into your branch, resolve the conflicts, commit, then stop: the engine pushes it.`
     : redCiText(['the PR'], task!.ci?.head ?? 'HEAD'))
   const kind = s.agent?.kind ?? (base ? 'catch-up' : 'ci-to-agent')
+  let queued = false
   if (await workerNow(deps, run) === 'alive') await deps.call('terminal.send', { terminal: run.terminal, text: showIds(await store.projects(), text) }, 30000)
   else {
     if (run.state !== 'ended') await store.saveRun({ ...run, state: 'ended', endedBy: 'exit' })
     let hold: string | undefined
     const started = await reviveWorker(deps, id, `${kind}: the ${by} started it`, text, h => { hold = h })
-    if (hold) throw new HerdrError('refused', `The worker cannot start now: ${hold}`)
-    if (started?.state !== 'working') throw new HerdrError('refused', `The worker could not start: ${started?.waiting ?? 'unknown reason'}`)
+    queued = isThrottleHold(hold)
+    if (!queued) {
+      if (hold) throw new HerdrError('refused', `The worker cannot start now: ${hold}`)
+      if (started?.state !== 'working') throw new HerdrError('refused', `The worker could not start: ${started?.waiting ?? 'unknown reason'}`)
+    }
   }
   const fresh = (await store.task(id))!
+  // Not queued after all (the task moved on meanwhile): nothing handed.
+  if (queued && fresh.startWait?.kind !== 'revive') return fresh
   const step = handToAgent(fresh.step!, kind, s.agent?.head ?? s.catchUp?.from ?? task!.ci?.head, Date.now(), text)
+  if (queued) return store.saveTask({ ...fresh, step })
   return store.logTask({ ...fresh, step: { ...step, agent: { ...step.agent!, revived: Date.now() } } }, by, `${kind}: the ${by} started the worker with it`)
 }
 
@@ -491,18 +526,26 @@ export async function startNext(deps: PmLaunchDeps, now = Date.now()) {
   const runs = await store.runs(), started: string[] = [], machines = new Set<string>(), projects = await store.projects()
   for (const p of projects.filter(x => coordinatorKey(x.key, projects) === x.key)) await perProject(store, p.key, async () => {
     const { ap, all: mine, holds, held } = await pilotOf(store, projects, p.key)
+    for (const t of mine) if (t.startWait?.kind === 'busy' && (!ap?.on || ap.keepBusy === false || t.after))
+      await store.updateTask(t.id, x => x.startWait?.kind === 'busy' ? { ...x, held: undefined } : null)
     const first = ap?.on ? busyQueue(mine)[0] : undefined
     if (!first) return
     const pace = await paceOf(store, held.find(x => x.key === first.project)!, first, now)
     const next = busyNext(ap, mine, runs, now, { pace: pace.verdict, holds })
     if (!('task' in next)) return
     const placed = await placeFor(deps, first, { waits: pace.waits })
-    if ('hold' in placed || machines.has(placed.machine)) return
+    if ('hold' in placed) {
+      const reason = isThrottleHold(placed.hold) ? placed.hold : undefined
+      if (reason !== first.held) await store.updateTask(first.id, x => x.state === 'todo' && x.held === first.held ? { ...x, held: reason, startWait: { kind: 'busy' } } : null)
+      return
+    }
+    if (machines.has(placed.machine)) return
     machines.add(placed.machine)
     forgetMemory(placed.machine)
-    const r = await startTask(deps, first.id, { on: placed.machine })
+    const r = await startTask(deps, first.id, { on: placed.machine, auto: 'busy' })
       .catch((e: Error) => (startedElsewhere(e) ? null : { ...first, state: 'waiting' as const, waiting: e.message }))
-    if (!r || r.sameFiles) return
+    // Throttled since its placement: queued for a later tick, the hold logged.
+    if (!r || r.sameFiles || (r.state === 'todo' && isThrottleHold(r.held))) return
     const label = deps.machines().find(m => m.key === placed.machine)?.label ?? placed.machine
     const t = (await store.task(first.id))!
     await store.logTask(r.state === 'working' ? { ...t, autopilot: true } : t, 'engine', r.state === 'working' ? (await launched(store, r) ? `${AUTOPILOT_STARTED.busy}room on ${label}` : UNCONFIRMED) : `the autopilot could not start it: ${r.waiting ?? r.held ?? ''}`)
@@ -862,6 +905,7 @@ async function perform(deps: PmLaunchDeps, task: Task, run: Run, move: Move, f: 
     const revived = r === 'started the worker again with it' ? { ...step, agent: { ...step.agent!, revived: Date.now() } } : step
     const saved = await deps.store.saveTask({ ...t, step: revived })
     if (typeof r === 'string') return r
+    if (isThrottleHold(r.hold)) return r.hold
     await handedWaits(deps, saved, r.hold, f.now ?? Date.now())
     return `handed to the worker, which waits: ${r.hold}`
   }

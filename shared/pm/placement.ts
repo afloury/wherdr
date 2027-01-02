@@ -102,34 +102,53 @@ const roomier = (e: Estimate) => (a: Candidate, b: Candidate) =>
 
 const label = (c: Candidate) => c.label || 'this host'
 
+const THROTTLE = 'Waits for the project throttle: '
+export const isThrottleHold = (hold?: string) => !!hold?.startsWith(THROTTLE)
+export function throttleReason(m: MachineCapacity | null, percent?: number, machine?: string): string | undefined {
+  if (!m || percent === undefined) return
+  const memory = (m.total - m.available) * 100 / m.total
+  // Compare load directly: 0.57 * 100 rounds just below 57.
+  const metric = m.total > 0 && memory >= percent ? `memory ${Math.floor(memory)}% used`
+    : m.cores > 0 && m.load1 >= m.cores * percent / 100 ? `load ${Math.max(percent, Math.floor(m.load1 * 100 / m.cores))}% per core` : undefined
+  if (metric) return `${THROTTLE}${machine ? `${machine}: ` : ''}${metric}, cap ${percent}%. Retries automatically.`
+}
+
 // pinned: the machine the task must go to (its own once started); otherwise
 // the candidates are the project's allowed machines. prefer: the one asked for
 // a new task; while it is offline, the task goes to another that fits, else
 // waits for it. strategy: the project's (STRATEGIES), which the hold names.
 export function placeTask(args: {
-  weight: Weight, estimate?: Estimate, home: string, pinned?: string, prefer?: string, candidates: Candidate[], strategy?: Strategy, now?: Date
+  weight: Weight, estimate?: Estimate, home: string, pinned?: string, prefer?: string, candidates: Candidate[], strategy?: Strategy, throttlePercent?: number, now?: Date
 }): Placement {
   const { weight, estimate = WEIGHT_DEFAULTS[weight], home, pinned, prefer, candidates, strategy = 'strongest', now = new Date() } = args
-  if (prefer !== undefined) {
+  if (prefer !== undefined && pinned === undefined) {
     const own = candidates.find(c => c.key === prefer)
     if (own?.online) return placeTask({ ...args, prefer: undefined, pinned: prefer })
     const other = placeTask({ ...args, prefer: undefined, candidates: candidates.filter(c => c.key !== prefer) })
-    return 'machine' in other ? other : { hold: `Waits for ${own ? label(own) : prefer} (offline)`, ...(other.best !== undefined ? { best: other.best } : {}) }
+    return 'machine' in other || isThrottleHold(other.hold) ? other : { hold: `Waits for ${own ? label(own) : prefer} (offline)`, ...(other.best !== undefined ? { best: other.best } : {}) }
   }
   const pool = pinned === undefined ? candidates : candidates.filter(c => c.key === pinned)
-  const why = new Map(pool.map(c => [c.key, misfit(c, weight, estimate, now)]))
+  let throttle: string | undefined
+  const why = new Map(pool.map(c => {
+    const hit = args.throttlePercent !== undefined && c.online && (!c.wait || pinned !== undefined)
+      ? throttleReason(c.capacity, args.throttlePercent, label(c)) : undefined
+    throttle ??= hit
+    return [c.key, hit ?? misfit(c, weight, estimate, now)] as const
+  }))
   const fits = pool.filter(c => !why.get(c.key))
   const homeFirst = strategy === 'home' || (strategy === 'strongest' && weight !== 'heavy')
   const pick = (homeFirst && fits.find(c => c.key === home)) || [...fits].sort(strategy === 'balance' ? roomier(estimate) : stronger)[0]
   if (pick) return { machine: pick.key }
   // Nothing fits: the machine a start that must go takes, home when it has as much room.
-  const usable = pool.filter(c => c.online && !c.wait).sort(stronger)
+  const ready = pool.filter(c => c.online && !c.wait)
+  const usable = (throttle ? ready.filter(c => !isThrottleHold(why.get(c.key))) : ready).sort(stronger)
+  if (throttle && !usable.length) return { hold: throttle }
   const top = usable[0], h = usable.find(c => c.key === home)
   const best = pinned ?? (h && top && roomOf(h) >= roomOf(top) ? h.key : top?.key)
   if (pinned !== undefined && !pool[0]?.online) return { hold: `Waits for ${pool[0] ? label(pool[0]) : pinned} (offline)`, best }
   // Every machine it may use now is too small for it: waiting would last forever.
   const at = usable.find(c => c.key === best)
-  if (at && usable.every(c => tooSmall(c, estimate)))
+  if (at && ready.every(c => tooSmall(c, estimate)))
     return { machine: at.key, anyway: `${weight} (≈${gb(estimate.mb)}) is more than any allowed machine can take: runs on ${label(at)} (${gb(at.capacity!.total)}) instead of waiting` }
   const reasons = pool.map(c => `${label(c)}: ${why.get(c.key)}`).join('; ')
   return { hold: `Waits for room (${STRATEGY_LABELS[strategy]}): ${weight} (≈${gb(estimate.mb)}) fits nowhere — ${reasons}`, ...(best !== undefined ? { best } : {}) }

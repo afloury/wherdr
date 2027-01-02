@@ -57,7 +57,7 @@ const ready = ref<Record<string, string>>({}) // each other machine's last readi
 const loaded = ref(false)
 const error = ref('')
 const busy = ref('')
-const form = reactive({ name: '', coordinatorName: '', key: '', color: '', base: '', branchName: '', commitMessage: '', onStateCommand: '', onStateEvents: ['done'] as string[], onStateRepeat: false, archiveAfter: '', releaseIdle: String(DEFAULT_RELEASE_IDLE_MIN), deleteBranch: true, agent: '', model: '', reviewAgent: '', reviewModel: '', fallbackAgent: '', fallbackModel: '', reviewFallbackAgent: '', reviewFallbackModel: '', reach: {} as Record<string, string>, stopWoken: 'default' as 'default' | 'on' | 'off' })
+const form = reactive({ name: '', coordinatorName: '', key: '', color: '', base: '', branchName: '', commitMessage: '', onStateCommand: '', onStateEvents: ['done'] as string[], onStateRepeat: false, archiveAfter: '', releaseIdle: String(DEFAULT_RELEASE_IDLE_MIN), throttle: 'off', deleteBranch: true, agent: '', model: '', reviewAgent: '', reviewModel: '', fallbackAgent: '', fallbackModel: '', reviewFallbackAgent: '', reviewFallbackModel: '', reach: {} as Record<string, string>, stopWoken: 'default' as 'default' | 'on' | 'off' })
 const others = computed(() => (props.projects ?? []).filter(x => x.key !== p.value.key))
 // The sheet's latest copy of the project (a save answers before the prop follows).
 const last = shallowRef(props.project)
@@ -86,7 +86,7 @@ async function load(x = p.value) {
   loaded.value = true
 }
 // A workspace's base, branch name, archive delay and delete-branch are in its shared settings (liftShared).
-const fill = (raw: Project, prefs: Prefs, x = liftShared(raw)) => Object.assign(form, { name: x.name, coordinatorName: x.coordinatorName ?? '', key: shownKey(x), color: x.color ?? '', base: x.base ?? '', branchName: x.branchName ?? '', commitMessage: (x.kind === 'workspace' ? x.shared?.commitMessage : x.commitMessage) ?? '', ...onStateForm(x.kind === 'workspace' ? x.shared?.onStateChange : x.onStateChange), archiveAfter: String(archiveDays(x)), releaseIdle: String(x.releaseIdleMinutes ?? DEFAULT_RELEASE_IDLE_MIN), stopWoken: x.stopWoken === undefined ? 'default' : x.stopWoken ? 'on' : 'off', deleteBranch: x.deleteBranch !== false, agent: prefs.agent ?? '', model: prefs.model ?? '', reviewAgent: prefs.reviewAgent ?? '', reviewModel: prefs.reviewModel ?? '', fallbackAgent: prefs.fallbackAgent ?? '', fallbackModel: prefs.fallbackModel ?? '', reviewFallbackAgent: prefs.reviewFallbackAgent ?? '', reviewFallbackModel: prefs.reviewFallbackModel ?? '', reach: Object.fromEntries((x.reach ?? []).map(r => [r.project, r.level])) })
+const fill = (raw: Project, prefs: Prefs, x = liftShared(raw)) => Object.assign(form, { name: x.name, coordinatorName: x.coordinatorName ?? '', key: shownKey(x), color: x.color ?? '', base: x.base ?? '', branchName: x.branchName ?? '', commitMessage: (x.kind === 'workspace' ? x.shared?.commitMessage : x.commitMessage) ?? '', ...onStateForm(x.kind === 'workspace' ? x.shared?.onStateChange : x.onStateChange), archiveAfter: String(archiveDays(x)), releaseIdle: String(x.releaseIdleMinutes ?? DEFAULT_RELEASE_IDLE_MIN), throttle: String(x.throttlePercent ?? 'off'), stopWoken: x.stopWoken === undefined ? 'default' : x.stopWoken ? 'on' : 'off', deleteBranch: x.deleteBranch !== false, agent: prefs.agent ?? '', model: prefs.model ?? '', reviewAgent: prefs.reviewAgent ?? '', reviewModel: prefs.reviewModel ?? '', fallbackAgent: prefs.fallbackAgent ?? '', fallbackModel: prefs.fallbackModel ?? '', reviewFallbackAgent: prefs.reviewFallbackAgent ?? '', reviewFallbackModel: prefs.reviewFallbackModel ?? '', reach: Object.fromEntries((x.reach ?? []).map(r => [r.project, r.level])) })
 // The On state change command and its events (none set: done ticked, for a first command).
 const onStateForm = (o?: OnStateChange) => ({ onStateCommand: o?.command ?? '', onStateEvents: o ? [...o.events] : ['done'], onStateRepeat: o?.repeatWaits === true })
 const onStateBody = () => ({ command: form.onStateCommand, events: form.onStateEvents, ...(form.onStateRepeat && form.onStateEvents.includes('waits') ? { repeatWaits: true } : {}) })
@@ -157,8 +157,8 @@ const nest = (o: Record<string, unknown>) => {
   return out
 }
 const fields = () => {
-  const { name, coordinatorName, key: _k, color: _c, base, branchName, commitMessage, onStateCommand: _oc, onStateEvents: _oe, onStateRepeat: _or, archiveAfter, releaseIdle, deleteBranch, reach, stopWoken, ...prefs } = form
-  return { name, coordinatorName, base, branchName, commitMessage, onStateChange: onStateBody(), archiveAfter: Number(archiveAfter), releaseIdleMinutes: releaseIdle === 'never' ? 'never' : Number(releaseIdle), deleteBranch, ...flat('reach', Object.fromEntries([...Object.keys(sentWas).filter(k => k.startsWith('reach.')).map(k => k.slice(6)), ...Object.keys(reach)].map(k => [k, reach[k] ?? '']))), ...(workflow.value ? { ...flat('prefs', prefs), ...flat('worktree', setupBody()) } : {}), ...(wsKind.value ? { instructionsFiles: instrBody() } : {}), ...(wsKind.value === 'workspace' ? { rootSkills: instr.rootSkills !== 'off' } : {}), ...(wsKind.value === 'member' ? { stopWoken: stopWoken === 'default' ? null : stopWoken === 'on' } : {}) } as Record<string, unknown>
+  const { name, coordinatorName, key: _k, color: _c, base, branchName, commitMessage, onStateCommand: _oc, onStateEvents: _oe, onStateRepeat: _or, archiveAfter, releaseIdle, throttle, deleteBranch, reach, stopWoken, ...prefs } = form
+  return { name, coordinatorName, base, branchName, commitMessage, onStateChange: onStateBody(), archiveAfter: Number(archiveAfter), releaseIdleMinutes: releaseIdle === 'never' ? 'never' : Number(releaseIdle), throttlePercent: throttle === 'off' ? null : Number(throttle), deleteBranch, ...flat('reach', Object.fromEntries([...Object.keys(sentWas).filter(k => k.startsWith('reach.')).map(k => k.slice(6)), ...Object.keys(reach)].map(k => [k, reach[k] ?? '']))), ...(workflow.value ? { ...flat('prefs', prefs), ...flat('worktree', setupBody()) } : {}), ...(wsKind.value ? { instructionsFiles: instrBody() } : {}), ...(wsKind.value === 'workspace' ? { rootSkills: instr.rootSkills !== 'off' } : {}), ...(wsKind.value === 'member' ? { stopWoken: stopWoken === 'default' ? null : stopWoken === 'on' } : {}) } as Record<string, unknown>
 }
 const snap = (o: Record<string, unknown>) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, JSON.stringify(v)]))
 let sentWas: Record<string, string> = {}
@@ -226,6 +226,9 @@ const releaseItems = computed(() => [
     .map(m => ({ label: m % 60 === 0 ? tl(`${m / 60} hour${m === 60 ? '' : 's'}`) : tl(minutesText(m)), value: String(m) })),
   { label: tl('Never'), value: 'never' },
 ])
+
+// Start throttle: off, or any whole percentage.
+const throttleItems = computed(() => [{ label: tl('Off'), value: 'off' }, ...Array.from({ length: 50 }, (_, i) => ({ label: tl(`${i + 50} %`), value: String(i + 50) }))])
 
 // The working branch: a remote branch of the repo, or a name typed in.
 const branches = ref<string[] | null>(null)
@@ -437,6 +440,13 @@ async function remove() {
             <USelect v-model="form.releaseIdle" :items="releaseItems" size="lg" class="pm-base-pick" :aria-label="tl('Release idle agents after')" data-testid="pm-release-idle" />
             <small v-if="auto.errors.releaseIdle" class="form-error pm-field-error" role="alert">{{ t(auto.errors.releaseIdle) }}</small>
             <small class="muted">{{ tl('A task waiting for you or in the merge queue ends its idle agents after this time to free memory, and never less than 30 minutes after your last message to one; they start again when it needs them. Never: they stay.') }}</small>
+          </span>
+
+          <span class="field-label">{{ tl('Throttle task starts') }}<SavedMark :s="auto.state.throttle" /></span>
+          <span class="pm-field">
+            <USelect v-model="form.throttle" :items="throttleItems" size="lg" class="pm-base-pick min-h-[44px]" :aria-label="tl('Throttle task starts')" data-testid="pm-throttle" />
+            <small v-if="auto.errors.throttle" class="form-error pm-field-error" role="alert">{{ t(auto.errors.throttle) }}</small>
+            <small class="muted">{{ tl('Hold task starts on a machine at or above this memory use or load per core. Held tasks start by themselves once it drops.') }}</small>
           </span>
 
           <template v-if="wsKind">

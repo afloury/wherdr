@@ -6,6 +6,9 @@
 // finds it again by its labels (reconcileRuns).
 import { opencodeLike } from '../../shared/agentKind'
 import { Holds } from './pmHold'
+import { placeFor } from './pmPlace'
+import { isThrottleHold } from '../../shared/pm/placement'
+import { queueStart, throttleOn } from './pmRelease'
 import { projectPlace } from '../../shared/pm/places'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { CoreError } from './core'
@@ -502,7 +505,10 @@ async function machineHold(deps: PmLaunchDeps, task: Task, machine: string, now 
 // another of those either); failing at once, a new conversation reads the instructions.
 // only: that conversation or nothing: when it cannot be taken up, the task waits, no new one starts.
 // moving: the move's own start (pmMove.ts); any other is refused while a task moves.
-type StartOpts = { handover?: string, revive?: true, moving?: true, on?: string, by?: string, anyway?: true, resume?: { session: string, text?: string, program?: string, agent?: string, model?: string, only?: true } }
+// auto: automatic work; held by the throttle at the last check, it keeps its gates
+// instead of queueing as a user's start (which startHeld starts ungated). 'busy':
+// startNext takes it again; 'held': startChained or startHeld does.
+type StartOpts = { handover?: string, revive?: true, moving?: true, auto?: 'busy' | 'held', on?: string, by?: string, anyway?: true, resume?: { session: string, text?: string, program?: string, agent?: string, model?: string, only?: true } }
 export const AGENT_CHANGED = 'the task\'s agent or model was changed'
 export async function startTask(deps: PmLaunchDeps, id: unknown, opts: StartOpts = {}): Promise<Task> {
   return oneStart(String(id), 'worker', async () => {
@@ -519,7 +525,7 @@ export async function startTask(deps: PmLaunchDeps, id: unknown, opts: StartOpts
   })
 }
 
-async function startOnce(deps: PmLaunchDeps, id: unknown, { handover, revive, moving, on: asked, by = 'engine', anyway, resume }: StartOpts): Promise<Task> {
+async function startOnce(deps: PmLaunchDeps, id: unknown, { handover, revive, moving, auto, on: asked, by = 'engine', anyway, resume }: StartOpts): Promise<Task> {
   const { store } = deps
   const asRead = await store.task(id)
   if (!asRead) throw new HerdrError('not_found', 'Unknown task')
@@ -536,6 +542,22 @@ async function startOnce(deps: PmLaunchDeps, id: unknown, { handover, revive, mo
   if (same) {
     if (task.state === 'todo' && task.sameFiles === same.task) return task
     return store.logTask({ ...task, state: 'todo', waiting: undefined, waitKind: undefined, sameFiles: same.task }, 'engine', `waits for ${same.task}: same files (${same.files.join(', ')})`)
+  }
+  // Starts without placement (files just freed, feature split, login back) and
+  // explicit starts with no eligible machine must respect the same limit.
+  if (!revive && !moving && !handover) {
+    if (task.startWait?.kind === 'reviewer' || task.startWait?.kind === 'revive') return task
+    if (found.throttlePercent !== undefined) {
+      const choice = asked === undefined ? await placeFor(deps, task) : undefined
+      if (choice && 'machine' in choice) placed.machine = choice.machine
+      else {
+        const held = choice && isThrottleHold(choice.hold) ? choice.hold : await throttleOn(deps, found.throttlePercent, placed.machine)
+        if (held) {
+          const wait: Task['startWait'] = by === 'engine' && task.startWait ? task.startWait : auto === 'busy' ? { kind: 'busy' } : auto ? undefined : { kind: 'manual', on: asked, anyway }
+          return queueStart(store, task, by, held, wait, { sameFiles: undefined })
+        }
+      }
+    }
   }
   const { project: current, error: unchecked } = found.git === false ? await refreshGit(deps, found) : { project: found, error: undefined }
   if (current.git === false) {

@@ -9,6 +9,7 @@ import { readBody, setResponseStatus } from 'h3'
 import { cardOf, linkLabel, mainLink, type Card } from '#shared/pm/board'
 import type { Task } from '#shared/pm/run'
 import { AGENT_ENDED } from '#shared/pm/release'
+import { throttleReason } from '#shared/pm/placement'
 
 const badge = 'Look at the screenshots, then merge: merge: the PR head is not the task\'s commit'
 let release: () => void = () => {}
@@ -248,6 +249,19 @@ const approvedCard = (step: Partial<StepState>, more: Partial<Task> = {}) => car
   id: 'WHR-3', project: 'WHR', title: 'Approved', description: '', type: 'visual', state: 'working', createdAt: 1,
   step: at(4, { approved: { by: 'user', at: 1 }, shots: { work: [{ file: 'aaaaaaaaaaaa.png', phase: 'after', at: 1 }] }, ...step }), ...more,
 }, plan, [])
+
+it('a throttled restart stays in To do and shows why even with a PR and a previous stop', async () => {
+  const held = throttleReason({ cores: 4, load1: 4, total: 8000, available: 4000, swapTotal: 0, swapFree: 0 }, 80)!
+  const c = approvedCard({ yourTurn: { reason: 'user', badge: 'Merge' } }, {
+    state: 'todo', held, stopped: { by: 'the user', why: 'pause', at: 1 }, links: [{ label: 'PR', url: 'https://github.com/o/r/pull/7' }],
+  })
+  expect(c.phase).toBe('todo')
+  expect(c.yourTurn).toBeUndefined()
+  const w = await mountSuspended(TaskSheet, { props: { card: c }, global: { stubs } })
+  expect(w.get('[data-testid="task-status"]').text()).toBe(held)
+  expect(w.find('[data-testid="task-todo"]').exists()).toBe(false)
+  w.unmount()
+})
 
 it('an approved merge keeps Merge loading with what it waits for, until it merges or fails', async () => {
   // Second in the merge queue, its last try refused by the queue (not the user's): loading, no Try again.

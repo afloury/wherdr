@@ -28,7 +28,7 @@ export function stopRefusal(task: Task, by: Stopper): string | undefined {
   const moving = movingRefusal(task)
   if (moving) return moving
   if (task.stopped) return `${task.id} is already stopped`
-  if (task.state === 'todo' || !task.step?.started) return `${task.id} has not started`
+  if ((task.state === 'todo' && !task.startWait) || !task.step?.started) return `${task.id} has not started`
   if (by.who === 'coordinator' && by.wake && !autopilots(task)) return `In a wake, you stop only the tasks your autopilot started: ${task.id} is the user's`
 }
 

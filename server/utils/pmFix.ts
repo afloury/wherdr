@@ -28,8 +28,11 @@ export async function askAgentFix(deps: PmLaunchDeps, id: unknown, by = 'user'):
   if (released) {
     let hold: string | undefined
     const started = await reviveWorker(deps, task.id, `a fix the ${by} asked: ${reason}`, showIds(projects, text), (h) => { hold = h })
-    if (hold) throw new HerdrError('refused', `The worker cannot start now: ${hold}`)
-    if (started?.state !== 'working') throw new HerdrError('refused', `The worker could not start: ${started?.waiting ?? 'unknown reason'}`)
+    // Queued behind the throttle, the request with it: asked.
+    if (!(started?.state === 'todo' && started.startWait?.kind === 'revive')) {
+      if (hold) throw new HerdrError('refused', `The worker cannot start now: ${hold}`)
+      if (started?.state !== 'working') throw new HerdrError('refused', `The worker could not start: ${started?.waiting ?? 'unknown reason'}`)
+    }
   }
   else if (run?.terminal) await deps.call('terminal.send', { terminal: run.terminal, text: showIds(projects, text) }, 30000)
   else throw new HerdrError('not_found', 'The task has no worker to fix it')

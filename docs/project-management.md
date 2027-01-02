@@ -305,6 +305,11 @@ nothing can be changed (a blank form saved would wipe every field).
   idle agents after this time to free memory, never less than 30 minutes after
   your last message to one; they start again when it needs them. A workspace
   member's value is its own (see [Agents of a task that waits for you](#agents-of-a-task-that-waits-for-you)).
+- **Throttle task starts**: *Off* by default, or a whole percentage from 50 to
+  99 %. No task starts on a machine whose memory use or load per core is at or
+  above it, even if you press *Start*. A held task stays in *To do* with the
+  reason and starts by itself once a machine it may use is below the cap. Work
+  already running goes on. Only you change it; a workspace member's is its own.
 - **Delete the task's branch after its merge**: on by default. Once a task's
   PR is merged, by its merge step or by you on the Git host (*I merged it*,
   *Check on GitHub*), wherdr deletes the task's remote branch and says so in

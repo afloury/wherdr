@@ -5,6 +5,7 @@
 // it in words, its next firing and its last results as a short timeline, and
 // Run now. No form: the user asks the project's coordinator (or Alfred).
 import { firingKind, type Automation, type AutomationProposal, type Firing } from '#shared/pm/automations'
+import { isThrottleHold } from '#shared/pm/placement'
 
 const props = defineProps<{ project: string, name: string }>()
 const list = ref<Automation[]>([])
@@ -51,7 +52,7 @@ async function run(what: string, fn: () => Promise<unknown>) {
 const setOn = (a: Automation, on: boolean) => run(`on:${a.id}`, () => api('/api/pm/automation', { project: props.project, id: a.id, on }))
 const runNow = (a: Automation) => run(`run:${a.id}`, async () => {
   const r = await api<{ firing: { task?: string, error?: string } }>('/api/pm/automation', { project: props.project, id: a.id, runNow: true })
-  toast(r.firing.error ? r.firing.error : tl(`${r.firing.task} started`))
+  toast(tl(r.firing.error || `${r.firing.task} started`))
 })
 // The project's coordinator, else Alfred.
 const coordinator = computed(() => projectCoordinators.value.find(c => c.project === props.project) ?? coordinators.value.find(c => c.main))
@@ -86,7 +87,7 @@ const ask = () => run('ask', async () => { if (coordinator.value) await openCoor
           <li v-for="f in timeline(a)" :key="f.at" :class="firingKind(f)" data-testid="automation-firing">
             <span class="pa-dot" aria-hidden="true" />
             <span class="mono-label">{{ when(f.at) }}</span>
-            <span><b>{{ tl(KIND[firingKind(f)]) }}</b> {{ result(f) }}</span>
+            <span><b>{{ isThrottleHold(f.error) ? tl('Waiting') : tl(KIND[firingKind(f)]) }}</b> {{ tl(result(f)) }}</span>
           </li>
         </ol>
         <small v-else class="muted pa-never" data-testid="automation-never">{{ tl('Never fired') }}</small>

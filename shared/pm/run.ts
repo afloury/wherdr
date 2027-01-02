@@ -95,7 +95,10 @@ export interface Task {
   // userStart, its hook does not start tasks automatically: only the user's Start does.
   hook?: { id: string, name: string, manualMerge?: true, setAside?: string, userStart?: true }
   addedBy?: string // who added it: 'user', 'automation', or a coordinator's key (MAIN for the main one)
-  held?: string // an automatic start waits for memory on its machine (memory.ts): the engine starts it once memory is back
+  held?: string // why the engine is waiting to start this task
+  startWait?: { kind: 'manual', on?: string, anyway?: boolean } | { kind: 'busy' } | { kind: 'continue' }
+    | { kind: 'revive', why: string, message?: string, stopped?: string, resume?: string }
+    | { kind: 'reviewer', out?: string }
   machineWait?: string // the engine's start found this machine (key) unreachable: held, it starts once a machine that fits is back (startHeld, startChained)
   sentinel?: Sentinel // the liveness sentinel's tries at its current step (sentinel.ts)
   ownInstall?: string // its worktree setup could not share the clone's install: why (sharedInstall.ts installReason), for its card's badge
@@ -128,7 +131,7 @@ export interface Task {
 }
 
 // A task as the browser gets it: the agent's screenshot key stays on the server.
-export const publicTask = ({ shotToken: _, ...t }: Task): Task => t
+export const publicTask = ({ shotToken: _, startWait: _pending, ...t }: Task): Task => t
 
 // A PR's address without what follows its number (/files, a slash, an anchor), to compare two.
 export const prUrl = (u: string) => /^(.*\/pull\/\d+)(?:[/?#].*)?$/.exec(u)?.[1]

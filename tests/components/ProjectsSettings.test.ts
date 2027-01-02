@@ -66,7 +66,7 @@ registerEndpoint('/api/pm/project-update', { method: 'POST', handler: async (eve
   const b = await readBody(event)
   calls.push({ url: '/api/pm/project-update', body: b })
   if (!refuse) worktree = Object.fromEntries(Object.entries({ ...worktree, ...b.worktree as object }).filter(([k, v]) => (Array.isArray(v) ? v.length || k === 'share' : v !== '' && v !== null)))
-  if (!refuse) return edit(b, { ...(b.onStateChange !== undefined ? { onStateChange: b.onStateChange as Project['onStateChange'] } : {}), ...own(b), ...(b.name !== undefined ? { name: b.name as string } : {}), ...(b.base !== undefined ? { base: b.base as string } : {}), ...(b.releaseIdleMinutes !== undefined ? { releaseIdleMinutes: b.releaseIdleMinutes as number } : {}), ...(b.branchName !== undefined ? { branchName: b.branchName as string } : {}), ...(b.newKey ? { label: b.newKey as string } : {}), ...(b.stopWoken !== undefined ? { stopWoken: b.stopWoken as boolean ?? undefined } : {}) })
+  if (!refuse) return edit(b, { ...(b.onStateChange !== undefined ? { onStateChange: b.onStateChange as Project['onStateChange'] } : {}), ...own(b), ...(b.name !== undefined ? { name: b.name as string } : {}), ...(b.base !== undefined ? { base: b.base as string } : {}), ...(b.releaseIdleMinutes !== undefined ? { releaseIdleMinutes: b.releaseIdleMinutes as number } : {}), ...(b.throttlePercent !== undefined ? { throttlePercent: b.throttlePercent ?? undefined } : {}), ...(b.branchName !== undefined ? { branchName: b.branchName as string } : {}), ...(b.newKey ? { label: b.newKey as string } : {}), ...(b.stopWoken !== undefined ? { stopWoken: b.stopWoken as boolean ?? undefined } : {}) })
   setResponseStatus(event, 400)
   return { error: refuse }
 } })
@@ -441,6 +441,19 @@ it('the General tab\'s release row: 10 minutes unset, saves a pick alone, keeps 
   mounted = await mountSuspended(ProjectsSettings, { props: { active: true }, route: '/settings?section=projects&project=WEB&tab=general' })
   await vi.waitFor(() => expect((inSheet('pm-name')!.querySelector('input') ?? inSheet('pm-name') as HTMLInputElement as HTMLInputElement).value).toBe('Web'), { timeout: 5000 })
   expect(selectValue(mounted as never, 'pm-release-idle')).toBe('never')
+})
+
+it('the General tab throttle is off by default, offers 50 to 99 and saves a pick alone', async () => {
+  state = { ...state, enabled: true, projects: [web()] }
+  const w = await mountSuspended(ProjectsSettings, { props: { active: true }, route: '/settings?section=projects&project=WEB&tab=general' })
+  mounted = w
+  await vi.waitFor(() => expect((inSheet('pm-name')!.querySelector('input') ?? inSheet('pm-name') as HTMLInputElement).value).toBe('Web'), { timeout: 5000 })
+  expect(selectValue(w, 'pm-throttle')).toBe('off')
+  expect(selectLabels(w, 'pm-throttle')).toHaveLength(51)
+  await pick(w, 'pm-throttle', '87')
+  await vi.waitFor(() => expect(calls.at(-1)!.body).toEqual({ key: 'WEB', throttlePercent: 87 }))
+  await pick(w, 'pm-throttle', 'off')
+  await vi.waitFor(() => expect(calls.at(-1)!.body).toEqual({ key: 'WEB', throttlePercent: null }))
 })
 
 it('turns waking stopped coordinators on for every project, off by default, once projects are on', async () => {

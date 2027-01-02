@@ -3,6 +3,7 @@
 // merges, never deletes a branch; Archive removes the worktree (pmCleanup.ts).
 import { HerdrError } from './herdr'
 import { startTask, type PmLaunchDeps } from './pmLaunch'
+import { queueStart, throttleOn } from './pmRelease'
 import { cleanTask } from './pmCleanup'
 import { onEvent } from '../../shared/pm/steps'
 import { archiveRefusal, archivedStep, continueText, doneTurnRepair, stepShapeRepair, handoverText, removeRefusal, resumeRefusal, stopRefusal, stoppedTask, type Resume, type Stopper } from '../../shared/pm/stop'
@@ -20,7 +21,7 @@ export async function load(deps: PmLaunchDeps, id: unknown) {
   if (!task) throw new HerdrError('not_found', 'Unknown task')
   const p = (await deps.store.projects()).find(x => x.key === task.project)
   const t = p ? await deps.store.workflow(p.key) : null
-  return { task, plan: t ? taskPlan(t, task, p) : [] }
+  return { task, plan: t ? taskPlan(t, task, p) : [], project: p }
 }
 
 // logBy: the task log's author ('user', 'coordinator KEY').
@@ -90,7 +91,7 @@ export async function removeTask(deps: Pick<PmLaunchDeps, 'store'>, id: unknown,
 
 export async function resumeTask(deps: PmLaunchDeps, id: unknown, how: Resume, by: Stopper, logBy: string): Promise<Task> {
   const { store } = deps
-  const { task: loaded, plan } = await load(deps, id)
+  const { task: loaded, plan, project } = await load(deps, id)
   // Stopped on a login failure (no longer resumed by itself): Start again takes it up as a stopped task.
   const login = loginStopped(loaded) && !loaded.stopped ? loaded.recovery! : undefined
   const task = login ? { ...loaded, stopped: { by: 'the engine', why: interruptedWhy(login), at: login.at } } : loaded
@@ -99,7 +100,7 @@ export async function resumeTask(deps: PmLaunchDeps, id: unknown, how: Resume, b
   if (refused) throw new HerdrError('refused', refused)
   // Paused for room (park.ts): no longer once it goes on, whichever way.
   const room = task.parked?.room ? task.parked : undefined
-  const going = { ...task, stopped: undefined, waiting: undefined, waitKind: undefined, ...(room ? { parked: undefined } : {}) }
+  const going = { ...task, stopped: undefined, waiting: undefined, waitKind: undefined, held: undefined, startWait: undefined, ...(room ? { parked: undefined } : {}) }
   if (how === 'archive') return archiveGoing(deps, going, logBy, 'archived; its worktree goes, its branch stays')
   if (how === 'as-is') {
     const r = onEvent(plan, s, { kind: 'skip' }, Date.now())
@@ -109,13 +110,16 @@ export async function resumeTask(deps: PmLaunchDeps, id: unknown, how: Resume, b
   }
   // Continue: a new agent for the step, in the same worktree; a worker reads a handover note first.
   const runs = await store.runs()
+  const worker = taskWorker(runs, task), machine = worker?.machine ?? task.machine
   // The agent still on its login prompt ends first, as the engine's restart does (pmRecovery.ts).
   const stuck = login && runs.find(r => r.id === login.run && r.state !== 'ended')
   if (stuck) {
     if (stuck.terminal) await killTerminal(deps, stuck.terminal).catch(() => {})
     await store.saveRun({ ...stuck, state: 'ended', endedBy: 'exit' })
   }
-  const worker = taskWorker(runs, task)
+  const hold = machine === undefined ? undefined : await throttleOn(deps, project?.throttlePercent, machine)
+  // Kept stopped while queued: the engine's retry is this Continue.
+  if (hold) return queueStart(store, loaded, logBy, hold, { kind: 'continue' }, { stopped: task.stopped, recovery: undefined })
   const paused = room && !task.stopped ? { ...task, stopped: { by: 'the coordinator', why: `it paused the task to free room on ${room.room}: ${room.need}`, at: room.at } } : undefined
   const atWorker = plan[s.at]?.holder === 'worker' && !!worker
   // A stopped omp worker goes on in its conversation, unless the task's agent or model changed meanwhile (keptSession).
@@ -126,6 +130,8 @@ export async function resumeTask(deps: PmLaunchDeps, id: unknown, how: Resume, b
   // Paused, not stopped: still working, its worker started again (the same conversation when it can).
   if (paused) await store.saveTask(going)
   let started = await startTask(deps, task.id, { handover, by: logBy, ...(paused ? { revive: true as const } : {}), ...resume })
+  // Queued by the launch itself: it stays as it is until its retry.
+  if (started.state === 'todo' && started.held) return started
   if (paused && started.state !== 'working') started = await store.saveTask({ ...started, parked: room })
   // It could not start: now a failure of its own, no longer the stop.
   if (started.stopped) started = await store.saveTask({ ...started, stopped: undefined })
