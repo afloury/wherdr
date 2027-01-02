@@ -10,11 +10,11 @@ export type CoordinatorShow = 'all' | 'active' | 'working'
 // What the client sees live. status: its agent's pane state, none while stopped or offline;
 // working, waiting: its project's task counts (a workspace's: its members' too, the server's, read
 // every 30 s); chips: its live task agents that work or wait for the user (before the next counts).
-export interface ActivityState { status?: string, working?: number, waiting?: number, chips?: number }
+export interface ActivityState { status?: string, working?: number, waiting?: number, held?: number, chips?: number }
 
-// Active: its agent works or waits for the user (blocked), or a task of its project works or waits for the user.
+// Active: its agent works or waits for the user, or a task works, waits for the user or is on hold.
 export const coordinatorActive = (s: ActivityState) =>
-  s.status === 'working' || s.status === 'blocked' || !!s.working || !!s.waiting || !!s.chips
+  s.status === 'working' || s.status === 'blocked' || !!s.working || !!s.waiting || !!s.held || !!s.chips
 
 // running: the coordinator has its terminal (not stopped, not "not started").
 export const coordinatorShown = (show: CoordinatorShow, s: ActivityState & { running: boolean }) =>
@@ -24,4 +24,4 @@ export const coordinatorShown = (show: CoordinatorShow, s: ActivityState & { run
 // agents work or wait), or its workspace's coordinator running.
 export const memberShown = (show: CoordinatorShow, m: { key: string } & WorkCounts, live: { running: boolean, atWork: ReadonlySet<string> }) =>
   show === 'all' || (show === 'active' && live.running)
-  || coordinatorActive({ working: m.working, waiting: m.waiting.length, chips: live.atWork.has(m.key) ? 1 : 0 })
+  || coordinatorActive({ working: m.working, waiting: m.waiting.length, held: m.held, chips: live.atWork.has(m.key) ? 1 : 0 })

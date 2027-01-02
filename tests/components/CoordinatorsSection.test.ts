@@ -473,6 +473,26 @@ it("a project's row counts its tasks whatever its coordinator's state, 'n need y
   } finally { reviewOpen.value = false; reviewFilter.value = null; await router.replace('/') }
 })
 
+it('shows offline holds beside needs-you counts and keeps held-only projects and members under Working', async () => {
+  herdrState.value = { ok: true, workspaces: [], panes: [] }
+  const members = [
+    { key: 'PA', name: 'payroll-api', working: 0, waiting: [], held: 1 },
+    { key: 'WA', name: 'web-app', working: 1, waiting: ['WA-1'], held: 2 },
+  ]
+  views = [
+    view('CO', { work: { working: 0, waiting: [], held: 1 } }),
+    view('WS', { workspace: { members, working: 1, waiting: ['WA-1'], held: 4 } }),
+  ]
+  coordinatorsShow.value = 'working'
+  try {
+    w = await mountSuspended(CoordinatorsSection)
+    await vi.waitFor(() => expect(w!.findAll('[data-testid="workspace-counts"]').map(x => x.text())).toEqual(['1 on hold', '1 needs you · 4 on hold', '1 working']))
+    expect(w.findAll('[data-testid="workspace-waiting"]').map(x => x.text())).toEqual(['1 needs you'])
+    await w.find('[data-testid="workspace-members"]').trigger('click')
+    expect(w.findAll('[data-testid="workspace-member"] [data-testid="workspace-counts"]').map(x => x.text())).toEqual(['1 on hold', '1 working · 1 needs you · 2 on hold'])
+  } finally { coordinatorsShow.value = 'all' }
+})
+
 it("'n need you' drops when a task leaves Tasks to review, in the same update, before the coordinators read again (WHR-894)", async () => {
   herdrState.value = { ok: true, workspaces: [], panes: [pane('w:p1', 'host/t1')] }
   const task = (id: string, project: string): ToHandle => ({ id, shown: id, project, title: id, action: 'Approve', label: 'Approve' })

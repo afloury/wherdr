@@ -178,6 +178,8 @@ coordinator's state, stopped or not started too. *n need you* is a link: one tas
 several open *Tasks to review* filtered to the project. It reads the same live list as *Tasks to review*:
 a task you merge, approve or send back leaves both at once, and a new one waiting joins both at once. A parked task (it waits for another task, no
 agent works on it) never counts as *working* on a coordinator's, a workspace's or a member's row.
+Tasks waiting for an offline machine appear beside the other counts as *2 on hold*, for example.
+They don't count as *working* or *need you*, and don't change the coordinator's own state.
 
 A [workspace](workspaces.md)'s coordinator is its **workspace row**, in the same list (its
 members have none of their own): its key badge and name, its coordinator's state, then its

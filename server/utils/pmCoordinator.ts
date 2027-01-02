@@ -20,12 +20,14 @@ import { EXAMPLES } from '../../shared/pm/examples'
 import { AUTOPILOT_STARTED, UNCONFIRMED, DEFAULT_AUTOPILOT, LOOK_PER_DAY, USER_ONLY, addRefusal, bump, busyNext, busyQueue, keepsBusy, coordinatorStartRefusal, countFix, limitsLeft, pastLimit, lookAddRefusal, routinesOf, scheduledWake, tellRefusal, today, type Autopilot } from '../../shared/pm/autopilot'
 import { ackWakes, sinceYesterday } from '../../shared/pm/wakes'
 import { nextWakeAt } from '../../shared/pm/flow'
-import { incidentView, isOpen, type Incident } from '../../shared/pm/incident'
+import { incidentView, isOpen, recovering, type Incident } from '../../shared/pm/incident'
+import type { MachineInfo } from '../../shared/types'
+import type { Card } from '../../shared/pm/board'
 import { automationLine, proposalLine, proposeAutomation } from '../../shared/pm/automations'
 import type { Template } from '../../shared/pm/workflow'
-import { allowedMachines, machineNamed, taskMachine, type Project } from '../../shared/pm/project'
+import { allowedMachines, isPaused, machineNamed, taskMachine, type Project } from '../../shared/pm/project'
 import { projectOf, showIds, shownKey, shownTaskId, storedTaskId } from '../../shared/pm/projectKey'
-import { effortText, modelRefusal, reviewerPlan, workerPlan, taskPlan, trustKeys, waitOf, type Task } from '../../shared/pm/run'
+import { effortText, modelRefusal, reviewerPlan, workerPlan, taskPlan, trustKeys, waitOf, type Run, type Task } from '../../shared/pm/run'
 import { taskRun } from '../../shared/pm/attempts'
 import { HerdrError } from './herdr'
 import { firstTurnKind, noteTurn } from './coordinatorTurn'
@@ -50,7 +52,7 @@ import { noteBack } from './pmStall'
 import { reviveWorker } from './pmRelease'
 import { noteSession } from './pmSession'
 import { restartReview } from './pmWatchdog'
-import { handFix } from '../../shared/pm/release'
+import { handFix, MACHINE_OFFLINE } from '../../shared/pm/release'
 import { releaseIdleText } from '../../shared/pm/releaseIdle'
 import { CHAIN_WAIT, DONE_CMD, afterIds, mergeAfterIds } from '../../shared/pm/advance'
 import { checkTaskContext } from '../../shared/pm/context'
@@ -65,7 +67,7 @@ import { quotaByKey, reviewAccount, reviewQueueLines, runningReviews } from '../
 import { forgetMemory } from './pmMemory'
 import { projectEstimates } from './pmPeaks'
 import { goesTo, machineLines, paceOf, pilotOf, placeFor, slotsOf } from './pmPlace'
-import { STRATEGY_LABELS } from '../../shared/pm/placement'
+import { isRoomHold, STRATEGY_LABELS } from '../../shared/pm/placement'
 import { projectPace } from './pmPace'
 import { sameFilesText } from '../../shared/pm/files'
 import type { CoordinatorRecord, PmStore } from './pmStore'
@@ -812,15 +814,61 @@ function startsSince(projects: Project[], tasks: Task[], since: number) {
     .sort((a, b) => a.at - b.at)
 }
 
-// A project's tasks at work or waiting for the user, sent only when there are some.
-const workOf = (w: WorkCounts) => (w.working || w.waiting.length ? { work: w } : {})
+// A project's counts, sent only when there are some.
+const workOf = (w: WorkCounts) => (w.working || w.waiting.length || w.held ? { work: w } : {})
+
+type Connection = Pick<MachineInfo, 'key' | 'local' | 'status'> & Partial<Pick<MachineInfo, 'label'>>
+
+// Only the agent needed now matters: the card already knows the current holder;
+// work handed back to the worker overrides it. Never count a retained idle worker.
+function offlineHolds(machines: Connection[], projects: Project[], tasks: Task[], cards: Card[], runs: Run[]) {
+  const offline = new Set(machines.filter(m => !m.local && m.status === 'offline').map(m => m.key))
+  if (!offline.size) return
+  const project = new Map(projects.map(p => [p.key, p]))
+  const holders = new Map(cards.map(c => [c.id, c.holder]))
+  const live = new Map<string, Run[]>()
+  for (const r of runs) {
+    if (r.state === 'ended') continue
+    const list = live.get(r.task)
+    if (list) list.push(r)
+    else live.set(r.task, [r])
+  }
+  const held = new Set<string>()
+  for (const t of tasks) {
+    if (t.stopped || t.parked || t.step?.done || t.archived) continue
+    const p = project.get(t.project), r = t.recovery
+    if (!p) continue
+    if (r && (recovering(t) || (t.state === 'todo' && t.held && r.waits && r.run === t.run))) {
+      if (offline.has(r.machine)) held.add(t.id)
+      continue
+    }
+    if (t.state === 'waiting') continue
+    if (t.step?.agent?.waits === MACHINE_OFFLINE || t.held?.endsWith(' (offline)') || t.held?.endsWith(' (unreachable)')) {
+      // A wake's explicit --on is recorded in the placement reason, not machineWait.
+      const target = t.machineWait ?? t.machine ?? (t.run ? p.machine : machines.find(m => t.held === `Waits for ${m.label ?? m.key} (offline)`)?.key)
+      if (offline.has(target ?? p.machine)) held.add(t.id)
+    } else if (t.state === 'todo' && t.held && isRoomHold(t.held) && t.held.includes(': offline')) {
+      // An unpinned scheduled start lists every candidate. A machine short of
+      // room alongside an offline one is still a room wait, not an offline hold.
+      const eligible = allowedMachines(p).filter(m => !isPaused(p, m))
+      if (eligible.length && eligible.every(m => offline.has(m))) held.add(t.id)
+    } else if (t.state === 'working') {
+      const role = t.step?.agent ? 'worker' : holders.get(t.id)
+      if (role !== 'worker' && role !== 'reviewer') continue
+      const run = taskRun(live.get(t.id) ?? [], t, role)
+      if (run && offline.has(run.machine)) held.add(t.id)
+    }
+  }
+  return held
+}
 
 // Each project's coordinator: who answers, the agent of its kept conversation, its pending change.
-export async function coordinatorsView(store: PmStore): Promise<CoordinatorView[]> {
+export async function coordinatorsView(store: PmStore, machines: Connection[] = []): Promise<CoordinatorView[]> {
   if (!(await store.enabled())) return []
   const now = Date.now(), [tasks, runs] = [await store.tasks(), await store.runs()]
   const projects = await store.projects(), holds = await slotsOf(store, projects)
   const cards = await countedCards(store, tasks)
+  const onHold = offlineHolds(machines, projects, tasks, cards, runs)
   // The timeline's start: yesterday's local midnight.
   const since = sinceYesterday(now), wakes = await store.wakes(now - since)
   // The automation proposals, for the card in the conversation of the one that made them.
@@ -855,8 +903,8 @@ export async function coordinatorsView(store: PmStore): Promise<CoordinatorView[
       ...(c?.proposal ? { proposal: { diff: c.proposal.diff, at: c.proposal.at, changes, template: c.proposal.template, by: c.proposal.by ?? (p.key === MAIN ? 'main' : p.key), ...(c.proposal.said ? { said: c.proposal.said } : {}), ...(c.proposal.saidAt ? { saidAt: c.proposal.saidAt } : {}) } } : {}),
       ...('label' in p && p.label ? { label: p.label } : {}), ...('color' in p && p.color ? { color: p.color } : {}),
       ...(answersOf(c).length ? { answers: answersOf(c) } : {}),
-      ...('kind' in p && isWorkspace(p) ? { workspace: workspaceView(p, projects, tasks, cards) } : {}),
-      ...(p.key === MAIN || ('kind' in p && isWorkspace(p)) ? {} : workOf(workCounts(mine, cards))),
+      ...('kind' in p && isWorkspace(p) ? { workspace: workspaceView(p, projects, tasks, cards, onHold) } : {}),
+      ...(p.key === MAIN || ('kind' in p && isWorkspace(p)) ? {} : workOf(workCounts(mine, cards, onHold))),
       ...(autoProps.some(x => x.by === byOf(p.key)) ? { automationProposals: autoProps.filter(x => x.by === byOf(p.key)) } : {}),
     }
   }))

@@ -156,23 +156,33 @@ export interface CoordinatorView {
 // Tasks at work (stalled ones too), and the ids of those waiting for the user; needsPerson: those of them
 // that keep waiting while their agent works (needsPerson in board.ts), when any.
 // A parked task (park.ts) runs no agent: it is not working.
-export interface WorkCounts { working: number, waiting: string[], needsPerson?: string[] }
+// held: tasks waiting on an offline machine, counted separately and omitted when zero.
+export interface WorkCounts { working: number, waiting: string[], needsPerson?: string[], held?: number }
 export interface WorkspaceView extends WorkCounts { group?: string, members: ({ key: string, name: string, label?: string, color?: ProjectColor } & WorkCounts)[] }
 
 // Waiting: the cards the board's Tasks to review lists (waitsOnYou: snoozed and dismissed ones are not counted).
-// Working: tasks at work, not already counted as waiting.
-export const workCounts = (tasks: Task[], cards: Card[]): WorkCounts => {
-  const waits = new Set(cards.filter(c => waitsOnYou(c)).map(c => c.id))
-  const waiting = tasks.filter(t => waits.has(t.id)).map(t => t.id)
-  const person = new Set(cards.filter(c => waits.has(c.id) && needsPerson(c)).map(c => c.id)), urgent = waiting.filter(id => person.has(id))
-  return { working: tasks.filter(t => !t.parked && !waits.has(t.id) && ['working', 'stalled'].includes(taskStatus(t))).length, waiting, ...(urgent.length ? { needsPerson: urgent } : {}) }
+// A task waiting for the user takes precedence over an offline hold, then work.
+export const workCounts = (tasks: Task[], cards: Card[], onHold?: ReadonlySet<string>): WorkCounts => {
+  const waits = new Map<string, Card>()
+  for (const c of cards) if (waitsOnYou(c)) waits.set(c.id, c)
+  const waiting: string[] = [], urgent: string[] = []
+  let working = 0, held = 0
+  for (const t of tasks) {
+    const c = waits.get(t.id)
+    if (c) {
+      waiting.push(t.id)
+      if (needsPerson(c)) urgent.push(t.id)
+    } else if (onHold?.has(t.id)) held++
+    else if (!t.parked && ['working', 'stalled'].includes(taskStatus(t))) working++
+  }
+  return { working, waiting, ...(urgent.length ? { needsPerson: urgent } : {}), ...(held ? { held } : {}) }
 }
 
 // The counts as the client sees them: a waiting task whose agent works (`working`, from the live panes)
 // counts as working until it is idle again, unless it needs a person. Same rule as Tasks to review (waitsOnYou).
 export const liveCounts = (c: WorkCounts, working: (id: string) => boolean): WorkCounts => {
   const waiting = c.waiting.filter(id => !working(id) || !!c.needsPerson?.includes(id))
-  return { working: c.working + c.waiting.length - waiting.length, waiting }
+  return { working: c.working + c.waiting.length - waiting.length, waiting, ...(c.held ? { held: c.held } : {}) }
 }
 
 // The counts with their waiting tasks read from the live Tasks to review list (`handle`, GET /api/pm/handle,
@@ -180,17 +190,17 @@ export const liveCounts = (c: WorkCounts, working: (id: string) => boolean): Wor
 // changes "n need you" in the same update, not at the coordinators' next read.
 export const handleCounts = (c: WorkCounts | undefined, keys: string[], handle: Pick<ToHandle, 'id' | 'project' | 'needsPerson'>[]): WorkCounts => {
   const mine = handle.filter(x => keys.includes(x.project)), person = mine.filter(x => x.needsPerson).map(x => x.id)
-  return { working: c?.working ?? 0, waiting: mine.map(x => x.id), ...(person.length ? { needsPerson: person } : {}) }
+  return { working: c?.working ?? 0, waiting: mine.map(x => x.id), ...(person.length ? { needsPerson: person } : {}), ...(c?.held ? { held: c.held } : {}) }
 }
 
 // The sidebar's workspace row: its members (in the order they were added), each
 // with its own counts, and the total: theirs plus the workspace's own tasks (its features).
-export function workspaceView(ws: Pick<Project, 'key' | 'group'>, projects: Project[], tasks: Task[], cards: Card[]): WorkspaceView {
+export function workspaceView(ws: Pick<Project, 'key' | 'group'>, projects: Project[], tasks: Task[], cards: Card[], onHold?: ReadonlySet<string>): WorkspaceView {
   const members = projects.filter(p => p.workspace === ws.key)
   return {
     ...(ws.group ? { group: ws.group } : {}),
-    members: members.map(m => ({ key: m.key, name: m.name, ...(m.label ? { label: m.label } : {}), ...(m.color ? { color: m.color } : {}), ...workCounts(tasks.filter(t => t.project === m.key), cards) })),
-    ...workCounts(tasks.filter(t => t.project === ws.key || members.some(m => m.key === t.project)), cards),
+    members: members.map(m => ({ key: m.key, name: m.name, ...(m.label ? { label: m.label } : {}), ...(m.color ? { color: m.color } : {}), ...workCounts(tasks.filter(t => t.project === m.key), cards, onHold) })),
+    ...workCounts(tasks.filter(t => t.project === ws.key || members.some(m => m.key === t.project)), cards, onHold),
   }
 }
 
