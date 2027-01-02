@@ -290,8 +290,10 @@ OMP_API_KEY="$(secret-tool lookup service omp-api)" exec omp "$@"
 
 The **machine tabs** at the top of the list are **All**, then one tab per machine (the host, the
 machine wherdr runs on, shown by its host name with a **HOST** badge, and each core machine,
-online or offline) with its count: the total of its counters (its rows,
-Alfred and its coordinators). A machine's tab shows its full name when it fits (13 characters
+online or offline). By default each tab counts its agent rows, Alfred and its running coordinators.
+Turn off **Count coordinators** in Settings › Appearance › Home screen › Machine tabs to count
+only agent rows on **All**, groups and individual machines. This changes neither the list nor
+the top counters or project tabs. A machine's tab shows its full name when it fits (13 characters
 or fewer: `studio`, `mac-mini`); a longer name shows its initials instead, split on `-`, `_`, `.`
 and spaces, a number kept whole (`notebook-pro-alice`: **NPA**, `build-server-10`: **BS10**), the
 same on a phone and a computer. Its full name, then its state, show in a tooltip on hover or

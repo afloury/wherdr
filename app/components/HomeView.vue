@@ -21,7 +21,7 @@ import { listMode } from '~/utils/layoutMode'
 import { byProject, stateMachines } from '~/utils/homeGrouping'
 import { orderKeys } from '#shared/pm/coordinatorOrder'
 import { BAR_ALL, barMachineSelection, machineCodes } from '~/utils/machineBar'
-import { type CountGroup, countsTotal, projectFocusKeys, tabCounts, taskProject } from '~/utils/projectTabs'
+import { type CountGroup, countsTotal, projectFocusKeys, projectOnTab, tabCounts, taskProject } from '~/utils/projectTabs'
 import type { TabEntry } from '~/components/HomeTabRow.vue'
 import { individualAgentRows, individualAgentTitle, isIndividualAgentRow } from '~/utils/homeAgentRows'
 import { BOARD_PATH } from '~/utils/boardEntry'
@@ -109,7 +109,8 @@ watch([linkShown, socketWake, () => homeFromDevice.value && eventsOpen.value], (
   if (up && homeShown.value && !homeSectionsLoaded()) retryHomeLoad(wake === lastWake && linkFirstTry())
 })
 const homeSkeleton = useDelayedFlag(computed(() => !listShown.value && !homeLoadError.value && !(linkShown.value && !st.value.ok && !!st.value.error)))
-const counts = computed(() => tabCounts(...counted(projectFocus.value), machineBarSelection.value))
+const focusedRows = computed(() => counted(projectFocus.value))
+const counts = computed(() => tabCounts(...focusedRows.value, machineBarSelection.value))
 
 // Coming back: the last known state shows while the live one is awaited, with the
 // same "Connecting…" as the other views (ConnectingTag), once it lasts.
@@ -221,7 +222,7 @@ const groupByItems = computed(() => (Object.keys(GROUP_BY) as HomeGroupBy[]).map
 // Machine bar: "All", then each machine (a named session counts as its machine),
 // with its state and the number of agents the list counts.
 // A tab counts what it lists (the same helper as the counters): the rows of
-// the list, not the terminals, and its running coordinators.
+// the list, not the terminals, and by default its running coordinators.
 const countGroup = (g: RowGroup): CountGroup => (g === 'unknown' ? 'ready' : g)
 // A task agent's row belongs to its task's project (project tabs); any other row to none.
 const rowProject = (r: Row) => (isIndividualAgentRow(r) ? taskProject(taskAgentOf(r.lead)?.task) : undefined)
@@ -252,9 +253,12 @@ const barCodes = computed(() => machineCodes(machineBaseKeys.value.length
   : [{ id: soloMachine.value.key, name: soloMachine.value.label }]))
 // Machine tabs: with a project picked, they count its work and dim where it has none.
 const barEntries = computed<TabEntry[]>(() => machineBarShown.value.map((id) => {
-  const n = countsTotal(tabCounts(...counted(projectFocus.value), barMachineSelection(id, machineGroups.value)))
-  const none = !!projectFocus.value && id !== BAR_ALL && !n
+  const [rows, coordinators] = focusedRows.value
+  const selection = barMachineSelection(id, machineGroups.value)
+  const n = countsTotal(tabCounts(rows, machineBarCoordinators.value ? coordinators : [], selection))
   if (id === BAR_ALL) return { id, label: t('All'), status: null, title: undefined, n, group: false }
+  // A coordinator still occupies its tab even when it doesn't count toward the badge.
+  const none = !!projectFocus.value && !n && (machineBarCoordinators.value || !coordinators.some(c => projectOnTab(c.tabMachines, selection)))
   const group = machineGroups.value.find(g => g.id === id)
   if (group) return { id, label: group.name, status: null, title: group.name, n, group: true, none }
   // A single machine Herdr's state does not list: the one shown in the session row.
@@ -284,8 +288,8 @@ function pickProject(id: string) {
 }
 // The project picked has nothing on this machine tab: where it runs instead.
 const projectHere = (id: string) => [...projectFocus.value ?? []].some(k => projectTabPlaces.value.has(k) && projectOnBarItem(k, id))
-const focusEmpty = computed(() => !!projectFocus.value && machineBarPick.value !== BAR_ALL && !barEntries.value.find(b => b.id === machineBarPick.value)?.n && !projectHere(machineBarPick.value ?? BAR_ALL))
-const focusPlaces = computed(() => barEntries.value.filter(b => b.id !== BAR_ALL && !b.group && (b.n || projectHere(b.id))))
+const focusEmpty = computed(() => !!projectFocus.value && machineBarPick.value !== BAR_ALL && (barEntries.value.find(b => b.id === machineBarPick.value)?.none ?? true) && !projectHere(machineBarPick.value ?? BAR_ALL))
+const focusPlaces = computed(() => barEntries.value.filter(b => b.id !== BAR_ALL && !b.group && (!b.none || projectHere(b.id))))
 const focusMessage = computed(() => {
   const name = projectEntries.value.find(p => p.id === projectBarPick.value)?.label, tab = barEntries.value.find(b => b.id === machineBarPick.value)?.label
   return [tl(`${name} has nothing on ${tab}.`), focusPlaces.value.length ? tl(`It runs on ${focusPlaces.value.map(b => b.label).join(', ')}.`) : ''].filter(Boolean).join(' ')

@@ -12,7 +12,7 @@ export const SYNCED_SETTINGS = [
   // Appearance
   'theme', 'themeMode', 'customThemes',
   // Machine bar and groups
-  'machineBar', 'machineBarStyle', 'machineBarOrder', 'machineBarHidden', 'machineGroups',
+  'machineBar', 'machineBarStyle', 'machineBarCoordinators', 'machineBarOrder', 'machineBarHidden', 'machineGroups',
   // Project tabs above the coordinators (useProjectBar.ts); projectBarHidden:
   // the projects with no tab of their own (was coordinatorsHidden, see below)
   'projectBar', 'projectBarStyle', 'projectBarOrder', 'projectBarHidden', 'projectGroups',
