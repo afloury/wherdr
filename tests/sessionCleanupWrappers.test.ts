@@ -94,6 +94,50 @@ mv "${home}/side" "${home}/aside" && mv "${home}/old/side" "${home}/side"\n`
   expect(receipts()).toEqual([])
 })
 
+it.each([
+  ['on the same branch', 'mine', 'git worktree remove ../side'],
+  // With another checkout Git keeps its registrations folder; without, it makes a new one.
+  ['on another branch', 'other', 'git worktree add -qd ../kept && git worktree remove ../side'],
+  ['after moving it', 'other', 'git worktree move ../side ../aside'],
+  ['with all registrations moved aside', 'other', 'mv ../side ../aside && mv .git/worktrees .git/worktrees-old'],
+])('records nothing when another process replaces the checkout while a hook waits: %s', async (_, branch, clear) => {
+  run('git', 'branch', 'other')
+  run('mkfifo', join(home, 'ready'), join(home, 'go'))
+  fs.writeFileSync(join(repo, '.git/hooks/post-checkout'), `#!/bin/sh
+[ -n "$WHERDR_SESSION_OWNER" ] || exit 0
+echo > "${home}/ready"; read -r _ < "${home}/go"\n`, { mode: 0o700 })
+  const child = spawn('git', ['worktree', 'add', '-q', '-b', 'mine', '../side'], { cwd: repo, env })
+  const closed = once(child, 'close')
+  run('cat', join(home, 'ready'))
+  const outside = { ...env, WHERDR_SESSION_OWNER: '' }
+  execFileSync('sh', ['-ec', `${clear}\ngit worktree add -q ../side ${branch}`], { cwd: repo, env: outside })
+  fs.writeFileSync(join(home, 'go'), '\n')
+  expect(await closed).toEqual([0, null])
+  expect(receipts()).toEqual([])
+  expect(run('git', 'worktree', 'list')).toContain(`/side `)
+  expect(fs.readdirSync(join(root, 'owners', owner))).toEqual(['owner.json'])
+})
+
+it('records a checkout whose hook leaves it in place', () => {
+  fs.writeFileSync(join(repo, '.git/hooks/post-checkout'), '#!/bin/sh\necho installed > "$PWD/.installed"\n', { mode: 0o700 })
+  run('git', 'worktree', 'add', '-qd', '../side')
+  expect(receipts()).toEqual([expect.objectContaining({ path: join(home, 'side') })])
+})
+
+it('records elsewhere than on Linux only when no hook can run', () => {
+  const file = join(root, 'record.cjs')
+  fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace("process.platform === 'linux'", 'false'))
+  run('git', 'worktree', 'add', '-qd', '../plain')
+  expect(receipts()).toEqual([expect.objectContaining({ path: join(home, 'plain') })])
+  run('git', '-c', 'core.hooksPath=/elsewhere', 'worktree', 'add', '-qd', '../option')
+  run('git', 'config', 'core.hooksPath', '.husky')
+  run('git', 'worktree', 'add', '-qd', '../configured')
+  run('git', 'config', '--unset', 'core.hooksPath')
+  fs.writeFileSync(join(repo, '.git/hooks/post-checkout'), '#!/bin/sh\n', { mode: 0o700 })
+  run('git', 'worktree', 'add', '-qd', '../hook')
+  expect(receipts()).toHaveLength(1)
+})
+
 it.each(['tab\there', 'escape\u001b'])('does not record a folder name the journal cannot hold: %j', name => {
   run('git', 'worktree', 'add', '-qd', `../${name}`)
   expect(fs.existsSync(join(home, name))).toBe(true)
