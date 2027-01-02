@@ -30,7 +30,7 @@ export const SYNCED_SETTINGS = [
   // '1': a wake starts a stopped coordinator, which stops again after it (stopsWoken in shared/pm/autopilot.ts), read by the server
   'stopWokenCoordinators',
   // Conversation
-  'typewriterSpeed', 'encryptedText', 'defaultViewMode', 'copyOnSelect', 'conversationNotices',
+  'typewriterSpeed', 'encryptedText', 'defaultViewMode', 'copyOnSelect', 'conversationNotices', 'conversationToolActions',
   // Board
   'boardGrouping', 'boardDone', 'boardFolds', 'boardProject',
   // Notes panel: its filter (shared/notes.ts)

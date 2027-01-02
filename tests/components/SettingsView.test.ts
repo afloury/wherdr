@@ -277,11 +277,7 @@ it('Wide computer: Settings open beside the conversation, on the linked section,
   } finally { w.unmount() }
 })
 
-it('Conversation Display: Notices starts on Compacted and syncs Expanded', async () => {
-  desk.value = true
-  const key = 'conversationNotices'
-  const saved = localStorage.getItem(key)
-  settingsSync.receive({ [key]: null })
+function captureSettings() {
   const posts: { settings: SettingsPatch }[] = []
   const unregister = registerEndpoint('/api/settings', {
     method: 'POST',
@@ -290,6 +286,15 @@ it('Conversation Display: Notices starts on Compacted and syncs Expanded', async
       return { settings: cleanSettings(Object.fromEntries(SYNCED_SETTINGS.map(k => [k, localStorage.getItem(k)]))) }
     },
   })
+  return { posts, unregister }
+}
+
+it('Conversation Display: Notices starts on Compacted and syncs Expanded', async () => {
+  desk.value = true
+  const key = 'conversationNotices'
+  const saved = localStorage.getItem(key)
+  settingsSync.receive({ [key]: null })
+  const { posts, unregister } = captureSettings()
   const w = await mountSuspended(SettingsView, { route: '/settings?section=conversation&tab=display', global })
   try {
     const group = w.get('#conversation-panel-display').findAll('.settings-group').find(g => g.get('h3').text() === 'Notices')!
@@ -301,6 +306,39 @@ it('Conversation Display: Notices starts on Compacted and syncs Expanded', async
     expect(await settingsSync.flush()).toBe(true)
     // Earlier tests of this file may have settings of their own still to send.
     expect(posts.pop()!.settings).toMatchObject({ [key]: 'expanded' })
+  } finally {
+    w.unmount()
+    settingsSync.receive({ [key]: saved })
+    unregister()
+  }
+})
+
+it('Conversation Display: Tool actions previews Full by default and syncs both ways', async () => {
+  desk.value = true
+  const key = 'conversationToolActions'
+  const saved = localStorage.getItem(key)
+  settingsSync.receive({ [key]: null })
+  const { posts, unregister } = captureSettings()
+  const w = await mountSuspended(SettingsView, { route: '/settings?section=conversation&tab=display', global })
+  try {
+    const group = w.get('#conversation-panel-display .hw-seg[aria-label="Tool actions"]')
+    const selected = () => group.get('[aria-pressed="true"]').text()
+    expect(group.findAll('[data-value]').map(o => o.text())).toEqual(['Full', 'Compact', 'None'])
+    expect(selected()).toBe('Full')
+    await w.get('[data-testid="settings-preview-toggle"]').trigger('click')
+    const preview = w.get('.typing-preview')
+    expect(preview.findAll('.omp-tool')).toHaveLength(3)
+    await group.get('[data-value="compact"]').trigger('click')
+    expect(selected()).toBe('Compact')
+    expect(preview.findAll('.compact-tool')).toHaveLength(3)
+    expect(preview.get('.compact-tool').text()).toContain('src/cache.ts')
+    expect(await settingsSync.flush()).toBe(true)
+    expect(posts.pop()!.settings).toMatchObject({ [key]: 'compact' })
+    settingsSync.receive({ [key]: 'none' })
+    await nextTick()
+    expect(selected()).toBe('None')
+    expect(preview.find('.tools').exists()).toBe(false)
+    expect(preview.find('.typing-sample').exists()).toBe(true)
   } finally {
     w.unmount()
     settingsSync.receive({ [key]: saved })

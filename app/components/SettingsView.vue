@@ -204,6 +204,12 @@ const noticeItems = [
   { label: t('Compacted'), description: t('One line per notice. Click or tap the line to read the rest.'), value: 'compact' },
   { label: t('Expanded'), description: t('Show each notice in full.'), value: 'expanded' },
 ]
+const toolActions = conversationToolActions
+const toolActionItems = [
+  { label: t('Full'), description: t('Show tool actions with their details.'), value: 'full' },
+  { label: t('Compact'), description: t('Show one line per tool action.'), value: 'compact' },
+  { label: t('None'), description: t('Hide routine tool actions. Questions, permission requests and errors stay visible.'), value: 'none' },
+]
 const quotaMode = quotaDisplay
 const quotaItems = computed(() => [
   { label: t('Remaining'), description: t('What is left in each window, like Codex.'), value: 'left' },
@@ -527,6 +533,11 @@ onMounted(() => {
               <h3>{{ t('Notices') }}</h3>
               <SettingsChoice v-model="notices" :items="noticeItems" :label="t('Notices')" />
               <p class="muted settings-hint">{{ t('Notes the agent shows outside its replies: PR monitor reports, agent messages, processes. Follows you on every device.') }}</p>
+            </div>
+            <div class="settings-group">
+              <h3>{{ t('Tool actions') }}</h3>
+              <SettingsChoice v-model="toolActions" :items="toolActionItems" :label="t('Tool actions')" />
+              <p class="muted settings-hint">{{ t('Follows you on every device.') }}</p>
             </div>
             <div data-ui-target="conversation.typewriter" class="settings-group settings-typing">
               <h3>{{ t('Typewriter') }}</h3>
