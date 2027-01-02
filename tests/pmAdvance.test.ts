@@ -280,7 +280,7 @@ describe('chained tasks', () => {
 })
 
 describe('advanceTick (store and a fake herdr-core)', () => {
-  async function rewrittenReport(before: string, current: string, onRead?: (store: ReturnType<typeof createPmStore>, report: string) => Promise<unknown>) {
+  async function rewrittenReport(before: string, current: string, onRead?: (store: ReturnType<typeof createPmStore>, report: string, bin: string) => Promise<unknown>) {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pm-advance-'))
     onTestFinished(() => fs.rm(dir, { recursive: true, force: true }))
     // The test temp folder can itself be inside a dirty checkout.
@@ -306,7 +306,7 @@ describe('advanceTick (store and a fake herdr-core)', () => {
       if (args.some(a => Buffer.byteLength(a) >= 128 * 1024)) throw new Error('Argument list too long')
       const r = spawnSync(cmd!, args, { cwd: dir, env: { ...process.env, PATH: `${bin}:${process.env.PATH}` }, input: typeof p.input === 'string' ? Buffer.from(p.input, 'base64') : undefined })
       if (r.error) throw r.error
-      if (args.includes(SIGNAL_READ_SCRIPT)) { await onRead?.(store, report); onRead = undefined }
+      if (args.includes(SIGNAL_READ_SCRIPT)) { await onRead?.(store, report, bin); onRead = undefined }
       return { code: r.status, stdout: r.stdout.toString('base64'), stderr: r.stderr.toString('base64') }
     }
     const tick = async () => {
@@ -327,18 +327,18 @@ describe('advanceTick (store and a fake herdr-core)', () => {
 
   it('keeps done and logs a failed report restoration once until the write succeeds', async () => {
     const { tick, labels, report, bin, dir } = await rewrittenReport('First round', 'Second round')
-    // As GNU mv says it: with the temporary file's random name.
-    await fs.writeFile(path.join(bin, 'mv'), `#!/bin/sh\necho "mv: cannot move '$2' to '$3': No space left on device" >&2\nexit 1\n`, { mode: 0o755 })
+    // As GNU ln says it: with the temporary file's random name.
+    await fs.writeFile(path.join(bin, 'ln'), `#!/bin/sh\necho "ln: failed to create hard link '$2' => '$1': No space left on device" >&2\nexit 1\n`, { mode: 0o755 })
     await tick()
     const pending = await tick()
     expect(labels['wherdr.report']).toBe('done')
     expect(pending.state).toBe('working')
     expect(pending.log?.filter(l => l.text.includes('No space left on device'))).toHaveLength(1)
-    expect(pending.log!.at(-1)!.text).toContain(`cannot move '${report}' to '${report}'`)
+    expect(pending.log!.at(-1)!.text).toContain(`create hard link '${report}' => '${report}'`)
     expect(await fs.readFile(report, 'utf8')).toBe('Second round')
     expect(await fs.readFile(path.join(dir, 'report.before.md'), 'utf8')).toBe('First round')
     expect((await fs.readdir(dir)).filter(f => f.startsWith('report.md.'))).toEqual([])
-    await fs.rm(path.join(bin, 'mv'))
+    await fs.rm(path.join(bin, 'ln'))
     const finished = await tick()
     expect(finished.step!.done, finished.log?.at(-1)?.text).toBe(true)
     expect(labels['wherdr.report']).toBe('')
@@ -348,6 +348,16 @@ describe('advanceTick (store and a fake herdr-core)', () => {
   it.each([
     ['the task changed', 'Second round', async (store: ReturnType<typeof createPmStore>) => store.updateTask('CO-1', t => ({ ...t, step: { ...t.step!, rounds: { review: 1 } } }))],
     ['the worker wrote its report again', 'Second round, edited', async (_: unknown, report: string) => fs.writeFile(report, 'Second round, edited')],
+    // An editor's save (a new file renamed over the report) inside the replacement script.
+    ['the worker saved its report during the checksum', 'Second round, edited', async (_: unknown, report: string, bin: string) => fs.writeFile(path.join(bin, 'cksum'), `#!/bin/sh
+out=$(/usr/bin/cksum)
+if [ "$out" = "$(/usr/bin/cksum < '${report}')" ]; then rm -f "$0"; printf 'Second round, edited' > '${report}-save'; mv -f '${report}-save' '${report}'; fi
+echo "$out"
+`, { mode: 0o755 })],
+    ['the worker saved its report just before the new one took its place', 'Second round, edited', async (_: unknown, report: string, bin: string) => fs.writeFile(path.join(bin, 'ln'), `#!/bin/sh
+rm -f "$0"; printf 'Second round, edited' > '${report}-save'; mv -f '${report}-save' '${report}'
+exec /bin/ln "$@"
+`, { mode: 0o755 })],
   ])('logs nothing when %s while its signal was read, and finishes at the next pass', async (_, current, onRead) => {
     const { tick, labels, report } = await rewrittenReport('First round', 'Second round', onRead)
     const pending = await tick()
@@ -356,6 +366,27 @@ describe('advanceTick (store and a fake herdr-core)', () => {
     expect((pending.log ?? []).filter(l => l.text.includes('hit an error'))).toEqual([])
     expect((await tick()).step!.done).toBe(true)
     expect(await fs.readFile(report, 'utf8')).toBe(`First round\n\n${current}\n`)
+    await expect(fs.access(`${report}.old`)).rejects.toThrow()
+  })
+
+  it('logs a report whose checksum cannot be read, in the replacement then in the read, once each, and keeps it', async () => {
+    const { tick, labels, report, bin } = await rewrittenReport('First round', 'Second round', async (_, _report, bin) =>
+      fs.writeFile(path.join(bin, 'cksum'), '#!/bin/sh\n[ "$(cat)" != "Second round" ] || { echo "cksum: Input/output error" >&2; exit 1; }\n', { mode: 0o755 }))
+    const errors = (t: Awaited<ReturnType<typeof tick>>) => (t.log ?? []).map(l => l.text).filter(l => l.includes('hit an error'))
+    expect(errors(await tick())).toEqual([expect.stringContaining('Input/output error')])
+    await tick()
+    expect(errors(await tick())).toEqual([expect.stringContaining('Input/output error'), expect.stringContaining('the report could not be read')])
+    expect(labels['wherdr.report']).toBe('done')
+    expect(await fs.readFile(report, 'utf8')).toBe('Second round')
+    await fs.rm(path.join(bin, 'cksum'))
+    expect((await tick()).step!.done).toBe(true)
+  })
+
+  it('takes back a report left aside by a replacement cut short', async () => {
+    const { tick, report } = await rewrittenReport('First round', 'Second round')
+    await fs.rename(report, `${report}.old`)
+    expect((await tick()).step!.done).toBe(true)
+    expect(await fs.readFile(report, 'utf8')).toBe('First round\n\nSecond round\n')
   })
 
   it('a task stopped at its review, started again, gets its reviewer again, never a new worker', async () => {

@@ -51,10 +51,12 @@ import { blockedOn } from './pmPark'
 import { movingNow } from '../../shared/pm/move'
 
 // The task's commit, its diff size since the branch started, the worker's note, the verdict file,
-// its branch, then its own commits (no merges) and files per line count since its fork from the base ($5), the report file before this round, the uncommitted changes, then the report file's checksum (taken before its content: an edit in between shows).
+// its branch, then its own commits (no merges) and files per line count since its fork from the base ($5), the report file before this round, the uncommitted changes, then the report file's checksum (taken before its content: an edit in between shows; failed: it could not be read).
+// A report left aside by a replacement cut short (REPORT_WRITE_SCRIPT) is put back first.
 // $7 is the separator, drawn at random for each read (newSeparator): no file's content can contain it.
 export const SIGNAL_READ_SCRIPT = `wt=$1 b=$2 base=$5 sep=$7
-sum=$(cksum 2>/dev/null < "$3")
+[ -e "$3" ] || [ ! -e "$3.old" ] || mv -n "$3.old" "$3"
+sum=; [ ! -e "$3" ] || sum=$(cksum 2>/dev/null < "$3") || sum=failed
 git -C "$wt" rev-parse -q --verify HEAD; echo "$sep"
 s=$(git -C "$wt" config "branch.$b.wherdrstart")
 git -C "$wt" diff --numstat \${s:+"$s"} HEAD 2>/dev/null | awk '{n+=$1+$2} END {print n+0}'; echo "$sep"
@@ -70,11 +72,24 @@ cat "$6" 2>/dev/null; echo; echo "$sep"
 git -C "$wt" status --porcelain --untracked-files=no 2>/dev/null; echo "$sep"
 echo "$sum"`
 // The report file ($1) replaced by stdin, whole or not at all; exit 75: it is no longer the one read (its checksum, $2).
-const REPORT_WRITE_SCRIPT = `tmp=$(mktemp "$1.XXXXXX") || exit 1
-trap 'rm -f "$tmp"' EXIT
-cat > "$tmp" || exit 1
-[ "$(cksum 2>/dev/null < "$1")" = "$2" ] || exit 75
-mv -f "$tmp" "$1"`
+// A check before a plain mv would lose a save made between the two: the report is moved aside ($1.old), the new one linked
+// in its place (ln never overwrites a save made meanwhile), then the one set aside is checked, and put back when it had changed.
+const REPORT_WRITE_SCRIPT = `[ "$2" != failed ] || { echo "the report could not be read" >&2; exit 1; }
+old=$1.old
+tmp=$(mktemp "$1.XXXXXX") || exit 1
+trap 'rm -f "$tmp"; [ -e "$1" ] || [ ! -e "$old" ] || mv -n "$old" "$1"' EXIT
+sum() { [ ! -e "$1" ] || cksum < "$1"; }
+cat > "$tmp" && new=$(sum "$tmp") && now=$(sum "$1") && rm -f "$old" || exit 1
+[ "$now" = "$2" ] || exit 75
+[ -z "$2" ] || mv -f "$1" "$old" || exit 1
+ln "$tmp" "$1" || { [ -e "$1" ] || exit 1; rm -f "$old"; exit 75; }
+code=75
+now=$(sum "$old") || code=1
+if [ $code = 1 ] || [ "$now" != "$2" ]; then
+  [ "$(sum "$1")" != "$new" ] || mv -f "$old" "$1"
+  exit $code
+fi
+rm -f "$old"`
 // Not an error: what was read changed meanwhile, the signal stays for the next pass.
 class NextPass extends Error {}
 // The commits the worker's branch has over its base ($3): its worktree's HEAD, the task's branch ($2) and the one a report would follow ($4),
