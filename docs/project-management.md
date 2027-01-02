@@ -300,6 +300,12 @@ nothing can be changed (a blank form saved would wipe every field).
   *Never*. A done task stays in the Done column that long, then the engine
   archives it (see [Archived tasks](#archived-tasks)). A shorter delay archives
   at once the done tasks it now covers.
+- **Remove rebuildable folders after**: *Off* by default, or 1, 3, 7, 14 or 30
+  days. For a finished task whose worktree is kept, remove only ignored folders
+  from *Folders to share* (`node_modules` by default), not the worktree or
+  its changes. Only tasks that finish after you turn this on or shorten the
+  delay are eligible. Only you can change it, separately for each repository
+  project, including workspace members (see [A done task's worktree](#a-done-tasks-worktree)).
 - **Release idle agents after**: 10 minutes by default, or a time from 1 minute
   to 7 days (the list offers 5 minutes to 24 hours), or *Never*. A task waiting for you or in the merge queue ends its
   idle agents after this time to free memory, never less than 30 minutes after
@@ -2852,6 +2858,20 @@ commits neither pushed nor merged is never deleted, and the log counts them:
 neither pushed nor merged*. A branch another worktree uses stays as well
 (*removed its worktree (612 MB freed); its branch task/WHR-9 stays, in use in*
 that folder).
+
+When **Remove rebuildable folders after** is on, a kept worktree can free
+space without losing its work. After the delay, the sweep can remove the
+folders named in *Folders to share* only if git ignores all of them and nothing
+is using the worktree or its branch. It leaves folders with tracked files,
+another git repository, links in their path or overlapping mounts alone. A process the system does not let wherdr
+inspect does not hold the folders back. The task's log records what was kept
+and why, or what was removed with an estimate of its size when available. The
+worktree, branch, and other files stay. A later start runs the usual worktree
+setup to restore the missing folders. When a removal was cut short, that start
+deletes what is left of the folder, under the same conditions, and restores it
+whole. When the conditions keep the rest, the setup command does not run over it
+and the worker is told why the folder is not ready. A task finished before
+wherdr recorded when tasks end is never cleaned this way.
 
 ### Processes an agent leaves behind
 
