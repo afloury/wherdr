@@ -48,7 +48,8 @@ export async function noteStall(deps: PmLaunchDeps, task: Task, plan: PlannedSte
   const write = (change: Partial<Task>, text?: string) => writeTurn(store, task, x => (stallFacts(x) === stallFacts(task) ? { ...x, ...change } : null), text)
   const s = stallOf(task, plan, now)
   if (!s) return task.stall ? write({ stall: undefined }, `stall over: ${task.stall.reason}`) : task
-  const moves = stallMoves(task, s, now)
+  // Its agent has no model and is being ended (watchdog.ts): nothing is sent to it, nor started beside it.
+  const moves = { ...stallMoves(task, s, now), ...(agentOf(task, plan, runs, s)?.ending ? { nudge: false, restart: false } : {}) }
   const tests = async (st: Stall) => st.cause.startsWith('red:') ? failingTests((await sh(SCRIPT.failedLog, [worktree, st.cause.slice(4)]).catch(() => null))?.out ?? '') : []
   const seen = task.stalls?.[s.cause] ?? { since: s.since }
   // Noted before anything is sent: one nudge and one hand-over per cause, whatever fails.

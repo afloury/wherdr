@@ -54,6 +54,7 @@ export interface Task {
   queueOut?: string // why it stepped out of the queue's line (a conflict, its checks, its agent's work)
   order?: number // its place on the board, set by the coordinator's `task order` (boardOrder.ts): lower first
   idle?: number // since when the agent holding its step sits idle, its report still due (blocked.ts)
+  noModel?: { role: 'worker' | 'reviewer', run: string, at?: number, said: string, told?: true } // its agent of that role (that run) had no model, at that step: being started again once, or (told) handed to the user (watchdog.ts)
   stall?: { cause: string, reason: string, since: number } // its stall as the engine last saw it (blocked.ts)
   stalls?: Record<string, { since: number, nudged?: number, restarted?: number, handled?: number, back?: number }> // each cause seen: when it began, its one nudge, restart and hand-over, when its agent went back to work
   selfFix?: { step: string, block: string, tried: string[], at: number, woke?: number } // the engine's tries on a block in this step (selfFix.ts)
@@ -186,6 +187,9 @@ export interface Run {
   idleLimit?: ReleaseIdle // the limit it was released at (release.ts); absent: the default 10 minutes
   peakMb?: number // the most its worktree's processes took, sampled each tick (peaks.ts)
   session?: string // its conversation, which a resume takes up again: Claude's, Gemini's, Qwen's and Copilot's id, pinned at launch; omp's session file on its machine, once known (pmSession.ts); Codex's and OpenCode's id, once found
+  asked?: string // what this start was to do first (reviveWorker's message): said again if no model read it (watchdog.ts)
+  noModel?: true // it started, but had no model to answer it: ended by the watchdog
+  ending?: true // its kill was sent (it had no model, or its task was stopped as it started): until its end is confirmed, no other agent starts for it (watchdog.ts)
   gone?: true // it never started, or was seen ended: no terminal of it is looked for any more
   context?: ContextFolder[] // the read-only context folders it was given (context.ts): cleanup keeps them while its task is not done
 }

@@ -2949,6 +2949,18 @@ at rest above its prompt, counts: a working agent, or one whose screen shows
 that wording in a diff, code or a test, is never flagged. Should one still be false (the agent had done its work),
 **Continue with the same model** (task sheet, Tasks to review) lets the task go
 on where it stands, and if its agent had reported done, the next step runs.
+An omp agent that has no usable model at all (its model role missing from omp's
+settings, or no login) shows *No model selected* or *No API key found* and
+never reads its first message. Three minutes after its start, wherdr ends it and
+starts it again once, with what it had been told. When that one has no model
+either, or cannot start, the task goes to *Your turn* with *Agent started but no
+model answered*, and its coordinator is woken once (its autopilot on). A model
+that is only slow to answer, a task still queued and a permission request are
+not concerned. While wherdr cannot confirm that such an agent ended (its
+terminal could not be closed, or its machine does not answer), no other agent
+starts in its place: the task's log says so, and **Continue** is refused with
+*Could not confirm that this task's worker ended* until its terminal is closed
+or its machine answers.
 
 When wherdr hands the worker work of its own (a catch-up with the base branch,
 a CI fix), the task leaves *Your turn* and its card says *the agent is

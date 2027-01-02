@@ -127,8 +127,8 @@ export async function resumeTask(deps: PmLaunchDeps, id: unknown, how: Resume, b
   if (paused) await store.saveTask(going)
   let started = await startTask(deps, task.id, { handover, by: logBy, ...(paused ? { revive: true as const } : {}), ...resume })
   if (paused && started.state !== 'working') started = await store.saveTask({ ...started, parked: room })
-  // It could not start: now a failure of its own, no longer the stop.
-  if (started.stopped) started = await store.saveTask({ ...started, stopped: undefined })
+  // It could not start: now a failure of its own, no longer the stop. A new stop meanwhile stays.
+  if (started.stopped && started.stopped.at === loaded.stopped?.at) started = await store.saveTask({ ...started, stopped: undefined })
   return store.logTask(started, logBy, started.state === 'working' ? `${plan[s.at]?.id ?? 'step'}: continued${lostNote(kept.lost)}` : `could not continue: ${started.waiting ?? ''}`)
 }
 

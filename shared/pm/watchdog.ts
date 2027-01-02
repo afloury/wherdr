@@ -1,7 +1,8 @@
 // A task under way whose current step's holder has no running agent (released,
 // ended on its own, lost in a restart): once that lasts AGENTLESS_MS, the
 // engine starts it again (server/utils/pmWatchdog.ts). A try that fails is
-// said on the status line; at the second, the coordinator is woken once. Pure.
+// said on the status line; at the second, the coordinator is woken once. An agent
+// that runs but had no model to answer its first message counts as a failed start. Pure.
 import type { Task } from './run'
 import { durationMs, type PlannedStep } from './steps'
 import { waitsForUser, waitsInQueue } from './release'
@@ -14,6 +15,28 @@ export const AGENTLESS_WHY = 'its agent was no longer running while the task was
 // The first message instead, when its conversation is taken up again (an omp worker's).
 export const agentlessText = (instructions: string) =>
   `Your agent was no longer running while your task was under way, so the engine started it again. Check git status and continue where you left off; your instructions are in ${instructions}.`
+
+// An agent this long after its start is looked at once: did a model take its first message?
+export const NO_MODEL_MS = 3 * 60_000
+export const NO_MODEL = 'Agent started but no model answered'
+// Why a worker started again for it was stopped (its handover note).
+export const NO_MODEL_WHY = 'it started without a usable model, so nothing it was told was read'
+// omp without a usable model (no such role, or no login for it) shows its error just above
+// its status line, and a message still unsent in the composer, the last one on the screen:
+// that message (a continuation line is indented). Not enough alone, a reply may quote the
+// error above a draft: the model field of its status line, just above the composer, must say it
+// has none (only icons stand before that field: a folder or a branch of that name is not it);
+// without a login that line names one, but no turn is counted below the error.
+export function noModelComposer(screen: string): string | undefined {
+  const [, error, between, text] = /^\s*Error: No (model selected|API key found for \S+)\.[^\n]*\n((?:[^\n]*\n){1,14}?)\s*╰─ (?=\S)(?![^]*╰─)([^]*)/m.exec(screen) ?? []
+  if (!text || (error === 'model selected' ? !/^(?:\s*[^\sA-Za-z0-9](?=\s))*\s*no-model(?!\S)/u.test(between!.trimEnd().split('\n').at(-1)!) : /\bthis turn\b/.test(between!))) return
+  return /^[^\n]*(?:\n(?:[^\S\n]{2,}\S[^\n]*|[^\S\n]*(?=\n|$)))*/.exec(text)![0].trimEnd()
+}
+// Is that the message its agent was started with? A long one shows only its last lines.
+export function unsentLaunch(composer: string, message: string) {
+  const bare = (s: string) => s.replace(/\s+/g, ''), seen = bare(composer), all = bare(message)
+  return !!seen && (seen === all || (composer.split('\n').length > 3 && all.endsWith(seen)))
+}
 
 // The role whose agent the task needs now: working, its step under way and held
 // by an agent, nothing asked of the user, no engine action or handed work

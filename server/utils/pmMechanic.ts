@@ -386,7 +386,7 @@ async function workerNow(deps: PmLaunchDeps, run: Run): Promise<WorkerNow | unde
 // coordinator is woken once (none: it is the user's).
 async function noteHandedWork(deps: PmLaunchDeps, task: Task, plan: PlannedStep[], run: Run, now: number): Promise<Task | null> {
   const s = task.step
-  if (!s?.agent || task.state !== 'working' || s.done) return task
+  if (!s?.agent || task.state !== 'working' || s.done || run.ending) return task
   const todo = handedWatch(plan, s, await workerNow(deps, run))
   if (!todo) return task
   if ('back' in todo) return writeTurn(deps.store, task, x => ({ ...x, step: agentWaits(s, undefined) }), `${s.agent.kind}: the worker is back on it`)

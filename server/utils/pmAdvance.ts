@@ -21,7 +21,7 @@ import { reviewAccount, reviewCap, reviewTurn, reviewerOut, runningReviews } fro
 import { policyIn, readPolicies } from './pacingPolicies'
 import { showIds } from '../../shared/pm/projectKey'
 import { PATH_SETUP, launchFailure, runTerminal } from './coreCreate'
-import { WRITE_SCRIPT, contextFolders, exec, linkSkills, oneStart, prepareGemini, prepareTmp, runOn, saveSession, startTask, unconfirmed, workspaceFiles, type PmLaunchDeps } from './pmLaunch'
+import { WRITE_SCRIPT, contextFolders, endStopped, exec, linkSkills, noteStart, oneStart, prepareGemini, prepareTmp, runOn, saveSession, startTask, unconfirmed, workspaceFiles, type PmLaunchDeps } from './pmLaunch'
 import { handoverText } from '../../shared/pm/stop'
 import { holdSwitch } from './pmSwitch'
 import { bindOpencodeTerminal, newOpencodeAccess, trackOpencodeSession } from './opencodeApi'
@@ -137,8 +137,9 @@ async function readLimits(deps: PmLaunchDeps, alive: (r?: Run) => LabelledTermin
   return hit
 }
 
-const waitFor = async (deps: PmLaunchDeps, id: string, reason: string) =>
-  deps.store.logTask({ ...(await deps.store.task(id))!, state: 'waiting', waiting: reason, waitKind: undefined }, 'engine', reason)
+// Stopped meanwhile: the stop stays.
+const waitFor = (deps: PmLaunchDeps, id: string, reason: string) =>
+  deps.store.updateTask(id, t => (t.stopped ? null : { ...t, state: 'waiting', waiting: reason, waitKind: undefined }), { by: 'engine', text: reason })
 
 export async function advanceTick(deps: PmLaunchDeps, now = Date.now()) {
   const { store } = deps
@@ -151,7 +152,7 @@ export async function advanceTick(deps: PmLaunchDeps, now = Date.now()) {
   await endDuplicates(deps, terminals).catch(() => {})
   await foundAgain(deps, terminals, now).catch(() => {})
   // An agent killed, crashed or gone with its machine while wherdr runs: an incident (an agent that exited with 0 ended on its own).
-  const lost = (await store.runs()).filter(r => r.terminal && r.state !== 'ended' && !alive(r) && terminals.find(x => x.address === r.terminal)?.exit_code !== 0)
+  const lost = (await store.runs()).filter(r => r.terminal && r.state !== 'ended' && !r.ending && !alive(r) && terminals.find(x => x.address === r.terminal)?.exit_code !== 0)
   // A terminal not listed but the agent still there (WHR-863): no incident, its agent left alone this tick.
   const held = lost.length ? await heldRuns(deps, lost, list).catch(() => new Set(lost.map(r => r.id))) : new Set<string>()
   // One the list missed may have exited with 0 (heldRuns adds it).
@@ -276,7 +277,7 @@ async function endDuplicates(deps: PmLaunchDeps, terminals: LabelledTerminal[]) 
 // One that exited with 0 ended on its own (exit), as an incident counts it; one line each in the task's log, as endDuplicates.
 async function endGoneBeside({ store }: PmLaunchDeps, terminals: CoreList['terminals'], alive: (r?: Run) => LabelledTerminal | undefined, held: Set<string>) {
   const live = (await store.runs()).filter(r => r.state !== 'ended')
-  for (const r of live.filter(r => r.terminal && !alive(r) && !held.has(r.id))) {
+  for (const r of live.filter(r => r.terminal && !r.ending && !alive(r) && !held.has(r.id))) {
     const task = await store.task(r.task), keep = task && taskRun(live, task, r.role)
     if (!task || !keep || keep === r) continue
     const exited = terminals.find(x => x.address === r.terminal)?.exit_code === 0
@@ -335,6 +336,8 @@ async function advance(deps: PmLaunchDeps, id: string, alive: (r?: Run) => Label
   const worker = taskWorker(runs, task)
   // Its agent held this tick (terminal not listed, the agent still there): neither told, ended nor started again.
   if (held.has((due.holder === 'reviewer' ? rv : worker)?.id ?? '')) return
+  // Its agent has no model and is being ended: the watchdog goes on once that is confirmed.
+  if ((due.holder === 'reviewer' ? rv : worker)?.ending) return
   const told = { ...s, told: s.since }
   if (due.holder === 'reviewer') return oneStart(id, 'reviewer', () => reviewer(deps, c, due.text, alive(rv) && rv)).catch(busy)
   // The report file is kept, a copy of it too, before the worker is told or revived:
@@ -421,7 +424,7 @@ async function reviewer(deps: PmLaunchDeps, { task, p, t, on }: Ctx, text: strin
   if (live && worker && 'program' in main && !isMain(live) && fallback && !busy()) {
     await killTerminal(deps, live.terminal!).catch(() => {})
     await store.saveRun({ ...live, state: 'ended', endedBy: 'stopped' })
-    task = await store.logTask(task, 'engine', `review: ${programName(main.program)} has quota again, the fallback reviewer (${live.program} ${live.model}) ends`)
+    task = await noteStart(store, task, `review: ${programName(main.program)} has quota again, the fallback reviewer (${live.program} ${live.model}) ends`)
     live = false
   }
   const plan = out ? reviewerPlan(t, task, out, named) : main
@@ -435,8 +438,8 @@ async function reviewer(deps: PmLaunchDeps, { task, p, t, on }: Ctx, text: strin
     const turn = reviewTurn(task, acc.key, tasks, running, reviewCap(acc.quota, now))
     if ('ahead' in turn) {
       const held = `Review waits: ${turn.ahead} ahead on ${acc.name}`
-      if (task.reviewWait !== acc.key) await store.logTask({ ...task, held, reviewWait: acc.key }, 'engine', `review: waits, ${turn.ahead} ahead on ${acc.name}`)
-      else if (task.held !== held) await store.saveTask({ ...task, held })
+      if (task.reviewWait !== acc.key) await noteStart(store, { ...task, held, reviewWait: acc.key }, `review: waits, ${turn.ahead} ahead on ${acc.name}`)
+      else if (task.held !== held) await noteStart(store, { ...task, held })
       return
     }
   }
@@ -453,23 +456,27 @@ async function reviewer(deps: PmLaunchDeps, { task, p, t, on }: Ctx, text: strin
   if (live) {
     await clearSignal(deps, live.terminal!)
     await deps.call('terminal.send', { terminal: live.terminal, text: `Review again: read ${files.review} and follow it.` }, 30000)
-    return void await store.logTask({ ...task, step: told, run: live.id }, 'engine', 'review: sent to the reviewer')
+    return void await noteStart(store, { ...task, step: told, run: live.id }, 'review: sent to the reviewer')
   }
   const tmp = await prepareTmp(deps, on, worker.worktree)
   if (tmp.why) return void await waitFor(deps, task.id, `The reviewer was not started: ${tmp.why}`)
-  if (tmp.note) task = await store.logTask(task, 'engine', tmp.note)
+  if (tmp.note) task = await noteStart(store, task, tmp.note)
   // Skills added at the workspace's root since the worker started are linked too (the worker's start logged them).
   const skills = await linkSkills(deps, store, on, p, worker.machine, worker.worktree)
-  if (skills.includes('could not')) task = await store.logTask(task, 'engine', skills)
+  if (skills.includes('could not')) task = await noteStart(store, task, skills)
   const { switched, command: _command, ...who } = plan
   let run: Run = { id: randomUUID().replace(/-/g, '').slice(0, 12), task: task.id, role: 'reviewer', ...who, machine: worker.machine, worktree: worker.worktree, branch: worker.branch, instructions: files.review, attempt: 1, state: 'starting', startedAt: Date.now(), ...(ctx.folders.length ? { context: ctx.folders } : {}) }
+  // Restarted after a login incident: told once to go on, in its first message.
+  const said = task.recovery?.say ? loginRestartText('reviewer') : undefined
+  if (said) run.asked = said
   // The receipt first: an unconfirmed start is found again by its labels, never started twice.
   await store.saveRun(run)
   const again = wasReleased(taskRun(await store.runs(), task, 'reviewer')) ? ' again in its worktree' : ''
-  // Restarted after a login incident: told once to go on, in its first message.
-  const said = task.recovery?.say ? loginRestartText('reviewer') : undefined
-  await store.logTask({ ...task, step: told, run: run.id, ...(said ? { recovery: { ...task.recovery!, say: undefined } } : {}) }, 'engine',
-    (switched ? `review: ${switched}, reviewed by ${plan.program} ${plan.model}` : `review: started the reviewer${again} (${plan.program} ${plan.model})`) + (said ? `; told it: ${said}` : ''))
+  const { id: runId } = run
+  const claimed = await store.updateTask(task.id, now => (now.stopped ? null : { ...task, step: told, run: runId, ...(said ? { recovery: { ...task.recovery!, say: undefined } } : {}) }), { by: 'engine',
+    text: (switched ? `review: ${switched}, reviewed by ${plan.program} ${plan.model}` : `review: started the reviewer${again} (${plan.program} ${plan.model})`) + (said ? `; told it: ${said}` : '') })
+  // Stopped since this pass read it: the stop stays, and nothing starts.
+  if (!claimed) return void await store.saveRun({ ...run, state: 'ended', endedBy: 'stopped', gone: true })
   let address: string
   const dirs = [...ctx.folders.map(f => f.dir), ...tmpDirs(plan.program, tmp.link)]
   // OpenCode: its local API on a port of its own, with a password of its own (opencodeApi.ts).
@@ -491,6 +498,7 @@ async function reviewer(deps: PmLaunchDeps, { task, p, t, on }: Ctx, text: strin
     return void await waitFor(deps, task.id, `herdr-core refused to start the reviewer (${plan.program}): ${(e as Error).message}`)
   }
   run = { ...run, terminal: address, state: 'running', startedAt: Date.now() }
+  if (await endStopped(deps, run)) return
   await store.saveRun(run)
   if (oc) bindOpencodeTerminal(run.id, address, (script, args, input) => exec(deps, on, script, args, input)) // its cards answer through the API
   const failed = await launchFailure(deps, address, deps.launchWatchMs ?? 5000)
