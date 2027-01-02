@@ -15,7 +15,7 @@ import { LABEL, agentEnv, agentLine, outsideDirs, duplicateAgents, prefOf, progr
 import { taskRun, taskWorker } from '../../shared/pm/attempts'
 import { MODEL_HOLD, isModelHold, needsTalk, retryPlan, takesOver } from '../../shared/pm/retryWith'
 import { reviveWeight, weightOf } from '../../shared/pm/weight'
-import { TurnMoved, holdTurn, sameTurn } from './pmTurn'
+import { TurnMoved, holdTurn } from './pmTurn'
 import { paceOf, placeFor } from './pmPlace'
 import { forgetMemory } from './pmMemory'
 import { CoreError } from './core'
@@ -54,7 +54,7 @@ import { isNoChange, noChangeCmd, noChangeText, parseNoChange, skippedByNoChange
 import { isNeedsHuman } from '../../shared/pm/needsHuman'
 import { needsHumanReport } from './pmNeedsHuman'
 import { blockedOn } from './pmPark'
-import { movingNow } from '../../shared/pm/move'
+import { movingNow, sameTurn } from '../../shared/pm/move'
 
 // The task's commit, its diff size since the branch started, the worker's note, the verdict file,
 // its branch, then its own commits (no merges) and files per line count since its fork from the base ($5), the report file before this round, then the uncommitted changes.

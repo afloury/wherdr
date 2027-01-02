@@ -16,7 +16,7 @@ import { reviveWorker } from './pmRelease'
 import { HerdrError } from './herdr'
 import { killTerminal } from './pmProcs'
 import { askRun } from './pmIncidents'
-import type { PmLaunchDeps } from './pmLaunch'
+import { beingStarted, changeRun, type PmLaunchDeps } from './pmLaunch'
 
 // Task id → its missing agent's watch. In memory: a restart starts the minutes again.
 const watches = new Map<string, AgentWatch>()
@@ -53,13 +53,16 @@ export async function watchAgents(deps: PmLaunchDeps, wake: (task: Task, why: st
   const { terminals } = await deps.call<{ terminals: LabelledTerminal[] }>('terminal.list', { all: true, labels: { [LABEL.install]: await store.install() } }, 8000)
   // A start never confirmed: its terminal adopted by its labels, else the run ends (lost).
   // The one that has the task ends last (ownLast): ended first, it would leave the task to another one lost in the same pass.
-  const stale = staleStarts(await store.runs(), terminals, await store.install(), now)
+  // One whose start this process still holds is left to it, however long it takes.
+  const install = await store.install()
+  const stale = staleStarts((await store.runs()).filter(r => !beingStarted(r)), terminals, install, now)
   for (const f of ownLast(stale.map(x => x.run), await store.tasks()).map(r => stale.find(x => x.run === r)!)) {
     // Not listed is not lost: its machine may not have answered (askRun).
     const asked = f.state === 'lost' ? await askRun(deps, f.run) : undefined
     if (asked?.is === 'unread') continue
     const terminal = f.state === 'running' ? f.terminal : asked?.is === 'there' ? asked.terminal!.address : undefined
-    await store.saveRun(terminal || f.state === 'running' ? { ...f.run, terminal, state: 'running' } : { ...f.run, state: 'ended', endedBy: f.state })
+    // Settled or started meanwhile (the machine takes its time to answer): left as it is now.
+    await changeRun(store, f.run, terminal ? { terminal, state: 'running' } : { state: 'ended', endedBy: f.state as 'exit' | 'lost' }, () => !beingStarted(f.run))
   }
   const runs = await store.runs(), projects = await store.projects(), restarted: string[] = []
   for (const task of await store.tasks()) {
@@ -67,7 +70,7 @@ export async function watchAgents(deps: PmLaunchDeps, wake: (task: Task, why: st
     const t = p ? await store.workflow(p.key).catch(() => null) : null
     const role = p && t ? agentNeeded(task, taskPlan(t, task, p)) : undefined
     const run = role && taskRun(runs, task, role)
-    // A run still starting has no terminal yet: there (for STARTING_MS, staleStarts above).
+    // A run still starting has no terminal yet: there (until staleStarts above ends it).
     const there = !!run && run.state !== 'ended' && (!run.terminal || terminals.some(x => x.address === run.terminal && x.state !== 'finished'))
     const worker = taskWorker(runs, task)
     // Its model change waits (pmAdvance.ts): started there, on that model.
@@ -77,7 +80,8 @@ export async function watchAgents(deps: PmLaunchDeps, wake: (task: Task, why: st
       watches.delete(task.id)
       // Its agent is back (or not needed): the watchdog's status goes.
       // A hold the mechanic set (it cannot follow the task) is the mechanic's to clear.
-      if (task.held && !changing && task.state === 'working' && !task.reviewWait && !isReadHold(task.held)) await store.saveTask({ ...task, held: undefined })
+      if (task.held && !changing && task.state === 'working' && !task.reviewWait && !isReadHold(task.held))
+        await store.updateTask(task.id, x => (x.state === 'working' && x.held === task.held && !x.reviewWait ? { ...x, held: undefined } : null))
       continue
     }
     watches.set(task.id, watch)
