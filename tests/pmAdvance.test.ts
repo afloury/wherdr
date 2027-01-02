@@ -1,10 +1,11 @@
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { describe, expect, it, vi } from 'vitest'
-import { execFileSync } from 'node:child_process'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { DONE_CMD, READ_SEP, chainState, dueText, parseRead, proofsOf, runsNow, signalEvent, signalKept, type SignalRead } from '../shared/pm/advance'
-import { SIGNAL_READ_SCRIPT } from '../server/utils/pmAdvance'
+import { advanceTick, SIGNAL_READ_SCRIPT } from '../server/utils/pmAdvance'
+import { createPmStore } from '../server/utils/pmStore'
 import { shortTmps } from '../server/utils/pmHome'
 // The temp folder script's answer: the first short name linked.
 const tmpOut = (argv: string[]) => (argv[2]!.includes('df -Pk /tmp') ? `tmp ${argv[6]}` : '')
@@ -279,6 +280,147 @@ describe('chained tasks', () => {
 })
 
 describe('advanceTick (store and a fake herdr-core)', () => {
+  async function rewrittenReport(before: string, current: string, onRead?: (store: ReturnType<typeof createPmStore>, report: string, bin: string) => Promise<unknown>) {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pm-advance-'))
+    onTestFinished(() => fs.rm(dir, { recursive: true, force: true }))
+    // The test temp folder can itself be inside a dirty checkout.
+    execFileSync('git', ['init', '-q', '-b', 'task/CO-1', dir])
+    const store = createPmStore(dir)
+    await store.setEnabled(true)
+    await store.saveTemplate(common)
+    await store.addProject({ key: 'CO', machine: '', path: dir, template: 'common' }, async (_m, p) => p)
+    const t = await store.addTask({ project: 'CO', title: 'Study', type: 'study' })
+    const report = path.join(dir, 'report.md'), bin = path.join(dir, 'bin')
+    await fs.mkdir(bin)
+    await fs.writeFile(path.join(dir, 'report.before.md'), before)
+    await fs.writeFile(report, current)
+    await store.saveRun({ id: 'r1', task: t.id, role: 'worker', program: 'claude', model: 'sonnet', machine: '', worktree: dir, branch: 'task/CO-1', instructions: path.join(dir, 'instructions.md'), terminal: 'h/t1', attempt: 1, state: 'running', startedAt: 1 })
+    await store.saveTask({ ...t, state: 'working', run: 'r1', step: walk(common, 'study').s, cleanup: { skipped: 'No linked worktree' } })
+    const labels = { 'wherdr.report': 'done' }
+    const call = async (method: string, p: Record<string, unknown>) => {
+      if (method === 'terminal.list') return { terminals: [{ address: 'h/t1', labels }] }
+      if (method === 'terminal.label') Object.assign(labels, p.labels)
+      if (method !== 'machine.exec') return {}
+      const [cmd, ...args] = p.argv as string[]
+      // Linux's limit on one argument, its final NUL included, applied on every system.
+      if (args.some(a => Buffer.byteLength(a) >= 128 * 1024)) throw new Error('Argument list too long')
+      const r = spawnSync(cmd!, args, { cwd: dir, env: { ...process.env, PATH: `${bin}:${process.env.PATH}` }, input: typeof p.input === 'string' ? Buffer.from(p.input, 'base64') : undefined })
+      if (r.error) throw r.error
+      if (args.includes(SIGNAL_READ_SCRIPT)) { await onRead?.(store, report, bin); onRead = undefined }
+      return { code: r.status, stdout: r.stdout.toString('base64'), stderr: r.stderr.toString('base64') }
+    }
+    const tick = async () => {
+      await advanceTick({ store, call, machines: () => [{ key: '', local: true, label: 'host' }] } as unknown as Parameters<typeof advanceTick>[0])
+      return (await store.task(t.id))!
+    }
+    return { tick, labels, report, bin, dir }
+  }
+
+  it('finishes a study when the rewritten report and earlier round together exceed 128 KiB', async () => {
+    const before = 'a'.repeat(70 * 1024), current = 'b'.repeat(70 * 1024)
+    const { tick, labels, report } = await rewrittenReport(before, current)
+    const finished = await tick()
+    expect(finished.step!.done, finished.log?.at(-1)?.text).toBe(true)
+    expect(labels['wherdr.report']).toBe('')
+    expect(await fs.readFile(report, 'utf8')).toBe(`${before}\n\n${current}\n`)
+  })
+
+  it('keeps done and logs a failed report restoration once until the write succeeds', async () => {
+    const { tick, labels, report, bin, dir } = await rewrittenReport('First round', 'Second round')
+    // As GNU ln says it: with the temporary file's random name.
+    await fs.writeFile(path.join(bin, 'ln'), `#!/bin/sh\necho "ln: failed to create hard link '$2' => '$1': No space left on device" >&2\nexit 1\n`, { mode: 0o755 })
+    await tick()
+    const pending = await tick()
+    expect(labels['wherdr.report']).toBe('done')
+    expect(pending.state).toBe('working')
+    expect(pending.log?.filter(l => l.text.includes('No space left on device'))).toHaveLength(1)
+    expect(pending.log!.at(-1)!.text).toContain(`create hard link '${report}.old' => '${report}'`)
+    expect(await fs.readFile(report, 'utf8')).toBe('Second round')
+    expect(await fs.readFile(path.join(dir, 'report.before.md'), 'utf8')).toBe('First round')
+    expect((await fs.readdir(dir)).filter(f => f.startsWith('report.md.'))).toEqual([])
+    await fs.rm(path.join(bin, 'ln'))
+    const finished = await tick()
+    expect(finished.step!.done, finished.log?.at(-1)?.text).toBe(true)
+    expect(labels['wherdr.report']).toBe('')
+    expect(await fs.readFile(report, 'utf8')).toBe('First round\n\nSecond round\n')
+  })
+
+  // A cksum during which the worker saves its report as an editor does (a new file renamed over it), by the content being read; fails: the content it cannot read, once.
+  const onChecksum = (saves: Record<string, string>, fails = '-') => async (_: unknown, report: string, bin: string) => fs.writeFile(path.join(bin, 'cksum'), `#!/bin/sh
+cat > "$0.in"
+case "$(cat "$0.in")" in
+${Object.entries(saves).map(([read, saved]) => `'${read}') printf '${saved}' > '${report}-save'; mv -f '${report}-save' '${report}';;`).join('\n')}
+'${fails}') rm -f "$0"; echo 'cksum: Input/output error' >&2; exit 1;;
+esac
+/usr/bin/cksum < "$0.in"
+`, { mode: 0o755 })
+
+  it.each([
+    ['the task changed', 'Second round', async (store: ReturnType<typeof createPmStore>) => store.updateTask('CO-1', t => ({ ...t, step: { ...t.step!, rounds: { review: 1 } } }))],
+    ['the worker wrote its report again', 'Second round, edited', async (_: unknown, report: string) => fs.writeFile(report, 'Second round, edited')],
+    // An editor's save (a new file renamed over the report) inside the replacement script.
+    ['the worker saved its report during the checksum', 'Second round, edited', onChecksum({ 'Second round': 'Second round, edited' })],
+    ['the worker saved its report during each checksum', 'Second round, edited', onChecksum({ 'Second round': 'First edit', 'First edit': 'Second round, edited' })],
+    ['the worker saved its report just before the new one took its place', 'Second round, edited', async (_: unknown, report: string, bin: string) => fs.writeFile(path.join(bin, 'ln'), `#!/bin/sh
+if [ "$2" = '${report}' ]; then rm -f "$0"; printf 'Second round, edited' > '${report}-save'; mv -f '${report}-save' '${report}'; fi
+exec /bin/ln "$@"
+`, { mode: 0o755 })],
+  ])('logs nothing when %s while its signal was read, and finishes at the next pass', async (_, current, onRead) => {
+    const { tick, labels, report } = await rewrittenReport('First round', 'Second round', onRead)
+    const pending = await tick()
+    expect(labels['wherdr.report']).toBe('done')
+    expect(pending.step!.done).toBeFalsy()
+    expect((pending.log ?? []).filter(l => l.text.includes('hit an error'))).toEqual([])
+    expect((await tick()).step!.done).toBe(true)
+    expect(await fs.readFile(report, 'utf8')).toBe(`First round\n\n${current}\n`)
+    await expect(fs.access(`${report}.old`)).rejects.toThrow()
+  })
+
+  it('logs a report whose checksum cannot be read, in the replacement then in the read, once each, and keeps it', async () => {
+    const { tick, labels, report, bin } = await rewrittenReport('First round', 'Second round', async (_, _report, bin) =>
+      fs.writeFile(path.join(bin, 'cksum'), '#!/bin/sh\n[ "$(cat)" != "Second round" ] || { echo "cksum: Input/output error" >&2; exit 1; }\n', { mode: 0o755 }))
+    const errors = (t: Awaited<ReturnType<typeof tick>>) => (t.log ?? []).map(l => l.text).filter(l => l.includes('hit an error'))
+    expect(errors(await tick())).toEqual([expect.stringContaining('Input/output error')])
+    await tick()
+    expect(errors(await tick())).toEqual([expect.stringContaining('Input/output error'), expect.stringContaining('the report could not be read')])
+    expect(labels['wherdr.report']).toBe('done')
+    expect(await fs.readFile(report, 'utf8')).toBe('Second round')
+    await fs.rm(path.join(bin, 'cksum'))
+    expect((await tick()).step!.done).toBe(true)
+  })
+
+  it('logs a checksum that fails on the report set aside, and puts the worker\'s edit back', async () => {
+    const { tick, labels, report } = await rewrittenReport('First round', 'Second round', onChecksum({ 'Second round': 'Second round, edited' }, 'Second round, edited'))
+    expect((await tick()).log?.filter(l => l.text.includes('Input/output error'))).toHaveLength(1)
+    expect(labels['wherdr.report']).toBe('done')
+    expect(await fs.readFile(report, 'utf8')).toBe('Second round, edited')
+    expect((await tick()).step!.done).toBe(true)
+    expect(await fs.readFile(report, 'utf8')).toBe('First round\n\nSecond round, edited\n')
+  })
+
+  // The worker saves once while its report is checked; then, were the combined report read back to undo the replacement, again or with an I/O error.
+  it.each([['saves again', 'save "Second edit"'], ['cannot be read', 'echo "cksum: Input/output error" >&2; exit 1']])('leaves the worker\'s last save in place when a checksum after it %s', async (_, then) => {
+    const { tick, labels, report } = await rewrittenReport('First round', 'Second round', async (_, report, bin) => fs.writeFile(path.join(bin, 'cksum'), `#!/bin/sh
+save() { printf %s "$1" > '${report}-last'; cp '${report}-last' '${report}-save'; mv -f '${report}-save' '${report}'; }
+cat > "$0.in"
+case "$(cat "$0.in")" in
+'Second round') save 'First edit';;
+'First round'*) if [ -e '${report}.old' ]; then ${then}; fi;;
+esac
+/usr/bin/cksum < "$0.in"
+`, { mode: 0o755 }))
+    await tick()
+    expect(labels['wherdr.report']).toBe('done')
+    expect(await fs.readFile(report, 'utf8')).toBe(await fs.readFile(`${report}-last`, 'utf8'))
+  })
+
+  it('takes back a report left aside by a replacement cut short', async () => {
+    const { tick, report } = await rewrittenReport('First round', 'Second round')
+    await fs.rename(report, `${report}.old`)
+    expect((await tick()).step!.done).toBe(true)
+    expect(await fs.readFile(report, 'utf8')).toBe('First round\n\nSecond round\n')
+  })
+
   it('a task stopped at its review, started again, gets its reviewer again, never a new worker', async () => {
     const { createPmStore } = await import('../server/utils/pmStore')
     const { advanceTick } = await import('../server/utils/pmAdvance')

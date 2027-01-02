@@ -996,7 +996,9 @@ The worker's report (`report.md` in the task's folder) grows by one section
 per round: each step handed back to the worker keeps the earlier report and
 adds the round's section at its end, under its own heading. Only that section
 gives the step's proofs (an earlier link proves nothing); a worker that
-rewrote the file gets the earlier report back on top.
+rewrote the file gets the earlier report back on top, whatever its length.
+When that write fails, both stay as they are, the task's Log says why once,
+and it is tried again every minute.
 
 ### Guards
 
