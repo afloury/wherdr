@@ -15,7 +15,9 @@
 // That link leads to the waiting task (openWaiting).
 // Each row is one line (#1174): its state square, key badge and name, then a
 // play icon while stopped or not started (no chevron: the whole card opens it,
-// WHR-755); its agent and state are in its tooltip.
+// WHR-755); its agent and state are in its tooltip. With Show memory usage on
+// coordinators on, the memory it and its tasks use stands after it; a tap lists
+// it agent by agent (CoordinatorUsageSheet.vue).
 // Their order is the user's (drag a row by its handle, or long press it on a
 // phone). Show, on the header (this device), keeps all of them, the running ones, or
 // those working or waiting for the user (coordinatorActivity.ts), and in a workspace such
@@ -139,6 +141,10 @@ const sub = (c: CoordinatorView) => {
   if (coordinatorStopped(c)) return `${program} · ${tl('Stopped')}`
   return `${program} · ${tl('Not started')}`
 }
+const usageOf = (c: CoordinatorView) => (coordinatorUsage.value ? c.usage : undefined)
+const usageFor = ref<CoordinatorView | null>(null)
+const usageOpen = computed({ get: () => !!usageFor.value && coordinatorUsage.value, set: (v) => { if (!v) usageFor.value = null } })
+const openUsage = (c: CoordinatorView) => { if (!dnd.swallowClick()) usageFor.value = c }
 const startError = (c: CoordinatorView) => coordinatorStartErrors.value[c.project]
 const state = (c: CoordinatorView) => (busy.value === c.project ? tl('Starting…', 'Lancement…') : sub(c))
 // Its state square, as on agent cards: hollow grey while stopped or not started.
@@ -302,6 +308,10 @@ onUnmounted(() => clearInterval(timer))
           <small v-if="notice(c)" class="coord-notice" data-testid="coordinator-notice">{{ notice(c) }}</small>
         </button>
         </UContextMenu>
+        <button
+          v-if="usageOf(c) && renaming !== c.project" type="button" class="coord-usage" data-testid="coordinator-usage"
+          :title="usageText(usageOf(c)!)" :aria-label="tl(`Memory of ${coordinatorName(c)}: ${usageText(usageOf(c)!)}`)" @click="openUsage(c)"
+        ><span v-for="l in usageLines(usageOf(c)!)" :key="l">{{ l }}</span></button>
         <WorkspaceCounts v-if="countsOf(c) && renaming !== c.project" :counts="countsOf(c)!" only="waiting" class="coord-needs" @open="ids => openWaiting(ids, c.project, !c.workspace)" />
         </div>
         <template v-if="c.workspace && hasStrip(c)">
@@ -333,6 +343,8 @@ onUnmounted(() => clearInterval(timer))
   </section>
 
   <ProjectGroupSheet v-model:open="groupingOpen" :project="grouping?.project ?? ''" :name="grouping ? coordinatorName(grouping) : ''" />
+
+  <CoordinatorUsageSheet v-model:open="usageOpen" :project="usageFor?.project ?? ''" :name="usageFor ? coordinatorName(usageFor) : ''" />
 
   <AppSheet v-model:open="stoppedOpen" :title="stopped ? coordinatorName(stopped) : ''">
     <div class="sheet-form coord-stopped" data-testid="coordinator-stopped">
@@ -390,10 +402,10 @@ onUnmounted(() => clearInterval(timer))
 /* Hover anywhere on the card lights it all; on a chip or a member row (they
    open something else) only that one changes. */
 @media (hover: hover) {
-  .coord-item:not(.sel, .moving):hover:not(:has(.coord-row:disabled, .coord-rename, .wchip:hover, .ws-member-list:hover)) { background: var(--surface); }
+  .coord-item:not(.sel, .moving):hover:not(:has(.coord-row:disabled, .coord-rename, .wchip:hover, .coord-usage:hover, .ws-member-list:hover)) { background: var(--surface); }
 }
 /* Pressed on a phone: the agent cards' feedback, on the card. */
-.coord-item:not(.moving):active:not(:has(.coord-row:disabled, .coord-rename, .wchip:active, .ws-member-list:active, .ws-members:active)) { background: var(--surface-2); }
+.coord-item:not(.moving):active:not(:has(.coord-row:disabled, .coord-rename, .wchip:active, .coord-usage:active, .ws-member-list:active, .ws-members:active)) { background: var(--surface-2); }
 /* Keyboard focus on its main button rings the whole card. */
 .coord-item:has(.coord-row:focus-visible) { outline: 1px solid var(--accent); outline-offset: -1px; }
 .coord-row { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; width: 100%; min-height: 30px; padding: 4px 10px 4px 12px; border: 0; background: none; color: var(--text); text-align: left; cursor: pointer; }
@@ -417,6 +429,11 @@ onUnmounted(() => clearInterval(timer))
 }
 .coord-row:disabled { cursor: progress; }
 .coord-name { flex: 1; min-width: 0; overflow: hidden; font: 600 13.5px/1.25 var(--display); text-overflow: ellipsis; white-space: nowrap; }
+/* Keep the partial marker below the reading so the name keeps its room. */
+.coord-usage { display: grid; flex: none; align-self: stretch; align-content: center; justify-items: end; min-width: 44px; padding: 0 10px 0 6px; border: 0; background: none; color: var(--muted); font: 12px/1.3 var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; text-decoration: underline dotted; text-underline-offset: 3px; cursor: pointer; }
+.coord-usage > span + span { font-size: 10px; }
+.coord-usage:hover { color: var(--text); }
+.coord-usage:focus-visible { outline: 1px solid var(--accent); outline-offset: -2px; }
 .coord-go { flex: none; width: 14px; height: 14px; color: var(--text-2); }
 /* A failed start or an undelivered first message: under the name, until handled. */
 .coord-notice { flex: 0 0 100%; padding: 2px 0 2px 18px; color: var(--blocked); font: 12px/1.4 var(--mono); overflow-wrap: anywhere; }
