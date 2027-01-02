@@ -15,6 +15,7 @@ import { notificationAllowed } from './notificationRules'
 import { pushSend } from './push'
 import { reviveWorker } from './pmRelease'
 import { noteFix } from '../../shared/pm/selfFix'
+import { triageOf } from '../../shared/pm/triage'
 import { sameTurn } from '../../shared/pm/move'
 import { showIds, shownTaskId } from '../../shared/pm/projectKey'
 import { killTerminal } from './pmProcs'
@@ -49,6 +50,8 @@ export async function noteStall(deps: PmLaunchDeps, task: Task, plan: PlannedSte
   const s = stallOf(task, plan, now)
   if (!s) return task.stall ? write({ stall: undefined }, `stall over: ${task.stall.reason}`) : task
   const moves = stallMoves(task, s, now)
+  // The decision pass claims released triages, including stalls, exactly once.
+  if (triageOf(task, now)) moves.handle = false
   const tests = async (st: Stall) => st.cause.startsWith('red:') ? failingTests((await sh(SCRIPT.failedLog, [worktree, st.cause.slice(4)]).catch(() => null))?.out ?? '') : []
   const seen = task.stalls?.[s.cause] ?? { since: s.since }
   // Noted before anything is sent: one nudge and one hand-over per cause, whatever fails.

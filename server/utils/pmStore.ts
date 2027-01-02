@@ -33,6 +33,7 @@ import { parseFiles } from '../../shared/pm/files'
 import type { Receipt } from '../../shared/pm/actions'
 import { SHOT_FILE_RE } from '../../shared/pm/shots'
 import { withMark } from '../../shared/pm/times'
+import { stepFailure, triageOf, type Triage } from '../../shared/pm/triage'
 import { HerdrError } from './herdr'
 import { forgetOpencodeAccess } from './opencodeApi'
 import type { FolderOptions } from '../../shared/pm/newProject'
@@ -310,13 +311,46 @@ export function createPmStore(dir = path.join(DATA_DIR, 'projects')) {
     const task = ends ? await readJson<Task>(path.join(files.tasks, `${r.task}.json`)) : null
     for (const x of task ? runEnded(all, task, r) : [r]) await writeJson(file(x), x)
   }
+  // Decide ownership in the write that records the failure, before a board
+  // read or a push can see it. Only this occurrence can advance its claims.
+  async function routeFailure(task: Task, disk: Task | null, now: number): Promise<Triage | undefined> {
+    const prior = disk?.triage
+    const failure = stepFailure(task, prior)
+    if (!failure) {
+      if (prior && task.step?.started && !task.step.done && disk?.step?.since === task.step.since)
+        return prior.resolved ? prior : { ...prior, resolved: true }
+      return
+    }
+    if (prior?.key === failure.key && !prior.resolved) {
+      const update = task.triage?.id === prior.id ? task.triage : undefined
+      const current = triageOf(disk!, now)!
+      return { ...current, reason: failure.reason, queued: current.queued || update?.queued,
+        released: current.released || update?.released, releasedAt: current.releasedAt ?? (update?.released ? update.releasedAt ?? now : undefined),
+        notified: current.notified || update?.notified }
+    }
+    // Finish existing holds after switching off, but never start another.
+    if (process.env.WHERDR_COORDINATOR_FIRST !== '1') return
+    // Enabling the setting must not take an existing decision away.
+    if (!prior && disk && stepFailure(disk)?.key === failure.key) return
+    const list = await projects(), project = projectOf(list, task.project)
+    if (!project) return
+    const ws = workspaceOf(project, list), owner = ws?.key ?? project.key
+    const workflow = await workflowOf(project.key, list)
+    const step = workflow && taskPlan(workflow, task, effectiveProject(project, ws))[task.step!.at]
+    if (!step || step.guarded || step.ends === 'user') return
+    const released = prior?.key === failure.key ? 'The same failure returned after a fix attempt.'
+      : await readCoordinator(owner) ? undefined : 'There is no coordinator for this project.'
+    return { ...failure, id: randomUUID().slice(0, 8), owner, step: step.id, since: now, released, releasedAt: released ? now : undefined }
+  }
   // The task with the marks on disk (a caller's copy may be older) and a new one if its step or turn changed.
   // Its state changes since (onState.ts) are kept on it, and told once it is saved.
   const writeTask = async (t: Task) => {
     const disk = TASK_ID_RE.test(t.id) ? await readJson<Task>(path.join(files.tasks, `${t.id}.json`)) : null
     // The events seen stay seen, even when a caller's copy is older.
     const ran = disk?.stateRan || t.stateRan ? { stateRan: { ...disk?.stateRan, ...t.stateRan } } : {}
-    const now = Date.now(), m = withMark({ ...t, ...ran }, disk?.marks ?? t.marks, now)
+    const now = Date.now()
+    const triage = process.env.WHERDR_COORDINATOR_FIRST === '1' || disk?.triage ? await routeFailure(t, disk, now) : undefined
+    const m = withMark({ ...t, ...ran, triage }, disk?.marks ?? t.marks, now)
     // Waits for you runs again at a new wait only for a project that opted in (onStateChange.repeatWaits): its setting is
     // read only when that would add a wait, so an ordinary write costs nothing extra and the default is once per task.
     // Not for a caller's older copy: the store keeps the disk's marks and only it adds one, so a copy whose marks are not
@@ -421,13 +455,14 @@ export function createPmStore(dir = path.join(DATA_DIR, 'projects')) {
     return ex ? structuredClone(ex) as Template : knownTemplate(id)
   }
 
-  const workflowOf = async (key: string) => {
+  const readCoordinator = (key: string) => readJson<CoordinatorRecord>(path.join(files.coordinators, `${key}.json`))
+  const workflowOf = async (key: string, known?: Project[]) => {
     if (!KEY_RE.test(key)) return null
-    const list = await projects(), p = list.find(x => x.key === key), ws = p && workspaceOf(p, list)
+    const list = known ?? await projects(), p = list.find(x => x.key === key), ws = p && workspaceOf(p, list)
     const saved = await readJson<Template>(workflowFile(key)), shared = ws ? await readJson<Template>(workflowFile(ws.key)) : null
     // With no accepted workflow (its own or its workspace's), the tasks run on the coordinator's own
     // agent: a member's is its workspace's.
-    const c = saved || shared ? null : await readJson<CoordinatorRecord>(path.join(files.coordinators, `${ws?.key ?? key}.json`))
+    const c = saved || shared ? null : await readCoordinator(ws?.key ?? key)
     return effectiveWorkflow(key, saved, p, ws, shared, c?.ran ?? c?.agent)
   }
   return {
@@ -464,7 +499,7 @@ export function createPmStore(dir = path.join(DATA_DIR, 'projects')) {
     // The project's own workflow (a Template), what its tasks follow: the
     // minimal default until the user accepts one. saved: the accepted one only (null: none yet).
     // A member without its own runs its workspace's (effectiveWorkflow).
-    workflow: workflowOf,
+    workflow: (key: string) => workflowOf(key),
     savedWorkflow: (key: string) => (KEY_RE.test(key) ? readJson<Template>(workflowFile(key)) : Promise.resolve(null)),
     workflowLog: (key: string) => (KEY_RE.test(key) ? readLog(workflowLogFile(key)) : Promise.resolve([])),
     // by, said: as saveTemplate. Its id is always the project's (lowercased key).
@@ -540,7 +575,7 @@ export function createPmStore(dir = path.join(DATA_DIR, 'projects')) {
       const entries = await projectLog(key)
       await writeJson(path.join(files.projectLog, `${key}.json`), { v: 1, entries: [...entries, { at: Date.now(), ...entry }].slice(-500) })
     }),
-    coordinator: (key: string) => readJson<CoordinatorRecord>(path.join(files.coordinators, `${key}.json`)),
+    coordinator: readCoordinator,
     coordinators: () => readAll<CoordinatorRecord>(files.coordinators),
     // Alfred (the main coordinator) also runs with projects off: its record is saved then too.
     saveCoordinator: (c: CoordinatorRecord) => (c.project === MAIN ? serial : write)(async () => {

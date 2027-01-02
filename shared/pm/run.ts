@@ -2,6 +2,7 @@
 // wherdr.* labels on herdr-core, so the engine finds it again after a restart.
 import { opencodeLike } from '../agentKind'
 import type { NeedsHuman } from './needsHuman'
+import type { Triage } from './triage'
 import type { Project } from './project'
 import { SAME_MODEL, checkPrefs, effortArgs, modelMisfit, modelProgram, programName, isPrMerge, reviewerCheck, validModel, type ContextSpec, type Program, type TextPref, type WorkflowError, type Prefs, type Step, type Template, type Weight, type Guards } from './workflow'
 import { commandWords, resolveAgent, type AgentRef, type NamedAgent } from './namedAgents'
@@ -40,6 +41,7 @@ export interface Task {
   type: string // a task type of the project's template
   state: 'todo' | 'working' | 'waiting'
   waiting?: string // why it waits for the user
+  triage?: Triage // the coordinator's first look at a failed step
   needsHuman?: NeedsHuman // its worker cannot go on without a person (needsHuman.ts): a push now and again, its own list
   waitKind?: 'question' | 'permission' | 'auth' // what it waits for
   waitAsk?: string // the OpenCode permission request its wait shows (its id): the one-tap Allow or Deny answers that one only

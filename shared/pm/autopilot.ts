@@ -8,6 +8,7 @@ import { chainState } from './advance'
 import { needsHumanOpen } from './needsHuman'
 import { resumeWait } from './recovery'
 import { escalated, recovering } from './incident'
+import { triageOf } from './triage'
 import { due, parseSchedule } from './schedule'
 import type { PaceVerdict } from './pacing'
 import { pacedStart, paceRefusal } from './pace'
@@ -325,10 +326,12 @@ export const addedBySelf = (t: Pick<Task, 'addedBy' | 'log'>, key: string, by: s
 // nor a task stopped again right after the engine resumed it: the engine woke the coordinator for it (recovery.ts).
 // projects: each reason's own, in the same order.
 // skipped: questions not woken for, already answered by a tell (Task.answered).
-export function autopilotEvents(ap: Autopilot, tasks: Task[], seen: Record<string, TaskStatus>, self?: { key: string, by: string }) {
+export function autopilotEvents(ap: Autopilot, tasks: Task[], seen: Record<string, TaskStatus>, self?: { key: string, by: string }, coordinatorFirst = false) {
   const now: Record<string, TaskStatus> = {}, reasons: string[] = [], skipped: string[] = [], projects: string[] = []
   for (const t of tasks) {
     const s = now[t.id] = taskStatus(t)
+    // The engine tries a stall first. Triage owns its wake even after release.
+    if ((coordinatorFirst && s === 'stalled') || triageOf(t)) continue
     const failed = s === 'ready' && t.step?.yourTurn?.reason === 'action'
     const moved = t.id in seen && seen[t.id] !== s
     // A question a coordinator's tell answered, back while its agent's label stays: no second wake.

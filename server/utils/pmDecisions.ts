@@ -3,7 +3,8 @@
 import { decisionEvent, decisionsOf, decisionsPush, heldWaits, type DecisionsInput } from '../../shared/pm/decisions'
 import { board } from './pmBoard'
 import type { PmStore } from './pmStore'
-import { dueFinishes, handedOver, resetTold, stillAsked } from './pmFinish'
+import { dropFinishes, dueFinishes, handedOver, resetTold, stillAsked } from './pmFinish'
+import { triageOf } from '../../shared/pm/triage'
 import { pushSend } from './push'
 import { decisionKey } from './alertsOver'
 import { ABOUT_DECISIONS_MAX, type AlertAbout } from '../../shared/alertAbout'
@@ -36,8 +37,8 @@ async function readInput(store: PmStore, now: number): Promise<DecisionsInput> {
   return { cards: b.cards, tasks, coordinators, wakes, asks, now }
 }
 
-// What was pushed already; null until the first tick, which only notes what
-// waits (a restart does not push the same decisions again).
+// The first tick notes existing decisions without pushing again, except for
+// coordinator handoffs that have not yet been claimed on disk.
 let told: Set<string> | null = null
 // Among them, those a push named (a type may have been switched off, or on, since).
 let pushed = new Set<string>()
@@ -54,7 +55,26 @@ export async function decisionsTick(store: PmStore, notify: Notify = pushNotify,
   // Told by a push of its own: a coordinator not answering (pmWakes.ts). Every other new need pushes,
   // an agent's wait while its task needs a person too (pmNeedsHuman.ts).
   const own = new Set(ds.filter(d => d.group === 'coordinator').map(d => d.id))
-  const p = told && decisionsPush(shown, new Set([...told, ...own]))
+  let previous = told
+  if (process.env.WHERDR_COORDINATOR_FIRST === '1') {
+    for (const card of input.cards) if (card.triageHeld) dropFinishes(card.id, now)
+    // A handoff can fall inside a restart. Claim just this occurrence on disk
+    // before including it in the grouped push, even on the first look.
+    for (const d of shown) {
+      if (!d.triage || !d.task || told?.has(d.id)) continue
+      const claimed = await store.updateTask(d.task, task => {
+        const hold = triageOf(task, now)
+        return hold && hold.id === d.triage && hold.released && !hold.notified
+          ? { ...task, triage: { ...hold, notified: true } } : null
+      })
+      if (!claimed) own.add(d.id)
+      else if (!told) {
+        previous ??= new Set(ds.map(d => d.id))
+        previous.delete(d.id)
+      }
+    }
+  }
+  const p = previous && decisionsPush(shown, new Set([...previous, ...own]))
   // The first look takes what waits as told before the restart.
   const fresh = shown.filter(d => !told?.has(d.id) && !own.has(d.id))
   told = new Set(ds.map(d => d.id))

@@ -8,6 +8,7 @@ import { LABEL, staleStarts, taskPlan, type LabelledTerminal, type Task } from '
 import { ownLast, taskRun, taskWorker } from '../../shared/pm/attempts'
 import { MACHINE_OFFLINE, MACHINE_PAUSED } from '../../shared/pm/release'
 import { isReadHold } from '../../shared/pm/sentinel'
+import { triageOf } from '../../shared/pm/triage'
 import { AGENTLESS_WHY, agentlessText, agentNeeded, reviewRestartRefusal, reviewRestarted, watchAgent, watchFailed, type AgentWatch } from '../../shared/pm/watchdog'
 import { isPaused, type Project } from '../../shared/pm/project'
 import { showIds } from '../../shared/pm/projectKey'
@@ -87,7 +88,7 @@ export async function watchAgents(deps: PmLaunchDeps, wake: (task: Task, why: st
       const r = counts ? watchFailed(watch, now) : { watch: { ...watch, since: now }, wake: false }
       watches.set(task.id, r.watch)
       const fresh = (await store.task(task.id))!
-      const woke = r.wake ? await wake(fresh, showIds(projects, `${task.id} (${task.title}): its ${role} is not running and could not be started again twice: ${why}. \`wherdr pm resume ${task.id}\` starts it once that is fixed.`)) : []
+      const woke = r.wake && !triageOf(fresh, now) ? await wake(fresh, showIds(projects, `${task.id} (${task.title}): its ${role} is not running and could not be started again twice: ${why}. \`wherdr pm resume ${task.id}\` starts it once that is fixed.`)) : []
       const said = woke.length ? ` Woke ${woke.join(' and ')}.` : ''
       if (fresh.state === 'working' && (fresh.held !== why || said)) await store.logTask({ ...fresh, held: why }, 'engine', `its ${role} is not running: ${why}.${said}`)
     }

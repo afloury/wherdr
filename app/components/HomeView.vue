@@ -10,6 +10,7 @@
 // One row per agent terminal (individualAgentRows), as in v2.5; rows without
 // a status (plain shells) list as Ready.
 import type { MachineInfo, Pane } from '#shared/types'
+import { labelKey } from '#shared/pm/taskAgents'
 import { type ReadySort, type Row, type RowGroup, createRowReuse, paneGroup, readyLists, rowGroup, sortReady, spaceRows, urgency } from '#shared/spaces'
 import { claudeApiShown, machineQuotaRows, quotaBlocks, quotaRows, tabQuotaRows } from '~/utils/quotas'
 import { LIST_DEFAULT, LIST_MAX, LIST_MIN, LIST_RAIL, clampListWidth, listWidthCss, readListCollapsed, readListWidth, saveListCollapsed, saveListWidth } from '~/utils/sideWidth'
@@ -122,23 +123,32 @@ const conn = computed(() => {
   return { ok: true, text: 'wherdr v3', idle: false }
 })
 
-// "Dashboard"-style counters: always all three, zeros dimmed. Rows without a
+// "Dashboard"-style counters: Waiting only while in use. Rows without a
 // status (plain shells) count and list as Ready, as in v2.5.
 const stats = computed(() => ([
   ['blocked', counts.value.blocked, t('your turn')],
   ['working', counts.value.working, t('working')],
+  ...(counts.value.waiting ? [['waiting', counts.value.waiting, t('waiting')]] : []),
   ['done', counts.value.ready, t('ready')],
 ] as [string, number, string][]).map(([s, n, label]) => ({ s, n, label })))
 
 // Herdr's order stays that of each repository list. The Ready group may
 // show unread before read, and be sorted differently (readySort).
-function groupsOf(list: Row[], rawGroup = rowGroup) {
-  const group = (r: Row) => { const g = rawGroup(r); return g === 'unknown' ? 'ready' : g }
+type HomeRow = Row | typeof unstaffed.value[number]
+function homeGroup(r: HomeRow): CountGroup {
+  if (r.kind === 'triage') return r.group
+  const triage = isIndividualAgentRow(r) && paneTriage(r.lead)
+  return triage ? triage.held ? 'waiting' : 'blocked' : countGroup(rowGroup(r))
+}
+function groupsOf(list: HomeRow[]) {
+  const rows: Record<CountGroup, HomeRow[]> = { blocked: [], working: [], waiting: [], ready: [] }
+  for (const r of list) rows[homeGroup(r)].push(r)
   return ([
-    { key: 'blocked', title: t('Your turn'), list: list.filter(r => group(r) === 'blocked') },
-    { key: 'working', title: t('Working'), list: list.filter(r => group(r) === 'working') },
-    { key: 'ready', title: tl('Ready', 'Prêts'), list: list.filter(r => group(r) === 'ready') },
-  ] as const).filter(g => g.list.length).map(g => ({ ...g, lists: g.key === 'ready' ? readyLists(g.list, autoReorderReady.value).map(l => sortReady(l, readySort.value, rowTitle)) : [g.list] }))
+    { key: 'blocked', title: t('Your turn'), list: rows.blocked },
+    { key: 'working', title: t('Working'), list: rows.working },
+    { key: 'waiting', title: t('Waiting'), list: rows.waiting },
+    { key: 'ready', title: tl('Ready', 'Prêts'), list: rows.ready },
+  ] as const).filter(g => g.list.length).map(g => ({ ...g, lists: g.key === 'ready' ? readyLists(g.list.filter(r => r.kind !== 'triage'), autoReorderReady.value).map(l => sortReady(l, readySort.value, rowTitle)) : [g.list] }))
 }
 const rowTitle = (r: Row) => isIndividualAgentRow(r) ? paneTaskTitle(r.lead) || individualAgentTitle(r.lead) : homeTitle(r.lead, st.value.workspaces.find(w => w.id === r.lead.workspace))
 // Same row object for a card whose row did not change: it does not re-render.
@@ -195,7 +205,26 @@ const stateCardByKey = computed(() => new Map(stateEntries.value.map(e => [e.lea
   machine: e.lead.machine,
   agents: e.agents.length > 1 ? e.agents.map(c => ({ pane: c.row.lead, machine: c.machine })) : undefined,
 }])))
-const stateGroups = computed(() => groupsOf(stateEntries.value.map(e => e.lead.row)))
+// A failed step can outlive its last terminal. Keep exactly one task row,
+// scoped to the same machine and project as its counters.
+const unstaffed = computed(() => {
+  const rows = []
+  for (const a of Object.values(taskAgents.value)) {
+    if (!a.triage || agents.value.some(p => taskAgentOf(p)?.task === a.task)) continue
+    const { machine, held, reason } = a.triage
+    rows.push({
+      kind: 'triage' as const, key: labelKey(a.task, 'triage'), task: a.task, shown: a.shown, title: a.title,
+      base: machineInfo(machine)?.baseKey ?? machine, project: taskProject(a.task),
+      group: held ? 'waiting' as const : 'blocked' as const, label: held ? 'Waiting' : 'Your turn', action: reason,
+    })
+  }
+  return rows
+})
+const homeRows = computed<HomeRow[]>(() => [
+  ...stateEntries.value.map(e => e.lead.row),
+  ...unstaffed.value.filter(r => (!machineBarSelection.value || machineBarSelection.value.includes(r.base)) && (!projectFocus.value || projectInFocus(r.project))),
+])
+const stateGroups = computed(() => groupsOf(homeRows.value))
 // Group by (this device): the Agents section's sub-groups, one per state, or one per project (the
 // coordinators' order, a workspace's members under it; agents of no task last), its states inside.
 const homeProjects = computed(() => {
@@ -205,7 +234,7 @@ const homeProjects = computed(() => {
 })
 const homeSubgroups = computed(() => homeGroupBy.value === 'status'
   ? stateGroups.value.map(g => ({ key: g.key as string, kind: g.key as string, title: g.title, badge: undefined, count: g.list.length, parts: [g] }))
-  : byProject(stateEntries.value.map(e => e.lead.row), rowProject, homeProjects.value.map(p => p.key)).map(({ project, rows }) => {
+  : byProject(homeRows.value, rowProject, homeProjects.value.map(p => p.key)).map(({ project, rows }) => {
       const p = homeProjects.value.find(x => x.key === project)
       return {
         key: `project:${project ?? ''}`, kind: 'project', title: p?.name ?? project ?? tl('No project'), badge: p && { text: p.label, color: p.color }, count: rows.length,
@@ -224,10 +253,10 @@ const groupByItems = computed(() => (Object.keys(GROUP_BY) as HomeGroupBy[]).map
 // the list, not the terminals, and its running coordinators.
 const countGroup = (g: RowGroup): CountGroup => (g === 'unknown' ? 'ready' : g)
 // A task agent's row belongs to its task's project (project tabs); any other row to none.
-const rowProject = (r: Row) => (isIndividualAgentRow(r) ? taskProject(taskAgentOf(r.lead)?.task) : undefined)
+const rowProject = (r: HomeRow) => r.kind === 'triage' ? r.project : isIndividualAgentRow(r) ? taskProject(taskAgentOf(r.lead)?.task) : undefined
 // Every row the list could show; tabCounts keeps an offline machine's task agents and groups a task's agents per tab.
 const countedRows = computed(() => standaloneRows(spaceRows(st.value)).map(r => ({
-  base: baseOfPane(r.lead), group: countGroup(rowGroup(r)), project: rowProject(r),
+  base: baseOfPane(r.lead), group: homeGroup(r), project: rowProject(r),
   task: isIndividualAgentRow(r) ? taskAgentOf(r.lead)?.task : undefined, urgency: urgency(r.lead), offline: paneStale(r.lead),
 })))
 const countedCoordinators = computed(() => [
@@ -242,7 +271,7 @@ const countedCoordinators = computed(() => [
 // What a tab counts, focused on some projects' keys (null: everything).
 const counted = (keys: Set<string> | null) => {
   const only = <T extends { project?: string }>(list: T[]) => (keys ? list.filter(x => !!x.project && keys.has(x.project)) : list)
-  return [only(countedRows.value), only(countedCoordinators.value)] as const
+  return [only(unstaffed.value.length ? [...countedRows.value, ...unstaffed.value] : countedRows.value), only(countedCoordinators.value)] as const
 }
 // A machine's tab shows its initials when its name would be cut; every known machine counts, shown or not,
 // so that a code stays the same when a tab is hidden or a machine goes offline.
@@ -542,7 +571,7 @@ function resetListWidth() {
       <UTooltip :text="t('Settings')" :kbds="shortcutKbds('settings')" :content="{ side: 'right' }">
         <UButton icon="i-lucide-settings-2" color="neutral" variant="ghost" size="lg" class="icon-btn" :aria-label="t('Settings')" to="/settings" />
       </UTooltip>
-      <ul v-if="agents.length" class="rail-stats">
+      <ul v-if="agents.length || homeRows.length" class="rail-stats">
         <li v-for="c in stats" :key="c.s" class="rail-stat" :class="[c.s, { zero: !c.n }]" :title="`${c.n} ${c.label}`">
           <i aria-hidden="true" /><b>{{ c.n }}</b><span class="sr-only">{{ c.label }}</span>
         </li>
@@ -594,7 +623,7 @@ function resetListWidth() {
         {{ t('herdr-core is not responding') }}{{ st.error ? tl(`: ${t(st.error)}`, ` : ${t(st.error)}`) : '' }}.<br>
         {{ t(coreHint.text) }}<template v-if="coreHint.link"> <a :href="FIRST_LAUNCH_URL" target="_blank" rel="noopener">{{ t(coreHint.link) }}</a>.</template>
       </div>
-      <div v-if="showCounters && agents.length" class="stats">
+      <div v-if="showCounters && (agents.length || homeRows.length)" class="stats">
         <div v-for="c in stats" :key="c.s" class="stat" :class="[c.s, { zero: !c.n }]">
           <b v-if="listShown"><StatNumber :id="c.s" :value="c.n" /></b><USkeleton v-else as="b" class="stat-skel" aria-hidden="true" />
           <span><i />{{ c.label }}</span>
@@ -632,7 +661,7 @@ function resetListWidth() {
 
       <p v-if="machineBarSelection?.length === 0" class="machine-empty">{{ tl('No machines in this group.', 'Aucune machine dans ce groupe.') }}</p>
       <section v-if="stateGroups.length" class="agent-group" data-testid="agent-section">
-        <h2 class="group-title"><span class="group-name">{{ t('Agents') }}</span><span class="count">{{ stateEntries.length }}</span>
+        <h2 class="group-title"><span class="group-name">{{ t('Agents') }}</span><span class="count">{{ homeRows.length }}</span>
           <UDropdownMenu :items="groupByItems" :content="{ align: 'end' }" :ui="{ content: 'hw-dropdown fit' }">
             <UButton :label="`${tl('Group by')}: ${GROUP_BY[homeGroupBy]}`" trailing-icon="i-lucide-chevron-down" color="neutral" variant="ghost" size="xs" class="group-pick" data-testid="home-group-by" />
           </UDropdownMenu>
@@ -651,12 +680,15 @@ function resetListWidth() {
             </h4>
             <!-- Ready: unread first, then read, in one list; their squares and bold titles tell them apart. -->
             <div class="card-list">
-              <AgentCard v-for="r in s.lists.flat()" :key="r.key" :pane="r.lead" :row="r" :machine-badge="stateCardByKey.get(r.key)?.machine" :agents="stateCardByKey.get(r.key)?.agents" />
+              <template v-for="r in s.lists.flat()" :key="r.key">
+                <TaskRow v-if="r.kind === 'triage'" :row="r" :turn="r.group === 'blocked'" :data-task="r.task" @click="openTaskSheet(r.task)" />
+                <AgentCard v-else :pane="r.lead" :row="r" :machine-badge="stateCardByKey.get(r.key)?.machine" :agents="stateCardByKey.get(r.key)?.agents" />
+              </template>
             </div>
           </div>
         </div>
       </section>
-      <div v-if="st.ok && !agents.length" class="empty hw-grid">
+      <div v-if="st.ok && !agents.length && !homeRows.length" class="empty hw-grid">
         <div class="empty-box">
           <div class="empty-art">&gt;_</div>
           <p>{{ t('No agents yet.') }}</p>

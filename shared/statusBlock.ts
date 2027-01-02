@@ -99,7 +99,7 @@ export function opView(cards: Card[] | null, arg: string, ago: (at: number) => s
   const step = s ? c.plan[s.at] : undefined
   const what = step ? (step.action ? actionLabel(step.action) : step.id) : 'not started'
   const status = cardStatus(c)
-  const state = s?.done ? 'done' : c.stopped ? 'stopped' : status?.text || (s?.acting ? 'running' : c.yourTurn ? 'your turn' : 'waiting')
+  const state = s?.done ? 'done' : c.stopped ? 'stopped' : c.triage || status?.text || (s?.acting ? 'running' : c.yourTurn ? 'your turn' : 'waiting')
   const since = s?.watch?.from ?? s?.since
   return {
     title: `${c.shown} · ${what}`,

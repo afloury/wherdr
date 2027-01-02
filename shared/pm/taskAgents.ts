@@ -1,15 +1,20 @@
 // What a task's agent is doing, for its sidebar row (GET /api/pm/agents): the
-// task it works on and its role there. Rows stay herdr-core's own (one per
-// pane, its own status and group); this only names them.
+// task it works on and its role there. A coordinator handoff stays visible
+// even when the task no longer has a live terminal.
 import type { PlannedStep } from './steps'
 import type { Run, Task } from './run'
+import { taskRun } from './attempts'
+import { triageOf } from './triage'
 
 // dev: the worker on its step; fix: the worker sent back (review, red CI,
 // a failed action, the user); catch-up: the worker merging the base.
 export type AgentRole = 'dev' | 'review' | 'fix' | 'catch-up'
 // reserve: a reviewer kept between rounds, not reviewing now. step: its task's
 // started step (its id: work, review…), for the coordinator row's chips.
-export interface TaskAgent { task: string, shown: string, title: string, role: AgentRole, reserve?: true, step?: string }
+export interface TaskAgent {
+  task: string, shown: string, title: string, role: AgentRole, reserve?: true, step?: string
+  triage?: { machine: string, reason: string, held: boolean, since: number }
+}
 
 // The engine's own sends to the worker during a later step (pmMechanic.ts logs `<move>: <result>`).
 const SENT = /^(catch-up|ci-to-agent): (sent to the agent|started the worker again)/
@@ -31,9 +36,23 @@ export const labelKey = (task: string, role: string) => `${task}#${role}`
 // Every running agent of a task, by its herdr-core address; and each role a
 // task ever ran, by its labels (labelKey), for a terminal whose address or run
 // changed (re-attached after a core restart, resumed after a crash).
-export function taskAgents(tasks: Task[], runs: Run[], planOf: (t: Task) => PlannedStep[], shownOf: (id: string) => string): Record<string, TaskAgent> {
+export function taskAgents(tasks: Task[], runs: Run[], planOf: (t: Task) => PlannedStep[], shownOf: (id: string) => string, now = Date.now(), projectMachine?: (t: Task) => string, showText: (text: string) => string = text => text): Record<string, TaskAgent> {
   const out: Record<string, TaskAgent> = {}
-  const byId = new Map(tasks.map(t => [t.id, t]))
+  const byId = new Map<string, Task>()
+  for (const task of tasks) {
+    byId.set(task.id, task)
+    const triage = triageOf(task, now)
+    if (!triage || task.step?.done) continue
+    const run = taskRun(runs, task)
+    out[labelKey(task.id, 'triage')] = {
+      task: task.id, shown: shownOf(task.id), title: task.title, role: run?.role === 'reviewer' ? 'review' : 'dev',
+      triage: {
+        machine: task.machine ?? run?.machine ?? projectMachine?.(task) ?? '',
+        reason: showText(triage.released ?? `Waiting for the coordinator: ${triage.reason}`),
+        held: !triage.released, since: triage.releasedAt ?? triage.since,
+      },
+    }
+  }
   for (const run of runs) {
     const task = byId.get(run.task)
     // A done task whose agents all ended has no row.

@@ -106,6 +106,31 @@ const lanes = (w: Awaited<ReturnType<typeof mount>>) => w.findAll('[data-testid=
 const card = (w: Awaited<ReturnType<typeof mount>>, id: string) => w.find(`[data-task="${id}"]`)
 const laneOf = (w: Awaited<ReturnType<typeof mount>>, id: string) => card(w, id).element.closest('[data-lane]')!.getAttribute('data-lane')
 
+it('puts coordinator tasks in Waiting without a pulse or a review count and follows their own agent back to Working', async () => {
+  const previous = herdrState.value
+  const badge = 'Check work: over 3h'
+  const triage = { id: 'one', key: 'work', owner: 'CO', step: 'work', reason: badge, since: Date.now() }
+  const step = at(1, { yourTurn: { reason: 'timeout', badge } })
+  board.cards[1] = coTask(task('CO-1', step, { triage }))
+  board.cards[2] = coTask(task('CO-2', step, { triage: { ...triage, released: 'Please check the production settings.' } }))
+  const worker = { ...pane('host-a/t2', 'idle'), task: 'CO-1' }
+  herdrState.value = { ...previous, panes: [worker] }
+  try {
+    const w = await mount()
+    expect(laneOf(w, 'CO-1')).toBe('waiting')
+    expect(card(w, 'CO-1').get('[data-testid="holder-state"]').classes()).toContain('waiting')
+    expect(card(w, 'CO-1').text()).toContain(`Waiting for the coordinator: ${badge}`)
+    expect(laneOf(w, 'CO-2')).toBe('your-turn')
+    expect(card(w, 'CO-2').text()).toContain('Please check the production settings.')
+    expect(w.get('[data-testid="board-review-n"]').text()).toBe('· 1')
+    herdrState.value = { ...previous, panes: [{ ...worker, status: 'working' }] }
+    await nextTick()
+    expect(laneOf(w, 'CO-1')).toBe('working')
+    expect(card(w, 'CO-1').text()).not.toContain('Waiting for the coordinator')
+    expect(lanes(w)).not.toContain('waiting')
+  } finally { herdrState.value = previous }
+})
+
 it('going back to the board paints its last cards before the read answers', async () => {
   (await mount()).unmount()
   hang = true

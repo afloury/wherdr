@@ -4,6 +4,7 @@
 // noted on the task before it runs, so it is never made twice. A move that
 // tries to fix a block counts (shared/pm/selfFix.ts): past its tries, or with
 // nothing left to try, the coordinator is woken once, with what was tried.
+import { isDeepStrictEqual } from 'node:util'
 import { opencodeLike } from '../../shared/agentKind'
 import { CODE, PR_BATCH, SCRIPT, errorText, guardAction, limitNote, limitUntil, prBatchQuery, readPrBatch, readPrInfo, taskGuards, type PrInfo, type ShellResult } from '../../shared/pm/actions'
 import { CATCH_UP_TRIES, catchUpGaveUp, ciOf, infraLog, nextMove, prPace, redCiText, redOutTurn, type MechFacts, type Move } from '../../shared/pm/mechanic'
@@ -240,6 +241,10 @@ async function refusedModel(deps: PmLaunchDeps, task: Task, run: Run, term: { st
   refused.add(run.id)
   const model = named || run.model || 'its default model'
   const why = modelRefusal(model, run.program)
+  if (process.env.WHERDR_COORDINATOR_FIRST === '1' && task.step?.started) {
+    await deps.store.logTask({ ...task, state: 'waiting', waiting: why, waitKind: undefined }, 'engine', why)
+    return true
+  }
   const woken = await wakeCoordinators(deps, task, showIds(await deps.store.projects(), `${task.id} (${task.title}): ${why}`), now)
   await deps.store.logTask({ ...task, state: 'waiting', waiting: why, waitKind: undefined }, 'engine', `${why} ${woken.length ? `Woke ${woken.join(' and ')}.` : 'In Your turn.'}`)
   return true
@@ -390,12 +395,12 @@ async function noteHandedWork(deps: PmLaunchDeps, task: Task, plan: PlannedStep[
   const todo = handedWatch(plan, s, await workerNow(deps, run))
   if (!todo) return task
   if ('back' in todo) return writeTurn(deps.store, task, x => ({ ...x, step: agentWaits(s, undefined) }), `${s.agent.kind}: the worker is back on it`)
-  if ('waits' in todo) return handedWaits(deps, task, todo.waits, now)
+  if ('waits' in todo) return handedWaits(deps, task, plan, todo.waits, now)
   if (run.state !== 'ended') await deps.store.saveRun({ ...run, state: 'ended', endedBy: 'exit' })
   let hold: string | undefined
   await reviveWorker(deps, task.id, `${s.agent.kind}: its agent ended`, s.agent.text, h => { hold = h })
   const fresh = (await deps.store.task(task.id))!
-  if (hold) return sameTurn(fresh, task) ? handedWaits(deps, fresh, hold, now) : null
+  if (hold) return sameTurn(fresh, task) ? handedWaits(deps, fresh, plan, hold, now) : null
   if (!fresh.step?.agent) return fresh
   // Started (or not: the task waits with why): never started again for this work.
   return deps.store.updateTask(task.id, (x) => {
@@ -458,7 +463,7 @@ async function skipWake(deps: PmLaunchDeps, task: Task, why: string, now: number
 // worker again with it once the machine is back, and wakes only if that fails
 // (no coordinator to wake: the user's, as before). Waiting for room: no wake
 // either, until it has lasted 30 minutes (roomWakeDue), then once.
-async function handedWaits(deps: PmLaunchDeps, task: Task, why: string, now: number): Promise<Task | null> {
+async function handedWaits(deps: PmLaunchDeps, task: Task, plan: PlannedStep[], why: string, now: number): Promise<Task | null> {
   const work = task.step!.agent!
   const room = isRoomHold(why)
   if (work.waits === why && !(room && roomWakeDue(work, now))) return task
@@ -467,10 +472,17 @@ async function handedWaits(deps: PmLaunchDeps, task: Task, why: string, now: num
     return writeTurn(deps.store, task, x => ({ ...x, step: agentWaits(task.step!, why, work.told ?? (n ? undefined : 'user'), now) }), `${work.kind}: ${why}.${n ? ' No wake: the engine goes on once the machine is back.' : ' In Your turn.'}`)
   }
   const step = agentWaits(task.step!, why, work.told, now)
+  const coordinatorFirst = process.env.WHERDR_COORDINATOR_FIRST === '1'
+  const current = plan[step.at]
+  const userOnly = coordinatorFirst && (current?.guarded || current?.ends === 'user')
   if (room && !roomWakeDue(step.agent!, now)) {
     // Its numbers changed (free memory): saved, not logged again.
     return writeTurn(deps.store, task, x => ({ ...x, step }), work.waits && isRoomHold(work.waits) ? undefined
-      : `${work.kind}: ${why}. The coordinator is woken if that lasts 30 minutes.`)
+      : `${work.kind}: ${why}.${userOnly ? '' : ' The coordinator is woken if that lasts 30 minutes.'}`)
+  }
+  if (coordinatorFirst) {
+    const told = userOnly ? 'user' : work.told ?? 'coordinator'
+    return writeTurn(deps.store, task, x => ({ ...x, step: agentWaits(step, why, told, now) }), `${work.kind}: ${why}.${told === 'user' ? ' In Your turn.' : ''}`)
   }
   const cannot = room ? 'which has waited 30 minutes for room on its machine' : 'which cannot do it'
   const told = work.told ?? ((await wakeCoordinators(deps, task, showIds(await deps.store.projects(), `${task.id} (${task.title}): ${work.kind} was handed to its worker, ${cannot}: ${why}. \`wherdr pm tell ${task.id} "<what to do>" --fix ${work.kind === 'catch-up' ? 'base' : 'ci'} --reason "<why>"\` starts it again with it.`), now)).length ? 'coordinator' : 'user')
@@ -834,6 +846,12 @@ async function escalate(deps: PmLaunchDeps, task: Task, run: Run, now: number) {
   if (!why) return
   const down = await machineDown(deps, task, run)
   if (down) { await skipWake(deps, task, `${why} Not sent: it ${down.toLowerCase()}.`, now); return }
+  // The give-up stamp starts stall triage. Failed actions already went to triage at failure.
+  if (process.env.WHERDR_COORDINATOR_FIRST === '1') {
+    await deps.store.updateTask(task.id, t => isDeepStrictEqual(t.selfFix, task.selfFix) && escalation(t, now)
+      ? { ...t, selfFix: { ...t.selfFix!, woke: now } } : null, { by: 'engine', text: `gave up: ${why}` })
+    return
+  }
   const woken = await wakeCoordinators(deps, task, why, now)
   // The wake is logged on the task as it is now, its try noted as given up only while it is still this one.
   const fix = task.selfFix!
@@ -862,7 +880,7 @@ async function perform(deps: PmLaunchDeps, task: Task, run: Run, move: Move, f: 
     const revived = r === 'started the worker again with it' ? { ...step, agent: { ...step.agent!, revived: Date.now() } } : step
     const saved = await deps.store.saveTask({ ...t, step: revived })
     if (typeof r === 'string') return r
-    await handedWaits(deps, saved, r.hold, f.now ?? Date.now())
+    await handedWaits(deps, saved, f.plan, r.hold, f.now ?? Date.now())
     return `handed to the worker, which waits: ${r.hold}`
   }
   switch (move.kind) {

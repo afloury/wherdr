@@ -12,8 +12,10 @@ import { projectPace } from './pmPace'
 import { currentStep, durationMs, pauseClock, recheckNews } from '../../shared/pm/steps'
 import { clockStops } from '../../shared/pm/blocked'
 import { taskPlan } from '../../shared/pm/run'
+import { triageOf, type Triage } from '../../shared/pm/triage'
+import { blockOf, fixOf } from '../../shared/pm/selfFix'
 import { taskRun } from '../../shared/pm/attempts'
-import { addSkip, enqueue, tickWakes, wakesFor, wakeText, type CoordStatus, type WakeFrom, type WakeSkip } from '../../shared/pm/wakes'
+import { addSkip, enqueue, tickWakes, wakesFor, wakeText, type CoordStatus, type Wake, type WakeFrom, type WakeSkip } from '../../shared/pm/wakes'
 import { healthRepeats, healthSummary, oneSchedule } from '../../shared/pm/health'
 import { adoptedSince } from '../../shared/pm/workspaceAdopt'
 import { allowedMachines, type Project } from '../../shared/pm/project'
@@ -22,6 +24,7 @@ import type { Template } from '../../shared/pm/workflow'
 import type { CoreAdminDeps } from './coreCreate'
 import type { PmStore } from './pmStore'
 import { noteTurn } from './coordinatorTurn'
+import { isStarting } from './pmCoordinator'
 import { hearsWakes, isGone, noteStopped, restCoordinators, startForWake } from './pmCoordinatorRest'
 import { pushSend } from './push'
 import { projectNotificationAllowed } from './notificationRules'
@@ -63,7 +66,7 @@ const idleMachines = (deps: WakeDeps, p: Project, runs: Run[]) => {
 }
 
 // Reasons of this tick, per project.
-async function gather(deps: WakeDeps, now: number) {
+async function gather(deps: WakeDeps, now: number, coordinatorFirst: boolean) {
   const { store } = deps
   // One entry per coordinator, source and project they are about: a step check is its own wake, per task and step.
   const reasons: { key: string, about: string, reasons: string[], from: WakeFrom }[] = []
@@ -77,7 +80,7 @@ async function gather(deps: WakeDeps, now: number) {
   const projects = await store.projects(), tasks = await store.tasks(), runs = await store.runs()
   const templates = new Map<string, Template | null>()
   for (const p of projects) templates.set(p.key, p ? await store.workflow(p.key) : null)
-  for (const task of tasks) {
+  for (const [index, task] of tasks.entries()) {
     const t = templates.get(task.project)
     if (!task.step?.started || task.step.done || !t) continue
     const plan = taskPlan(t, task, projects.find(p => p.key === task.project))
@@ -99,6 +102,10 @@ async function gather(deps: WakeDeps, now: number) {
     const step0 = JSON.stringify(task.step)
     const saved = await store.updateTask(task.id, cur => JSON.stringify(cur.step) === step0 ? { ...cur, step: has ? w.state : { ...w.state, told: task.step!.told } } : null)
     if (!saved) continue
+    if (coordinatorFirst) {
+      tasks[index] = saved
+      if (triageOf(saved, now)) continue // The timeout belongs to its Engine wake.
+    }
     const step = currentStep(plan, task.step)
     if (has) add(ck, w.texts.map(x => `${task.id} (${task.title}): ${x}`), { kind: 'step', about: `${task.id} (${step?.id ?? 'step'})` }, task.project)
   }
@@ -116,7 +123,7 @@ async function gather(deps: WakeDeps, now: number) {
     if (!c.oneWake) c = await store.updateCoordinator(p.key, f => f && { ...f, oneWake: true, ranAt: f.ranAt ?? f.health?.at ?? now, ...(f.autopilot ? { autopilot: oneSchedule(f.autopilot) } : {}) }) ?? c
     // A workspace's: its members' tasks too (their events, health lines and limits).
     const held = handledBy(p.key, projects), ap = c.autopilot, mine = tasks.filter(x => held.some(y => y.key === x.project))
-    const ev = autopilotEvents(ap ?? { on: false, goal: '', events: [], perDay: 0, atOnce: 0 }, mine, c.seen ?? {}, { key: p.key, by: coordinatorBy(p.key) })
+    const ev = autopilotEvents(ap ?? { on: false, goal: '', events: [], perDay: 0, atOnce: 0 }, mine, c.seen ?? {}, { key: p.key, by: coordinatorBy(p.key) }, coordinatorFirst)
     // Its schedule is its own; an event, its task's project's (a member may have its own choice).
     const hears = await hearsWakes(store, p.key), awake = !!ap?.on && inHours(ap.hours, new Date(now)), on = awake && hears
     // The first look only notes where tasks stand. Each wake not sent is noted (autopilot show).
@@ -134,7 +141,7 @@ async function gather(deps: WakeDeps, now: number) {
     // The health lines since the last slot: the first look only notes where
     // tasks stand; off (or outside the hours), they start over once back on.
     const slot = due || routines.wake.length > 0
-    const lines = slot && c.health ? healthSummary(mine, c.health.seen, now, idleMachines(deps, p, runs), adoptedSince(await store.projectLog(p.key), c.health.at)) : []
+    const lines = slot && c.health ? healthSummary(coordinatorFirst ? mine.filter(t => !triageOf(t, now)) : mine, c.health.seen, now, idleMachines(deps, p, runs), adoptedSince(await store.projectLog(p.key), c.health.at)) : []
     // A line not in the last ones sent (or 12 h since) sends the wake whatever the rest.
     const report = lines.length > 0 && !healthRepeats(lines, c.health?.sent, now)
     // Nothing to report and nothing to do, or the worker's account ahead of its
@@ -164,7 +171,31 @@ async function gather(deps: WakeDeps, now: number) {
     }
   }
   // Task ids as the user sees them (CMP-9, not its fixed CP-9).
-  return reasons.map(x => ({ ...x, reasons: showIds(projects, x.reasons) }))
+  return { tasks, reasons: reasons.map(x => ({ ...x, reasons: showIds(projects, x.reasons) })) }
+}
+
+// Each failure has its own wake. Its age is the failure's, so a later Stop wins across restarts.
+function triageWake(task: Task, t: Triage): Wake {
+  const block = blockOf(task), tried = block && fixOf(task, block)?.tried
+  const attempts = task.step?.tries?.[t.step], work = task.step?.agent
+  const history = tried?.length ? tried.join('; ')
+    : work?.waits ? `${work.kind} handed to the worker${work.revived ? ', restarted once' : ''}`
+    : attempts ? `${attempts} action attempt${attempts === 1 ? '' : 's'}` : 'no automatic fix recorded'
+  const reasons = [
+    `${task.id} (${task.title}), step ${t.step}: ${t.reason}`,
+    `Tried: ${history}.`,
+    `Fix it only with actions permitted in this wake. Otherwise run \`wherdr pm handoff ${task.id} "one sentence explaining what the user needs to do"\`. The user sees that sentence. An ack alone does not stop the deadline.`,
+  ]
+  return { ...enqueue([], t.owner, reasons, t.since, t.id, false, { kind: 'engine', about: task.id, projects: [task.project] }), triage: task.id }
+}
+
+// A fix, handoff or another tick can land while reading the terminal's status.
+function changeTriage(store: PmStore, task: string, id: string, now: number, released?: string) {
+  return store.updateTask(task, (cur) => {
+    const t = triageOf(cur, Math.max(now, Date.now()))
+    if (!t || t.id !== id || t.released || (!released && t.queued)) return null
+    return { ...cur, triage: released ? { ...t, released } : { ...t, queued: true } }
+  }, released ? { by: 'engine', text: released } : undefined)
 }
 
 // The user's "run now": queued at once, delivered at the next idle moment,
@@ -182,7 +213,8 @@ export async function wakeTick(deps: WakeDeps, now = Date.now()) {
   const { store } = deps
   if (!(await store.enabled())) return []
   await noteStopped(deps, now)
-  const reasons = await gather(deps, now)
+  const coordinatorFirst = process.env.WHERDR_COORDINATOR_FIRST === '1'
+  const { tasks, reasons } = await gather(deps, now, coordinatorFirst)
   // Those of several projects join one wake: each reads the queue the one before left.
   const queue = new Map((await store.wakes()).map(w => [w.id, w])), fresh = new Set<string>()
   for (const r of reasons) {
@@ -190,16 +222,58 @@ export async function wakeTick(deps: WakeDeps, now = Date.now()) {
     queue.set(w.id, w)
     fresh.add(w.id)
   }
+  const active = new Map<string, Triage>(), reviewing = new Set<string>()
+  if (coordinatorFirst) for (const task of tasks) {
+    const t = triageOf(task, now)
+    if (!t) continue
+    active.set(task.id, t)
+    if (t.released && !task.triage?.released) {
+      await store.updateTask(task.id, current => current.triage?.id === t.id && !current.triage.resolved && !current.triage.released
+        ? { ...current, triage: t } : null, { by: 'engine', text: t.released })
+    }
+    if (t.released || !t.owner) continue
+    reviewing.add(t.owner)
+    if (!t.queued && !queue.has(t.id)) {
+      queue.set(t.id, triageWake(task, t))
+      fresh.add(t.id)
+    }
+  }
+  // Retire stale failures and step reminders overtaken by a timeout before a
+  // stopped coordinator can be started for them, or a missed ack can retry.
+  for (const w of queue.values()) {
+    if (w.ackedAt !== undefined || w.ended === 'merged' || w.ended === 'unanswered') continue
+    const t = w.triage ? active.get(w.triage) : undefined
+    const stale = w.triage
+      ? !t || t.id !== w.id || t.released || (t.queued && !w.tries)
+      : active.size && w.kind === 'step' && w.about && active.has(w.about.split(' ')[0]!)
+    if (stale) {
+      queue.set(w.id, { ...w, ended: 'merged', endedAt: now })
+      fresh.add(w.id)
+    }
+  }
   if (fresh.size) await store.saveWakes([...fresh].map(id => queue.get(id)!))
   const sent: string[] = [], projects = await store.projects()
   const shown = (k: string) => { const p = projectOf(projects, k); return p ? shownKey(p) : k }
-  for (const key of new Set((await store.wakes()).filter(w => !w.ackedAt && w.ended !== 'unanswered' && w.ended !== 'merged').map(w => w.coordinator))) {
+  const owners = new Set(reviewing)
+  for (const w of await store.wakes()) if (!w.ackedAt && w.ended !== 'unanswered' && w.ended !== 'merged' && (!w.triage || !w.ended)) owners.add(w.coordinator)
+  for (const key of owners) {
     const c = await store.coordinator(key)
     // A message being typed into it now (the user's, see terminalTurns.ts): not
     // idle, so the wake is not queued behind it and taken by Claude in the same turn.
     const status = c?.terminal && typingInto(c.terminal) ? 'working' : await statusOf(deps, c?.terminal)
     if (!status) continue
-    if (status === 'gone' && c && await startForWake(deps, c, now)) continue
+    if (status === 'gone') {
+      if (c && await startForWake(deps, c, now)) continue
+      if (reviewing.has(key)) {
+        // A concurrent start or a terminal whose end hasn't been recorded yet can still recover.
+        if (isStarting(key) || (c?.terminal && c.rested?.terminal !== c.terminal) || (await store.coordinator(key))?.terminal !== c?.terminal) continue
+        for (const [task, t] of active) {
+          if (t.owner !== key || t.released) continue
+          await changeTriage(store, task, t.id, now, 'The coordinator is not running and could not be started.')
+          await store.updateWake(t.id, w => w.ended ? null : { ...w, ended: 'quit', endedAt: now })
+        }
+      }
+    }
     // Read now: a start (another coordinator's, or its own that failed) takes a while, and reasons join meanwhile.
     const queue = await store.wakes()
     // Webhook wakes follow the pace: read only when one waits.
@@ -207,27 +281,45 @@ export async function wakeTick(deps: WakeDeps, now = Date.now()) {
     const paced = hooked && (await projectPace(store, key, undefined, now).catch(() => undefined))?.verdict.go === false
     const r = tickWakes(queue, key, { status, lastUserAt: c?.userAt, now, held: !!c?.terminal && limitHeld(c.terminal, now), paced })
     if (r.deliver) {
-      await noteTurn(store, key, 'wake', undefined, r.deliver.reasons.some(x => x.includes(LOOK_REASON)))
+      const { triage, id } = r.deliver
+      if (!triage) await noteTurn(store, key, 'wake', undefined, r.deliver.reasons.some(x => x.includes(LOOK_REASON)))
       // Other coordinators' actions on this project since its last wake (reach.ts), said once.
       const visits = c?.visits ?? [], last = visits.at(-1)?.at ?? 0
       // The user's direct replies to its tasks' agents not said yet (pmReply.ts): up to ten, each once.
       const { lines: user, ids } = noticeLines(await store.replies(key)), said = new Set(ids)
       const told = visits.length || user.length ? { ...r.deliver, reasons: [...r.deliver.reasons, ...user, ...(visits.length ? [`Other coordinators acted on your project since your last wake (each action is in its task's or the project's log): ${visits.map(v => `${v.by}: ${v.what}`).join('; ')}.`] : [])] } : r.deliver
+      if (triage) {
+        // Claim before terminal.send: a restart or lost reply must not send
+        // twice. Save now, not on return, so a fast ack stays intact.
+        r.changed.splice(r.changed.indexOf(r.deliver), 1)
+        if (!await changeTriage(store, triage, id, now)) {
+          await store.updateWake(id, w => w.tries ? null : { ...w, ended: 'merged', endedAt: now })
+          await store.saveWakes(r.changed)
+          continue
+        }
+        await store.saveWakes([r.deliver])
+        await noteTurn(store, key, 'wake', undefined, false)
+      }
+      let delivered = false
       try {
         // No control character but newline and tab reaches the terminal: a webhook's ESC
         // could otherwise rebuild a paste's end and type what follows as keystrokes.
         await deps.call('terminal.send', { terminal: c!.terminal, text: noControls(showIds(projects, wakeText(told, key !== MAIN && !!c?.autopilot?.on))) }, 30000)
+        delivered = true
         // Sent: drops what it said, as it is now (a reply recorded meanwhile stays).
         if (last) await store.updateCoordinator(key, f => ({ ...f, visits: f.visits?.filter(v => v.at > last) }))
         if (said.size) await store.updateReplies(key, list => list.filter(e => !said.has(e.id)))
+        sent.push(key)
+      } catch (error) {
+        if (!triage) r.changed.splice(r.changed.indexOf(r.deliver), 1, { ...r.deliver, deliveredAt: undefined, tries: r.deliver.tries - 1 })
+        else if (delivered) throw error
+        else await changeTriage(store, triage, id, now, 'The coordinator could not receive the wake.')
       }
-      catch { r.changed.splice(r.changed.indexOf(r.deliver), 1, { ...r.deliver, deliveredAt: undefined, tries: r.deliver.tries - 1 }) }
     }
     await store.saveWakes(r.changed)
-    if (r.deliver && r.changed.some(w => w.id === r.deliver!.id && w.deliveredAt)) sent.push(key)
     if (r.notify) await (deps.notify ?? pushNotify)(`${shown(key)}: the coordinator is not answering`, showIds(projects, `Wake ${r.notify.id} got no ack after two tries: ${r.notify.reasons[0]?.slice(0, 120) ?? ''}`), key).catch(() => {})
   }
-  await restCoordinators(deps, now)
+  await restCoordinators(deps, now, reviewing)
   return sent
 }
 

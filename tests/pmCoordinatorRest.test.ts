@@ -16,6 +16,7 @@ import { HerdrError } from '../server/utils/herdr'
 import { DEFAULT_AUTOPILOT, dayKey } from '../shared/pm/autopilot'
 import { MAIN } from '../shared/pm/coordinator'
 import { WAKE, ackWakes, enqueue, startingWake } from '../shared/pm/wakes'
+import { TRIAGE_MS, triageOf } from '../shared/pm/triage'
 import { company as example } from '../shared/pm/examples'
 import type { ChatItem, Pane } from '../shared/types'
 
@@ -97,6 +98,165 @@ afterEach(async () => {
   await fs.rm(dir, { recursive: true, force: true })
 })
 
+describe('a failed step goes to its coordinator once', () => {
+  beforeEach(() => { vi.stubEnv('WHERDR_COORDINATOR_FIRST', '1') })
+  afterEach(() => { vi.unstubAllEnvs() })
+
+  const fail = async (project = 'CO') => {
+    const task = await store.addTask({ project, title: 'Fix', type: 'feature' })
+    return store.saveTask({ ...task, state: 'working', step: {
+      at: 1, started: true, since: Date.now(), proofs: {}, rounds: {}, tries: { work: 2 },
+      yourTurn: { reason: 'action', badge: 'Missing build output' },
+    } })
+  }
+
+  it('starts the workspace coordinator by the member’s choice and keeps the original deadline after ack and restart', async () => {
+    await member(true)
+    await choose(false)
+    const task = await fail('API'), t = task.triage!
+    await wakeTick(deps(), t.since)
+    expect(runs).toHaveLength(1)
+    await wakeTick(deps(), t.since + MIN)
+    expect(sent).toHaveLength(1)
+    expect(sent[0]).toContain(`Engine: ${task.id}, wake ${t.id}`)
+    expect(sent[0]).toContain('step work: Missing build output')
+    expect(sent[0]).toContain('Tried: 2 action attempts')
+    expect(sent[0]).toContain(`wherdr pm handoff ${task.id} "`)
+    expect(sent[0]).not.toContain('--fix')
+    await ack(t.id, t.since + 2 * MIN)
+    store = createPmStore(dir)
+    items = [said('Acknowledged.')]
+    await wakeTick(deps(), t.since + 3 * MIN)
+    await wakeTick(deps(), t.since + 6 * MIN)
+    expect(killed).toEqual([])
+    const saved = (await store.task(task.id))!
+    expect(triageOf(saved, t.since + TRIAGE_MS - 1)?.released).toBeUndefined()
+    await wakeTick(deps(), t.since + TRIAGE_MS)
+    expect((await store.task(task.id))?.triage).toMatchObject({ released: expect.stringMatching(/did not answer/), releasedAt: t.since + TRIAGE_MS })
+    expect(sent).toHaveLength(1)
+    expect(pushes).toEqual([])
+  })
+
+  it('does not also wake for Task stuck or retry and push on a missed ack, even after restart', async () => {
+    terminals['host/t1'] = { state: 'live' }
+    await store.saveCoordinator({ ...(await rec()), seen: { 'CO-1': 'working' }, autopilot: { ...DEFAULT_AUTOPILOT, on: true, events: ['stuck', 'ready'] } })
+    const task = await fail(), now = task.triage!.since
+    await wakeTick(deps(), now)
+    expect(sent[0]).toContain('--fix')
+    store = createPmStore(dir)
+    for (const at of [MIN, 4 * MIN, TRIAGE_MS, 2 * TRIAGE_MS, 3 * TRIAGE_MS]) await wakeTick(deps(), now + at)
+    expect(sent).toHaveLength(1)
+    expect(pushes).toEqual([])
+  })
+
+  it('keeps an ack received before terminal.send returns and releases if the coordinator then quits', async () => {
+    terminals['host/t1'] = { state: 'live' }
+    const task = await fail(), t = task.triage!, d = deps(), call = d.call
+    d.call = async <T>(method: string, params: object, timeout: number) => {
+      const result = await call<T>(method, params, timeout)
+      if (method === 'terminal.send') await ack(t.id, t.since + SEC)
+      return result
+    }
+    await wakeTick(d, t.since)
+    expect((await store.wakes()).find(w => w.id === t.id)?.ackedAt).toBe(t.since + SEC)
+    delete terminals['host/t1']
+    await wakeTick(deps(), t.since + MIN)
+    expect((await store.task(task.id))?.triage?.released).toMatch(/could not be started/)
+    expect(runs).toEqual([])
+    expect(sent).toHaveLength(1)
+  })
+
+  it('drops a queued failure when fixed before delivery', async () => {
+    terminals['host/t1'] = { state: 'live' }
+    pane = { status: 'working' }
+    const task = await fail(), now = task.triage!.since
+    await wakeTick(deps(), now)
+    await store.updateTask(task.id, t => ({ ...t, step: { ...t.step!, yourTurn: undefined } }))
+    pane = { status: 'idle' }
+    await wakeTick(deps(), now + MIN)
+    expect(sent).toEqual([])
+    expect(pushes).toEqual([])
+  })
+
+  it('does not send a pending failure when the coordinator first becomes idle after the deadline', async () => {
+    terminals['host/t1'] = { state: 'live' }
+    pane = { status: 'working' }
+    const task = await fail(), now = task.triage!.since
+    await wakeTick(deps(), now)
+    store = createPmStore(dir)
+    pane = { status: 'idle' }
+    await wakeTick(deps(), now + TRIAGE_MS)
+    expect(sent).toEqual([])
+    expect(pushes).toEqual([])
+  })
+
+  it('does not wake again for the same failed step after a fix attempt', async () => {
+    terminals['host/t1'] = { state: 'live' }
+    const task = await fail(), now = task.triage!.since
+    await wakeTick(deps(), now)
+    await ack(task.triage!.id)
+    await store.updateTask(task.id, t => ({ ...t, step: { ...t.step!, yourTurn: undefined } }))
+    await store.updateTask(task.id, t => ({ ...t, step: task.step }))
+    await wakeTick(deps(), now + MIN)
+    expect((await store.task(task.id))?.triage?.released).toMatch(/same failure/)
+    expect(sent).toHaveLength(1)
+  })
+
+  it('does not send a failure fixed while reading the terminal', async () => {
+    terminals['host/t1'] = { state: 'live' }
+    const task = await fail(), d = deps(), call = d.call
+    d.call = async <T>(method: string, params: object, timeout: number) => {
+      if (method === 'terminal.get') await store.updateTask(task.id, t => ({ ...t, step: { ...t.step!, yourTurn: undefined } }))
+      return call<T>(method, params, timeout)
+    }
+    await wakeTick(d)
+    expect(sent).toEqual([])
+    expect((await rec()).turn).toBeUndefined()
+  })
+
+  it('does not retry an unconfirmed send and releases the failure immediately', async () => {
+    terminals['host/t1'] = { state: 'live' }
+    const task = await fail(), d = deps(), call = d.call
+    d.call = async <T>(method: string, params: object, timeout: number) => {
+      const result = await call<T>(method, params, timeout)
+      if (method === 'terminal.send') throw new HerdrError('offline', 'offline')
+      return result
+    }
+    await wakeTick(d)
+    expect((await store.task(task.id))?.triage?.released).toMatch(/could not receive/)
+    await wakeTick(deps(), Date.now() + MIN)
+    expect(sent).toHaveLength(1)
+  })
+
+  it.each(['disabled', 'offline', 'stopped'])('releases immediately when a start is %s, without a later stale delivery', async (why) => {
+    if (why === 'disabled') await choose(false)
+    if (why === 'offline') runError = new HerdrError('offline', 'offline')
+    const task = await fail(), now = task.triage!.since
+    if (why === 'stopped') await coordinatorStopped(store, 'host/t1', now + 1)
+    await wakeTick(deps(), now + MIN)
+    expect((await store.task(task.id))?.triage?.released).toMatch(/could not be started/)
+    expect(runs).toEqual([])
+    runError = null
+    terminals['host/t1'] = { state: 'live' }
+    await wakeTick(deps(), now + 2 * MIN)
+    expect(sent).toEqual([])
+    expect(pushes).toEqual([])
+  })
+
+  it('replaces an unacknowledged step reminder at timeout, without a second step check or an early push', async () => {
+    terminals['host/t1'] = { state: 'live' }
+    const task = await store.addTask({ project: 'CO', title: 'Fix', type: 'feature' })
+    const now = Date.now()
+    await store.saveTask({ ...task, state: 'working', step: { at: 5, started: true, since: now - 89 * MIN, deadline: now + MIN, proofs: {}, rounds: {} } })
+    await wakeTick(deps(), now)
+    expect(sent[0]).toMatch(/^Step check:/)
+    await wakeTick(deps(), now + 2 * MIN)
+    expect(sent[1]).toMatch(/^Engine: .*[\s\S]*step deploy: .*over 90m/)
+    await wakeTick(deps(), now + 16 * MIN)
+    expect(sent).toHaveLength(2)
+    expect(pushes).toEqual([])
+  })
+})
 describe('a wake of a stopped coordinator', () => {
   it('off (the default), or off for the project: it stays stopped and the wake waits', async () => {
     await wake()

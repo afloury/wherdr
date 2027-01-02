@@ -81,7 +81,8 @@ export async function resumeParked(deps: PmLaunchDeps, now = Date.now()) {
       roomFailed.delete(task.id)
       const why = (cur.waiting ?? 'its start failed').split('\n')[0]
       await store.logTask({ ...cur, parked: undefined }, 'engine', `paused for room: its worker could not start again ${tries} times, the pause ends: ${why}`)
-      await wakeCoordinators(deps, cur, showIds(projects, `${task.id} (${task.title}) was paused for room on ${p.room}; its worker could not start again (${why}). It waits: \`wherdr pm resume ${task.id}\` once that is fixed.`), now)
+      if (process.env.WHERDR_COORDINATOR_FIRST !== '1')
+        await wakeCoordinators(deps, cur, showIds(projects, `${task.id} (${task.title}) was paused for room on ${p.room}; its worker could not start again (${why}). It waits: \`wherdr pm resume ${task.id}\` once that is fixed.`), now)
       continue
     }
     roomFailed.set(task.id, { at: now, tries })

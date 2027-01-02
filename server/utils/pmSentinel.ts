@@ -97,6 +97,12 @@ export async function sentinelTick(deps: PmLaunchDeps, now = Date.now(), opts: S
       } else if (stranded) {
         await store.saveTask({ ...(await store.task(task.id))!, step: stranded })
         tried = await rerun('ran its action again')
+      } else if (process.env.WHERDR_COORDINATOR_FIRST === '1') {
+        const waiting = `No progress at ${plan[s.at]?.id ?? s.at} for ${Math.round(ms / 60_000)} min; the engine found nothing to run again.`
+        await store.updateTask(task.id, current => sentinelDue(current, plan, now, ms) === key
+          ? { ...current, state: 'waiting', waiting, sentinel: { ...state, woke: true } } : null,
+        { by: 'engine', text: `${waiting} ${sees}.` })
+        continue
       } else tried = 'found nothing to run again'
       const mins = Math.round(ms / 60_000), again = Math.round((state.next - now) / 60_000)
       const why = `${task.id} (${task.title}): ${SENTINEL_LOG} ${mins} min with no stated reason, ${sees}. The engine ${tried}.`

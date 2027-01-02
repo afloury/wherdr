@@ -29,4 +29,5 @@ defineProps<{ row: Pick<ToHandle, 'shown' | 'color' | 'title' | 'action' | 'labe
 .handle-label { flex: 0 1 auto; min-width: 0; max-width: 50%; overflow: hidden; color: var(--muted); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
 .handle-label.turn { color: var(--blocked); }
 .handle-action { overflow: hidden; color: var(--muted); font: 12px/1.4 var(--mono); text-overflow: ellipsis; white-space: nowrap; }
+.card-list .handle-row .handle-action { white-space: normal; overflow-wrap: anywhere; }
 </style>

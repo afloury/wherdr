@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPmStore } from '../server/utils/pmStore'
 import { sessionNow, startTask, type PmLaunchDeps } from '../server/utils/pmLaunch'
 import { releaseIdle, reviveWorker, wakeReleased } from '../server/utils/pmRelease'
@@ -294,13 +294,15 @@ describe('work the engine handed the worker', () => {
   beforeEach(async () => { dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pm-handed-')) })
   afterEach(() => fs.rm(dir, { recursive: true, force: true }))
 
-  // A visual task at its merge step, the user's turn, its PR at prHead and in conflict with v3.
-  async function setup() {
+  afterEach(() => { vi.unstubAllEnvs() })
+
+  // At the merge step (the user's for visual), its PR at prHead and in conflict with v3.
+  async function setup(type: 'visual' | 'simple' = 'visual') {
     const store = createPmStore(dir)
     await store.setEnabled(true)
     await store.saveTemplate(wherdr)
     await store.addProject({ key: 'WH', machine: 'm1', path: '/home/u/wh', template: 'wherdr' }, async (_m, p) => p)
-    await store.addTask({ project: 'WH', title: 'Fix it', type: 'visual' })
+    await store.addTask({ project: 'WH', title: 'Fix it', type })
     const env = { head: 'abc1234', prHead: 'abc1234', merge: { code: 3, out: 'conflict with v3 in a.ts' }, push: { code: 0, out: '' }, calls: [] as [string, Record<string, unknown>][],
       pr: { mergeStateStatus: 'DIRTY', statusCheckRollup: [] as unknown[] }, online: true, finished: [] as string[], capacity: '' }
     const out = (code: number, text: string) => ({ code, stdout: Buffer.from(text).toString('base64') })
@@ -322,9 +324,9 @@ describe('work the engine handed the worker', () => {
     }
     const deps = { call, store, machines: () => [{ key: 'm1', label: 'm1', local: false, status: env.online ? 'online' : 'offline' }], launchWatchMs: 0 } as unknown as PmLaunchDeps
     await startTask(deps, 'WH-1')
-    const t = (await store.task('WH-1'))!, plan = (await store.workflow('WH'))!.taskTypes.visual!.steps
+    const t = (await store.task('WH-1'))!, plan = (await store.workflow('WH'))!.taskTypes[type]!.steps
     const at = plan.findIndex(x => typeof x !== 'string' && x.id === 'merge')
-    await store.saveTask({ ...t, step: { ...t.step!, at, since: 5, told: 5, yourTurn: { reason: 'user', badge: 'Look at the screenshots, then merge' } } })
+    await store.saveTask({ ...t, step: { ...t.step!, at, since: 5, told: 5, yourTurn: type === 'visual' ? { reason: 'user', badge: 'Look at the screenshots, then merge' } : undefined } })
     return { store, deps, env, log: async () => (await store.task('WH-1'))!.log!.map(e => e.text) }
   }
 
@@ -406,7 +408,8 @@ describe('work the engine handed the worker', () => {
     expect(cardStatus({ plan: [], state: t.step })?.text).toBe('the agent is updating the PR')
   })
 
-  it('a worker whose machine goes offline: the status says why, no wake; back online and ended, it starts again; ended again, the coordinator is woken', async () => {
+  it.each([false, true])('a worker offline waits, then starts again; a failed restart on a user merge (coordinator first: %s)', async (first) => {
+    vi.stubEnv('WHERDR_COORDINATOR_FIRST', first ? '1' : undefined)
     const { store, deps, env, log } = await setup()
     await store.saveCoordinator({ project: 'WH', tokenHash: '', terminal: 'm1/c', autopilot: { on: true, goal: '', events: ['stuck'], perDay: null, atOnce: null } })
     redSmoke(env)
@@ -430,13 +433,18 @@ describe('work the engine handed the worker', () => {
     expect(t.step!.agent).toMatchObject({ kind: 'ci-to-agent', revived: 180_000 })
     expect(t.step!.agent!.waits).toBeUndefined()
     expect(cardStatus({ plan: [], state: t.step })?.text).toBe('the agent is updating the PR')
-    // The resume fails (its new agent ends at once): now the coordinator is woken.
     env.finished.push('m1/t2')
     await mechanicTick(deps, 240_000)
-    expect((await store.wakes()).filter(w => w.reasons.some(r => r.includes('which cannot do it')))).toHaveLength(1)
+    if (first) {
+      const failed = (await store.task('WH-1'))!
+      expect(failed.step?.agent?.told).toBe('user')
+      expect(failed.triage).toBeUndefined()
+      expect((await store.wakes()).filter(w => w.kind === 'engine')).toEqual([])
+    } else expect((await store.wakes()).filter(w => w.reasons.some(r => r.includes('which cannot do it')))).toHaveLength(1)
   })
-  it('a CI fix waiting for room on its machine: the status says so, and the coordinator is woken once, only after 30 minutes', async () => {
-    const { store, deps, env, log } = await setup()
+  it.each([false, true])('a CI fix waiting for room on its machine is routed once after 30 minutes (coordinator first: %s)', async (first) => {
+    vi.stubEnv('WHERDR_COORDINATOR_FIRST', first ? '1' : undefined)
+    const { store, deps, env, log } = await setup(first ? 'simple' : 'visual')
     await store.saveCoordinator({ project: 'WH', tokenHash: '', terminal: 'm1/c', autopilot: { on: true, goal: '', events: ['stuck'], perDay: null, atOnce: null } })
     redSmoke(env)
     // Another task's worker on m1, which has 6 GB and 1 GB free: no room for this one.
@@ -457,10 +465,18 @@ describe('work the engine handed the worker', () => {
     expect(await wakes()).toBe(0)
     await mechanicTick(deps, ROOM_WAKE_MS - 1)
     expect(await wakes()).toBe(0)
+    expect((await store.task('WH-1'))!.triage).toBeUndefined()
     await mechanicTick(deps, ROOM_WAKE_MS + 1)
+    const routed = (await store.task('WH-1'))!.triage
     await mechanicTick(deps, ROOM_WAKE_MS + 60_000)
-    expect(await wakes()).toBe(1)
-    expect((await store.wakes()).find(w => w.kind !== 'incident')!.reasons.join(' ')).toContain('which has waited 30 minutes for room on its machine')
+    if (first) {
+      expect(routed).toMatchObject({ owner: 'WH', step: 'merge', reason: expect.stringContaining('room') })
+      expect((await store.task('WH-1'))!.triage?.id).toBe(routed?.id)
+      expect(await wakes()).toBe(0)
+    } else {
+      expect(await wakes()).toBe(1)
+      expect((await store.wakes()).find(w => w.kind !== 'incident')!.reasons.join(' ')).toContain('which has waited 30 minutes for room on its machine')
+    }
   })
   it('a CI fix for a worker that ended on a machine paused for the project: it waits for its machine, no wake', async () => {
     const { store, deps, env, log } = await setup()

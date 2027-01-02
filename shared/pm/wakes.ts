@@ -27,6 +27,7 @@ export interface Wake {
   coordinator: string // project key
   kind?: WakeKind
   about?: string // a step check's task and step: "CO-1 (deploy)"
+  triage?: string // task id; the wake id is the failure's id. Its own deadline replaces ack retries and pushes.
   hook?: string // a webhook's id: its pending messages go as one (names may repeat across a workspace's members)
   reasons: string[]
   createdAt: number
@@ -178,7 +179,7 @@ export function tickWakes(q: Wake[], coordinator: string, { status, lastUserAt, 
   if (status === 'gone') for (const w of pendings(cur(), coordinator)) if (now - w.createdAt >= WAKE.TIMEOUT_MS) put({ ...w, endedAt: now, ended: 'quit' })
   // No ack within 15 min, its turn over: once more (with what waits meanwhile), then the user.
   for (const w of cur()) {
-    if (w.deliveredAt === undefined || isOpen(w) || w.ackedAt !== undefined || w.ended === 'unanswered' || now - w.deliveredAt < WAKE.ACK_MS) continue
+    if (w.triage || w.ended === 'merged' || w.deliveredAt === undefined || isOpen(w) || w.ackedAt !== undefined || w.ended === 'unanswered' || now - w.deliveredAt < WAKE.ACK_MS) continue
     if (w.tries >= WAKE.TRIES || status === 'gone') { notify = put({ ...w, endedAt: w.endedAt ?? now, ended: 'unanswered' }); continue }
     const other = pendingOf(cur(), coordinator, w)
     if (other) put({ ...other, ended: 'merged', endedAt: now })
@@ -239,7 +240,7 @@ export function startingWake(q: Wake[], coordinator: string, now: number, stoppe
 
 // Nothing left of its wakes: none waits, and each one sent is acked, or given up after its second try.
 export const wakesSettled = (q: Wake[], coordinator: string) =>
-  mine(q, coordinator).every(w => w.ackedAt !== undefined || w.ended === 'unanswered' || w.ended === 'merged' || (w.ended !== undefined && w.deliveredAt === undefined))
+  mine(q, coordinator).every(w => w.ackedAt !== undefined || w.ended === 'unanswered' || w.ended === 'merged' || (w.ended !== undefined && (w.deliveredAt === undefined || !!w.triage)))
 
 // Is the coordinator's current turn a wake? Only while a delivered wake is open.
 export const inWake = (q: Wake[], coordinator: string) => mine(q, coordinator).some(isOpen)

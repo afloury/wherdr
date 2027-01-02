@@ -19,9 +19,10 @@ const KEEP = 150
 // only while the entry is that timeout (a pause moves the deadline, which is
 // nothing new for the user), the badge, the agent's question and a stall.
 // Anything new changes it.
-export const reviewKey = (c: Pick<Card, 'step' | 'state' | 'yourTurn' | 'asks' | 'stall'>) => JSON.stringify([
+export const reviewKey = (c: Pick<Card, 'step' | 'state' | 'yourTurn' | 'asks' | 'stall' | 'triage'>) => JSON.stringify([
   c.step ?? '', c.state?.at ?? 0, c.state?.since ?? 0, (c.state?.yourTurn?.reason === 'timeout' && c.state.deadline) || 0, c.yourTurn ?? '',
   c.asks ? [c.asks.kind, c.asks.text] : 0, c.stall ? [c.stall.cause, c.stall.since] : 0,
+  ...(c.triage ? [c.triage] : []),
 ])
 
 export function readHidden(raw: string | null | undefined): Hidden {
@@ -45,15 +46,16 @@ export function writeHidden(h: Hidden, now: number, known?: (id: string) => bool
   return live.length ? JSON.stringify(Object.fromEntries(live.slice(0, KEEP))) : null
 }
 
-export function hideOf(h: Hidden, c: Pick<Card, 'id' | 'step' | 'state' | 'yourTurn' | 'asks' | 'stall'>, now: number): CardHide | undefined {
+type ReviewCard = Pick<Card, 'id' | 'step' | 'state' | 'yourTurn' | 'asks' | 'stall' | 'triage'>
+export function hideOf(h: Hidden, c: ReviewCard, now: number): CardHide | undefined {
   const x = h[c.id]
   if (!x) return
   if (x.until !== undefined) return x.until > now && (x.seen === undefined || x.seen === reviewKey(c)) ? { kind: 'snoozed', until: x.until } : undefined
   return x.seen === reviewKey(c) ? { kind: 'dismissed' } : undefined
 }
 
-export const snooze = (h: Hidden, c: Pick<Card, 'id' | 'step' | 'state' | 'yourTurn' | 'asks' | 'stall'>, until: number, now: number): Hidden => ({ ...h, [c.id]: { at: now, until, seen: reviewKey(c) } })
-export const dismiss = (h: Hidden, c: Pick<Card, 'id' | 'step' | 'state' | 'yourTurn' | 'asks' | 'stall'>, now: number): Hidden => ({ ...h, [c.id]: { at: now, seen: reviewKey(c) } })
+export const snooze = (h: Hidden, c: ReviewCard, until: number, now: number): Hidden => ({ ...h, [c.id]: { at: now, until, seen: reviewKey(c) } })
+export const dismiss = (h: Hidden, c: ReviewCard, now: number): Hidden => ({ ...h, [c.id]: { at: now, seen: reviewKey(c) } })
 export const show = (h: Hidden, id: string): Hidden => Object.fromEntries(Object.entries(h).filter(([k]) => k !== id))
 
 // A valid snooze end from a client: a number in the future, within SNOOZE_MAX_MS.

@@ -185,7 +185,7 @@ const settled = async ({ store }: Deps, key: string) => wakesSettled(await store
 const restSince = new Map<string, number>()
 
 // Every tick, after the wakes went: those started by a wake and at rest for 2 min stop, as Stop the coordinator does.
-export async function restCoordinators(deps: Deps, now: number): Promise<string[]> {
+export async function restCoordinators(deps: Deps, now: number, reviewing?: ReadonlySet<string>): Promise<string[]> {
   const { store } = deps, stopped: string[] = []
   const woken = (await store.coordinators()).filter(c => c.wokenBy)
   if (!woken.length) return stopped
@@ -193,7 +193,8 @@ export async function restCoordinators(deps: Deps, now: number): Promise<string[
   for (const c of woken) {
     const by = c.wokenBy!, terminal = by.terminal
     if (!stillWoken(c)) { restSince.delete(terminal); await unmark(store, c.project, terminal); continue }
-    if (!eligible(c, projects, raw, by.projects) || !calm(deps, c) || !(await settled(deps, c.project))) { restSince.delete(terminal); continue }
+    // An ack ends the wake turn, not the time left to fix a failure or hand it off.
+    if (reviewing?.has(c.project) || !eligible(c, projects, raw, by.projects) || !calm(deps, c) || !(await settled(deps, c.project))) { restSince.delete(terminal); continue }
     const since = restSince.get(terminal)
     if (since === undefined) { restSince.set(terminal, now); continue }
     if (now - since < WAKE.IDLE_MS) continue

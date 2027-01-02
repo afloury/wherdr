@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPmStore } from '../server/utils/pmStore'
 import { startTask, type PmLaunchDeps } from '../server/utils/pmLaunch'
 import { releaseIdle } from '../server/utils/pmRelease'
@@ -10,10 +10,13 @@ import { userDecide } from '../server/utils/pmBoard'
 import { MACHINE_OFFLINE, MACHINE_PAUSED, RELEASE_IDLE_MS } from '../shared/pm/release'
 import { restartReview, watchAgents } from '../server/utils/pmWatchdog'
 import { mechanicTick } from '../server/utils/pmMechanic'
+import { noteStall } from '../server/utils/pmStall'
+import { actionShell } from '../server/utils/pmActions'
+import { HANDLE_AFTER_MS, IDLE_WAIT_MS } from '../shared/pm/blocked'
 import { AGENTLESS_MS, reviewRestarted } from '../shared/pm/watchdog'
 import { taskWorker } from '../shared/pm/attempts'
 import { loginRestartText } from '../shared/pm/recovery'
-import { LABEL, STARTING_MS, type Task } from '../shared/pm/run'
+import { LABEL, STARTING_MS, taskPlan, type Task } from '../shared/pm/run'
 import { CoreError } from '../server/utils/core'
 import type { Template } from '../shared/pm/workflow'
 
@@ -117,6 +120,28 @@ describe('released agents start again', () => {
     // Something logged meanwhile: the next pass follows it.
     if (kind === 'logged') expect(t.stall).toBeUndefined()
     else expect(t.stall?.cause).toMatch(/^idle:/)
+  })
+
+  it('a stall released to the user by triage does not send a second notification at the old cutoff', async ({ onTestFinished }) => {
+    vi.stubEnv('WHERDR_COORDINATOR_FIRST', '1')
+    onTestFinished(() => { vi.unstubAllEnvs() })
+    const { store, deps } = await setup()
+    const now = Date.now(), since = now - HANDLE_AFTER_MS, idle = since - IDLE_WAIT_MS
+    const cause = `idle:1:${idle}`
+    const stalled = (await store.updateTask('WH-1', t => ({
+      ...t, idle, step: { ...t.step!, since: idle, told: idle },
+      stall: { cause, since, reason: 'The worker stopped before saying it is done' },
+      stalls: { [cause]: { since, nudged: since, restarted: since + 10 * 60_000 } },
+      selfFix: { step: `1:${idle}`, block: 'stall', tried: ['nudge', 'restart'], at: since + 10 * 60_000, woke: since + 20 * 60_000 },
+    })))!
+    const handed = (await store.updateTask(stalled.id, task => ({
+      ...task, triage: { ...task.triage!, released: 'Please restart the build.' },
+    })))!
+    expect(handed.triage?.released).toBe('Please restart the build.')
+    const notify = vi.fn(async () => 1)
+    await noteStall(deps, handed, taskPlan(flow, handed), await store.runs(), '', actionShell(deps, 'm1'), now, notify)
+    expect(notify).not.toHaveBeenCalled()
+    expect((await store.task('WH-1'))!.triage?.id).toBe(stalled.triage!.id)
   })
 
   // Idle long enough to be nudged, or nudged long enough ago to be restarted: what the user does while it is sent stays.

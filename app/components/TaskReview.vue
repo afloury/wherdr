@@ -23,7 +23,7 @@ const items = computed(() => {
   const c = props.card
   const step = c.state ? c.plan[c.state.at] : undefined
   return reviewItems({
-    step: [c.yourTurn, step?.badge, step?.instructions].filter((s): s is string => !!s),
+    step: [c.triage, c.yourTurn, step?.badge, step?.instructions].filter((s): s is string => !!s),
     report: c.workReports?.at(-1)?.text.trim() || (c.state ? workerNote(c.plan, c.state) : undefined),
     links: c.links,
   })

@@ -195,7 +195,8 @@ export async function archiveDone(store: Pick<PmStore, 'projects' | 'tasks' | 'l
 export async function boardAgents(store: PmStore): Promise<Record<string, TaskAgent>> {
   if (!await store.enabled()) return {}
   const [projects, templates, tasks, runs] = [await store.projects(), await templatesOf(store), await store.tasks(), await store.runs()]
-  return taskAgents(tasks, runs, t => planOf(templates.get(t.project) ?? null, t, projects.find(p => p.key === t.project)), id => shownTaskId(projects, id))
+  return taskAgents(tasks, runs, t => planOf(templates.get(t.project) ?? null, t, projects.find(p => p.key === t.project)), id => shownTaskId(projects, id), Date.now(),
+    t => projects.find(p => p.key === t.project)?.machine ?? '', text => showIds(projects, text))
 }
 
 // The step's userLabel button: the same 'user' event as "it is merged" said

@@ -437,6 +437,8 @@ body.short-bottom { --safe-bottom: 0px; }
 .stat.blocked span i { background: var(--blocked); }
 .stat.working span i { background: var(--working); }
 .stat.done span i { background: var(--done); }
+.stats:has(.waiting) .stat { padding-inline: 6px; }
+.stats:has(.waiting) .stat span { letter-spacing: .04em; white-space: normal; overflow-wrap: anywhere; }
 .stat.zero b { color: var(--dim); }
 .stat.blocked:not(.zero) b { color: var(--rose); }
 

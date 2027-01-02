@@ -216,6 +216,7 @@ export type Command =
   | { name: 'step back', task: string, text: string, userSaid: string }
   | { name: 'step wait', task: string, for?: string, untilUser?: true, reason: string }
   | { name: 'task decide', task: string, choice: Choice, reason: string }
+  | { name: 'handoff', task: string, reason: string }
   | { name: 'ack', wakes: string[] } | { name: 'automation show', id: string }
   | { name: 'automation propose', id?: string, remove?: true } // a new or changed one comes as the call's input (JSON)
   | { name: 'tell', task: string, text: string, to?: AgentRole, fix?: FixKind, reason?: string, spec?: true }
@@ -258,6 +259,7 @@ export const COMMANDS: { usage: string, does: string }[] = [
   { usage: 'step done <task> --user-said "<their words>"', does: 'end a step that waits for the user, with the user\'s own words; only in a turn that comes from the user. Also when the user asks to end a pipeline watch that is only polling (a deploy that will not finish): the watch ends and the task is done, as the sheet\'s Mark done does; no task stop needed. Refused while a merge, a push or a PR runs' },
   { usage: 'step back <task> "<what to change>" --user-said "<their words>"', does: 'send a step that waits for the user (a visual merge in Tasks to review) back to the worker, as the sheet\'s Send back does: the approval drops, the worker gets what to change and redoes the screenshots it touches, and the task leaves Tasks to review until its next review is done; only in a turn that comes from the user' },
   { usage: 'task decide <task> <choice> --reason "<one sentence>"', does: 'after N send-backs, pick one of the engine\'s options. Also pass when each remaining finding contradicts a spec change recorded on the task (task edit, task note, tell --spec), the reason citing it (its date YYYY-MM-DD or its words); never before a merge only the user may do nor on a critical finding with proof. Written to the task\'s log: tell the user in your next message' },
+  { usage: 'handoff <task> "<one sentence>"', does: 'send a failure you are looking into to the user now, saying why you need them. Only for a task held for your coordinator. An ack alone does not end the hold' },
   { usage: 'ack <wake> [<wake>…]', does: 'say you handled a wake (each wake ends with its id); unacked, it comes back once, then the user is told' },
   { usage: 'autopilot show', does: 'your autopilot\'s goal, hours, whether it looks for new work (and how many tasks those wakes may still add today), the scheduled wakes skipped today (nothing to do, or ahead of the pace), what is left of today\'s limits, the pacing of your worker\'s account (go, or what automatic work waits for), how long its idle agents are kept before they are released (releaseIdle), each machine the project allows (online or offline, its available hours, memory, cores and load, its agents at work by weight and by agent name, the heaviest weight it takes now or why none) the weights (what each counts, the weight of each task type) and the last open incident (why agents were gone, see incidents)' },
   { usage: 'incidents [--since 2h|3d|<ISO date>] [--project <KEY>]', does: 'why agents were gone, as the engine diagnosed it from facts (machine offline or unreachable, herdr-core or wherdr restarted, agent killed or crashed, out of memory, account limit, or unknown): when, the machine, the cause, the facts it used, the tasks and agents hit, open until those tasks run again; newest first, the last 7 days by default. Tell the user this cause, never a guess' },
@@ -319,8 +321,8 @@ const MEMBER_WORKFLOW_EDIT = 'template edit changes your own project\'s workflow
 const URL_RE = /^https?:\/\/\S{1,2000}$/
 
 // argv after `wherdr pm` → a command, or the reason it is not one.
-export function parseCommand(argv: unknown): (Command & { project?: string }) | { error: string } {
-  const r = parseWords(argv)
+export function parseCommand(argv: unknown, allowHandoff = true): (Command & { project?: string }) | { error: string } {
+  const r = parseWords(argv, allowHandoff)
   if ('error' in r || !Array.isArray(argv)) return r
   const i = argv.indexOf('--project'), project = i >= 0 ? String(argv[i + 1] ?? '') : undefined
   // ui open: --project is already in the target's link.
@@ -338,7 +340,7 @@ export function sinceTime(v: string, now: number): number | null {
   return Number.isFinite(t) ? t : null
 }
 
-function parseWords(argv: unknown): Command | { error: string } {
+function parseWords(argv: unknown, allowHandoff: boolean): Command | { error: string } {
   if (!Array.isArray(argv) || !argv.every(a => typeof a === 'string')) return { error: 'argv must be a list of words' }
   const words: string[] = [], flags: Record<string, string> = {}
   for (let i = 0; i < argv.length; i++) {
@@ -364,6 +366,11 @@ function parseWords(argv: unknown): Command | { error: string } {
   if (w0 === 'repo') return parseRepo(words.slice(1))
   if (w0 === 'feature') return parseFeature(words.slice(1), flags)
   if (w0 === 'ack') return words.length > 1 && words.slice(1).every(w => /^[0-9a-f]{8}$/.test(w)) ? { name: 'ack', wakes: words.slice(1) } : usage('ack')
+  if (allowHandoff && w0 === 'handoff') {
+    const reason = w2?.trim()
+    if (!w1 || !TASK_RE.test(w1) || words.length !== 3 || !reason || reason.length > 300 || /[\r\n]/.test(reason)) return usage(w0)
+    return { name: w0, task: w1, reason }
+  }
   if (w0 === 'incidents') {
     if (w1) return { error: `unexpected argument: ${w1}` }
     if (flags.since === undefined) return { name: w0 }
@@ -841,7 +848,8 @@ const stepLine = (s: PlannedStep) => `- ${s.id} (${s.column ?? s.id}): ${[
   s.sendBack && `sends back to ${s.sendBack} (${s.rounds ?? 2} rounds)`, s.recheck && `recheck ${s.recheck}`, s.timeout && `timeout ${s.timeout}`,
 ].filter(Boolean).join(', ')}`
 
-export const commandList = (t?: Template | null) => [...COMMANDS.filter(c => !c.usage.startsWith(GUARDED_COMMAND) || t?.guards?.contributorPrs).map(c => `- \`wherdr pm ${c.usage}\`: ${c.does}`),
+export const commandList = (t?: Template | null, allowHandoff = false) => [...COMMANDS.filter(c =>
+  (allowHandoff || !c.usage.startsWith('handoff ')) && (!c.usage.startsWith(GUARDED_COMMAND) || t?.guards?.contributorPrs)).map(c => `- \`wherdr pm ${c.usage}\`: ${c.does}`),
   ...NOTES_COMMANDS.map(c => `- \`wherdr pm ${c.usage}\`: ${c.does}`), `- ${NOTES_RULE}`]
 
 // The message a project coordinator gets at its first start while its project
@@ -855,7 +863,8 @@ export const FIRST_REPLY = 'You were just started on a project with no accepted 
 // ws, for a workspace: its member projects (shown keys and folders), whose tasks are
 // its coordinator's and whose folders it never changes; rules: the root's own
 // AGENTS.md / CLAUDE.md, read on its machine, copied into the role file.
-export function roleFiles(p: Project, t: Template | null, examples: Template[], docs?: string, shown?: (key: string) => string | undefined, ws: WorkspaceRole = {}): Record<string, string> {
+export function roleFiles(p: Project, t: Template | null, examples: Template[], docs?: string, shown?: (key: string) => string | undefined, ws: WorkspaceRole = {}, allowHandoff = false): Record<string, string> {
+  const commands = commandList(t, allowHandoff)
   const members = ws.members ?? [], rules = rootRules(ws.rules ?? [])
   // A folder without git (not a workspace): no task worktree, the coordinator does the work there itself.
   const plain = isPlainFolder(p), workspace = p.kind === 'workspace'
@@ -892,7 +901,7 @@ export function roleFiles(p: Project, t: Template | null, examples: Template[], 
       '- The first time a task touches a repository not on the map, write its line: `map set <repo> --does "<one line>" [--talks a,b] [--used-by c]`. Correct a line that turns out wrong.',
       '- To find the repositories of a feature: `map show`, then `map list` (every repository under the root, with an automatic one-line description, marked mapped or not); read only the 2 or 3 likely ones, or ask the user.', ''] : []),
     ...reachLines(p.reach, shown ?? (k => k)),
-    `## Commands (your token: ${p.reach?.length || members.length ? 'this project, and the other projects above' : 'this project only'})`, '', ...commandList(t), '',
+    `## Commands (your token: ${p.reach?.length || members.length ? 'this project, and the other projects above' : 'this project only'})`, '', ...commands, '',
     'When the user changes direction mid-task, record it as a spec change (`task edit`, `task note`, or `tell --spec`), not only a `tell`: the reviewer reviews against the spec.',
     'When the user asks you to drop or abandon a task, archive it with their words (`task archive <task> --user-said "<their words>"`, or `task stop <task> --archive --user-said …` while it runs) instead of a plain stop that leaves it in their Tasks to review; never archive on your own initiative.',
     'When the user defers work ("do X after Y"), make X wait with `task edit X --after Y`, also for a task stopped at its worker\'s step: it parks behind Y and goes on in the same conversation once Y is done. Never `task stop` it for that: a stop lands in the user\'s Tasks to review.',
@@ -935,7 +944,7 @@ export function roleFiles(p: Project, t: Template | null, examples: Template[], 
     '## The user\'s instructions', '', ...(own.length ? own : ['(none yet)']), '',
   ].join('\n')
   const skill = ['---', 'name: wherdr-pm', `description: Act on project ${p.key}'s board with the wherdr pm command (tasks, steps, tags, links, workflow).`, '---', '',
-    '# wherdr pm', '', 'Your token is in WHERDR_PM_TOKEN; the server checks every right.', '', ...commandList(t), ''].join('\n')
+    '# wherdr pm', '', 'Your token is in WHERDR_PM_TOKEN; the server checks every right.', '', ...commands, ''].join('\n')
   // Claude's Edit rule covers every file-writing tool.
   // A workspace's coordinator: none on its root, one per member.
   const deny = plain ? [] : (workspace ? members.map(m => m.path) : [p.path]).map(path => `Edit(/${path.replace(/\/$/, '')}/**)`)

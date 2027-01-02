@@ -66,6 +66,7 @@ describe('parking on the server', () => {
   let dir = ''
   beforeEach(async () => { dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pm-park-')); woken.length = 0; cap.n = 9 })
   afterEach(() => fs.rm(dir, { recursive: true, force: true }))
+  afterEach(() => { vi.unstubAllEnvs() })
 
   async function setup(second: Partial<Task> = {}) {
     const store = createPmStore(dir)
@@ -229,7 +230,8 @@ describe('parking on the server', () => {
     expect(taskWorker(await store.runs(), now)?.id).toBe(now.run)
   })
 
-  it('paused for room, its start failing for another reason: the pause ends at the third try, the real reason shown, its coordinator woken', async () => {
+  it.each([false, true])('ends a room pause at the third failed start and routes the real failure once (coordinator first: %s)', async (first) => {
+    vi.stubEnv('WHERDR_COORDINATOR_FIRST', first ? '1' : undefined)
     const { store, env, deps } = await setup()
     await pauseForRoom(deps, 'WH-1', 'machine over its cap', 'coordinator WH')
     env.fail = true // the room is there, but the worker cannot start (its files cannot be written)
@@ -242,7 +244,10 @@ describe('parking on the server', () => {
     const t = (await store.task('WH-1'))!
     expect(t.parked).toBeUndefined()
     expect(t).toMatchObject({ state: 'waiting', waiting: expect.not.stringContaining('room') })
-    expect(woken).toEqual([expect.stringContaining('its worker could not start again')])
+    if (first) {
+      expect(t.triage?.reason).toBe(t.waiting)
+      expect(woken).toEqual([])
+    } else expect(woken).toEqual([expect.stringContaining('its worker could not start again')])
     // The machine no longer waits for it.
     env.fail = false
     expect(await placeFor(deps, fresh)).not.toHaveProperty('hold')

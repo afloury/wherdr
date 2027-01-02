@@ -7,6 +7,7 @@ import { taskStatus } from './autopilot'
 import { STUCK_LONG_MS } from './health'
 import { current } from './pacing'
 import { landed } from './steps'
+import { triageOf } from './triage'
 
 // A brief with no earlier one of its scope and no --since covers a day.
 export const BRIEF_DAY_MS = 86_400_000
@@ -18,7 +19,9 @@ const doneAt = (t: Task) => t.marks?.findLast(m => m.done)?.at
 
 // What a waiting task waits for: its step's badge (Merge, Review…), a question
 // or a block (stopped: who stopped it and why).
-export function waitsFor(t: Task): string | undefined {
+export function waitsFor(t: Task, now = Date.now()): string | undefined {
+  const triage = triageOf(t, now)
+  if (triage) return triage.released
   if (t.stopped) return `block: ${firstLine(t.stopped.why) ?? 'stopped'}`
   if (t.state === 'waiting') return `${t.waitKind ?? 'question'}${t.waiting ? `: ${firstLine(t.waiting)}` : ''}`
   return t.step?.yourTurn?.badge
@@ -39,8 +42,8 @@ export function projectFacts(tasks: Task[], since: number, now: number): Project
       if (landed(t.step) && at !== undefined && at >= since) facts.merged.push({ id: t.id, title: t.title })
       continue
     }
-    const what = waitsFor(t)
-    if (what && (status === 'waiting' || status === 'ready' || t.stopped)) facts.waiting.push({ id: t.id, title: t.title, what })
+    const what = waitsFor(t, now)
+    if (what && (status === 'waiting' || status === 'ready' || t.stopped || triageOf(t, now)?.released)) facts.waiting.push({ id: t.id, title: t.title, what })
     else if (status === 'stalled' && t.stall && now - t.stall.since >= STUCK_LONG_MS)
       facts.stuck.push({ id: t.id, title: t.title, why: firstLine(t.stall.reason) ?? t.stall.cause, hours: Math.floor((now - t.stall.since) / 3_600_000) })
   }
