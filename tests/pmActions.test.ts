@@ -834,10 +834,21 @@ esac
     return { ...s, head, pr: (attempt: number) => s.go('pr', { kind: 'github.pr', base: 'dev' }, attempt) }
   }
   // Another use of the same branch name left a merged PR at the live base; the task only fast-forwarded to it.
-  function fastForwarded(name: string) {
+  // made: where that PR's commit was made, the task's own checkout included.
+  function fastForwarded(name: string, made: 'elsewhere' | 'on an earlier branch of that name' | 'on the base after the task began' = 'elsewhere') {
     const s = atBase(name), { repo } = s
-    // Made outside the task's worktree: only the fast-forward is in its reflog.
-    const head = git(repo, 'commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-m', 'someone else')
+    let head = ''
+    if (made === 'elsewhere') head = git(repo, 'commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-m', 'someone else')
+    else {
+      if (made === 'on the base after the task began') git(repo, 'checkout', '-qb', 'dev')
+      git(repo, 'commit', '-q', '--allow-empty', '-m', 'not the task')
+      head = git(repo, 'rev-parse', 'HEAD')
+      if (made === 'on the base after the task began') git(repo, 'checkout', '-q', 'task/A-1')
+      else {
+        git(repo, 'checkout', '-q', '--detach', s.start); git(repo, 'branch', '-qD', 'task/A-1')
+        git(repo, 'checkout', '-qb', 'task/A-1'); git(repo, 'config', 'branch.task/A-1.wherdrstart', s.start)
+      }
+    }
     git(repo, 'push', '-q', 'origin', `${head}:refs/heads/dev`)
     git(repo, 'merge', '-q', '--ff-only', 'origin/dev')
     fs.writeFileSync(s.merged, `${head} https://pr/old\n`)
@@ -878,8 +889,8 @@ esac
     expect(await s.pr(1)).toEqual({ ok: false, error: 'pr: could not read origin to check task/A-1' })
   })
 
-  it('never takes an old PR at the very commit it fast-forwarded to for its own', async () => {
-    const s = fastForwarded('fast-forward'), { repo } = s
+  it.each(['elsewhere', 'on an earlier branch of that name', 'on the base after the task began'] as const)('never takes an old PR at the very commit it fast-forwarded to for its own (made %s)', async (made) => {
+    const s = fastForwarded(`fast-forward-${made.replaceAll(' ', '-')}`, made), { repo } = s
     const holds = () => s.sh(SCRIPT.holds, [repo, s.head, 'task/A-1', 'dev'])
     expect(await s.merge()).toMatchObject({ ok: true, nothingToMerge: expect.any(String) })
     expect((await holds()).code).toBe(CODE.NOT_MERGED)

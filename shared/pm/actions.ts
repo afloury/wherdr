@@ -64,12 +64,9 @@ own_work() {
   s=$(git config "branch.$b.wherdrstart")
   tip=\${1:-$h}
   [ "$s" != "$tip" ] || return 1
-  # When checking a historical PR or lacking a recorded start, use only
-  # the branch reflog. The checkout's HEAD log can include work on the base.
-  for c in $(git config "branch.$b.wherdrtaken"; {
-    git log -g --format='%H %gs' "refs/heads/$b"
-    if [ -z "$1" ] && [ -n "$s" ]; then git log -g --format='%H %gs' HEAD; fi
-  } 2>/dev/null | awk "$OWN"); do
+  # The branch's reflog alone: the checkout's HEAD log also has commits made
+  # on the base, or on an earlier branch of that name.
+  for c in $(git config "branch.$b.wherdrtaken"; git log -g --format='%H %gs' "refs/heads/$b" 2>/dev/null | awk "$OWN"); do
     if [ -n "$s" ]; then
       git merge-base --is-ancestor "$c" "$s" 2>/dev/null && continue
       [ "$?" = 1 ] || continue
