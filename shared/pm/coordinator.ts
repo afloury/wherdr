@@ -12,6 +12,7 @@ import { CODEX_NO_UPDATE } from '../codexLaunch'
 import pkg from '../../package.json'
 
 type AgentRole = Run['role']
+import type { UsageTotal } from './usage'
 import type { WorkflowChanges } from './workflowChanges'
 import type { ProjectColor } from './projectKey'
 import { needsPerson, waitsOnYou, type Card, type ToHandle } from './board'
@@ -152,6 +153,8 @@ export interface CoordinatorView {
   workspace?: WorkspaceView
   // Any other project's coordinator: its tasks at work or waiting for the user, when any.
   work?: WorkCounts
+  // The memory it and its tasks' agents take: none with the setting off, before the first look, or with nothing running.
+  usage?: UsageTotal
 }
 // Tasks at work (stalled ones too), and the ids of those waiting for the user; needsPerson: those of them
 // that keep waiting while their agent works (needsPerson in board.ts), when any.

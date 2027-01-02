@@ -8,10 +8,13 @@ import { summaryOf } from '../../shared/pm/boardSummary'
 import { publicTask, taskPlan, type Task } from '../../shared/pm/run'
 import { waitedOn } from '../../shared/pm/stop'
 import { MAIN, workCounts, type CoordinatorView } from '../../shared/pm/coordinator'
+import type { UsageTotal } from '../../shared/pm/usage'
 import { allowedMachines } from '../../shared/pm/project'
 import { dismiss, hideOf, show, snooze, snoozeEnd, type Hidden } from '../../shared/pm/reviewHide'
 import * as P from './projects'
 
+// Made-up memory figures (Settings › Appearance › Home screen turns them on); acme-docs's machine is offline.
+const USAGE: Record<string, UsageTotal> = { API: { mb: 2370 }, WEB: { mb: 2210 }, DOCS: { offline: ['mac-mini'] } }
 const COORD_AT: Record<string, string> = { API: P.API_COORD_AT, WEB: P.WEB_COORD_AT, DOCS: P.DOCS_COORD_AT }
 
 type Reply = { status: number, body: unknown }
@@ -52,7 +55,7 @@ export class DemoPm {
     const work = (key: string) => { const w = workCounts(this.tasks.filter(t => t.project === key), cards); return w.working || w.waiting.length ? { work: w } : {} }
     return [
       { project: MAIN, main: true, name: 'Alfred', agent, ran: agent, terminal: P.ALFRED_AT },
-      ...this.projects.map(p => ({ project: p.key, name: p.name, ...(p.coordinatorName ? { coordinatorName: p.coordinatorName } : {}), machines: allowedMachines(p), ...(p.color ? { color: p.color } : {}), template: 'standard', agent, ran: agent, terminal: COORD_AT[p.key]!, ...work(p.key) })),
+      ...this.projects.map(p => ({ project: p.key, name: p.name, ...(p.coordinatorName ? { coordinatorName: p.coordinatorName } : {}), machines: allowedMachines(p), ...(p.color ? { color: p.color } : {}), template: 'standard', agent, ran: agent, terminal: COORD_AT[p.key]!, ...work(p.key), usage: USAGE[p.key] })),
     ]
   }
 

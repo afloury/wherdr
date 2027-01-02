@@ -15,7 +15,8 @@
 // That link leads to the waiting task (openWaiting).
 // Each row is one line (#1174): its state square, key badge and name, then a
 // play icon while stopped or not started (no chevron: the whole card opens it,
-// WHR-755); its agent and state are in its tooltip.
+// WHR-755); its agent and state are in its tooltip. With Show memory usage on
+// coordinators on, the memory it and its tasks use stands after its name.
 // Their order is the user's (drag a row by its handle, or long press it on a
 // phone). Show, on the header (this device), keeps all of them, the running ones, or
 // those working or waiting for the user (coordinatorActivity.ts), and in a workspace such
@@ -139,7 +140,10 @@ const sub = (c: CoordinatorView) => {
   if (coordinatorStopped(c)) return `${program} · ${tl('Stopped')}`
   return `${program} · ${tl('Not started')}`
 }
+const usageOf = (c: CoordinatorView) => (coordinatorUsage.value ? c.usage : undefined)
 const startError = (c: CoordinatorView) => coordinatorStartErrors.value[c.project]
+// Its row's words: its state, then its memory.
+const about = (c: CoordinatorView) => [state(c), ...(usageOf(c) ? [tl(`Memory: ${usageText(usageOf(c)!)}`)] : [])]
 const state = (c: CoordinatorView) => (busy.value === c.project ? tl('Starting…', 'Lancement…') : sub(c))
 // Its state square, as on agent cards: hollow grey while stopped or not started.
 const tone = (c: CoordinatorView) => {
@@ -292,12 +296,13 @@ onUnmounted(() => clearInterval(timer))
         </form>
         <button
           v-else type="button" class="coord-row" :class="{ joined: hasStrip(c) || chips.length }" :aria-current="selected(c) ? 'page' : undefined"
-          :disabled="!!busy" data-testid="coordinator-row" :title="`${tl(`Coordinator of ${c.name}`)} · ${state(c)}`" :aria-label="`${coordinatorName(c)}: ${state(c)}`"
+          :disabled="!!busy" data-testid="coordinator-row" :title="[tl(`Coordinator of ${c.name}`), ...about(c)].join(' · ')" :aria-label="`${coordinatorName(c)}: ${about(c).join(', ')}`"
           v-on="rowMenu.on(menu(c), coordinatorName(c), keyBadge(c))" @click="open(c)"
         >
           <span class="card-state" :class="tone(c)" data-testid="coordinator-state"><i /></span>
           <ProjectBadge v-if="!c.main" :text="c.label ?? c.project" :color="c.color" />
           <b class="coord-name" data-testid="coordinator-name">{{ coordinatorName(c) }}</b>
+          <span v-if="usageOf(c)" class="coord-usage" data-testid="coordinator-usage"><span v-for="l in usageLines(usageOf(c)!)" :key="l">{{ l }}</span></span>
           <UIcon v-if="!coordinatorPane(c)" name="i-lucide-play" class="coord-go play" :data-testid="coordinatorNotStarted(c) ? 'coordinator-start' : undefined" />
           <small v-if="notice(c)" class="coord-notice" data-testid="coordinator-notice">{{ notice(c) }}</small>
         </button>
@@ -417,6 +422,9 @@ onUnmounted(() => clearInterval(timer))
 }
 .coord-row:disabled { cursor: progress; }
 .coord-name { flex: 1; min-width: 0; overflow: hidden; font: 600 13.5px/1.25 var(--display); text-overflow: ellipsis; white-space: nowrap; }
+/* Keep the partial marker below the reading so the name keeps its room. */
+.coord-usage { display: grid; flex: none; justify-items: end; color: var(--muted); font: 12px/1.3 var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.coord-usage > span + span { font-size: 10px; }
 .coord-go { flex: none; width: 14px; height: 14px; color: var(--text-2); }
 /* A failed start or an undelivered first message: under the name, until handled. */
 .coord-notice { flex: 0 0 100%; padding: 2px 0 2px 18px; color: var(--blocked); font: 12px/1.4 var(--mono); overflow-wrap: anywhere; }

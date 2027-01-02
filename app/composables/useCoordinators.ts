@@ -7,6 +7,8 @@ import { projectCoordinatorName } from '#shared/pm/project'
 import type { CoordinatorShow } from '#shared/pm/coordinatorActivity'
 import type { Pane } from '#shared/types'
 import { readKeys } from '#shared/pm/coordinatorOrder'
+import { gb } from '#shared/pm/memory'
+import type { UsageTotal } from '#shared/pm/usage'
 import { saveHomeSection } from '~/utils/offlineCache'
 import { safeStorage } from '~/utils/safeStorage'
 import { flag, syncedRef } from './useSyncedSettings'
@@ -25,6 +27,14 @@ export const coordinatorsShow = ref<CoordinatorShow>(import.meta.client ? readCo
 watch(coordinatorsShow, (v) => { if (v === 'all') safeStorage.remove('coordinatorsShow'); else safeStorage.set('coordinatorsShow', v) })
 // A wake starts a stopped coordinator, which stops again after it (Settings › Projects); a project may choose otherwise (stopsWoken).
 export const stopWokenCoordinators = syncedRef('stopWokenCoordinators', flag.read(false), flag.write)
+// Each row shows the memory it and its tasks use; off, the server does not read it either.
+export const coordinatorUsage = syncedRef('coordinatorUsage', flag.read(false), flag.write)
+// The same readings in the row and its accessible name. Machine details stay out of both.
+export const usageLines = (u: UsageTotal) => {
+  if (u.mb === undefined) return ['–']
+  return u.offline?.length || u.stale ? [gb(u.mb), tl('partial')] : [gb(u.mb)]
+}
+export const usageText = (u: UsageTotal) => (u.mb === undefined ? tl('no readings') : usageLines(u).join(', '))
 // The removed ACT · IDL · HID toggles kept their state here: forgotten.
 if (import.meta.client) { try { localStorage.removeItem('coordinatorGroups') } catch { /* storage unavailable */ } }
 let loading: Promise<void> | null = null

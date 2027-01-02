@@ -14,7 +14,7 @@ import { underRoot } from './cleanup'
 // unread: an environment macOS would not show (cwd then read too).
 export interface Proc { pid: number, ppid: number, pgid: number, age: number, comm: string, cpu?: number, tmp?: string, unread?: true, cwd?: string }
 
-const MARK = 'CLAUDE_CODE_TMPDIR='
+export const MARK = 'CLAUDE_CODE_TMPDIR='
 // Lines `p<pid>`, `P<ppid>`, `g<pgid>`, `t<elapsed>`, `x<%cpu>`, `c<command>`, then with
 // $1 = env `e<its CLAUDE_CODE_TMPDIR>` for the processes that have one (ps -E
 // on macOS, /proc/<pid>/environ on Linux, where every process of the user's
