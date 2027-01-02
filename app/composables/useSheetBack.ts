@@ -5,15 +5,11 @@
 // the entries are matched to the windows still open, once per tick: a menu that
 // closes as the confirmation it asked for opens keeps one entry, never a back
 // racing a push. A pop to a lower depth closes every window above it.
-// Vue Router does not see these entries: its listeners are paused for a pop that
-// stays on its own entry (an internal RouterHistory method, absent from its types;
-// without it, that pop is a same-URL navigation). A navigation started while a
-// window closes waits for its entry to be taken back, so it never lands under it
-// (and Vue Router's listeners are paused before that back, never cancel it).
-// The task sheet has its own entry (?task), the image viewer its own marker.
-import type { Router } from 'vue-router'
+// Vue Router does not see these entries (router.options.ts). A navigation started
+// while a window closes waits for its entry to be taken back, so it never lands
+// under it. The task sheet has its own entry (?task).
+import { SHEET_KEY as KEY } from '~/utils/viewHistory'
 
-const KEY = 'wherdrSheet'
 // A window and its entry once it holds one: the router entry it sits on
 // (`position`, Vue Router's) and its depth above it.
 type Win = { close: () => void, pos?: number, depth?: number }
@@ -22,7 +18,7 @@ let sync: { promise: Promise<void>, done: () => void } | null = null
 let backing = false
 // A window opened or closed while a back is under way: matched once it lands.
 let dirty = false
-let router: Router | null = null
+let installed = false
 
 const depthOf = (state: unknown) => Number((state as Record<string, unknown> | null)?.[KEY] ?? 0)
 const posOf = (state: unknown) => Number((state as { position?: number } | null)?.position ?? 0)
@@ -52,9 +48,6 @@ function reconcile() {
     for (let d = top + 1; d <= want; d++) history.pushState({ ...history.state, [KEY]: d }, '')
     return finish()
   }
-  // Paused before the back, not on its popstate: Vue Router's listener may run
-  // first (Chromium), and a pop it sees cancels a navigation waiting here.
-  pause()
   backing = true
   history.go(want - top)
   setTimeout(() => { if (backing) finish() }, 500) // a back the browser ignored
@@ -71,18 +64,13 @@ function schedule() {
   nextTick(reconcile)
 }
 
-const pause = () => (router?.options.history as { pauseListeners?: () => void } | undefined)?.pauseListeners?.()
-
 function onPop(e: PopStateEvent) {
-  // Ours, paused already. Settled once this popstate is through: a navigation
+  // Ours. Settled once this popstate is through: a navigation
   // waiting on it must not push before Vue Router's listener has seen the pop.
   if (backing) {
     backing = false
     return void setTimeout(settle)
   }
-  const routerState = router?.options.history.state as { position?: number } | undefined
-  // Same router entry (only marked entries between): not a navigation.
-  if (e.state && routerState && e.state.position === routerState.position) pause()
   if (!e.state) return
   const pos = posOf(e.state)
   const depth = depthOf(e.state)
@@ -95,20 +83,28 @@ function onPop(e: PopStateEvent) {
   }
 }
 
-function install(r: Router) {
-  router = r
-  // Captured: runs before Vue Router's own listener (view-history.client.ts does too).
-  window.addEventListener('popstate', onPop, { capture: true })
-  r.beforeEach(async () => {
+function install() {
+  if (installed) return
+  installed = true
+  window.addEventListener('popstate', onPop)
+  useRouter().beforeEach(async () => {
     if (!wins.length && !sync) return
     await nextTick() // a window closing in the same tick takes its entry back first
     await sync?.promise
   })
 }
 
+// Windows do not survive a reload, their entries do: taken back at start, else
+// the first back would only remove one of them and seem dead.
+export function takeBackLostEntries() {
+  install()
+  if (depthOf(history.state)) schedule()
+  return sync?.promise
+}
+
 // `active()`: the window is open and takes a back entry (a phone, at open).
 export function useSheetBack(active: () => boolean, close: () => void) {
-  if (!router) install(useRouter())
+  install()
   let win: Win | null = null
   let alive = true
   const add = () => {

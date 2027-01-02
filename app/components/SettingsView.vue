@@ -142,7 +142,8 @@ if (props.panel) {
   onMounted(() => document.addEventListener('keydown', onPanelKey, true))
   onBeforeUnmount(() => document.removeEventListener('keydown', onPanelKey, true))
 }
-function back() {
+function back(e?: MouseEvent) {
+  if (isDoubleTap(e)) return
   const to = settingsBack({ desk: desk.value, section: section.value, historyBack: (history.state as { back?: unknown } | null)?.back })
   if (to === 'list') router.replace('/settings')
   else if (to === 'history') router.back()

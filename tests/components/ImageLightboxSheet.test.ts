@@ -28,12 +28,12 @@ it('closing the image viewer on a phone leaves the sheet under it open', async (
     ;(document.querySelector('[data-testid="shot"]') as HTMLElement).click()
     await nextTick()
     expect(document.querySelector('.lightbox')).toBeTruthy()
-    expect(history.state?.wherdrImageViewer).toBe(true)
+    await vi.waitFor(() => expect(history.state?.wherdrSheet).toBe(2)) // above the sheet's own entry
     document.querySelector('.lightbox img')!.dispatchEvent(new Event('load'))
   }
   const closedAlone = async (way: string) => {
     await vi.waitFor(() => expect(lightboxSrc.value, way).toBe(null))
-    await vi.waitFor(() => expect(history.state?.wherdrImageViewer).toBeFalsy())
+    await vi.waitFor(() => expect(history.state?.wherdrSheet).toBe(1))
     await new Promise(r => setTimeout(r, 20))
     expect(sheet.props('open'), way).toBe(true)
   }
