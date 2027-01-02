@@ -116,9 +116,12 @@ stops the checks. A failed check leaves the last good reading at its original ag
 
 Home shows Claude and Z.AI/GLM (5 hours and week) and Codex (week). Cards also show
 Gemini’s monthly allowance when reported. Hiding the Gemini CLI does not hide
-this allowance; hiding omp does. Home shows each account once. When a reading has no current identity, weekly
-resets within five minutes of the same point in the week count as a match. Different
-known accounts stay separate. Home prefers a known reading, then the newer reading
+this allowance; hiding omp does. Home never merges native accounts beyond the grouping above.
+A native and an omp reading with the same verified account show once, whatever their usage.
+When a reading has no current identity, they are matched only if both weeks have started,
+their weekly resets are within five minutes, no identity conflicts (including a remembered
+login), and neither has another possible match. A remembered login does not prove a match
+with an identified omp account. Home prefers a known reading, then the newer reading
 as a whole, except that it keeps the
 entire Codex reading while a limit or 5-hour window is still active, even if omp’s
 weekly reading is newer.

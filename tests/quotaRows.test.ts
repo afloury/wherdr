@@ -2,12 +2,12 @@ import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { hasCommands } from './helpers/commands'
 import type { Quotas } from '../shared/types'
-import { readClaude, mergeQuotas } from '../server/utils/quotas'
+import { readClaude, mergeQuotas, homeQuotaDisplay } from '../server/utils/quotas'
 import { localFs } from '../server/utils/fsx'
-import { claudeInstallCommand, claudeSetupOf, claudeSetupRows, claudeSuggestion, machineQuotaRows, quotaBlocks, quotaCardRows, quotaLeft, quotaRows, resetText, tabQuotaRows } from '../app/utils/quotas'
+import { claudeInstallCommand, claudeSetupOf, claudeSetupRows, claudeSuggestion, machineQuotaRows, quotaBlocks, quotaCardRows, quotaLeft, quotaRows, resetText, tabQuotaRows, type QuotaRow } from '../app/utils/quotas'
 
 // The install command passes settings.json to python3 (missing from node:22-alpine).
 const hasPython = hasCommands('python3')
@@ -105,10 +105,12 @@ describe('Home weekly account matching', () => {
 
   it('keeps the whole known reading over a newer unknown, and one unknown when neither is known', () => {
     const unknown = { five: null, week: { ...week(0), fresh: true }, at: now }
-    const q: Quotas = { claude: current, codex: null, omp: [{ agent: 'claude', q: unknown }] }
+    const q: Quotas = { claude: current, codex: null,
+      accounts: [{ program: 'claude', key: 'claude:aaaa1111', machines: [''] }],
+      omp: [{ agent: 'claude', account: 'claude:aaaa1111', q: unknown }] }
     expect(quotaRows(q, [], now).map(r => r.q)).toEqual([current])
     expect(quotaRows({ ...q, claude: stale }, [], now).map(r => r.q)).toEqual([unknown])
-    expect(quotaRows({ ...q, claude: { ...current, at: now, five: five(12) }, omp: [{ agent: 'claude', q: current }] })[0]!.q.five).toEqual(five(12))
+    expect(quotaRows({ ...q, claude: { ...current, at: now, five: five(12) }, omp: [{ agent: 'claude', account: 'claude:aaaa1111', q: current }] })[0]!.q.five).toEqual(five(12))
   })
 
   it('matches across weeks at five minutes, not beyond or without reset evidence', () => {
@@ -119,17 +121,69 @@ describe('Home weekly account matching', () => {
     expect(quotaRows({ claude: { ...stale, week: null }, codex: null, omp: [{ agent: 'claude', q: current }] })).toHaveLength(2)
   })
 
-  it('joins anonymous machines without bridging distinct fingerprints or losing machine selection', () => {
+  it.each([['native', 0, 29], ['omp', 80, 0]] as const)('does not match by weekly reset alone when %s usage is zero', (_, nativeUsed, ompUsed) => {
+    const q: Quotas = { claude: { ...stale, week: week(nativeUsed) }, codex: null,
+      omp: [{ agent: 'claude', q: { ...current, week: week(ompUsed) } }] }
+    expect(quotaRows(q, [], now).map(r => r.q.week!.used)).toEqual([nativeUsed, ompUsed])
+  })
+
+  it('keeps anonymous machines apart from fingerprinted accounts, omp going to its explicit account only', () => {
     const keys = ['codex:machine-a', 'codex:aaaaaaaa', 'codex:bbbbbbbb']
     const q: Quotas = { claude: null, codex: stale,
       codexAccounts: keys.map((key, i) => ({ ...stale, key, machines: [{ key: String(i), label: 'Host' }] })),
       omp: [{ agent: 'codex', account: keys[1], q: current }] }
     const machines = keys.map((_, i) => ({ key: String(i), name: `Host ${i}`, quotas: machineQuotaRows(q, String(i), [], now), api: false }))
     expect(quotaRows(q, [], now)).toEqual([])
-    expect(quotaBlocks(machines).map(b => b.machines)).toEqual([['Host 0', 'Host 1'], ['Host 2']])
-    expect(quotaCardRows([], machines).map(r => r.q)).toEqual([current, stale])
-    expect(tabQuotaRows([], machines[0]!.quotas).map(r => r.q)).toEqual([current])
+    expect(quotaBlocks(machines).map(b => b.machines)).toEqual([['Host 0'], ['Host 1'], ['Host 2']])
+    expect(quotaCardRows([], machines).map(r => r.q)).toEqual([stale, current, stale])
+    expect(tabQuotaRows([], machines[0]!.quotas).map(r => r.q)).toEqual([stale])
+    expect(tabQuotaRows([], machines[1]!.quotas).map(r => r.q)).toEqual([current])
     expect(quotaCardRows([], machines.slice(2)).map(r => r.q)).toEqual([stale])
+  })
+})
+
+describe('native accounts are not merged by their week alone', () => {
+  const now = 1_800_000_000_000
+  const DAY = 86400000
+  const A = 'aaaaaaaaaaaaaaaa'
+  const B = 'bbbbbbbbbbbbbbbb'
+  const reading = (five: number, week: number, weekReset: number, fiveReset = now + 3600000, id: { account?: string, lastAccount?: string } = {}) => ({
+    five: { used: five, resetsAt: fiveReset, minutes: 300 },
+    week: { used: week, resetsAt: weekReset, minutes: 10080 },
+    at: now - 60000,
+    account: null,
+    ...id,
+  })
+  const later = now + 7200000
+
+  it.each([
+    ['a known Codex account and a machine remembering another one', 'codex',
+      reading(90, 70, now + 3 * DAY, now + 3600000, { account: A }),
+      reading(5, 10, now + 3 * DAY + 60000, later, { lastAccount: B })],
+    ['two unidentified Codex machines with different live 5-hour windows', 'codex',
+      reading(90, 70, now + 3 * DAY),
+      reading(5, 10, now + 3 * DAY + 4 * 60000, later)],
+    ['two unused Codex weeks', 'codex',
+      reading(30, 0, now + 7 * DAY),
+      reading(60, 0, now + 7 * DAY, later)],
+    ['a known Claude account and an anonymous unused one', 'claude',
+      reading(40, 70, now + 3 * DAY, now + 3600000, { account: A }),
+      reading(5, 0, now + 3 * DAY, later)],
+  ] as const)('shows %s separately', (_, agent, first, second) => {
+    vi.useFakeTimers({ now })
+    try {
+      const native = homeQuotaDisplay(mergeQuotas([first, second].map((q, i) => ({
+        key: `host-${i}`, label: `Host ${i}`, claude: null, codex: null, [agent]: q,
+      }))), [])
+      const machines = [0, 1].map(i => ({ key: `host-${i}`, name: `Host ${i}`, quotas: machineQuotaRows(native, `host-${i}`, [], now), api: false }))
+      const used = (rows: readonly QuotaRow[]) => rows.map(r => [r.agent, r.q.five!.used, r.q.week!.used])
+      const expected = [first, second].map(q => [agent, q.five.used, q.week.used])
+      expect(quotaBlocks(machines).map(b => [b.machines, used(b.rows)])).toEqual([
+        [['Host 0'], [expected[0]]],
+        [['Host 1'], [expected[1]]],
+      ])
+      expect(used(quotaCardRows(quotaRows(native, [], now, 'cards'), machines))).toEqual(expected)
+    } finally { vi.useRealTimers() }
   })
 })
 

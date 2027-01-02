@@ -756,21 +756,14 @@ export function sameCodexAccount(a: ClaudeReading, b: ClaudeReading, now = Date.
 // Keep evidence of identity with this snapshot, outside its serializable data.
 // A short display key or matching window times are not proof of an omp account.
 const verified = new WeakMap<QuotaAccount, string>()
-const remembered = new WeakSet<QuotaAccount>()
 
 export function homeQuotaDisplay(native: Quotas, readings: readonly OmpReading[]): Quotas {
-  let accounts: QuotaAccount[] | undefined
-  for (const [i, account] of (native.accounts ?? []).entries()) {
-    if (!remembered.has(account)) continue
-    accounts ??= native.accounts!.slice()
-    accounts[i] = { ...account, unidentified: true }
-  }
-  if (!readings.length) return accounts ? { ...native, accounts } : native
+  if (!readings.length) return native
   const omp = readings.map(({ agent, q, fingerprint }) => {
     const match = fingerprint && native.accounts?.find(a => a.program === agent && verified.get(a) === fingerprint)
     return match ? { agent, q, account: match.key } : fingerprint ? { agent, q, identified: true as const } : { agent, q }
   })
-  return { ...native, ...(accounts && { accounts }), omp }
+  return { ...native, omp }
 }
 
 // Assembles the readings of the online machines (in machine order).
@@ -821,10 +814,8 @@ export function mergeQuotas(readings: { key: string, label: string, claude: Clau
       const reading = byMachine.get(key)?.[program]
       if (reading?.account) {
         verified.set(row, reading.account)
-        remembered.delete(row)
         break
       }
-      if (reading?.lastAccount) remembered.add(row)
     }
     return row
   }

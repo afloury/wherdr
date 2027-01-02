@@ -39,32 +39,44 @@ function splitAccounts(q: Quotas, agent: 'claude' | 'codex') {
   return agent === 'claude' ? (claudeSplit(q) ? q.claudeAccounts : undefined) : q.codexAccounts
 }
 
-// Resolve identity before choosing a snapshot. In particular, an anonymous
-// reading must not bridge two different fingerprints with the same reset.
-interface DisplayAccount {
+type Overlay = NonNullable<Quotas['omp']>[number]
+interface NativeGroup {
   row: QuotaRow
-  identified: boolean
   machines?: { key: string }[]
 }
 
-function combine(group: DisplayAccount, next: DisplayAccount, now: number) {
-  const a = group.row, b = next.row
-  const current = quotaKnown(a.q, now), incoming = quotaKnown(b.q, now)
+// An unmatched fingerprint cannot override a current or remembered login.
+// An unused week's reset can be a moving "now + 7 days", not account evidence.
+function compatible(row: QuotaRow, overlay: Overlay) {
+  if (row.agent !== overlay.agent || overlay.account) return false
+  if (overlay.identified && row.account && !/:(reset|machine)-/.test(row.account)) return false
+  const a = row.q.week, b = overlay.q.week
+  return !!a?.resetsAt && !!b?.resetsAt && a.used > 0 && b.used > 0 && sameWeeklyReset(a.resetsAt, b.resetsAt)
+}
+
+function overlayFor(row: QuotaRow, native: NativeGroup[], readings: readonly Overlay[]) {
+  const exact = row.account && readings.find(r => r.agent === row.agent && r.account === row.account)
+  if (exact) return exact
+  // A reset must pair exactly one native group with exactly one omp reading.
+  let match: Overlay | undefined
+  for (const r of readings) {
+    if (!compatible(row, r)) continue
+    if (match || native.some(other => other.row !== row && compatible(other.row, r))) return
+    match = r
+  }
+  return match
+}
+
+function applyOverlay(row: QuotaRow, overlay: Overlay, now: number) {
   // A weekly overlay must never hide an active Codex limit or short window.
-  const live = (row: QuotaRow) => {
+  if (row.agent === 'codex') {
     const { five, at } = row.q
-    return row.agent === 'codex' && !row.omp && ((limitEnds(row.q) ?? 0) > now || (five?.resetsAt ?? (five ? at + five.minutes * 60000 : 0)) > now)
+    if ((limitEnds(row.q) ?? 0) > now || (five && (five.resetsAt ?? at + five.minutes * 60000) > now)) return
   }
-  const prefer = a.omp && live(b) ? true : b.omp && live(a) ? false : incoming !== current ? incoming : b.q.at > a.q.at
-  if (prefer) {
-    a.q = b.q
-    if (b.omp) a.omp = true
-    else delete a.omp
-  }
-  if (next.machines) {
-    group.machines = group.machines ? group.machines.concat(next.machines) : next.machines
-    a.account ??= b.account
-    a.name ??= b.name
+  const current = quotaKnown(row.q, now), incoming = quotaKnown(overlay.q, now)
+  if (incoming !== current ? incoming : overlay.q.at > row.q.at) {
+    row.q = overlay.q
+    row.omp = true
   }
 }
 
@@ -74,48 +86,29 @@ export function homeQuotaRows(q: Quotas | null, hidden: readonly string[], layou
   const top: QuotaRow[] = []
   const machines = new Map<string, QuotaRow[]>()
   if (!q) return { top, machines }
+  const readings = hidden.includes('omp') ? undefined : q.omp
   for (const agent of providerOrder) {
     if (agent === 'gemini' ? layout === 'classic' : hidden.includes(agent)) continue
-    const groups: DisplayAccount[] = []
-    const anonymous: DisplayAccount[] = []
-    function add(entry: DisplayAccount) {
-      const { account } = entry.row
-      const match = account && groups.find(g => g.row.account === account)
-      if (match) combine(match, entry, now)
-      else if (entry.identified) groups.push(entry)
-      else anonymous.push(entry)
-    }
+    const groups: NativeGroup[] = []
     if (agent === 'claude' || agent === 'codex') {
       const split = splitAccounts(q, agent)
       if (split?.length) {
         for (const { machines, key: account, name, ...quota } of split) {
-          const identified = !!account && !/:(reset|machine)-/.test(account) && !q.accounts?.find(a => a.key === account)?.unidentified
-          add({ row: { key: agent, agent, q: quota, account, name }, identified, machines })
+          groups.push({ row: { key: agent, agent, q: quota, account, name }, machines })
         }
       } else if (q[agent]) {
-        const a = q.accounts?.find(a => a.program === agent)
-        add({ row: { key: agent, agent, q: q[agent], account: a?.key }, identified: !!a && !a.unidentified && !/:(reset|machine)-/.test(a.key) })
+        const account = q.accounts?.find(a => a.program === agent)?.key
+        groups.push({ row: { key: agent, agent, q: q[agent], account } })
       }
     }
-    if (q.omp && !hidden.includes('omp')) {
-      for (const [i, r] of q.omp.entries()) {
-        if (r.agent !== agent) continue
-        add({ row: { key: `omp:${agent}:${i}`, agent, q: r.q, omp: true, account: r.account },
-          identified: !!r.account || !!r.identified || agent === 'glm' || agent === 'gemini' })
-      }
-    }
-    for (const entry of anonymous) {
-      const reset = entry.row.q.week?.resetsAt
-      const match = reset && groups.find(g => g.row.q.week?.resetsAt && sameWeeklyReset(reset, g.row.q.week.resetsAt))
-      if (match) {
-        // Keep the native position even when the identified reading came from omp.
-        if (!entry.row.omp && !entry.machines) match.row.key = agent
-        combine(match, entry, now)
-      } else groups.push(entry)
-    }
-    for (const { row, machines: members } of groups) {
+    // Match against the original native snapshots, before replacing any of them.
+    const matches = readings?.length && groups.length
+      ? groups.map(({ row }) => overlayFor(row, groups, readings)) : undefined
+    for (const [i, { row, machines: members }] of groups.entries()) {
+      const overlay = matches?.[i]
+      if (overlay) applyOverlay(row, overlay, now)
       if (!members) {
-        if (row.key === agent || layout === 'classic') delete row.account
+        delete row.account
         top.push(row)
         continue
       }
@@ -125,6 +118,12 @@ export function homeQuotaRows(q: Quotas | null, hidden: readonly string[], layou
         const rows = machines.get(key) ?? []
         rows.push({ ...row, key: `${agent}:${key}` })
         machines.set(key, rows)
+      }
+    }
+    if (readings) {
+      for (const [i, r] of readings.entries()) {
+        if (r.agent !== agent || r.account || matches?.includes(r)) continue
+        top.push({ key: `omp:${agent}:${i}`, agent, q: r.q, omp: true })
       }
     }
   }
