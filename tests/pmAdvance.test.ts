@@ -1,10 +1,11 @@
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { describe, expect, it, vi } from 'vitest'
-import { execFileSync } from 'node:child_process'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { DONE_CMD, READ_SEP, chainState, dueText, parseRead, proofsOf, runsNow, signalEvent, signalKept, type SignalRead } from '../shared/pm/advance'
-import { SIGNAL_READ_SCRIPT } from '../server/utils/pmAdvance'
+import { advanceTick, SIGNAL_READ_SCRIPT } from '../server/utils/pmAdvance'
+import { createPmStore } from '../server/utils/pmStore'
 import { shortTmps } from '../server/utils/pmHome'
 // The temp folder script's answer: the first short name linked.
 const tmpOut = (argv: string[]) => (argv[2]!.includes('df -Pk /tmp') ? `tmp ${argv[6]}` : '')
@@ -279,6 +280,64 @@ describe('chained tasks', () => {
 })
 
 describe('advanceTick (store and a fake herdr-core)', () => {
+  async function rewrittenReport(before: string, current: string, failedWrites = 0) {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pm-advance-'))
+    onTestFinished(() => fs.rm(dir, { recursive: true, force: true }))
+    // The test temp folder can itself be inside a dirty checkout.
+    execFileSync('git', ['init', '-q', '-b', 'task/CO-1', dir])
+    const store = createPmStore(dir)
+    await store.setEnabled(true)
+    await store.saveTemplate(common)
+    await store.addProject({ key: 'CO', machine: '', path: dir, template: 'common' }, async (_m, p) => p)
+    const t = await store.addTask({ project: 'CO', title: 'Study', type: 'study' })
+    const report = path.join(dir, 'report.md')
+    await fs.writeFile(path.join(dir, 'report.before.md'), before)
+    await fs.writeFile(report, current)
+    await store.saveRun({ id: 'r1', task: t.id, role: 'worker', program: 'claude', model: 'sonnet', machine: '', worktree: dir, branch: 'task/CO-1', instructions: path.join(dir, 'instructions.md'), terminal: 'h/t1', attempt: 1, state: 'running', startedAt: 1 })
+    await store.saveTask({ ...t, state: 'working', run: 'r1', step: walk(common, 'study').s, cleanup: { skipped: 'No linked worktree' } })
+    const labels = { 'wherdr.report': 'done' }
+    const call = async (method: string, p: Record<string, unknown>) => {
+      if (method === 'terminal.list') return { terminals: [{ address: 'h/t1', labels }] }
+      if (method === 'terminal.label') Object.assign(labels, p.labels)
+      if (method !== 'machine.exec') return {}
+      const [cmd, ...args] = p.argv as string[]
+      if (failedWrites && args.includes(report) && !args.includes(SIGNAL_READ_SCRIPT)) {
+        failedWrites--
+        return { code: 1, stderr: Buffer.from('No space left on device').toString('base64'), stdout: '' }
+      }
+      const r = spawnSync(cmd!, args, { cwd: dir, input: typeof p.input === 'string' ? Buffer.from(p.input, 'base64') : undefined })
+      if (r.error) throw r.error
+      return { code: r.status, stdout: r.stdout.toString('base64'), stderr: r.stderr.toString('base64') }
+    }
+    const tick = async () => {
+      await advanceTick({ store, call, machines: () => [{ key: '', local: true, label: 'host' }] } as unknown as Parameters<typeof advanceTick>[0])
+      return (await store.task(t.id))!
+    }
+    return { tick, labels, report }
+  }
+
+  it('finishes a study when the rewritten report and earlier round together exceed 128 KiB', async () => {
+    const before = 'a'.repeat(70 * 1024), current = 'b'.repeat(70 * 1024)
+    const { tick, labels, report } = await rewrittenReport(before, current)
+    const finished = await tick()
+    expect(finished.step!.done, finished.log?.at(-1)?.text).toBe(true)
+    expect(labels['wherdr.report']).toBe('')
+    expect(await fs.readFile(report, 'utf8')).toBe(`${before}\n\n${current}\n`)
+  })
+
+  it('keeps done and logs a failed report restoration once until the write succeeds', async () => {
+    const { tick, labels, report } = await rewrittenReport('First round', 'Second round', 2)
+    await tick()
+    const pending = await tick()
+    expect(labels['wherdr.report']).toBe('done')
+    expect(pending.state).toBe('working')
+    expect(pending.log?.filter(l => l.text.includes('No space left on device'))).toHaveLength(1)
+    const finished = await tick()
+    expect(finished.step!.done, finished.log?.at(-1)?.text).toBe(true)
+    expect(labels['wherdr.report']).toBe('')
+    expect(await fs.readFile(report, 'utf8')).toBe('First round\n\nSecond round\n')
+  })
+
   it('a task stopped at its review, started again, gets its reviewer again, never a new worker', async () => {
     const { createPmStore } = await import('../server/utils/pmStore')
     const { advanceTick } = await import('../server/utils/pmAdvance')
