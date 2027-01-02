@@ -2489,8 +2489,8 @@ the mechanical blocks itself and wakes it only when that fails:
   *Waits for its machine: the step goes on by itself once it answers*, with
   nothing in Tasks to review, no notification and no wake. wherdr runs the step again once the
   machine answers; what went through before the cut (a branch pushed, a PR
-  open, a branch landed) ends it as done, with no second PR. Time offline uses
-  up no try. After 3 tries with the machine there, it is yours, and the card names the
+  open, a branch landed) ends it as done, with no second PR. Time offline,
+  or a call refused because the machine is away, uses up no try. After 3 tries with the machine there, it is yours, and the card names the
   lost connection. A merge, or a landing only you may do, is never run
   again this way: it goes to you at once;
 - **a GitHub rate limit**: tried again after the wait GitHub states

@@ -9,9 +9,8 @@
 import { isTransient, prReady, type PrInfo } from './actions'
 import { isProtected, type ResolvedGuards } from './guards'
 import { NOT_PUSHED, mergeGoesOn } from './mergeQueue'
-import { DEFAULT_ROUNDS, RETRY_TRIES, WORKERS_ERROR, retriedAlone, sendBackTo, waitsToMerge, type PlannedStep } from './steps'
+import { DEFAULT_ROUNDS, RETRY_TRIES, WORKERS_ERROR, retriedAlone, sendBackTo, triesMade, waitsToMerge, type PlannedStep } from './steps'
 import { linkedMerge, type Task } from './run'
-import { machineLost } from './refusal'
 import { blockOf } from './selfFix'
 
 export interface PrState extends PrInfo { mergeStateStatus?: string }
@@ -118,7 +117,7 @@ export function nextMove(f: MechFacts): { move: Move, key: string } | undefined 
   if (failed && !s.backs?.[step.id] && WORKERS_ERROR.test(s.yourTurn!.error ?? '') && sendBackTo(plan, s.at) >= 0)
     return pick(`hand-back:${step.id}:${s.since ?? 0}`, { kind: 'retry-action', step: step.id })
   // A push, PR or landing that failed on a passing error, outside a guarded merge.
-  if (failed && retriedAlone(step) && (isTransient(1, s.yourTurn!.badge) || machineLost(s.yourTurn!.error)) && n < RETRY_TRIES)
+  if (failed && retriedAlone(step) && isTransient(1, s.yourTurn!.badge) && triesMade(s, step.id) < RETRY_TRIES)
     return pick(`retry:${step.id}:${n}`, { kind: 'retry-action', step: step.id })
   // The rest needs the task's open PR, at its commit, opened by an earlier step
   // (its base is the step's), or by its worker and linked (its base is its own).

@@ -13,7 +13,7 @@ import { MAIN } from '../../shared/pm/coordinator'
 import { inMergeQueue, mergeAfterWake, mergeOrder, ordinal, queueOut } from '../../shared/pm/mergeQueue'
 import { awaitsHolder, backToWork } from '../../shared/pm/blocked'
 import { MODEL_REFUSED, modelRefusal } from '../../shared/pm/refusal'
-import { caughtUpSettled, onEvent, reviewedCommit, waitsToMerge, type PlannedStep, type StepEvent } from '../../shared/pm/steps'
+import { caughtUpSettled, cutBefore, onEvent, reviewedCommit, waitsToMerge, type PlannedStep, type StepEvent } from '../../shared/pm/steps'
 import { LABEL, followsPr, hookGuards, isLoginPrompt, refusedModelOf, linkedMerge, linkedPr, prLink, taskPlan, trustKeys, waitOf, type LabelledTerminal, type PermissionAsk, type Run, type Task } from '../../shared/pm/run'
 import { taskRun, taskWorker } from '../../shared/pm/attempts'
 import { PATH_SETUP } from './coreCreate'
@@ -612,11 +612,19 @@ async function followTask(deps: PmLaunchDeps, task: Task, projects: Project[], r
   if (!run) { await noteCannotFollow(store, task, 'it has no worker run'); return }
   const plan = taskPlan(t, task, p)
   // Its step action was cut by its machine: nothing else is read, and it runs again once the machine answers a call.
+  const before = task.state === 'working' ? cutBefore(plan, task.step, now) : undefined
+  if (before) {
+    const read = task, saved = await store.updateTask(task.id, x => (sameTurn(x, read) ? { ...x, step: before } : null), { by: 'engine', text: `${plan[before.at]!.id}: cut by its machine: tried again once it answers` })
+    if (!saved) return
+    task = saved
+  }
   if (task.step?.cut && task.state === 'working') {
-    if (machineOffline(deps, run)) return
-    const on = runOn(deps, run)
-    if (!await exec(deps, on, ':', [], undefined, 5).then(r => r.code === 0, () => false)) return
+    const off = machineOffline(deps, run)
+    let on: string | undefined
+    // Removed meanwhile: its card says so.
+    try { if (!off) on = runOn(deps, run) } catch (e) { await noteCannotFollow(store, task, `its machine: ${(e as Error).message}`); return }
     task = await noteCannotFollow(store, task)
+    if (off || !await exec(deps, on, ':', [], undefined, 5).then(r => r.code === 0, () => false)) return
     return { facts: { task, plan, guards: taskGuards(t, task.type, hookGuards(task)), branch: run.branch, agentBusy: false, machineUp: true, now }, run, sh: actionShell(deps, on) }
   }
   // Before the machine is reached: work handed to a worker on a machine gone offline says so.

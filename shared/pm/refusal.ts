@@ -26,8 +26,13 @@ export const HOLDS_APPROVAL = /the PR (?:conflicts with|is behind) |merge confli
 // The task's machine did not answer, or its connection was lost during the call:
 // read from herdr-core's stable kind, which thrownReason keeps in parentheses.
 // The one test of a passing machine error, for the engine's retry (steps.ts) and the card.
-const MACHINE_LOST = /\((?:unavailable|unreachable|disconnected|timeout|machine_unknown)(?:\)|: )/
+// Not machine_unknown: a machine removed or renamed does not come back by itself.
+const MACHINE_LOST = /\((?:unavailable|unreachable|disconnected|timeout)(?:\)|: )/
 export const machineLost = (error: string | undefined) => !!error && MACHINE_LOST.test(error)
+// Refused before it was sent ("box is unreachable: … (unavailable: hc machine ls shows when it comes back)"):
+// nothing ran there. herdr-core gives a call lost on the way the same kind, told apart by its hint.
+const NOT_SENT = /\((?:unavailable|unreachable)(?:\)|: (?!it may have happened))/
+export const neverSent = (error: string | undefined) => !!error && NOT_SENT.test(error)
 
 // short: the card's status line. long: the sheet, with what to do next.
 // told: where the agent's catch-up stands; waits: nothing for the user to do yet.

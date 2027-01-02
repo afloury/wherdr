@@ -7,6 +7,7 @@ import { createPmStore } from '../server/utils/pmStore'
 import { startTask, type PmLaunchDeps } from '../server/utils/pmLaunch'
 import { mechanicTick } from '../server/utils/pmMechanic'
 import { actionsSettled, countedCards, startAction } from '../server/utils/pmBoard'
+import { actionFix } from '../shared/pm/refusal'
 import { cardStatus, toHandle } from '../shared/pm/board'
 import { CUT_WAIT, RETRY_TRIES, initialState, onEvent, type PlannedStep } from '../shared/pm/steps'
 import type { Template } from '../shared/pm/workflow'
@@ -81,7 +82,32 @@ describe('a step action cut by its machine', () => {
     s.machine.status = 'offline'
     await s.run()
     await s.tick()
-    expect([s.at.tries, (await s.task()).step!.tries, (await s.card()).yourTurn]).toEqual([0, { pr: 0 }, undefined])
+    expect([s.at.tries, (await s.task()).step!.tries, (await s.card()).yourTurn]).toEqual([0, { pr: 1 }, undefined])
+    s.machine.status = 'online'
+    await s.tick()
+    expect([s.at.tries, (await s.task()).step!.done]).toEqual([1, true])
+  })
+
+  // The machine list still says online, herdr-core refuses the call before it is sent.
+  it('counts no try for a call refused before it was sent, even at the last one', async () => {
+    const away = () => { throw new CoreError('unavailable', 'box is unreachable: the connection closed', 'hc machine ls shows when it comes back') }
+    const s = await setup([() => { throw lost() }, () => { throw lost() }, away, away])
+    await s.run()
+    for (let i = 0; i < 3; i++) await s.tick()
+    expect([s.at.tries, toHandle([await s.card()])]).toEqual([4, []])
+    await s.tick()
+    expect((await s.task()).step!.done).toBe(true)
+  })
+
+  it('takes a task cut before wherdr waited out of Tasks to review while its machine is offline', async () => {
+    const s = await setup([])
+    const t = await s.task()
+    await s.store.saveTask({ ...t, step: { ...t.step!, acting: undefined, yourTurn: { reason: 'action', badge: `pr: ${LOST}`, error: LOST } } })
+    expect(toHandle([await s.card()])).toHaveLength(1)
+    s.machine.status = 'offline'
+    await s.tick()
+    const card = await s.card()
+    expect([s.at.tries, toHandle([card]), cardStatus(card)?.text]).toEqual([0, [], CUT_WAIT])
     s.machine.status = 'online'
     await s.tick()
     expect([s.at.tries, (await s.task()).step!.done]).toEqual([1, true])
@@ -97,7 +123,7 @@ describe('a step action cut by its machine', () => {
   })
 })
 
-it('leaves a guarded landing or a merge cut by its machine to the user', () => {
+it('leaves a guarded landing, a merge or a removed machine to the user', () => {
   const plans: PlannedStep[] = [
     { id: 'land', ends: 'action', action: { kind: 'git.land', target: 'main' }, guarded: true, text: '' },
     { id: 'merge', ends: 'action', action: { kind: 'github.merge' }, text: '' },
@@ -106,4 +132,7 @@ it('leaves a guarded landing or a merge cut by its machine to the user', () => {
     const s = onEvent([step], { ...initialState(), started: true, acting: true, tries: { [step.id]: 1 } }, { kind: 'action-result', ok: false, error: LOST }, 1).state
     expect([s.cut, s.yourTurn?.error]).toEqual([undefined, LOST])
   }
+  const gone = 'unknown machine "box" (machine_unknown: see hc machine ls)', push: PlannedStep = { id: 'push', ends: 'action', action: { kind: 'git.push' }, text: '' }
+  const s = onEvent([push], { ...initialState(), started: true, acting: true, tries: { push: 1 } }, { kind: 'action-result', ok: false, error: gone }, 1).state
+  expect([s.cut, s.yourTurn?.error, actionFix(gone)]).toEqual([undefined, gone, 'outside'])
 })

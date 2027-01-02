@@ -324,7 +324,7 @@ async function stepActionOf(deps: CoreAdminDeps & { store: PmStore }, task: Task
     const run = taskWorker(await store.runs(), task)
     // Its machine is offline: nothing is tried, the engine runs it once the machine answers (pmMechanic.ts).
     if (run && retriedAlone(step) && machineOffline(deps, run)) {
-      const held = { ...task, step: waitForMachine(state, act.step, act.attempt, Date.now()) }
+      const held = { ...task, step: waitForMachine(state, act.step, 'its machine is offline', true, Date.now()) }
       return cur.cut ? store.saveTask(held) : store.logTask(held, 'engine', `${act.step}: its machine is offline: it runs once the machine answers`)
     }
     await store.saveTask({ ...task, step: state }) // checking, before the action runs

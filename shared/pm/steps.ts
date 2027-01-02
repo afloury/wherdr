@@ -9,7 +9,7 @@ import { taskGuards, type Unapproved } from './actions'
 import { noChangeRefusal, noChangeText, skippedByNoChange, type NoChange, type NoChangeClaim } from './noChange'
 import { needsShots, POINTED_SHOTS, shotsMissing, shotsText, shotMode, type Shot } from './shots'
 import { advise, blocking, weight, reviewText, sendBackText, type Advice, type Choice, type Finding, type Round } from './verdict'
-import { HOLDS_APPROVAL, machineLost } from './refusal'
+import { HOLDS_APPROVAL, machineLost, neverSent } from './refusal'
 
 // text: what the holder is told at the start. guarded: a merge only the user may do.
 export interface PlannedStep extends Step { text: string, guarded?: true }
@@ -61,6 +61,7 @@ export interface StepState {
   lastBack?: { note: string, at: number } // the user's last send-back: their note (without the shot downloads), when
   rounds: Record<string, number> // send-backs per verdict step id
   tries?: Record<string, number> // engine actions started per step id: one receipt each
+  unrun?: Record<string, number> // of those, the ones its machine was away for: nothing ran, no try counted (triesMade)
   reviews?: Record<string, Round[]> // the send-backs of each verdict step
   minor?: Record<string, Finding[]> // what each verdict step's passing verdict left, all minor
   backFrom?: string // the verdict step that sent the task back last
@@ -86,9 +87,15 @@ export const RETRY_TRIES = 3
 export const retriedAlone = (step: PlannedStep | undefined) => step?.ends === 'action' && !step.guarded && RETRIED.includes(step.action?.kind ?? '')
 // The card's words while a cut action waits (StepState.cut).
 export const CUT_WAIT = 'Waits for its machine: the step goes on by itself once it answers'
-// The step waiting for its machine, found offline before its action ran: that attempt is not counted.
-export function waitForMachine(s: StepState, id: string, attempt: number, now: number): StepState {
-  return { ...s, acting: undefined, yourTurn: undefined, tries: { ...s.tries, [id]: attempt - 1 }, cut: { error: 'its machine is offline', at: now } }
+export const triesMade = (s: StepState, id: string) => (s.tries?.[id] ?? 0) - (s.unrun?.[id] ?? 0)
+// The step waiting for its machine. unrun: its action never reached the machine, that attempt is not counted.
+export const waitForMachine = (s: StepState, id: string, error: string, unrun: boolean, now: number): StepState =>
+  ({ ...s, acting: undefined, yourTurn: undefined, cut: { error, at: now }, ...(unrun ? { unrun: { ...s.unrun, [id]: (s.unrun?.[id] ?? 0) + 1 } } : {}) })
+// A step cut by its machine before wherdr waited for it (WHR-1041): left in Your turn, it waits too.
+export function cutBefore(plan: PlannedStep[], s: StepState | undefined, now: number): StepState | undefined {
+  const step = s && plan[s.at], y = s?.yourTurn
+  if (!step || !s.started || s.done || s.acting || y?.reason !== 'action' || !machineLost(y.error) || !retriedAlone(step) || triesMade(s, step.id) >= RETRY_TRIES) return
+  return waitForMachine(s, step.id, y.error!, false, now)
 }
 
 // step: the action's step; base: the branch it conflicts with, none for another reason (uncommitted changes).
@@ -608,9 +615,11 @@ export function onEvent(plan: PlannedStep[], state: StepState, ev: StepEvent, no
         return { state: { ...state, proofs, acting: undefined, watch: undefined, goesOn: { why: error, at: now, n: held + 1 } }, effects }
       }
       // Cut by its machine: no one's turn, the engine runs it again once the machine answers (mechanic.ts).
-      if (error && machineLost(error) && retriedAlone(step) && (state.tries?.[step.id] ?? 0) < RETRY_TRIES) {
+      // One it was away for uses up no try, the last one included.
+      const unrun = neverSent(error)
+      if (error && machineLost(error) && retriedAlone(step) && (unrun || triesMade(state, step.id) < RETRY_TRIES)) {
         effects.push({ kind: 'log', text: `${step.id}: ${error}: tried again once its machine answers` })
-        return { state: { ...state, proofs, acting: undefined, cut: { error, at: now } }, effects }
+        return { state: waitForMachine({ ...state, proofs }, step.id, error, unrun, now), effects }
       }
       // The step stays open; the badge says what went wrong. Its tries spent, a landing's kept press ends:
       // whatever fixes it later, a branch only the user may land on waits for a new one.
