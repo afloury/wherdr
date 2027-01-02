@@ -1,4 +1,10 @@
+import fs from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
 import { describe, expect, it } from 'vitest'
+import type { PmLaunchDeps } from '../server/utils/pmLaunch'
+import { resumeInterrupted } from '../server/utils/pmRecovery'
+import { createPmStore } from '../server/utils/pmStore'
 import { causeGone, interrupted, loginRenewed, resumeOrder } from '../shared/pm/recovery'
 import { openLogins, recovering, type Incident } from '../shared/pm/incident'
 import { chainState } from '../shared/pm/advance'
@@ -15,6 +21,26 @@ const incident = (cause: Incident['cause'], machine = 'b'): Incident => ({ id: '
 const resumed = (t: Task, at = NOW): Task => ({ ...t, state: 'working', waiting: undefined, run: `${t.run}+`, recovery: { ...t.recovery!, waits: undefined, resumedAt: at } })
 
 describe('crash recovery: the engine resumes the work by itself', () => {
+  it('a kept worker recovered twice does not close the earlier outage as a false alarm', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pm-kept-'))
+    try {
+      const store = createPmStore(dir)
+      await store.setEnabled(true)
+      const t = task('CO-1'), id = t.run!
+      const loss = { at: NOW, machine: '', label: 'host', cause: 'restart' as const, evidence: [], tasks: [t.id], runs: [id] }
+      const [, latest] = await store.addIncidents([{ ...loss, cause: 'offline' }, { ...loss, at: NOW + 1 }])
+      await store.saveTask(t)
+      await store.saveRun({ id, task: t.id, role: 'worker', program: 'claude', model: 'sonnet', machine: '', terminal: 't1',
+        worktree: '/work/CO-1', branch: 'task/CO-1', instructions: '/work/instructions', attempt: 1,
+        startedAt: NOW - 1, state: 'running', recoveredIncident: latest!.id })
+      const terminal = { address: 't1', state: 'live', status: { state: 'working' }, labels: { 'wherdr.run': id, 'wherdr.install': await store.install() } }
+      const deps = { store, machines: () => [{ key: '', label: 'host', local: true }], call: async (method: string) =>
+        method === 'server.status' ? { uptime_ms: 60_000 } : { terminals: [terminal] } } as unknown as PmLaunchDeps
+      await resumeInterrupted(deps)
+      expect((await store.incidents()).map(i => i.back)).toEqual([undefined, undefined])
+    } finally { await fs.rm(dir, { recursive: true, force: true }) }
+  })
+
   it('a restart of a machine resumes its tasks, the ones before first', () => {
     const a = interrupted(task('CO-1'), incident('restart'), NOW).task
     const b = interrupted(task('CO-2', { after: 'CO-1' }), incident('restart'), NOW).task

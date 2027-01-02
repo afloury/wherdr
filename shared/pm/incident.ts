@@ -12,7 +12,7 @@ export type Cause = 'offline' | 'unreachable' | 'restart' | 'killed' | 'out-of-m
 // A terminal as herdr-core gives it (terminal.list), and the last lines it printed when read.
 export interface TerminalFacts { state?: string, exit_code?: number | null, signal?: number | null, reason?: string | null, finished_ms?: number | null, lastLines?: string }
 // A machine as herdr-core sees it: state from terminal.list's machines (the
-// local one is always 'connected'), coreStartedAt only when known (the local core).
+// local one is always 'connected'), coreStartedAt from that machine's own core.
 // live: wherdr's agents still running there (terminal.list), when known.
 // reach: herdr-core's reachability of it as the engine read it (WHR-863).
 export interface MachineFacts { key: string, label: string, state: string, since?: number | null, why?: string | null, coreStartedAt?: number, live?: number, reach?: Reach }

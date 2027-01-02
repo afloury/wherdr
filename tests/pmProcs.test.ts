@@ -132,11 +132,43 @@ describe('the orphan sweep', () => {
     expect(sweep(50, false).kill).toEqual([])
     expect(sweep(70, false).kill.map(h => h.proc.pid)).toEqual([800])
   })
+  it('spares ordinary and hot descendants of a terminal seen on either read, without a run record', async () => {
+    const killed: string[] = []
+    const ps = [700, 800, 900].map(pid => [
+      text([p(pid, 1, pid), p(pid + 1, pid, pid + 1, 'node', mark('WH-9'))]),
+      `p${pid + 2}\nP${pid}\ng${pid + 2}\nt25:00\nx95\ncnode\nn${ROOT}/WH-9/web`,
+    ].join('\n')).join('\n')
+    let reads = 0
+    const deps = {
+      confirmMs: 0,
+      machines: () => [{ key: '', label: 'here', local: true, status: 'online' }],
+      call: async (method: string, params: { argv: string[] }) => {
+        if (method === 'server.status') return { uptime_ms: 3_600_000 }
+        if (method === 'terminal.list') return { terminals: [{ address: 't1', state: 'live', pid: reads++ % 2 ? 800 : 700 }] }
+        const script = params.argv[2]
+        if (script === KILL_SCRIPT) killed.push(...params.argv.slice(4))
+        return { code: 0, stdout: Buffer.from(script === PROCS_SCRIPT ? ps : '/home/user').toString('base64') }
+      },
+      store: {
+        enabled: async () => true,
+        runs: async () => [{ task: 'WH-1', machine: '', state: 'ended' }],
+        task: async () => ({ id: 'WH-9' }),
+        logTask: async () => {},
+      },
+    } as unknown as PmLaunchDeps
+    await sweepOrphans(deps, 0)
+    await sweepOrphans(deps, HOT.ms)
+    expect(killed).toEqual(['901', '901', '902'])
+  })
   it('logs the kill on the task and counts it for the machine', async () => {
     const logs: string[] = [], kills: string[][] = []
+    const before = leftoversKilled('')
     const deps = {
+      confirmMs: 0,
       machines: () => [{ key: '', label: 'here', local: true, status: 'online' }],
-      call: async (_m: string, params: { argv: string[] }) => {
+      call: async (method: string, params: { argv: string[] }) => {
+        if (method === 'server.status') return { uptime_ms: 3_600_000 }
+        if (method === 'terminal.list') return { terminals: [] }
         const script = params.argv[2]
         if (script === KILL_SCRIPT) kills.push(params.argv.slice(4))
         const out = script === PROCS_SCRIPT ? text(procs) : '/home/user'
@@ -152,7 +184,7 @@ describe('the orphan sweep', () => {
     await sweepOrphans(deps)
     expect(kills.map(k => k.join(' '))).toEqual(['100 101 110 600', '120'])
     expect(logs).toEqual(['killed 4 leftover processes, 6 h old'])
-    expect(leftoversKilled('')).toBe(5)
+    expect(leftoversKilled('') - before).toBe(5)
   })
 })
 

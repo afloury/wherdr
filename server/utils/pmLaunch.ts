@@ -36,6 +36,7 @@ import { LABEL, TMP_DIR, WS_FILES_SCRIPT, parseWsFiles, wsFilesSection, agentEnv
 import { ownLast } from '../../shared/pm/attempts'
 import { isOpen, type Incident, type Recovery } from '../../shared/pm/incident'
 import { heldRuns, noteReach, recordGone, type CoreList } from './pmIncidents'
+import { agentState, askRuns } from './pmPresence'
 import { interruptIf } from './pmRecovery'
 import { pmDir, shortTmps } from './pmHome'
 import { bindOpencodeTerminal, newOpencodeAccess, trackOpencodeSession } from './opencodeApi'
@@ -435,11 +436,23 @@ export async function changeRun(store: PmStore, read: Run, change: Partial<Run>,
   return done
 }
 
-// A worker run of the task whose terminal still runs: a new one would share its worktree.
+// A second worker would share its worktree. Even one taken for lost may still be there.
 async function liveWorker(deps: PmLaunchDeps, id: string) {
-  for (const r of (await deps.store.runs()).filter(x => x.task === id && x.role === 'worker' && x.state !== 'ended' && x.terminal)) {
+  const workers = (await deps.store.runs()).filter(r => r.task === id && r.role === 'worker' && !r.gone && (r.state !== 'ended' || r.endedBy === 'lost'))
+  if (!workers.length) return
+  for (const r of workers) {
+    if (r.state === 'ended' || !r.terminal) continue
     const st = await deps.call<{ state?: string }>('terminal.get', { terminal: r.terminal }, 3000).catch(() => null)
-    if (st && st.state !== 'finished') return r
+    if (st && st.state !== 'finished') return `This task's worker is still running (${r.program} ${r.model}): stop the task first`
+  }
+  // A start never confirmed has no address. Ask for it by its label too.
+  const asked = await askRuns(deps, workers)
+  for (const r of workers) {
+    const seen = asked.get(r.id)!
+    const state = agentState(seen, r)
+    if (state === 'agent') return `This task's worker is still running (${r.program} ${r.model}) in ${seen.terminal!.address}: wherdr takes it back, or close its terminal first`
+    if (state === 'wait' && deps.machines().some(m => m.key === r.machine && m.status !== 'offline'))
+      return `Could not confirm that this task's worker ended (${r.program} ${r.model}). Try again once its machine can confirm it`
   }
 }
 
@@ -562,7 +575,7 @@ async function startOnce(deps: PmLaunchDeps, id: unknown, { handover, revive, mo
   }
   // Only where a worker is launched: a running one would share its worktree.
   const live = await liveWorker(deps, task.id)
-  if (live) throw new HerdrError('busy', `This task's worker is still running (${live.program} ${live.model}): stop the task first`)
+  if (live) throw new HerdrError('busy', live)
   const { machine } = placed
   let on: string | undefined, label = ''
   try { ({ on, m: { label } } = machineOn(deps, machine)) } catch (e) {

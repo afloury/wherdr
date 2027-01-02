@@ -10,17 +10,18 @@ import { enqueue } from '../../shared/pm/wakes'
 import { incidentReasons, toTell } from '../../shared/pm/incidentWake'
 import { showIds } from '../../shared/pm/projectKey'
 import { coordinatorKey } from '../../shared/pm/workspace'
-import { isOpen, type Incident } from '../../shared/pm/incident'
+import { isOpen, recovering, type Incident } from '../../shared/pm/incident'
 import { causeGone, interrupted, interruptedWhy, loginRestartText, resumeOrder, resumeText } from '../../shared/pm/recovery'
 import { handoverText } from '../../shared/pm/stop'
 import { takesUp } from '../../shared/pm/park'
 import type { Run, Task } from '../../shared/pm/run'
-import { taskWorker } from '../../shared/pm/attempts'
+import { taskRun, taskWorker } from '../../shared/pm/attempts'
 import { machineOn } from './coreCreate'
 import { HerdrError } from './herdr'
 import { hearsWakes } from './pmCoordinatorRest'
-import { askRun, limitOf, readAccounts, type CoreTerminal, type IncidentDeps } from './pmIncidents'
-import { exec, startTask, type PmLaunchDeps } from './pmLaunch'
+import { limitOf, readAccounts, type CoreList, type CoreTerminal, type IncidentDeps } from './pmIncidents'
+import { agentState, askRuns, coreReader, presenceIn, type Presence } from './pmPresence'
+import { beingStarted, exec, startTask, type PmLaunchDeps } from './pmLaunch'
 import { killTerminal } from './pmProcs'
 import { keptSession, lostNote } from './pmSession'
 import { paceOf, placeFor } from './pmPlace'
@@ -42,36 +43,86 @@ export async function interruptTask(deps: PmLaunchDeps, task: Task, i: Incident,
 export const interruptIf = (deps: PmLaunchDeps, task: Task, i: Incident, still: (t: Task) => boolean, now = Date.now()) =>
   deps.store.updateTask(task.id, t => (still(t) ? interrupted(t, i, now).task : null), interrupted(task, i, now).escalate ? { by: 'engine', text: notAgain(i) } : undefined)
 
-// Agents an incident found missing that are live, listed or by their machine's own answer (askRun): they never stopped. It says so and
-// closes for them (isOpen); a worker's task it interrupted goes on with its agent, none started. Only
-// causes that never saw the agent end: a kept terminal herdr-core brings back is resumeInterrupted's.
-const NOT_SEEN_ENDED = ['unknown', 'offline', 'unreachable']
-export async function foundAgain(deps: PmLaunchDeps, terminals: CoreTerminal[], now = Date.now()) {
-  const { store } = deps, runs = await store.runs(), silent = new Set<string>() // machines that did not answer this pass
-  for (const i of await store.incidents()) {
-    if (!NOT_SEEN_ENDED.includes(i.cause)) continue
-    for (const run of runs.filter(r => i.runs.includes(r.id) && !i.back?.includes(r.id))) {
-      const task = await store.task(run.task), r = task?.recovery
-      if (!task) continue
-      // Interrupted, still waiting for it: taken back. Ended any other way (another agent has the task): left as it is.
-      const mine = r?.run === run.id && r.incident === i.id && task.run === run.id && task.state === 'waiting' && !task.stopped
-      if (run.state === 'ended' && !(run.endedBy === 'lost' && mine)) continue
-      let x = terminals.find(t => t.labels?.[LABEL.run] === run.id)
-      if (!x && !silent.has(run.machine)) {
-        const asked = await askRun(deps, run)
-        if (asked.is === 'unread') silent.add(run.machine)
-        x = asked.terminal
-      }
-      if (!x || !programRuns(x) || (run.state === 'ended' && keptHolds(run, x) !== 'agent')) continue
-      const fact = `${run.task} ${run.role}: still there after all, its terminal is live at ${new Date(now).toISOString()}`
-      if (run.state === 'ended') {
-        await store.saveRun({ ...run, terminal: x.address, state: 'running', endedBy: undefined })
-        await store.saveTask({ ...task, state: 'working', waiting: undefined, held: undefined, recovery: undefined })
-      }
-      await store.incidentBack(i.id, run.id, fact)
-      await store.logTask((await store.task(run.task))!, 'engine', `incident ${i.id} closed: its ${run.role} was there all along, not started again`)
-    }
+// Never take back or kill a terminal another run owns.
+const claimed = (t: CoreTerminal, run: Run, runs: Run[]) =>
+  (t.labels?.[LABEL.task] && t.labels[LABEL.task] !== run.task)
+  || (t.labels?.[LABEL.role] && t.labels[LABEL.role] !== run.role)
+  || runs.some(other => other.id !== run.id && other.state !== 'ended' && other.terminal === t.address)
+
+const interruptedBy = (t: Task, run: Run, i: Incident) =>
+  t.run === run.id && t.recovery?.run === run.id && t.recovery.incident === i.id && !t.stopped && !t.step?.done
+  && !t.waitKind && (t.state === 'waiting' || (t.state === 'todo' && !!t.held))
+
+// An incident can take both roles. Take each live agent back, but only its current
+// holder can put the task back to work. A kept terminal after a real restart is
+// resumeInterrupted's. Share the reads with it so neither a wake nor a second
+// start can get ahead of an unanswered check.
+interface Again { pending: Set<string>, seen: Map<string, Presence>, live?: CoreTerminal[] | null }
+async function foundAgain(deps: PmLaunchDeps, now: number): Promise<Again> {
+  const { store } = deps, runs = await store.runs(), tasks = await store.tasks()
+  const found: { i: Incident, run: Run }[] = []
+  // Only an untold incident or a possible start needs proof of absence.
+  const proof = new Map<string, Run>(), once = new Map<string, Run>()
+  // A kept worker can span several incidents. Only the latest can still be corrected.
+  const latest = new Map<string, Incident>()
+  for (const i of await store.incidents()) for (const id of i.runs) latest.set(id, i)
+  for (const run of runs) {
+    const i = latest.get(run.id)
+    if (!i || !['unknown', 'offline', 'unreachable', 'restart'].includes(i.cause)) continue
+    if (i.back?.includes(run.id) || run.recoveredIncident === i.id || run.gone) continue
+    const task = tasks.find(t => t.id === run.task)
+    if (!task || task.step?.done || task.stopped) continue
+    if (run.state === 'ended' && (run.endedBy !== 'lost' || !(interruptedBy(task, run, i)
+      || (task.run !== run.id && taskRun(runs, task, run.role) === run)))) continue
+    found.push({ i, run })
+    const reads = i.told ? once : proof
+    reads.set(run.id, run)
   }
+  for (const t of resumeOrder(tasks)) {
+    const r = t.recovery!, run = runs.find(x => x.id === r.run)
+    if (run && (run.state !== 'ended' || run.endedBy === 'lost') && r.cause !== 'login') proof.set(run.id, run)
+  }
+  const pending = new Set<string>()
+  if (!found.length && !proof.size) return { pending, seen: new Map() }
+  const list = await installList(deps, await store.install()), live = list?.terminals ?? null
+  const seen = await askRuns(deps, [...proof.values()])
+  const own = coreReader(deps)
+  for (const run of once.values()) if (!seen.has(run.id)) seen.set(run.id, presenceIn(await own(run.machine), run))
+  const listing = (run: Run) => live?.find(t => t.labels?.[LABEL.run] === run.id && programRuns(t))
+  // An outage is still worth telling while the machine is away. Once any of
+  // its agents answers, even directly despite a disconnected link, wait for all.
+  const reconnected = (i: Incident) => {
+    const m = deps.machines().find(x => x.key === i.machine)
+    return !!i.back?.length || found.some(f => f.i === i && (listing(f.run) || seen.get(f.run.id)!.is !== 'unread'))
+      || (!!m && (m.local || (m.status !== 'offline' && !!list && !list.machines?.some(x => x.name === m.label && x.state !== 'connected'))))
+  }
+  for (const { i, run } of found) {
+    const p = seen.get(run.id)!, listed = listing(run)
+    // A restart is told from uninterrupted work only by when its herdr-core started.
+    const known = p.is !== 'unread' && !(listed && p.is === 'gone') && !(i.cause === 'restart' && p.is === 'there' && p.startedAt === undefined)
+    if (!known && (i.cause === 'restart' || !listed)) {
+      if (deps.machines().some(m => m.key === run.machine) && (i.cause !== 'offline' || reconnected(i))) pending.add(i.id)
+      continue
+    }
+    if (i.cause === 'restart' && !(p.startedAt !== undefined && p.startedAt <= run.startedAt)) continue
+    const terminal = p.is === 'there' ? p.terminal : listed
+    if (!terminal || keptHolds(run, terminal) !== 'agent') continue
+    const task = await store.task(run.task), current = await store.runs()
+    if (!task || task.stopped || task.step?.done || taskRun(current, task, run.role)?.id !== run.id) continue
+    if (claimed(terminal, run, current)) { pending.add(i.id); continue }
+    const mine = interruptedBy(task, run, i)
+    if (run.state === 'ended') {
+      if (task.run === run.id && !mine) continue
+      const taken = await store.updateRun(run.id, r => r.state === 'ended' && r.endedBy === 'lost' && !r.gone
+        ? { ...r, terminal: terminal.address, state: 'running', endedBy: undefined } : null)
+      if (taken?.state !== 'running') continue
+    } else if (!current.some(r => r.id === run.id && r.state !== 'ended')) continue
+    await store.incidentBack(i.id, run.id, `${run.task} ${run.role}: still there after all, its terminal is live at ${new Date(now).toISOString()}`)
+    await store.updateTask(run.task, x => mine && interruptedBy(x, run, i)
+      ? { ...x, state: 'working', waiting: undefined, held: undefined, recovery: undefined } : x,
+    { by: 'engine', text: `incident ${i.id} closed: its ${run.role} was there all along, not started again` })
+  }
+  return { pending, seen, live }
 }
 
 // Programs whose credentials file wherdr knows (CREDENTIALS below): only their
@@ -144,10 +195,9 @@ async function someAsync<T>(xs: readonly T[], f: (x: T) => Promise<boolean>) {
   return false
 }
 
-// This install's terminals on every machine; none when herdr-core does not answer.
-const liveTerminals = (deps: IncidentDeps) => deps.store.install()
-  .then(install => deps.call<{ terminals: KeptTerminal[] }>('terminal.list', { all: true, labels: { [LABEL.install]: install } }, 8000))
-  .then(l => l.terminals ?? [], () => [])
+// An unanswered query is not evidence that a kept terminal is gone.
+const installList = (deps: IncidentDeps, install: string) =>
+  deps.call<CoreList>('terminal.list', { all: true, labels: { [LABEL.install]: install } }, 8000).catch(() => null)
 
 // When each kept terminal still lost to the restart was first seen (run id):
 // in memory, a wherdr restart gives it its few minutes again (keptHolds).
@@ -155,13 +205,14 @@ const keptSince = new Map<string, number>()
 
 export async function resumeInterrupted(deps: IncidentDeps, now = Date.now()) {
   const { store } = deps
+  const again = await foundAgain(deps, now)
   const runs = await store.runs(), projects = await store.projects(), machines = new Set<string>(), resumed: string[] = []
   // Incidents with a resume under way this tick: their wake waits for the next one.
-  const busy = new Set<string>()
+  const busy = new Set(again.pending)
   let accounts: Awaited<ReturnType<typeof readAccounts>> | undefined
   let incidents: Incident[] | undefined
   const renewals: Record<string, number | undefined> = {}
-  let live: KeptTerminal[] | undefined, install: string | undefined
+  let live = again.live, install: string | undefined
   for (const t of resumeOrder(await store.tasks())) {
     const r = t.recovery!
     const worker = taskWorker(runs, t)
@@ -175,27 +226,53 @@ export async function resumeInterrupted(deps: IncidentDeps, now = Date.now()) {
     const limited = online && !!worker && r.cause === 'limit' && !!limitOf(accounts ??= await readAccounts(deps))(worker.program, machine, now)
     const login = r.cause === 'login' ? (incidents ??= await store.incidents()).find(i => i.id === r.incident) : undefined
     const renewed = login && online ? (renewals[login.id] ??= await renewedAt(deps, login)) : undefined
-    if (!causeGone(r, { online, limited, renewed })) continue
+    if (again.pending.has(r.incident) || !causeGone(r, { online, limited, renewed })) continue
     // herdr-core resumed the worker itself (a kept terminal, OSC 7577): its terminal
     // is live again, the engine takes it back and starts no second one. Not a login:
     // that agent never left its terminal.
-    const listed = worker && r.run === worker.id && worker.state === 'ended' && r.cause !== 'login' ? resumedByCore(worker, live ??= await liveTerminals(deps), install ??= await store.install()) : undefined
-    // Taken for lost and not listed: asked for once more before another starts. No answer: asked again the next tick.
-    const taken = !listed && r.cause !== 'login' ? runs.find(x => x.id === r.run) : undefined
-    const asked = taken && (taken.state !== 'ended' || taken.endedBy === 'lost') ? await askRun(deps, taken) : undefined
-    if (asked && asked.is !== 'gone' && (asked.is === 'unread' || taken !== worker || taken?.state !== 'ended')) { busy.add(r.incident); continue }
-    const kept = listed ?? (asked?.is === 'there' ? asked.terminal : undefined)
+    let kept: KeptTerminal | undefined
+    const taken = r.cause !== 'login' ? runs.find(x => x.id === r.run) : undefined
+    if (taken === worker && worker?.state === 'ended') {
+      install ??= await store.install()
+      if (live === undefined) live = (await installList(deps, install))?.terminals ?? null
+      if (!live) { busy.add(r.incident); continue }
+      kept = resumedByCore(worker, live, install)
+      if (!kept && worker.endedBy === 'lost') {
+        const seen = again.seen.get(worker.id)
+        if (!seen || seen.is === 'unread') { busy.add(r.incident); continue }
+        if (seen.is === 'there') kept = seen.terminal
+      }
+      if (kept) {
+        const current = await store.task(t.id), latest = await store.runs()
+        if (!current || !recovering(current) || current.step?.done || current.run !== worker.id || current.recovery?.incident !== r.incident) continue
+        const owner = taskWorker(latest, current)
+        if (owner?.id !== worker.id || owner.state !== 'ended' || owner.gone || claimed(kept, worker, latest)) { busy.add(r.incident); continue }
+      }
+    } else if (taken && (taken.state !== 'ended' || taken.endedBy === 'lost')) {
+      // A reviewer or an unended agent: nothing starts beside it.
+      const seen = again.seen.get(taken.id)
+      const state = seen && agentState(seen, taken)
+      if (state !== 'gone' && !(state === 'shell' && taken.state === 'ended')) { busy.add(r.incident); continue }
+    }
     const holds = kept && worker ? keptHolds(worker, kept, now - (keptSince.get(worker.id) ?? now)) : undefined
     // Not respawned yet: a start now would make a second worker beside the one it resumes.
     if (holds === 'wait') { keptSince.set(worker!.id, keptSince.get(worker!.id) ?? now); busy.add(r.incident); continue }
+    // Do not claim the resume until the shell is gone. A timeout can also
+    // mean the kill succeeded; the next pass checks before trying again.
+    if (kept && holds === 'shell') {
+      try { await killTerminal(deps, kept.address) }
+      catch { busy.add(r.incident); continue }
+    }
     if (worker) keptSince.delete(worker.id)
-    // A plain shell where the worker was: it goes, and the worker starts again below.
-    if (kept && holds === 'shell') await killTerminal(deps, kept.address).catch(() => {})
     const back = holds === 'agent' ? kept : undefined
     if (back && worker) {
-      await store.saveRun({ ...worker, terminal: back.address, state: 'running', endedBy: undefined })
-      const going = await store.saveTask({ ...t, state: 'working', waiting: undefined, held: undefined, run: worker.id, recovery: { ...r, waits: undefined, resumedAt: now } })
-      await store.logTask(going, 'engine', `herdr-core resumed its worker after incident ${r.incident}: not started again`)
+      const takenBack = await store.updateRun(worker.id, x => x.state === 'ended' && x.endedBy === worker.endedBy && !x.gone
+        ? { ...x, terminal: back.address, state: 'running', endedBy: undefined, recoveredIncident: r.incident } : null)
+      if (takenBack?.recoveredIncident !== r.incident) continue
+      const going = await store.updateTask(t.id, x => recovering(x) && x.run === worker.id && x.recovery?.incident === r.incident
+        ? { ...x, state: 'working', waiting: undefined, held: undefined, recovery: { ...x.recovery, waits: undefined, resumedAt: now } } : null,
+      { by: 'engine', text: `herdr-core resumed its worker after incident ${r.incident}: not started again` })
+      if (!going) continue
       resumed.push(t.id)
       continue
     }
@@ -216,14 +293,31 @@ export async function resumeInterrupted(deps: IncidentDeps, now = Date.now()) {
       await store.saveRun({ ...stuck, state: 'ended', endedBy: 'exit' })
     }
     const placed = await placeFor(deps, t, { waits: (await paceOf(store, p, t, now)).waits })
-    if ('hold' in placed) { if (t.held !== placed.hold) await store.logTask({ ...t, held: placed.hold }, 'engine', `resumes once there is room: ${placed.hold}`); continue }
+    if ('hold' in placed) {
+      if (t.held !== placed.hold) await store.updateTask(t.id, x => recovering(x) && x.run === t.run && x.recovery?.incident === r.incident
+        ? { ...x, held: placed.hold } : null, { by: 'engine', text: `resumes once there is room: ${placed.hold}` })
+      continue
+    }
     machines.add(placed.machine)
     busy.add(r.incident)
     forgetMemory(placed.machine)
     // Not waiting any more: a failed start is the user's, never tried again in a loop.
-    const fresh = await store.saveTask({ ...t, held: undefined, recovery: { ...r, waits: undefined, resumedAt: now } })
+    const fresh = await store.updateTask(t.id, x => recovering(x) && !x.step?.done && x.run === t.run && x.recovery?.incident === r.incident
+      ? { ...x, held: undefined, recovery: { ...x.recovery, waits: undefined, resumedAt: now } } : null)
+    if (!fresh) continue
+    // Busy can mean a worker reappeared or a last check went unanswered.
+    // Restore only our own claim, never a competing start, stop or user wait.
+    const retryBusy = async () => {
+      await store.updateTask(t.id, x => x.state === 'waiting' && !x.waitKind && !x.stopped && !x.step?.done
+        && x.waiting === fresh.waiting && x.run === t.run && x.recovery?.incident === r.incident
+        && x.recovery.run === r.run && x.recovery.resumedAt === now && !beingStarted({ task: t.id, role: 'worker' })
+        ? { ...x, recovery: r } : null)
+      return null
+    }
     if (!r.run || !worker) {
-      const res = await startTask(deps, t.id, { on: placed.machine }).catch((e: Error) => (e instanceof HerdrError && e.code === 'busy' ? null : store.saveTask({ ...fresh, state: 'waiting', waiting: e.message })))
+      const res = await startTask(deps, t.id, { on: placed.machine }).catch((e: Error) => {
+        return e instanceof HerdrError && e.code === 'busy' ? retryBusy() : store.saveTask({ ...fresh, state: 'waiting', waiting: e.message })
+      })
       if (!res) continue
       // Out of reach again: held by machineHold (its log says so).
       if (res.state !== 'working' && (res.recovery?.waits || res.machineWait)) continue
@@ -239,8 +333,7 @@ export async function resumeInterrupted(deps: IncidentDeps, now = Date.now()) {
     const handover = handoverText({ ...fresh, stopped: { by: 'the engine', why: interruptedWhy(r), at: now } }, plan, worker.branch)
       + (said && !session ? `\nWhat to do now:\n\n${said}\n` : '')
     const res = await startTask(deps, t.id, { handover, ...(session ? { resume: session } : {}) }).catch(async (e: Error) => {
-      // Started another way meanwhile (the user, the coordinator): nothing to do.
-      if (e instanceof HerdrError && e.code === 'busy') return null
+      if (e instanceof HerdrError && e.code === 'busy') return retryBusy()
       // Its machine out of reach again: not a failed resume, it waits for the engine still (no wake).
       if (e instanceof HerdrError && (e.code === 'unreachable' || e.code === 'offline')) { await store.saveTask({ ...(await store.task(t.id))!, state: 'waiting', waiting: t.waiting, run: t.run, recovery: r }); return null }
       return store.saveTask({ ...(await store.task(t.id))!, state: 'waiting', waiting: e.message })

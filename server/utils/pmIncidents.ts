@@ -1,15 +1,21 @@
 // Agents gone: the facts read on herdr-core (its machines, the terminals'
-// exit, the local core's start time) and the account's limit data, then the
+// exit, each core's start time) and the account's limit data, then the
 // incidents shared/pm/incident.ts decides, recorded once per run.
 import { BACK_MS, diagnose, isOpen, limitText, powerEvents, reachStep, slept, stillThere, type GoneAgent, type Reach, type Incident, type LimitAt, type MachineFacts, type TerminalFacts } from '../../shared/pm/incident'
 import { accountQuota } from '../../shared/pm/pace'
-import { LABEL, type LabelledTerminal, type Run } from '../../shared/pm/run'
+import { LABEL, type Run } from '../../shared/pm/run'
+import type { KeptTerminal } from '../../shared/pm/programResume'
 import type { Quotas } from '../../shared/types'
-import { CoreError } from './core'
 import type { PmLaunchDeps } from './pmLaunch'
+import { askRuns, presenceIn, type Presence } from './pmPresence'
 
-export type CoreTerminal = LabelledTerminal & TerminalFacts
-export interface CoreList { terminals: CoreTerminal[], machines?: { name: string, state: string, since_ms?: number | null, why?: string | null }[] }
+export type CoreTerminal = KeptTerminal & TerminalFacts & { pid?: number }
+export interface CoreList {
+  terminals: CoreTerminal[]
+  machines?: { name: string, state: string, since_ms?: number | null, why?: string | null }[]
+  // The core that confirmed each absence, by machine key, for this pass only.
+  coreStarts?: Map<string, number>
+}
 // quotas: the account readings (tests give their own); graceMs: the wait before each re-read.
 export type IncidentDeps = PmLaunchDeps & { quotas?: () => Promise<Quotas>, graceMs?: number }
 
@@ -43,8 +49,6 @@ const WROTE_SCRIPT = 'f=$(ls -t "$HOME"/.claude/projects/*/"$1".jsonl "$HOME"/.c
 const SLEEP_SCRIPT = 'command -v pmset >/dev/null 2>&1 || exit 0; pmset -g log 2>/dev/null | grep -E \'^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9:]{8} [+-][0-9]{4} (Sleep|Wake|DarkWake) \' | tail -n 300'
 const onOf = (deps: IncidentDeps, key: string) => { const m = deps.machines().find(x => x.key === key); return m && !m.local ? m.label : undefined }
 const GRACE_TRIES = 2, GRACE_MS = 3000
-// A remote core's start, from its own `hc server status`.
-const CORE_UP_SCRIPT = 'PATH="$HOME/.local/bin:$PATH"; hc server status --json 2>/dev/null'
 
 // A machine answering again but not back yet: its power log, read at once, each minute, and once its minute ran
 // (only that read lets reachStep count it back: a DarkWake or Sleep after an older read holds it away).
@@ -56,43 +60,8 @@ export async function readPower(deps: IncidentDeps, now = Date.now()) {
   }))
 }
 
-// The terminals of a run as its machine's own herdr-core lists them, asked there
-// (`connect`, as the link does); undefined: no answer. The core that answers must
-// be the machine's (its permanent id): `connect` starts an empty one when none runs.
-const OWN_LIST_SCRIPT = 'p=$(command -v herdr-core) || p=$HOME/.local/bin/herdr-core; q=$1; shift; printf "%s\\n" "$q" | "$p" connect "$@"'
-async function ownList(deps: Pick<PmLaunchDeps, 'call'>, on: string | undefined, run: string): Promise<CoreTerminal[] | undefined> {
-  const params = { all: true, labels: { [LABEL.run]: run } }
-  if (!on) return deps.call<CoreList>('terminal.list', params, 8000).then(l => l.terminals, () => undefined)
-  const m = (await deps.call<{ machines?: { name: string, id?: string, session?: string | null }[] }>('machine.list', {}, 8000).catch(() => null))?.machines?.find(x => x.name === on)
-  if (!m?.id) return
-  const ask = [{ method: 'hello', params: { generation: 1, framed: false } }, { method: 'terminal.list', params }].map((x, i) => JSON.stringify({ jsonrpc: '2.0', id: i + 1, ...x })).join('\n')
-  try {
-    const [hello, list] = (await sh(deps, on, OWN_LIST_SCRIPT, [ask, ...(m.session ? ['--session', m.session] : [])], 10)).trim().split('\n').map(l => JSON.parse(l).result)
-    if (hello?.core?.id === m.id && Array.isArray(list?.terminals)) return list.terminals.map((t: CoreTerminal) => ({ ...t, address: `${on}/${t.address}` }))
-  } catch {}
-}
-
-// Whether a run's agent is there. herdr-core gives a machine that does not
-// answer its list within 3 s as `connected` with no terminal and no error
-// (measured on 0.1.19), so a list proves an agent is there, never that it is
-// gone. That takes its machine's own answer for this very terminal: finished,
-// or `not_found`; a timeout or `unavailable` is 'unread'. No address yet (an
-// unconfirmed start): its machine's own list, whatever else is listed here.
-export async function askRun(deps: Pick<PmLaunchDeps, 'call' | 'machines'>, r: Pick<Run, 'id' | 'terminal' | 'machine'>): Promise<{ is: 'there' | 'gone' | 'unread', terminal?: CoreTerminal }> {
-  if (!r.terminal) {
-    const m = deps.machines().find(x => x.key === r.machine)
-    if (!m) return { is: 'gone' } // a machine wherdr no longer has: nothing is killed or started there
-    const own = await ownList(deps, m.local ? undefined : m.label, r.id)
-    const t = own?.find(x => x.labels?.[LABEL.run] === r.id)
-    return { is: !own ? 'unread' : t && t.state !== 'finished' ? 'there' : 'gone', ...(t ? { terminal: t } : {}) }
-  }
-  try {
-    const t = await deps.call<CoreTerminal>('terminal.get', { terminal: r.terminal }, 8000)
-    if (!t?.state) return { is: 'unread' }
-    const own = t.labels?.[LABEL.run]
-    if (own && own !== r.id) return { is: 'gone' } // the address given again since
-    return { is: t.state === 'finished' ? 'gone' : 'there', terminal: { ...t, address: r.terminal } }
-  } catch (e) { return { is: e instanceof CoreError && e.kind === 'not_found' ? 'gone' : 'unread' } }
+export async function askRun(deps: Pick<PmLaunchDeps, 'call' | 'machines' | 'confirmMs'>, r: Pick<Run, 'id' | 'terminal' | 'machine'>): Promise<Presence> {
+  return (await askRuns(deps, [r])).get(r.id)!
 }
 
 // Runs whose terminal herdr-core did not list, still there after all (WHR-863):
@@ -102,32 +71,46 @@ export async function askRun(deps: Pick<PmLaunchDeps, 'call' | 'machines'>, r: P
 const noted = new Set<string>()
 export async function heldRuns(deps: IncidentDeps, runs: Run[], list: CoreList): Promise<Set<string>> {
   const held = new Set<string>()
-  const listed = (l: CoreList, r: Run) => l.terminals.some(x => x.labels?.[LABEL.run] === r.id || (!!r.terminal && x.address === r.terminal))
   const hold = (r: Run, facts: Partial<GoneAgent>) => {
     const why = stillThere({ run: r, ...facts }, Date.now())
     if (!why) return
     held.add(r.id)
     if (!noted.has(r.id)) { noted.add(r.id); void deps.store.task(r.task).then(t => t && deps.store.logTask(t, 'engine', `${r.role}: terminal not listed by herdr-core, ${why}: no incident`)).catch(() => {}) }
   }
-  const missing = () => runs.filter(r => !held.has(r.id) && !listed(list, r))
   const away = (r: Run) => { const on = onOf(deps, r.machine); return on ? reach.get(on)?.away : undefined }
-  for (const r of missing()) hold(r, { away: away(r) })
+  const unlisted = runs.filter(r => {
+    const p = presenceIn(list, r)
+    if (p.is === 'there') hold(r, { seen: Date.now() })
+    else if (!p.terminal) hold(r, { away: away(r) })
+    return !p.terminal
+  })
+  const missing = () => unlisted.filter(r => !held.has(r.id))
   for (let i = 0; i < GRACE_TRIES && missing().length; i++) {
     const ms = deps.graceMs ?? GRACE_MS
     if (ms > 0) await new Promise(res => setTimeout(res, ms))
     const again = await deps.call<CoreList>('terminal.list', { all: true, labels: { [LABEL.install]: await deps.store.install() } }, 8000).catch(() => null)
     if (!again) continue
     noteReach(again, Date.now())
-    for (const r of missing()) if (listed(again, r)) hold(r, { seen: Date.now() })
+    for (const r of missing()) if (presenceIn(again, r).terminal) hold(r, { seen: Date.now() })
   }
-  await Promise.all(missing().map(async (r) => {
-    const { is, terminal } = await askRun(deps, r)
+  const ask = missing().filter(r => {
+    const m = deps.machines().find(x => x.key === r.machine)
+    if (!m) return false // a removed machine gets its own incident
+    const link = !m.local && list.machines?.find(x => x.name === m.label)
+    if (!link || link.state === 'connected') return true
+    // A prolonged outage is an incident, not proof that an unconfirmed start failed.
+    if (r.state === 'starting' || !r.terminal) hold(r, { unread: true })
+    return false
+  })
+  const answers = await askRuns(deps, ask)
+  for (const r of ask) {
+    const { is, terminal, startedAt } = answers.get(r.id)!
     if (is === 'there') hold(r, { seen: Date.now() })
-    else if (is === 'gone') { if (terminal) list.terminals.push(terminal) }
-    // A machine wherdr no longer has answers for nothing: its incident says so.
-    else if (deps.machines().some(m => m.key === r.machine)) hold(r, { away: away(r), unread: true })
-  }))
-  await Promise.all(missing().filter(r => r.session).map(async (r) => {
+    else if (is === 'unread') hold(r, { unread: true, away: r.state === 'starting' || !r.terminal ? undefined : away(r) })
+    else if (terminal) list.terminals.push(terminal)
+    else if (startedAt !== undefined) (list.coreStarts ??= new Map()).set(r.machine, startedAt)
+  }
+  await Promise.all(missing().filter(r => r.session && !answers.get(r.id)?.terminal).map(async (r) => {
     const secs = Number((await sh(deps, onOf(deps, r.machine), WROTE_SCRIPT, [r.session!], 10)).trim())
     if (secs > 0) hold(r, { wrote: secs * 1000 })
   }))
@@ -135,26 +118,21 @@ export async function heldRuns(deps: IncidentDeps, runs: Run[], list: CoreList):
 }
 
 export async function machineFacts(deps: IncidentDeps, list: CoreList, now: number): Promise<MachineFacts[]> {
-  const status = await deps.call<{ uptime_ms?: number }>('server.status', {}, 8000).catch(() => null)
+  const machines = deps.machines()
+  const local = machines.find(m => m.local)
+  const status = local && !list.coreStarts?.has(local.key) ? await deps.call<{ uptime_ms?: number }>('server.status', {}, 8000).catch(() => null) : null
   // wherdr's agents still running on a machine: its terminals are `name/t7`, the local ones `t7`.
   const live = (local: boolean, name: string) => list.terminals.filter(t => t.state !== 'finished' && (local ? !t.address.includes('/') : t.address.startsWith(`${name}/`))).length
-  return Promise.all(deps.machines().map(async (m): Promise<MachineFacts> => {
-    if (m.local) return { key: m.key, label: m.label, state: 'connected', live: live(true, ''), ...(typeof status?.uptime_ms === 'number' ? { coreStartedAt: now - status.uptime_ms } : {}) }
+  return machines.map((m): MachineFacts => {
+    const coreStartedAt = list.coreStarts?.get(m.key) ?? (m.local && typeof status?.uptime_ms === 'number' ? now - status.uptime_ms : undefined)
+    if (m.local) return { key: m.key, label: m.label, state: 'connected', live: live(true, ''), coreStartedAt }
     const v = list.machines?.find(x => x.name === m.label)
-    if (!v) return { key: m.key, label: m.label, state: m.status === 'online' ? 'connected' : m.status, why: m.error }
+    if (!v) return { key: m.key, label: m.label, state: m.status === 'online' ? 'connected' : m.status, why: m.error, coreStartedAt }
     const r = reach.get(m.label)
     // wherdr's own check already failed (ssh): offline now, even while herdr-core's list still says connected.
     if (m.status === 'offline' && v.state === 'connected') return { key: m.key, label: m.label, state: 'offline', why: m.error, live: live(false, m.label) }
-    return { key: m.key, label: m.label, state: v.state, since: v.since_ms, why: v.why, live: live(false, m.label), ...(r ? { reach: r } : {}), ...(await coreStart(deps, m.label, v.state, now)) }
-  }))
-}
-// A connected remote's core start, when its `hc server status` gives its uptime: a restart's own fact.
-async function coreStart(deps: IncidentDeps, name: string, state: string, now: number) {
-  if (state !== 'connected' || reach.get(name)?.away != null) return {}
-  const out = await sh(deps, name, CORE_UP_SCRIPT, [], 10)
-  let v: { uptime_ms?: unknown } | null = null
-  try { v = JSON.parse(out) } catch {}
-  return typeof v?.uptime_ms === 'number' ? { coreStartedAt: now - v.uptime_ms } : {}
+    return { key: m.key, label: m.label, state: v.state, since: v.since_ms, why: v.why, live: live(false, m.label), ...(r ? { reach: r } : {}), coreStartedAt }
+  })
 }
 
 export const readAccounts = (deps: IncidentDeps) => (deps.quotas ?? (async () => (await import('./quotas')).readQuotas()))().catch(() => null)
@@ -168,8 +146,13 @@ export const limitOf = (q: Quotas | null): LimitAt => (program, machine, at) => 
 // The incidents of these runs, whose agents are not running (none already recorded).
 export async function recordGone(deps: IncidentDeps, runs: Run[], list: CoreList, now = Date.now()): Promise<Map<string, Incident>> {
   const byRun = new Map<string, Incident>()
-  // A run already in an incident keeps it (seen while wherdr ran, then a restart), unless its agent was there after all.
-  for (const i of await deps.store.incidents()) for (const id of i.runs) if (!i.back?.includes(id)) byRun.set(id, i)
+  // Incidents are stored oldest first. Only the latest interruption of a run can still be open.
+  for (const i of await deps.store.incidents()) for (const id of i.runs) {
+    if (i.back?.includes(id)) byRun.delete(id)
+    else byRun.set(id, i)
+  }
+  // A kept worker can be interrupted again under the same run id.
+  for (const r of runs) if (r.recoveredIncident && r.recoveredIncident === byRun.get(r.id)?.id) byRun.delete(r.id)
   const fresh = runs.filter(r => !byRun.has(r.id))
   if (!fresh.length) return byRun
   const gone: GoneAgent[] = await Promise.all(fresh.map(async (run) => {
@@ -188,7 +171,7 @@ export async function recordGone(deps: IncidentDeps, runs: Run[], list: CoreList
   const open = (await deps.store.incidents()).filter(i => away(i) && isOpen(i, tasks))
   const alone: typeof found = []
   for (const i of found) {
-    const to = away(i) ? open.find(o => o.machine === i.machine) : undefined
+    const to = away(i) ? open.find(o => o.machine === i.machine && !i.runs.some(id => o.runs.includes(id))) : undefined
     if (!to) { alone.push(i); continue }
     for (const id of i.runs) { await deps.store.linkIncident(to.id, gone.find(g => g.run.id === id)!.run.task, id); byRun.set(id, to) }
   }

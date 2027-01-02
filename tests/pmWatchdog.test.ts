@@ -16,6 +16,7 @@ import { loginRestartText } from '../shared/pm/recovery'
 import { LABEL, STARTING_MS, type Task } from '../shared/pm/run'
 import { CoreError } from '../server/utils/core'
 import type { Template } from '../shared/pm/workflow'
+import { withOwnCore } from './helpers/ownCore'
 
 // Work, a review the user decides on past its round, then more work by the worker.
 const flow: Template = {
@@ -44,8 +45,6 @@ describe('released agents start again', () => {
       env.calls.push([method, p])
       if (method === 'machine.exec') {
         const script = (p.argv as string[])[2]!
-        // m1's own herdr-core, asked there: it has no terminal of that run.
-        if (script.includes('" connect "')) return out(0, '{"result":{"core":{"id":"c1"}}}\n{"result":{"terminals":[]}}')
         if (script.includes('command -v')) return out(0, 'claude')
         if (script.includes('$HOME')) return out(0, '/home/u')
         return out(0, '')
@@ -56,12 +55,11 @@ describe('released agents start again', () => {
         env.live.add(address)
         return { address }
       }
-      if (method === 'machine.list') return { machines: [{ name: 'm1', id: 'c1', state: 'connected' }] }
       if (method === 'terminal.kill') env.live.delete(String(p.terminal))
       if (method === 'terminal.list') return { terminals: [...env.live].map(address => ({ address, labels: env.labels[address] ?? {}, state: 'running', status: { state: 'idle' } })) }
       return { state: env.live.has(String(p.terminal)) ? 'running' : 'finished' }
     }
-    const deps = { call, store, machines: () => [{ key: 'm1', label: 'm1', local: false, status: env.online ? 'online' : 'offline' }], launchWatchMs: 0 } as unknown as PmLaunchDeps
+    const deps = withOwnCore({ call, store, machines: () => [{ key: 'm1', label: 'm1', local: false, status: env.online ? 'online' : 'offline' }], launchWatchMs: 0 }) as unknown as PmLaunchDeps
     await startTask(deps, 'WH-1')
     return { store, deps, env, starts: () => env.calls.filter(c => c[0] === 'terminal.run').length, log: async () => (await store.task('WH-1'))!.log!.map(e => e.text) }
   }

@@ -30,15 +30,19 @@ async function setup(gemini = false) {
   await store.addProject({ key: 'WEB', machine, path: '/home/u/web', template: 'vibe' }, async (_m, p) => p)
   await store.addTask({ project: 'WEB', title: 'New', type: 'simple' })
   await store.addTask({ project: 'WEB', title: 'Old', type: 'simple' })
-  const hooks: { list?: () => Promise<void>, run?: () => Promise<void>, prepare?: () => Promise<void>, get?: () => Promise<void>, ask?: () => Promise<void>, listed?: unknown[] } = {}
+  const hooks: { list?: () => Promise<void>, run?: () => Promise<void>, prepare?: () => Promise<void>, ask?: () => Promise<void>, listed?: unknown[] } = {}
   const launched: string[] = []
   const call = async (method: string, p: Record<string, unknown>) => {
     if (method === 'terminal.list') { const h = hooks.list; hooks.list = undefined; await h?.(); return { terminals: hooks.listed ?? [] } }
     if (method === 'machine.list') return { machines: [{ name: machine, id: 'core-1' }] }
     if (method === 'machine.exec') {
       const [, , script, , ...args] = p.argv as string[]
-      if (script!.includes('" connect "')) await hooks.ask?.()
-      if (script!.includes('" connect "')) return { code: 0, stdout: b64('{"id":1,"result":{"core":{"id":"core-1"}}}\n{"id":2,"result":{"terminals":[]}}') }
+      if (script!.includes('" connect "')) {
+        const ask = hooks.ask
+        hooks.ask = undefined
+        await ask?.()
+        return { code: 0, stdout: b64('{"id":1,"result":{"core":{"id":"core-1"}}}\n{"id":2,"result":{"uptime_ms":7200000}}\n{"id":3,"result":{"terminals":[]}}') }
+      }
       if (script!.includes('command -v')) return { code: 0, stdout: b64(args.filter(a => a === 'claude' || a === 'gemini').join('\n')) }
       if (script!.includes('printf %s "$HOME"')) return { code: 0, stdout: b64('/home/u') }
       if (script!.includes('df -Pk /tmp')) return { code: 0, stdout: b64('9000000') }
@@ -47,7 +51,6 @@ async function setup(gemini = false) {
     }
     if (method === 'terminal.run') { await hooks.run?.(); launched.push(`${machine}/t${launched.length + 1}`); return { address: launched.at(-1)! } }
     if (method === 'terminal.get') {
-      await hooks.get?.()
       if (launched.includes(p.terminal as string)) return { state: 'running' }
       throw new CoreError('not_found', 'no such terminal')
     }
@@ -55,7 +58,7 @@ async function setup(gemini = false) {
   }
   const deps = {
     call, store, machines: () => [{ key: machine, label: machine, local: false, status: 'online' }], quotas: async () => ({}),
-    panes: () => [], workspaces: () => [], settle: async () => {}, recent: async () => [], remember: async () => {}, launchWatchMs: 0, graceMs: 0,
+    panes: () => [], workspaces: () => [], settle: async () => {}, recent: async () => [], remember: async () => {}, launchWatchMs: 0, graceMs: 0, confirmMs: 0,
   } as unknown as PmLaunchDeps
   const old = { id: 'old', task: 'WEB-2', role: 'worker', program: 'claude', model: 'opus', machine, worktree: '/w', branch: 'task/WEB-2', instructions: '/i.md', attempt: 1, state: 'running', terminal: `${machine}/t99`, startedAt: Date.now() - 3_600_000 } as Run
   await store.saveRun(old)
@@ -125,7 +128,7 @@ describe('reconcileRuns while an agent is being started', () => {
     // Another run whose terminal is gone: asking about it is when the stop lands.
     await s.store.saveRun({ ...old, id: 'other', task: 'WEB-1', terminal: `${old.machine}/t98` })
     if (found === 'there') s.hooks.listed = [{ address: old.terminal, state: 'running', labels: { [LABEL.install]: await s.store.install(), [LABEL.run]: 'old' } }]
-    s.hooks.get = async () => { s.hooks.get = undefined; await stopTask(s.deps, 'WEB-2', { who: 'user' } as never, 'enough', 'user') }
+    s.hooks.ask = async () => { await stopTask(s.deps, 'WEB-2', { who: 'user' } as never, 'enough', 'user') }
     await reconcileRuns(s.deps)
     expect((await s.store.runs()).find(r => r.id === 'old')).toMatchObject({ state: 'ended', endedBy: 'stopped' })
     expect(await s.store.task('WEB-2')).toMatchObject({ state: 'waiting', stopped: { why: 'enough' }, waiting: expect.stringContaining('enough') })

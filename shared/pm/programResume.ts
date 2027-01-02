@@ -93,17 +93,19 @@ export const resumedByCore = <T extends LabelledTerminal>(worker: Pick<Run, 'id'
 // How long a kept terminal still lost to the restart is left to herdr-core,
 // counted from the first tick that sees it: past that, it never respawned it.
 export const KEPT_WAIT_MS = 5 * 60_000
-// What that kept terminal holds. 'wait': still lost to the restart (its reason
-// set), herdr-core respawns it shortly: start nothing yet (for KEPT_WAIT_MS:
-// `waited` ms so far; after that, a bare shell). 'agent': the worker's
-// program is in the foreground (a just-respawned agent may have no status yet),
-// or it reports a status. 'shell': herdr-core could not resume the program and
-// left a plain shell (reason null, or still set past KEPT_WAIT_MS): the engine
-// kills it and starts the worker.
 const base = (w: string) => w.slice(w.lastIndexOf('/') + 1)
+
+// Only a status or the worker's program proves it is back. A launcher still
+// running a command is neither that proof nor a shell we can safely end.
 export function keptHolds(worker: Pick<Run, 'program'>, t: KeptTerminal, waited = 0): 'wait' | 'agent' | 'shell' {
-  if (lostToRestart(t)) return waited < KEPT_WAIT_MS ? 'wait' : 'shell'
+  const expired = waited >= KEPT_WAIT_MS
+  if (lostToRestart(t) && !expired) return 'wait'
   // argv[0], or the script a launcher runs (node …/codex).
-  if (t.foreground?.argv?.slice(0, 2).some(w => base(w) === worker.program)) return 'agent'
-  return t.status ? 'agent' : 'shell'
+  const argv = t.foreground?.argv
+  if (t.status || argv?.slice(0, 2).some(w => base(w) === worker.program)) return 'agent'
+  if (!argv?.length) return expired ? 'shell' : 'wait'
+  // The fallback is the user's shell, bare or with login/interactive flags.
+  for (let i = 1; i < argv.length; i++)
+    if (!/^(?:-[il]+|--login|--interactive)$/.test(argv[i]!)) return 'wait'
+  return 'shell'
 }

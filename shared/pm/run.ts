@@ -187,6 +187,7 @@ export interface Run {
   peakMb?: number // the most its worktree's processes took, sampled each tick (peaks.ts)
   session?: string // its conversation, which a resume takes up again: Claude's, Gemini's, Qwen's and Copilot's id, pinned at launch; omp's session file on its machine, once known (pmSession.ts); Codex's and OpenCode's id, once found
   gone?: true // it never started, or was seen ended: no terminal of it is looked for any more
+  recoveredIncident?: string // herdr-core resumed this run; it did stop, unlike an incident's back list
   context?: ContextFolder[] // the read-only context folders it was given (context.ts): cleanup keeps them while its task is not done
 }
 
