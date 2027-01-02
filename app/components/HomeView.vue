@@ -11,7 +11,7 @@
 // a status (plain shells) list as Ready.
 import type { MachineInfo, Pane } from '#shared/types'
 import { type ReadySort, type Row, type RowGroup, createRowReuse, paneGroup, readyLists, rowGroup, sortReady, spaceRows, urgency } from '#shared/spaces'
-import { claudeApiShown, machineQuotaRows, quotaBlocks, quotaRows, tabQuotaRows } from '~/utils/quotas'
+import { claudeApiShown, homeQuotaRows, quotaBlocks, quotaCardRows, tabQuotaRows } from '~/utils/quotas'
 import { LIST_DEFAULT, LIST_MAX, LIST_MIN, LIST_RAIL, clampListWidth, listWidthCss, readListCollapsed, readListWidth, saveListCollapsed, saveListWidth } from '~/utils/sideWidth'
 import { headerFold } from '~/utils/headerFold'
 import { hasHeaderActions, registerHeaderActionsSlot } from '~/utils/headerActions'
@@ -160,7 +160,8 @@ const readySortItems = computed(() => [[
   })),
 ]])
 // Rows of a machine: the state groups of its agents and shells, in Herdr's order.
-const topQuotas = computed(() => (showQuotas.value ? quotaRows(homeQuotas.value, hiddenAgents.value) : []))
+const quotaDisplayRows = computed(() => homeQuotaRows(showQuotas.value ? homeQuotas.value : null, hiddenAgents.value, quotaLayout.value, quotaNow.value))
+const topQuotas = computed(() => quotaDisplayRows.value.top)
 // Claude on API billing (no quota): a label instead of gauges.
 const topApi = computed(() => showQuotas.value && claudeApiShown(homeQuotas.value, null, hiddenAgents.value))
 const machineApi = (key: string) => showQuotas.value && claudeApiShown(homeQuotas.value, key, hiddenAgents.value)
@@ -176,7 +177,7 @@ const stateShown = computed(() => stateMachines(machines.value.length ? machines
 // and Reconnect on one line at the bottom.
 const onlineMachines = computed(() => stateShown.value.online.map(m => ({
   m, name: machineName(m.key) || m.label || t('This machine'),
-  quotas: showQuotas.value ? machineQuotaRows(homeQuotas.value, baseKeyOf(m), hiddenAgents.value) : [],
+  quotas: quotaDisplayRows.value.machines.get(baseKeyOf(m)) ?? [],
   api: machineApi(baseKeyOf(m)),
 })))
 const stateAway = computed(() => stateShown.value.away.map(m => ({
@@ -312,8 +313,11 @@ const barShown = computed(() => {
 })
 // One online machine: its own quotas join the shared ones at the top.
 const oneMachine = computed(() => (onlineMachines.value.length === 1 ? onlineMachines.value[0]! : null))
-const listQuotas = computed(() => (oneMachine.value ? tabQuotaRows(topQuotas.value, oneMachine.value.quotas) : topQuotas.value))
-const listApi = computed(() => topApi.value || Boolean(oneMachine.value?.api))
+const listQuotas = computed(() => {
+  if (quotaLayout.value === 'cards') return quotaCardRows(topQuotas.value, onlineMachines.value)
+  return oneMachine.value ? tabQuotaRows(topQuotas.value, oneMachine.value.quotas) : topQuotas.value
+})
+const listApi = computed(() => quotaLayout.value === 'classic' && (topApi.value || Boolean(oneMachine.value?.api)))
 // Several online machines: their quotas grouped by account.
 const machineQuotaBlocks = computed(() => quotaBlocks(onlineMachines.value.map(c => ({ key: c.m.key, name: c.name, quotas: c.quotas, api: c.api }))))
 const homeRoot = ref<HTMLElement | null>(null)
@@ -602,7 +606,7 @@ function resetListWidth() {
       </div>
       <template v-if="listShown">
       <QuotaStrip :rows="listQuotas" :api="listApi" :class="{ 'after-stats': showCounters && agents.length }" />
-      <MachineQuotaBlocks v-if="!oneMachine" :blocks="machineQuotaBlocks" />
+      <MachineQuotaBlocks v-if="quotaLayout === 'classic' && !oneMachine" :blocks="machineQuotaBlocks" />
       </template>
 
       <SettingsSkeleton v-if="homeLoadError" :error="homeLoadErrorText()" @retry="retryHomeLoad()" />

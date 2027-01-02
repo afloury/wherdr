@@ -5,14 +5,14 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { mountSuspended, registerEndpoint } from '@nuxt/test-utils/runtime'
 import HomeView from '~/components/HomeView.vue'
-import { eventsOpen, herdrState, homeQuotas } from '~/composables/useHerdr'
+import { eventsOpen, herdrState, homeQuotas, quotaLayout } from '~/composables/useHerdr'
 import { homeListReady } from '~/composables/useHomeLoad'
 import type { MachineInfo, Pane, Quotas } from '#shared/types'
 
 const now = Date.now()
 const win = (used: number, minutes: number) => ({ used, resetsAt: now + 3600000, minutes })
 const account = (key: string, label: string, five: number, week: number) =>
-  ({ five: win(five, 300), week: win(week, 10080), at: now, account: key.padEnd(16, 'a'), machines: [{ key, label }] })
+  ({ five: win(five, 300), week: win(week, 10080), at: now, key: `claude:${key.padEnd(8, 'a')}`, machines: [{ key, label }] })
 // Two machines on different Claude accounts, both read from an older status line.
 const quotas: Quotas = {
   claude: { five: win(4, 300), week: win(43, 10080), at: now },
@@ -37,7 +37,18 @@ describe('home list: Claude quota setup', () => {
     herdrState.value = { ok: true, panes, machines: [machine('', 'Server'), machine('ab12', 'Laptop')], workspaces: panes.map((p, i) => ({ id: p.workspace, number: i + 1, label: `s${i}`, focused: false, machine: p.machine })) } as never
     eventsOpen.value = true
   })
-  afterEach(() => { herdrState.value = { ok: false, workspaces: [], panes: [] }; eventsOpen.value = false; homeQuotas.value = null; served = quotas })
+  afterEach(() => { herdrState.value = { ok: false, workspaces: [], panes: [] }; eventsOpen.value = false; homeQuotas.value = null; served = quotas; quotaLayout.value = 'classic' })
+
+  it('cards show both Claude accounts and monthly Gemini without machine blocks', async () => {
+    quotaLayout.value = 'cards'
+    served = { ...quotas, omp: [{ agent: 'gemini', q: { five: null, week: null, month: win(19, 43200), at: now } }] }
+    homeQuotas.value = served
+    const w = await mountSuspended(HomeView, { global: { stubs: { UContextMenu: pass, UTooltip: pass } } })
+    try {
+      expect(w.find('.state-machine-quotas').exists()).toBe(false)
+      expect(w.findAll('.quota-budget').map(x => x.text())).toEqual(['57%/day remaining', '93%/day remaining', '81%/day remaining'])
+    } finally { w.unmount() }
+  })
 
   it('quotas read for a machine: its gauges, and no "not set up" banner', async () => {
     homeQuotas.value = quotas

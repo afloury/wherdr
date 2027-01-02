@@ -19,6 +19,8 @@
 // the reading no longer says blocked. Read over an hour ago and not reset yet
 // ('stale'): muted, not red, "may have reset", with how to refresh it. The
 // account's credits show under the row.
+// A reading from omp says so under its logo (Z.AI/GLM: a name, no logo); no
+// message to a native agent refreshes it.
 import type { Quota, QuotaWindow } from '#shared/types'
 import { limitState } from '#shared/quotaLimit'
 import { type QuotaRow, creditsText, quotaLevel, quotaShown, resetText, STALE_MS, windowStale } from '~/utils/quotas'
@@ -30,7 +32,10 @@ const shown = (w: QuotaWindow) => quotaShown(w, now.value, quotaDisplay.value)
 const level = (w: QuotaWindow) => quotaLevel(w, now.value)
 const stale = (r: QuotaRow) => now.value - r.q.at > STALE_MS
 const unknown = (w: QuotaWindow, r: QuotaRow) => windowStale(w, r.q.at, now.value)
-const refreshTip = (r: QuotaRow) => tl(`Last read ${ago(r.q.at)}: send a message to a ${kindLabel(r.agent)} agent to refresh`)
+const provider = (r: QuotaRow) => (r.agent === 'glm' ? t('Z.AI/GLM') : kindLabel(r.agent))
+const refreshTip = (r: QuotaRow) => (r.omp
+  ? tl(`Last read ${ago(r.q.at)} by omp`)
+  : tl(`Last read ${ago(r.q.at)}: send a message to a ${provider(r)} agent to refresh`))
 // Tooltip of a `?` window: hover on a computer, a tap on a phone.
 const tipOpen = ref<string | null>(null)
 function resetLabel(w: QuotaWindow) {
@@ -74,7 +79,8 @@ function ago(at: number) {
 </script>
 
 <template>
-  <section v-if="rows.length || api" class="quotas" :aria-label="t(quotaDisplay === 'used' ? 'Used quotas' : 'Remaining quotas')">
+  <QuotaCards v-if="quotaLayout === 'cards'" :rows="rows" :now="now" :limited-label="limitedLabel" />
+  <section v-else-if="rows.length || api" class="quotas" :aria-label="t(quotaDisplay === 'used' ? 'Used quotas' : 'Remaining quotas')">
     <div v-if="api" class="quota-row quota-api" data-testid="quota-claude-api">
       <div class="quota-who" :title="kindLabel('claude')">
         <AgentAvatar agent="claude" />
@@ -82,8 +88,10 @@ function ago(at: number) {
       <p class="quota-api-label">{{ tl('Claude · API usage, no quota', 'Claude · usage API, pas de quota') }}</p>
     </div>
     <div v-for="r in rows" :key="r.key" class="quota-row" :class="{ stale: stale(r), 'quota-api': r.q.limited }">
-      <div class="quota-who" :title="`${kindLabel(r.agent)} · ${t('updated')} ${ago(r.q.at)}`">
-        <AgentAvatar :agent="r.agent" />
+      <div class="quota-who" :title="tl(`${provider(r)}${r.omp ? ' · omp' : ''} · updated ${ago(r.q.at)}`)">
+        <small v-if="r.agent === 'glm'">{{ provider(r) }}</small>
+        <AgentAvatar v-else :agent="r.agent" />
+        <small v-if="r.omp" class="quota-source">{{ t('omp') }}</small>
         <small><UIcon v-if="stale(r)" name="i-lucide-clock-alert" />{{ agoShort(r.q.at) }}</small>
       </div>
       <p v-if="r.q.limited" class="quota-api-label" :class="{ 'quota-limited': limit(r.q) === 'reached' }" :title="stale(r) ? refreshTip(r) : undefined" data-testid="quota-limited">{{ limitedLabel(r.q) }}</p>

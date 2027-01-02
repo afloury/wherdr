@@ -28,9 +28,10 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import type { AccountQuota, ClaudeSetup, ClaudeSetupState, Quota, QuotaAccount, QuotaCredits, QuotaWindow, Quotas } from '../../shared/types'
-import { type QuotaProgram, accountKey, uniqueKey } from '../../shared/quotaAccount'
+import { type QuotaProgram, accountKey, sameWeeklyReset, uniqueKey } from '../../shared/quotaAccount'
 import { type PacingEntry, pacingEntry } from '../../shared/pacingLog'
 import { readAccountNames } from './accountNames'
+import type { OmpReading } from './ompQuotas'
 import { recordReadings } from './pacingLog'
 import { readDismissed } from './claudeSetup'
 import type { ExecResult, MachineFs } from './fsx'
@@ -278,14 +279,12 @@ const fiveSeen = new Map<string, number>()
 // reset time, fixed for an account (compared modulo one
 // week, as an old reading may date from a previous week); with
 // nothing comparable, we assume the same account (previous display).
-const WEEK_MS = 7 * 86400000
 export function sameAccount(a: ClaudeReading, b: ClaudeReading): boolean {
   if (a.account || b.account) return a.account === b.account
   const x = a.week?.resetsAt
   const y = b.week?.resetsAt
   if (!x || !y) return true
-  const d = (((x - y) % WEEK_MS) + WEEK_MS) % WEEK_MS
-  return Math.min(d, WEEK_MS - d) <= 5 * 60000
+  return sameWeeklyReset(x, y)
 }
 
 // Groups the readings by account: the most recent of each account, with its
@@ -754,6 +753,19 @@ export function sameCodexAccount(a: ClaudeReading, b: ClaudeReading, now = Date.
   return Boolean(x && x === (b.account ?? b.lastAccount))
 }
 
+// Keep evidence of identity with this snapshot, outside its serializable data.
+// A short display key or matching window times are not proof of an omp account.
+const verified = new WeakMap<QuotaAccount, string>()
+
+export function homeQuotaDisplay(native: Quotas, readings: readonly OmpReading[]): Quotas {
+  if (!readings.length) return native
+  const omp = readings.map(({ agent, q, fingerprint }) => {
+    const match = fingerprint && native.accounts?.find(a => a.program === agent && verified.get(a) === fingerprint)
+    return match ? { agent, q, account: match.key } : fingerprint ? { agent, q, identified: true as const } : { agent, q }
+  })
+  return { ...native, omp }
+}
+
 // Assembles the readings of the online machines (in machine order).
 // `codexSeen: false`: the machine has no recent Codex conversation (missing:
 // unknown, as after a failed read).
@@ -792,7 +804,21 @@ export function mergeQuotas(readings: { key: string, label: string, claude: Clau
   if (codexAccounts.length && !shared) out.codexAccounts = codexAccounts
   const setup = readings.flatMap(r => (r.setup ? [r.setup] : []))
   if (setup.length) out.claudeSetup = setup
-  const table = (program: QuotaProgram) => (a: AccountQuota): QuotaAccount => ({ key: a.key, program, ...(a.name ? { name: a.name } : {}), machines: a.machines.map(m => m.key) })
+  const byMachine = new Map(readings.map(r => [r.key, r]))
+  const table = (program: QuotaProgram) => (a: AccountQuota): QuotaAccount => {
+    const machines = a.machines.map(m => m.key)
+    const row = { key: a.key, program, ...(a.name ? { name: a.name } : {}), machines }
+    // A group never contains two distinct current fingerprints. A remembered
+    // login alone is only a stable label, not evidence of a current match.
+    for (const key of machines) {
+      const reading = byMachine.get(key)?.[program]
+      if (reading?.account) {
+        verified.set(row, reading.account)
+        break
+      }
+    }
+    return row
+  }
   if (accounts.length || codexAccounts.length) out.accounts = [...accounts.map(table('claude')), ...codexAccounts.map(table('codex'))]
   return out
 }

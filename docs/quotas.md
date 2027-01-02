@@ -19,6 +19,20 @@ account record, copied by wherdr's status line (the plan name only); with an old
 a 5-hour bar is only kept for an account that reported one within its last 5 hours. A machine whose account is unknown (Claude on API billing, an older
 reading without an account key) keeps a block of its own, titled with the machine's name.
 
+The default layout is **Classic**. Choose **Cards** in **Settings › Appearance › Quotas** for a two-column grid with one
+card per account. Each card shows the weekly limit, or the monthly allowance when there
+is no weekly limit, and the reset time. In **Used**, the thin solid bar shows quota used
+and the matching outline shows time elapsed. In **Left**, the bar shows quota left and
+the outline shows time left. In light and dark themes, the bar, outline, percentage and
+daily budget stay the same muted gray as the reset time, even at the limit.
+If the reset time or period is unknown, the card shows no outline.
+Hover over the outline for elapsed time or the line for usage. Where they overlap,
+or when you tap or focus the bar, the tooltip shows both.
+The daily budget always divides what remains by the days until reset: 13% left with
+2.1 days to go gives **6%/day remaining**. With less than a day to go, the whole remaining share
+is that last day's budget. A stale or unknown reading is not a zero. Cards hide the
+5-hour gauge without changing how Pace uses it. A Codex limit still shows its reset instead of a gauge.
+
 - **Codex**: nothing to do, Codex writes its limits in its session files. Machines on different
   Codex accounts get one block each (told apart by a short hash of the account ID found in the
   session files; `~/.codex/auth.json` is never read). Codex only writes that account ID in
@@ -92,6 +106,26 @@ reading without an account key) keeps a block of its own, titled with the machin
   **New machine**: run `sh scripts/install-claude-statusline.sh` on it once (or **Install** in
   Settings › Agents › Claude quotas), then send a message to any Claude agent there; its quotas
   appear on the home screen.
+
+## Optional omp readings on Home
+
+If you work in omp, set `WHERDR_OMP_QUOTAS=1` on the wherdr server and restart it.
+By default this is off. With **Show quotas** on, the server runs `omp usage --json`
+locally every ten minutes, not on connected machines. Turning **Show quotas** off
+stops the checks. A failed check leaves the last good reading at its original age.
+
+Home shows Claude and Z.AI/GLM (5 hours and week) and Codex (week). Cards also show
+Gemini’s monthly allowance when reported. Hiding the Gemini CLI does not hide
+this allowance; hiding omp does. Home never merges native accounts beyond the grouping above.
+A native and an omp reading with the same verified account show once, whatever their usage.
+When a reading has no current identity, they are matched only if both weeks have started,
+their weekly resets are within five minutes, no identity conflicts (including a remembered
+login), and neither has another possible match. A remembered login does not prove a match
+with an identified omp account. Home prefers a known reading, then the newer reading
+as a whole, except that it keeps the
+entire Codex reading while a limit or 5-hour window is still active, even if omp’s
+weekly reading is newer.
+These readings never affect Pace or reviewer fallback.
 
 ## An agent at its usage limit
 

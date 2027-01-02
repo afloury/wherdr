@@ -488,7 +488,7 @@ export interface AuthStatus {
   devices: { name: string, createdAt: string, lastUsed: string | null }[]
 }
 
-// Usage quotas of an account (Claude or Codex): 5-hour window and week.
+// Usage quotas of an account: 5-hour, weekly or monthly windows.
 export interface QuotaWindow {
   used: number // % used
   resetsAt: number | null // ms
@@ -500,7 +500,7 @@ export interface QuotaWindow {
 // Whether it still holds: shared/quotaLimit.ts. `credits`: the account has
 // credits (Codex): `balance` null when Codex gives no number.
 export interface QuotaCredits { unlimited: boolean, balance: number | null }
-export interface Quota { five: QuotaWindow | null, week: QuotaWindow | null, at: number, limited?: { resetsAt: number | null }, credits?: QuotaCredits }
+export interface Quota { five: QuotaWindow | null, week: QuotaWindow | null, month?: QuotaWindow | null, at: number, limited?: { resetsAt: number | null }, credits?: QuotaCredits }
 // Quotas of an account and machines using it (key '' = local, displayed name).
 // `key`: stable account key (shared/quotaAccount.ts), `name`: the user's name for it.
 export interface AccountQuota extends Quota { machines: { key: string, label: string }[], key: string, name?: string }
@@ -508,6 +508,8 @@ export interface AccountQuota extends Quota { machines: { key: string, label: st
 // it gets its own block: the (machine, program) -> account table.
 export interface QuotaAccount { key: string, program: 'claude' | 'codex', name?: string, machines: string[] }
 export interface Quotas {
+  // Home only. An account key means the server verified the match.
+  omp?: { agent: 'claude' | 'codex' | 'glm' | 'gemini', q: Quota, account?: string, identified?: true }[]
   // Most recent reading, across all machines.
   claude: Quota | null
   codex: Quota | null

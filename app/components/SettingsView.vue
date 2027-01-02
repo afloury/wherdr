@@ -204,6 +204,11 @@ const noticeItems = [
   { label: t('Compacted'), description: t('One line per notice. Click or tap the line to read the rest.'), value: 'compact' },
   { label: t('Expanded'), description: t('Show each notice in full.'), value: 'expanded' },
 ]
+const quotaStyle = quotaLayout
+const quotaLayoutItems = [
+  { label: t('Classic'), description: t('Show all quota windows in rows.'), value: 'classic' },
+  { label: t('Cards'), description: t('Show the weekly or monthly quota for each account.'), value: 'cards' },
+]
 const quotaMode = quotaDisplay
 const quotaItems = computed(() => [
   { label: t('Remaining'), description: t('What is left in each window, like Codex.'), value: 'left' },
@@ -480,7 +485,7 @@ onMounted(() => {
               <USwitch v-model="countersOn" size="xl" />
             </label>
             <label class="settings-toggle">
-              <span><b>{{ t('Show quotas') }}</b><small>{{ t('Show Claude and Codex quotas on the home screen.') }}</small></span>
+              <span><b>{{ t('Show quotas') }}</b><small>{{ t('Show account usage limits on the home screen.') }}</small></span>
               <USwitch v-model="quotasOn" size="xl" />
             </label>
             <MachineBarSettings data-ui-target="appearance.machine-tabs" />
@@ -489,8 +494,11 @@ onMounted(() => {
 
           <div data-ui-target="appearance.quotas" class="settings-group">
             <h3>{{ t('Quotas') }}</h3>
+            <SettingsChoice v-model="quotaStyle" :items="quotaLayoutItems" :label="t('Quota layout')" />
             <SettingsChoice v-model="quotaMode" :items="quotaItems" :label="t('Quotas')" />
-            <p class="muted settings-hint">{{ t('The color always flags a nearly exhausted quota. Follows you on every device.') }}</p>
+            <p class="muted settings-hint">{{ quotaStyle === 'cards'
+              ? t('The line shows quota and the outline shows time. Tap the bar for both values. Follows you on every device.')
+              : t('The color always flags a nearly exhausted quota. Follows you on every device.') }}</p>
           </div>
 
           <!-- Computer layout only (same threshold as the app: 900 px). -->

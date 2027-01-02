@@ -2,11 +2,13 @@
 // each window's label and percentage together, then a thin bar, then the
 // reset time; every piece must still be there, with the urgency and
 // unknown-value states.
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { enableAutoUnmount } from '@vue/test-utils'
 import { mountSuspended } from '@nuxt/test-utils/runtime'
+import { UApp } from '#components'
 import QuotaStrip from '~/components/QuotaStrip.vue'
 import { quotaNow } from '~/composables/useQuotas'
-import { quotaDisplay } from '~/composables/useHerdr'
+import { quotaDisplay, quotaLayout } from '~/composables/useHerdr'
 import { resetText, type QuotaRow } from '~/utils/quotas'
 
 const now = Date.now()
@@ -20,7 +22,82 @@ function rows(): QuotaRow[] {
   ]
 }
 
-afterEach(() => { quotaDisplay.value = 'left' })
+enableAutoUnmount(afterEach)
+afterEach(() => { quotaDisplay.value = 'left'; quotaLayout.value = 'classic' })
+
+describe('QuotaStrip cards', () => {
+  async function mountCards(rows: QuotaRow[], api = false) {
+    quotaNow.value = now
+    quotaLayout.value = 'cards'
+    const Host = defineComponent({ render: () => h(UApp, null, () => h(QuotaStrip, { rows, api })) })
+    return mountSuspended(Host)
+  }
+
+  const tip = () => document.querySelector('[data-slot="content"] [data-slot="text"]')?.textContent
+
+  it('keeps elapsed time in the tooltip when switching from used to left', async () => {
+    quotaDisplay.value = 'used'
+    const w = await mountCards([
+      { key: 'claude', agent: 'claude', q: { five: null, week: win(28.7, 4 * 1440, 10080), at: now } },
+    ])
+    await w.get('.quota-period').trigger('click')
+    await vi.waitFor(() => expect(tip()).toBe('43% through 7 days\n29% used'))
+    quotaDisplay.value = 'left'
+    await w.vm.$nextTick()
+    expect(tip()).toBe('43% through 7 days\n71% left')
+  })
+
+  it('uses the monthly window’s own duration even when usage is unknown', async () => {
+    const month = win(24, 20 * 1440, 31 * 1440)
+    const w = await mountCards([
+      { key: 'gemini', agent: 'gemini', q: { five: null, week: null, month, at: now - 7200000 } },
+    ])
+    await w.get('.quota-period').trigger('click')
+    await vi.waitFor(() => expect(tip()).toBe('35% through 31 days\nUsage is not known'))
+  })
+
+  it('shows the week before the month, omits short-only and API rows, and keeps the daily allowance when switching display', async () => {
+    quotaDisplay.value = 'used'
+    const week = win(88, 2 * 1440, 10080)
+    const month = win(99, 20 * 1440, 43200)
+    const w = await mountCards([
+      { key: 'claude', agent: 'claude', q: { five: win(21, 60, 300), week, month, at: now } },
+      { key: 'gemini', agent: 'gemini', omp: true, q: { five: null, week: null, month, at: now } },
+      { key: 'codex', agent: 'codex', q: { five: win(67, 90, 300), week: null, at: now } },
+    ], true)
+    const cards = w.findAll('.quota-card')
+    expect(cards).toHaveLength(2)
+    const [claude, gemini] = cards
+    expect(claude!.find('.quota-top').text()).toBe('88% used')
+    expect(claude!.find('.quota-bar i').attributes('style')).toContain('width: 88%')
+    expect(claude!.find('.quota-budget').text()).toBe('6%/day remaining')
+    expect(gemini!.find('.avatar.gemini').exists()).toBe(true)
+    expect(gemini!.find('.quota-top').text()).toBe('99% used')
+    expect(gemini!.find('.quota-reset').text()).toBe(resetText(month, now, 'en', 'card'))
+    expect(gemini!.find('.quota-budget').text()).toBe('<1%/day remaining')
+    expect(w.text()).not.toMatch(/5 h|Week|API|omp|Claude|Gemini/)
+    quotaDisplay.value = 'left'
+    await w.vm.$nextTick()
+    expect(claude!.find('.quota-top').text()).toBe('12% left')
+    expect(claude!.find('.quota-bar i').attributes('style')).toContain('width: 12%')
+    expect(claude!.find('.quota-budget').text()).toBe('6%/day remaining')
+  })
+
+  it('distinguishes unknown and expired readings, missing resets and a genuine empty balance', async () => {
+    const week = win(100, 1440, 10080)
+    const w = await mountCards([
+      { key: 'old', agent: 'claude', q: { five: null, week: { ...week, used: 25 }, at: now - 7200000 } },
+      { key: 'expired', agent: 'codex', q: { five: null, week: win(25, -5, 10080), at: now } },
+      { key: 'fresh', agent: 'glm', q: { five: null, week: { ...week, used: 0, fresh: true }, at: now } },
+      { key: 'undated', agent: 'gemini', q: { five: null, week: { ...week, used: 25, resetsAt: null }, at: now } },
+      { key: 'empty', agent: 'claude', q: { five: null, week, at: now } },
+    ])
+    expect(w.findAll('.quota-top b').map(x => x.text())).toEqual(['?', '?', '?', '75% left', '0% left'])
+    expect(w.findAll('.quota-budget').map(x => x.text())).toEqual(['?/day', '?/day', '?/day', '?/day', '0%/day remaining'])
+    expect(w.findAll('.quota-reset')[3]!.text()).toBe('?')
+    expect(w.findAll('.quota-bar i')).toHaveLength(2)
+  })
+})
 
 describe('QuotaStrip', () => {
   it('keeps icon, reading age, both windows with percentage, bar and reset time per provider', async () => {
@@ -105,6 +182,13 @@ describe('QuotaStrip', () => {
 describe('QuotaStrip with a Codex limit', () => {
   const limited = (q: Partial<QuotaRow['q']>): QuotaRow[] => [{ key: 'codex', agent: 'codex', q: { five: null, week: null, at: now - 60000, limited: { resetsAt: now + 3600000 }, ...q } }]
 
+  it('keeps the Codex limit and its reset visible in Cards without a weekly window', async () => {
+    quotaLayout.value = 'cards'
+    quotaNow.value = now
+    const w = await mountSuspended(QuotaStrip, { props: { rows: limited({}) } })
+    expect(w.get('.quota-card').text()).toMatch(/Limit reached · resets .+/)
+  })
+
   it('an expired limit no longer reads as blocked, and an old reading says how to refresh on hover', async () => {
     quotaNow.value = now
     const w = await mountSuspended(QuotaStrip, { props: { rows: limited({ at: now - 3 * 86400000, limited: { resetsAt: now - 2 * 86400000 } }) } })
@@ -154,5 +238,13 @@ describe('QuotaStrip on API billing', () => {
     expect(both.findAll('.quota-row').map(r => r.classes().includes('quota-api'))).toEqual([true, false])
     const none = await mountSuspended(QuotaStrip, { props: { rows: [] } })
     expect(none.find('.quotas').exists()).toBe(false)
+  })
+
+  it('labels omp readings and offers no native refresh for them', async () => {
+    quotaNow.value = now
+    const q = { five: win(20, 60, 300), week: win(30, -60, 10080), at: now - 2 * 3600000 }
+    const w = await mountSuspended(QuotaStrip, { props: { rows: [{ key: 'omp:glm:0', agent: 'glm', omp: true, q }] satisfies QuotaRow[] } })
+    expect(w.findAll('.quota-who small').map(s => s.text())).toEqual(['Z.AI/GLM', 'omp', '2 h'])
+    expect(w.find('[data-testid="quota-unknown"]').attributes('aria-label')).toBe('Last read 2 h ago by omp')
   })
 })
