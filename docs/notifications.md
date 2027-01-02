@@ -38,13 +38,17 @@ already gets notifications takes a new image with the app's next update, without
 
 **A notification closes by itself** once what it tells is read or over:
 
-- An agent's: when you read its conversation on any device, when it no longer waits for you, when
-  its finished turn was marked read, or when it ended. What a task's agent or a coordinator
-  finished on stays after wherdr stops it.
-- *Needs you now*: when the task no longer needs a person. Its reminders replace it until then.
-- A stalled task: when it goes on, waits for you otherwise, or is stopped or done.
+- An agent's: when you read its conversation on any device, when it no longer waits for you or
+  asks something else (even if that new question is not notified), when its finished turn was
+  marked read, or when it ended. What a task's agent finished on stays after wherdr stops it,
+  until its task is done; what a coordinator finished on stays too.
+- *Needs you now*, a stalled task, plan lines not ticked: when you read it in the task's sheet or
+  in Tasks to review, on any device, with notifications or not. Only that one: a later reminder
+  or stall notifies again, and seeing the task in a list does not count.
+- *Needs you now*, also when the task no longer needs a person. Its reminders replace it until then.
+- A stalled task, also when it goes on, waits for you otherwise, or is stopped or done.
 - *The coordinator is not answering*: when it answers that wake or a later one.
-- Plan lines not ticked: when their feature is closed.
+- Plan lines not ticked, also when their feature is closed. The task's sheet says why they were not.
 - The grouped *decisions wait for you*: when none of the decisions it counts waits any more
   (opening one of them changes nothing).
 
@@ -52,11 +56,13 @@ The app looks when it opens or comes back, then every 10 seconds. While it is cl
 looks only when another notification arrives: wherdr never sends one just to clean up, since a
 browser shows a notice of its own for a push that shows nothing, or withdraws the permission.
 
-An agent's stays while its state is not sure: its machine offline or reconnecting, or its wait gone
-for less than the settle. So do these, until you swipe them away: those shown before this version,
-and a grouped one of more than 100 decisions. A question only the agent's screen shows (a folder to
-trust, a Codex question asked while it works) closes only when you read its conversation or the
-agent ends. A restart of wherdr forgets what was read elsewhere, except finished turns.
+An agent's stays while its state is not sure: its machine offline, reconnecting or slow to answer,
+its screen unreadable, or its wait gone for less than the settle. So do these, until you swipe them
+away: those shown before this version, and a grouped one of more than 100 decisions. A question
+only the agent's screen shows (a folder to trust, a Codex question asked while it works) closes
+when you read its conversation, when the agent is back at its input field or asks something else,
+when its turn ends, or when the agent ends. A restart of wherdr forgets what was read elsewhere,
+except finished turns, and that an agent asked something else in the same turn.
 
 **On an iPhone or iPad this is not guaranteed.** A new notification is meant to replace the older one
 about the same thing (they share a tag), but iOS does not do it reliably
@@ -74,9 +80,9 @@ permission of the same agent once the one before was answered. To know, the fini
 worker or reviewer is held 90 seconds, longer while its question is left to its coordinator; the
 switches count as they are when it is sent. It is dropped when a push about its task went out,
 before or after it, for what that same turn handed over or still asks; not when that push was
-switched off or reached no device, and not for a turn that began after it. It is also dropped when
-you read its conversation while it was held. A finish still held
-when the server restarts is lost.
+switched off or reached no device, and not for a turn that began after it. It is also dropped when,
+while it was held, you read its conversation, its task was done or archived, or its agent ended,
+went back to work or was labelled as a test. A finish still held when the server restarts is lost.
 
 The server's log has a line for each push, with its tag, title (the generic one under Private
 notifications) and number of devices.

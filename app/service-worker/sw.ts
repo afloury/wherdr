@@ -119,7 +119,8 @@ sw.addEventListener('fetch', (e) => {
 const OVER_WAIT_MS = 10_000
 const alertsOver = async (alerts: ShownAlert[]): Promise<boolean[]> => {
   const r = await fetch('/api/push/over', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ alerts }), signal: AbortSignal.timeout(OVER_WAIT_MS) })
-  return r.ok ? (await r.json()).over : []
+  if (!r.ok) throw new Error(`push/over: ${r.status}`)
+  return (await r.json()).over
 }
 const closeOlder = (shown: string) => closeOpenAlerts(
   { getNotifications: async () => (await sw.registration.getNotifications()).filter(n => n.tag !== shown) },

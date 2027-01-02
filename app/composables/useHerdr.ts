@@ -789,9 +789,11 @@ const reading = () => {
   const p = notificationLastVisible && liveState() && evRaw?.ok ? evRaw.panes.find(p => p.id === curPane.value) : undefined
   return p && !paneStale(p) ? p.id : null
 }
+// Someone is at this page: what it shows is read.
+export const attended = () => pageVisible.value && document.hasFocus() && Date.now() - notificationActivityAt < 120_000
 export function sendViewing() {
   notificationLastSentAt = Date.now()
-  const visible = pageVisible.value && document.hasFocus() && Date.now() - notificationActivityAt < 120_000
+  const visible = attended()
   notificationLastVisible = visible
   if (!evWs || evWs.readyState !== 1) return
   evWs.send(JSON.stringify({ type: 'viewing', pane: curPane.value, visible, shown: pageVisible.value, device: desk.value ? 'computer' : 'phone', idle: Date.now() - notificationActivityAt }))

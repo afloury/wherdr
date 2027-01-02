@@ -142,6 +142,9 @@ const held = ref<Card>()
 const done = ref<'' | 'approved' | 'sent' | 'answered' | 'fixing'>('')
 const heldAt = ref('')
 const card = computed<Card | undefined>(() => held.value ?? items.value[index.value])
+// What it needs the user for, on screen: the notification that told it is read.
+const needsRow = ref<HTMLElement>()
+useTaskRead(needsRow, () => (card.value?.told?.kind === 'needs-human' ? { task: card.value.id, ...card.value.told } : undefined))
 // What happened to the one on screen, once it left the list elsewhere.
 const gone = computed(() => (card.value && !held.value && !live.value.some(c => c.id === card.value!.id) ? handledElsewhere(card.value, data.value?.cards.find(c => c.id === card.value!.id)) : ''))
 // Another filter, or another home tab followed: the list again, from its first one.
@@ -394,7 +397,7 @@ function onKey(e: KeyboardEvent) {
         </header>
         <p v-if="otherProject" class="muted review-other" data-testid="review-other-project">{{ tl(`Other project: ${otherProject}`) }}</p>
         <p v-if="gone" class="muted review-gone" data-testid="review-gone">{{ tl(`Handled elsewhere: ${gone}`) }}</p>
-        <p v-if="card.needsHuman" class="review-needs" data-testid="review-needs">
+        <p v-if="card.needsHuman" ref="needsRow" class="review-needs" data-testid="review-needs">
           <b>{{ tl(`Needs you now: ${card.needsHuman.kind}`) }}</b>
           <a v-if="/^https?:\/\//.test(card.needsHuman.url ?? '')" :href="card.needsHuman.url" target="_blank" rel="noopener" data-testid="review-needs-url">{{ card.needsHuman.url }}</a>
         </p>

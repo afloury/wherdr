@@ -32,6 +32,12 @@ const current = (task: Task, plan: PlannedStep[]) => {
   return s && { s, step: plan[s.at] }
 }
 
+// A stall's hand-over to the user (one notification); undefined: not theirs yet.
+export const stallHandover = (task: Pick<Task, 'stalls'>, s: Pick<Stall, 'cause'>) => {
+  const handled = task.stalls?.[s.cause]?.handled
+  return handled === undefined ? undefined : `${s.cause}:${handled}`
+}
+
 // The stall handed to the user by `at` is still theirs: not once the task went on or its agent was
 // sent back to work (backToWork), nor for a stall handed over later.
 export const stallStands = (task: Task, at: number) => {

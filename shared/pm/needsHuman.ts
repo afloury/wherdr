@@ -32,6 +32,9 @@ export function parseNeedsHuman(label: string): { kind: string, url?: string } |
   return { kind: m[1]!.slice(0, 40), ...(m[2] ? { url: m[2].slice(0, 500) } : {}) }
 }
 
+// One push of an ask: reading it leaves its next reminder to come. pushed counts that push.
+export const needsHumanPush = (n: Pick<NeedsHuman, 'at' | 'pushed'>) => `${n.at}:${n.pushed}`
+
 // The minutes after the first push at which it is sent again.
 export const REPEAT_MIN = [5, 15]
 // Pushes due now: the first at once, the others REPEAT_MIN after it; none once asked of all.

@@ -8,7 +8,7 @@ import { askText, endsItself, followsPr, type PermissionAsk, type Run, type Spec
 import { taskRun, taskWorker } from './attempts'
 import { notStarted, type Stopped } from './stop'
 import { movingNow, movingText, type CardMove } from './move'
-import { HANDLE_AFTER_MS, stallOf, stallTurn, type Stall } from './blocked'
+import { HANDLE_AFTER_MS, stallHandover, stallOf, stallTurn, type Stall } from './blocked'
 import { afterIds, mergeAfterIds } from './advance'
 import { GREEN, type Check, type PrInfo } from './actions'
 import type { Report } from './report'
@@ -20,7 +20,8 @@ import { agentCatchingUp, refusalSaid, turnText, type Told } from './refusal'
 import { AGENT_ENDED, retriesAction, waitsShort, wasReleased } from './release'
 import { loginStopped, recovering } from './incident'
 import { noChangeText } from './noChange'
-import { needsHumanOpen, needsHumanTurn, type NeedsHuman } from './needsHuman'
+import { needsHumanOpen, needsHumanPush, needsHumanTurn, type NeedsHuman } from './needsHuman'
+import type { TaskUpdate } from '../alertAbout'
 import { showIds } from './projectKey'
 import { repliedOpen } from './elsewhere'
 import { questionKey } from './summary'
@@ -67,6 +68,8 @@ export interface Card {
   branch?: string // its working branch, once an agent worked on it
   pr?: { base: string, commits?: number } // its PR's base and commit count, as the engine last read them
   held?: string // waits for memory on its machine
+  told?: TaskUpdate // what its yourTurn says that a notification told too: on screen in its sheet, that one is read (useTaskRead.ts)
+  planMissed?: { at: number, why: string } // its plan lines left unticked, and why (Task.planTick)
   ownInstall?: string // its worktree setup installed its own: why the clone's could not be shared (Task.ownInstall), until it is done
   sameFiles?: string // to do behind this started task, which touches its files (files.ts)
   machine?: string // the machine it went to, named, when its project allows several
@@ -158,8 +161,15 @@ export function cardOf(task: Task, plan: PlannedStep[], runs: Run[], now = Date.
     || (stall && now - stall.since >= HANDLE_AFTER_MS ? stallTurn(stall) : undefined)
     // Work handed to an agent that cannot do it, no coordinator woken for it: the user's.
     || (s?.agent?.waits && s.agent.told === 'user' && !s.done ? s.agent.waits : undefined)
+  const handover = stall && stallHandover(task, stall)
+  const told: TaskUpdate | undefined = !yourTurn ? undefined
+    : needsHuman ? needsHuman.pushed ? { kind: 'needs-human', of: needsHumanPush(needsHuman) } : undefined
+      : handover && yourTurn === stallTurn(stall) ? { kind: 'stall', of: handover } : undefined
+  const tick = task.planTick
   return {
     id: task.id, shown: task.id, project: task.project, title: task.title, description: task.description,
+    ...(told ? { told } : {}),
+    ...(tick && (tick.skipped !== undefined || !tick.ticked?.length) ? { planMissed: { at: tick.at, why: tick.skipped ?? '' } } : {}),
     ...(task.specNotes?.length ? { specNotes: task.specNotes } : {}),
     ...(task.wsFiles?.names.length ? { wsFiles: task.wsFiles.names } : {}),
     column: plan.length ? columnOf((s?.done ? plan.at(-1) : step) ?? plan[0]!) : 'To do',
@@ -236,6 +246,7 @@ export function shownTexts(projects: Parameters<typeof showIds>[0], c: Card): Ca
     ...c, description: show(c.description), ...(c.specNotes ? { specNotes: c.specNotes.map(n => ({ ...n, text: show(n.text) })) } : {}), log: c.log.map(e => ({ ...e, text: show(e.text) })),
     ...(c.yourTurn ? { yourTurn: show(c.yourTurn) } : {}), ...(c.stall ? { stall: { ...c.stall, reason: show(c.stall.reason) } } : {}),
     ...(c.stopped ? { stopped: { ...c.stopped, why: show(c.stopped.why) } } : {}), ...(c.asks ? { asks: { ...c.asks, text: show(c.asks.text) } } : {}),
+    ...(c.planMissed ? { planMissed: { ...c.planMissed, why: show(c.planMissed.why) } } : {}),
     ...(c.queueOut ? { queueOut: show(c.queueOut) } : {}), ...(c.held ? { held: show(c.held) } : {}), ...(c.tldr ? { tldr: show(c.tldr) } : {}),
     ...(c.workReports ? { workReports: c.workReports.map(r => ({ ...r, text: show(r.text) })) } : {}),
   }

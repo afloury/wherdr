@@ -125,11 +125,15 @@ watch(() => props.busy, (b, was) => {
 watch(() => props.card.id, () => { pressed.value = ''; confirmed.value = '' })
 onBeforeUnmount(() => clearTimeout(doneTimer))
 
+// Its badge on screen here, as this case shows it: the notification that told it is read.
+const root = ref<HTMLElement>()
+useTaskRead(root, () => (!props.refused && !startsWorker.value && !goes.value && waits.value === undefined && ['blocked', 'step', 'merge'].includes(props.kind) && props.card.told ? { task: props.card.id, ...props.card.told } : undefined))
+
 const ASK_LABEL: Record<WaitKind, [string, string]> = { question: ['Its agent asks a question', 'Son agent pose une question'], permission: ['Its agent asks for a permission', 'Son agent demande une autorisation'], auth: ['Its agent needs its login again', 'Son agent doit se reconnecter'] }
 </script>
 
 <template>
-  <div class="todo" :data-todo="kind" data-testid="task-todo">
+  <div ref="root" class="todo" :data-todo="kind" data-testid="task-todo">
     <template v-if="kind === 'merge'">
       <LookAgainBanner v-if="card.state?.lookAgain" :look="card.state.lookAgain" />
       <p class="todo-say" data-testid="task-badge">{{ badge }}</p>

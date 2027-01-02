@@ -10,10 +10,15 @@ const shownAlerts = async (reg: Shown) => (await reg.getNotifications()).flatMap
   return isShownAlert(alert) ? [{ note, alert }] : []
 })
 
-// The answers for all of them, in requests the server takes.
+// The answers for all of them, in requests the server takes. One that fails or does not
+// answer for each alert it was asked about fails them all: never another alert's answer.
 export async function askInBatches(alerts: ShownAlert[], ask: AskOver) {
   const over: boolean[] = []
-  for (let i = 0; i < alerts.length; i += ABOUT_ALERTS_MAX) over.push(...await ask(alerts.slice(i, i + ABOUT_ALERTS_MAX)))
+  for (let i = 0; i < alerts.length; i += ABOUT_ALERTS_MAX) {
+    const some = alerts.slice(i, i + ABOUT_ALERTS_MAX), answer = await ask(some)
+    if (!Array.isArray(answer) || answer.length !== some.length) throw new Error('Invalid answer')
+    over.push(...answer)
+  }
   return over
 }
 

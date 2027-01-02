@@ -81,6 +81,13 @@ describe('a push while the app is closed', () => {
     expect(JSON.parse(ask.mock.calls[0]![1].body).alerts.map((a: { tag: string }) => a.tag)).toEqual(['pane-2', 'pane-3'])
     expect(tags).toEqual(['pane-1', 'pane-3'])
   })
+  it('closes nothing when one of its requests fails, rather than another alert\'s notification', async () => {
+    onScreen = Array.from({ length: 51 }, (_, i) => note(`pane-${i + 2}`, 1))
+    vi.stubGlobal('fetch', async (_url: string, init: { body: string }) => JSON.parse(init.body).alerts.length > 1
+      ? new Response('', { status: 503 }) : Response.json({ over: [true] }))
+    await push.pushSend({ ...agentPush, about: { at: 2, kind: 'needs-you' } })
+    expect(onScreen).toHaveLength(51)
+  })
   it('closes nothing when the server cannot be asked or the app is locked', async () => {
     expect((await receive(async () => { throw new Error('offline') })).tags).toHaveLength(3)
     expect((await receive(async () => Response.json({ code: 'locked' }, { status: 401 }))).tags).toHaveLength(3)

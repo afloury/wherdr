@@ -1,7 +1,7 @@
 // A worker's `needs-human: <kind> <url>` report carried out (rules in
 // shared/pm/needsHuman.ts): saved on the task, and a push straight to the user
 // with a link to the task, sent again at 5 and 15 minutes while it is not cleared.
-import { NEEDS_HUMAN_CMD, needsHumanDue, needsHumanOpen, needsHumanOver, parseNeedsHuman, type NeedsHuman } from '../../shared/pm/needsHuman'
+import { NEEDS_HUMAN_CMD, needsHumanDue, needsHumanOpen, needsHumanOver, needsHumanPush, parseNeedsHuman, type NeedsHuman } from '../../shared/pm/needsHuman'
 import type { Run, Task } from '../../shared/pm/run'
 import { showIds, shownTaskId } from '../../shared/pm/projectKey'
 import type { PmLaunchDeps } from './pmLaunch'
@@ -50,7 +50,9 @@ const askAllowed = (task: Pick<Task, 'machine' | 'project'>) =>
   notificationAllowed('ask', { workspaces: [] }, undefined, { machine: task.machine ?? '', project: task.project, board: true })
 const pushNotify: Notify = (task, n, shown, again) => pushSend({
   title: `${shown} needs you now${again ? ' (again)' : ''}`, body: `${task.title}: ${n.kind}${n.url ? ` ${n.url}` : ''}`.slice(0, 200),
-  tag: taskTag('needs-human', task.id), url: `/#/board?task=${encodeURIComponent(task.id)}`, about: { at: Date.now(), kind: 'needs-human' },
+  tag: taskTag('needs-human', task.id), url: `/#/board?task=${encodeURIComponent(task.id)}`,
+  // n: the ask before this push was counted.
+  about: { at: Date.now(), kind: 'needs-human', of: needsHumanPush({ at: n.at, pushed: n.pushed + 1 }) },
 })
 
 // The pushes due: noted on the task before sending, so a failure never repeats one.

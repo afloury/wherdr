@@ -3,23 +3,25 @@ import { expect, it, vi } from 'vitest'
 import { bindFunction } from './stateFunction'
 import type { NotificationEvent } from '../shared/notificationRules'
 import { paneTag } from '../shared/alertAbout'
-import { alertsOver } from '../server/utils/alertsOver'
-import { REQUEST_LABEL, seenTurn, TEST_LABEL } from '../shared/coreInventory'
+import { alertsOver, promptKey } from '../server/utils/alertsOver'
+import { CoreError } from '../server/utils/core'
+import { lostToRestart, REQUEST_LABEL, seenTurn, TEST_LABEL } from '../shared/coreInventory'
 import { SPACE_LABEL, TAB_LABEL, WHERDR_TAB_LABEL } from '../shared/coreLayout'
 import { LABEL } from '../shared/pm/run'
-import type { Finish } from '../server/utils/pmFinish'
+import { taskFinishOver, type Finish } from '../server/utils/pmFinish'
 
 const source = readFileSync('server/utils/state.ts', 'utf8')
-function coreDelivery(opts: { viewed?: boolean, allowed?: boolean, taskAgent?: boolean, coordinator?: { target: string, name: string }, finish?: Finish | null, types?: NotificationEvent[], turn?: number, core?: string, labels?: Record<string, string>, readAt?: number, test?: boolean } = {}) {
-  const pane = { id: 'w1:p1', coreAddress: 'm/t1', machine: 'k', workspace: 'w1', agent: 'claude', status: 'blocked', title: 'Example' }
+function coreDelivery(opts: { viewed?: boolean, allowed?: boolean, taskAgent?: boolean, coordinator?: { target: string, name: string }, finish?: Finish | null, types?: NotificationEvent[], turn?: number, core?: string, labels?: Record<string, string>, readAt?: number, test?: boolean, created?: number, reason?: string, asks?: string, listed?: boolean, gone?: boolean, task?: object } = {}) {
+  const pane = { ...(opts.asks ? { prompt: { question: opts.asks } } : {}), id: 'w1:p1', coreAddress: 'm/t1', machine: 'k', workspace: 'w1', agent: 'claude', status: 'blocked', title: 'Example' }
   const pushSend = vi.fn(async () => 1), holdFinish = vi.fn(), asksNotTold = vi.fn(async () => {})
   const notify = bindFunction(source, 'notifyCorePane', {
     notificationAllowed: async (e: NotificationEvent) => opts.types?.includes(e) ?? opts.allowed ?? true, isViewed: () => opts.viewed ?? false, notificationTitle: (s: string) => s,
     state: { workspaces: [{ id: 'w1', label: 'demo' }], panes: [pane], machines: [{ key: 'k', label: 'laptop' }, { key: '', label: 'Local' }] },
     isTaskAgent: async () => opts.taskAgent ?? false, coordinatorAt: async () => opts.coordinator,
     agentLabel: () => 'Claude', agentNotificationTitle: (kind: string, who: string) => ({ title: `${who} ${kind}`, titleFr: '' }), pushSend, log: () => {},
-    finishOf: async () => opts.finish === undefined ? { event: 'finished' } : opts.finish, holdFinish, asksNotTold, pmStore: () => ({}), paneTag, seenTurn, lastRead: () => opts.readAt ?? 0, isTestTerminal: async () => opts.test ?? false,
-    coreSession: { get: () => ({ turn: opts.turn, labels: opts.labels, status: { state: opts.core ?? 'blocked' } }) }, lastSaid: async () => '',
+    finishOf: async () => opts.finish === undefined ? { event: 'finished' } : opts.finish, holdFinish, asksNotTold, pmStore: () => ({ task: async () => opts.task ?? null }), paneTag, seenTurn, lastRead: () => opts.readAt ?? 0, isTestTerminal: async () => opts.test ?? false,
+    promptKey, taskFinishOver, lostToRestart, terminalGone: async () => opts.gone ?? false,
+    coreSession: { get: () => opts.listed === false ? undefined : { state: 'live', reason: opts.reason, created_ms: opts.created, turn: opts.turn, labels: opts.labels, status: { state: opts.core ?? 'blocked' } } }, lastSaid: async () => '',
   })
   return { notify, pushSend, holdFinish, asksNotTold }
 }
@@ -30,22 +32,53 @@ it('pushes a core agent alert to every device, naming its machine', async () => 
 })
 it('says what it tells about: a question of core\'s or only of its screen, or the turn that ended, also held', async () => {
   for (const [core, kind] of [['blocked', 'needs-you'], ['error', 'needs-you'], ['working', 'screen'], ['unknown', 'screen']] as const) {
-    const d = coreDelivery({ core })
+    const d = coreDelivery({ core, turn: 4, created: 7, asks: 'Allow A?' })
     await d.notify('m/t1', 'needs-you')
-    expect(d.pushSend).toHaveBeenLastCalledWith(expect.objectContaining({ about: { at: expect.any(Number), kind, terminal: 'm/t1' } }))
+    // Its words are not in it: a private notification carries it too.
+    expect(d.pushSend).toHaveBeenLastCalledWith(expect.objectContaining({ about: { at: expect.any(Number), kind, turn: 4, created: 7, asks: promptKey({ question: 'Allow A?' }), terminal: 'm/t1' } }))
   }
-  const opts = { turn: 4, finish: { event: 'task-finished', task: 'CO-1' } as Finish }
-  const held = coreDelivery(opts)
+  const held = coreDelivery({ turn: 4, core: 'idle', finish: { event: 'task-finished', task: 'CO-1' } })
   await held.notify('m/t1', 'finished')
-  opts.turn = 5
   await held.holdFinish.mock.calls[0]![1]()
-  expect(held.pushSend).toHaveBeenCalledWith(expect.objectContaining({ about: { at: expect.any(Number), kind: 'finished', turn: 4 } }))
+  expect(held.pushSend).toHaveBeenCalledWith(expect.objectContaining({ about: { at: expect.any(Number), kind: 'finished', turn: 4, task: 'CO-1' } }))
+})
+it('a held finish is not sent once its task is over, or its agent ended, was replaced, became a test or went on', async () => {
+  for (const [meanwhile, sent] of [
+    [{}, 1], [{ core: 'done' }, 1], [{ task: { step: {} } }, 1],
+    [{ listed: false }, 1], // not listed, and not said to have ended: a machine slow to answer
+    [{ listed: false, gone: true }, 0], [{ created: 8 }, 0], [{ reason: 'server_stop' }, 0], [{ test: true }, 0], [{ turn: 5 }, 0], [{ core: 'working' }, 0], [{ core: 'blocked' }, 0],
+    [{ task: { step: { done: true } } }, 0], [{ task: { closed: { at: 1 } } }, 0], [{ task: { archived: 1 } }, 0],
+  ] as const) {
+    const opts = { turn: 4, core: 'idle', created: 7, finish: { event: 'task-finished', task: 'CO-1' } as Finish }
+    const held = coreDelivery(opts)
+    await held.notify('m/t1', 'finished')
+    Object.assign(opts, meanwhile)
+    await held.holdFinish.mock.calls[0]![1]()
+    expect(held.pushSend, JSON.stringify(meanwhile)).toHaveBeenCalledTimes(sent)
+  }
+})
+it('a terminal has ended only when herdr-core says so of it: never on no answer, nor while its machine is away', async () => {
+  const gone = async (answer: () => unknown, { address = 'host-a/t1', status = 'online', connected = true } = {}) =>
+    bindFunction(source, 'terminalGone', { CoreError, coreSession: { connected }, state: { ok: true, machines: [{ key: '', label: 'Local', local: true, status: 'online' }, { key: 'a', label: 'host-a', status }] }, hcCall: async () => answer() })(address)
+  const fail = (kind: string) => () => { throw new CoreError(kind, kind) }
+  expect([await gone(fail('not_found')), await gone(() => ({ state: 'finished' })), await gone(fail('not_found'), { address: 't1' })]).toEqual([true, true, true])
+  expect([await gone(fail('timeout')), await gone(fail('unavailable')), await gone(() => ({ state: 'live' })), await gone(() => null), await gone(fail('not_found'), { status: 'offline' }),
+    await gone(fail('not_found'), { address: 'host-b/t1' }), await gone(fail('not_found'), { connected: false })]).toEqual(Array(7).fill(false))
+})
+it('reads a question or an input field only off a screen it could read', () => {
+  const pane: Record<string, unknown> = { id: 'p', prompt: { question: 'Allow A?' } }
+  const screen = bindFunction(source, 'alertScreen', { state: { panes: [pane] }, promptKey })
+  const asks = promptKey({ question: 'Allow A?' })
+  for (const [interaction, said] of [['native', { input: false, asks }], ['input', { input: true }], ['unknown', { input: false }], ['terminal', { input: false }]] as const) {
+    pane.interaction = interaction
+    expect(screen('p')).toEqual(said)
+  }
 })
 it('an agent\'s notification stays while its machine is offline, core cannot be read or its wait just ended', async () => {
   const over = async (status: string, { ok = true, left = false } = {}) => {
     const state = { ok, panes: [{ id: 'p', coreAddress: 'm/t1', machine: 'k' }], machines: [{ key: 'k', status }] }
     const agent = bindFunction(source, 'alertAgent', { state, reachable: bindFunction(source, 'reachable', { state }), coreAlerts: { justLeft: () => left }, coreSession: { get: () => ({ status: { state: 'working' } }) } })
-    return (await alertsOver([{ tag: paneTag('p'), about: { at: 1, kind: 'needs-you' } }], { agent, decisions: async () => null, readAt: () => 0, inventory: async () => null, task: async () => null }))[0]
+    return (await alertsOver([{ tag: paneTag('p'), about: { at: 1, kind: 'needs-you' } }], { agent, screen: () => ({}), askedSince: () => false, decisions: async () => null, readAt: () => 0, gone: async () => false, task: async () => null, taskRead: () => false }))[0]
   }
   expect(await over('online')).toBe(true)
   expect([await over('offline'), await over('connecting'), await over('online', { ok: false }), await over('online', { left: true })]).toEqual([false, false, false, false])
@@ -59,7 +92,7 @@ it('a finish names its terminal only when it is your own agent: wherdr stops a t
 })
 it('a held finish is not sent once it was read meanwhile, here or on another device', async () => {
   for (const [meanwhile, sent] of [[{}, 1], [{ readAt: 1 }, 1], [{ readAt: Infinity }, 0], [{ labels: { 'herdr.seen': '4' } }, 0], [{ labels: { 'herdr.seen': '3' } }, 1], [{ viewed: true }, 0]] as const) {
-    const opts = { turn: 4, finish: { event: 'task-finished', task: 'CO-1' } as Finish }
+    const opts = { turn: 4, core: 'idle', finish: { event: 'task-finished', task: 'CO-1' } as Finish }
     const held = coreDelivery(opts)
     await held.notify('m/t1', 'finished')
     Object.assign(opts, meanwhile)
@@ -127,7 +160,7 @@ it('a task agent\'s finish waits for its task; a coordinator\'s question is push
   }
   // The switches and exceptions of when it is sent decide.
   for (const [before, types] of [[['task-finished'], ['task-finished']], [['task-finished'], []], [[], ['task-finished']]] as NotificationEvent[][][]) {
-    const opts = { finish: { event: 'task-finished', task: 'CO-1' } as Finish, types: before }
+    const opts = { core: 'idle', finish: { event: 'task-finished', task: 'CO-1' } as Finish, types: before }
     const held = coreDelivery(opts)
     await held.notify('m/t1', 'finished')
     opts.types = types!

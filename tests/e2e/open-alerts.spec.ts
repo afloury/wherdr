@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type Worker } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 import { mkdir, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -18,6 +18,16 @@ interface PushWorker {
   PushEvent: new (type: string, init: { data: string }) => Event
 }
 
+const pushTo = (worker: Worker, payload: object) => worker.evaluate(async (data) => {
+  const sw = self as unknown as PushWorker
+  let work: Promise<unknown> | undefined
+  const event = new sw.PushEvent('push', { data })
+  Object.defineProperty(event, 'waitUntil', { value: (p: Promise<unknown>) => { work = p } })
+  self.dispatchEvent(event)
+  await work
+}, JSON.stringify(payload))
+const shownBy = (worker: Worker) => worker.evaluate(async () => (await (self as unknown as PushWorker).registration.getNotifications()).map(n => n.tag).sort())
+
 // The rules for each kind are in tests/openAlerts.test.ts; here, that the open app applies them.
 test('open app: settled notifications close, then the one of the conversation opened; a decision that waits and an unread one stay; closed app: the next push clears what is over', async ({ page, context }) => {
   const base = { ...fixture.inventory.terminals[0]!, cols: 80, rows: 24 }
@@ -35,7 +45,7 @@ test('open app: settled notifications close, then the one of the conversation op
     call.method === 'terminal.list' ? { ...fixture.inventory, machines: [{ name: 'host-a', state: 'connected' }], terminals }
     : call.method === 'events.subscribe' ? { seq: 1, terminals }
     : call.method === 'terminal.read' ? { text: idle }
-    : call.method === 'terminal.get' ? terminals.find(t => t.address === call.params.terminal)
+    : call.method === 'terminal.get' ? terminals.find(t => t.address === call.params.terminal) ?? { address: call.params.terminal, state: 'finished' }
     : call.method === 'machine.exec' ? { code: 0, stdout: call.params.argv[2] === 'printf %s "$HOME"' ? Buffer.from('/home/user').toString('base64') : '', stderr: '' }
     : undefined, async (dir) => {
     data = dir
@@ -56,15 +66,7 @@ test('open app: settled notifications close, then the one of the conversation op
     await page.evaluate(() => navigator.serviceWorker.ready)
     await expect.poll(() => panes.size).toBe(2)
     const worker = context.serviceWorkers()[0] ?? await context.waitForEvent('serviceworker')
-    const push = (payload: object) => worker.evaluate(async (data) => {
-      const sw = self as unknown as PushWorker
-      let work: Promise<unknown> | undefined
-      const event = new sw.PushEvent('push', { data })
-      Object.defineProperty(event, 'waitUntil', { value: (p: Promise<unknown>) => { work = p } })
-      self.dispatchEvent(event)
-      await work
-    }, JSON.stringify(payload))
-    const shown = () => worker.evaluate(async () => (await (self as unknown as PushWorker).registration.getNotifications()).map(n => n.tag).sort())
+    const push = (payload: object) => pushTo(worker, payload), shown = () => shownBy(worker)
     // The app's next look, 10 s later.
     const look = async () => { await page.clock.fastForward(10_000); return shown() }
     const tag = (address: string) => `pane-${panes.get(address)!}`
@@ -90,6 +92,36 @@ test('open app: settled notifications close, then the one of the conversation op
     terminals.splice(1, 1)
     core.event({ type: 'removed', terminal: unread.address })
     await expect.poll(async () => { await push({ title: 'New', tag: 'new' }); return shown() }).toEqual(['new', 'older'])
+  } finally {
+    await core.stop()
+  }
+})
+
+test('a task\'s update closes once read in its sheet, not from the board nor for a later one', async ({ page, context }) => {
+  const core = await startCore(() => undefined, async (dir) => {
+    for (const d of ['tasks', 'workflows']) await mkdir(join(dir, 'projects', d), { recursive: true })
+    await writeFile(join(dir, 'projects/pm.json'), JSON.stringify({ enabled: true }))
+    await writeFile(join(dir, 'projects/projects.json'), JSON.stringify({ projects: [{ key: 'DEMO', name: 'Demo', machine: '', path: '/workspace/demo', addedAt: 1 }] }))
+    await writeFile(join(dir, 'projects/workflows/DEMO.json'), JSON.stringify(common))
+    await writeFile(join(dir, 'projects/tasks/DEMO-1.json'), JSON.stringify({ id: 'DEMO-1', project: 'DEMO', title: 'Draft', description: '', type: 'feature-split', state: 'done', createdAt: 1,
+      step: { at: 2, started: true, done: true, since: Date.now(), proofs: {}, rounds: {} }, log: [{ at: Date.now(), by: 'engine', text: 'done' }], planTick: { at: 7, skipped: 'docs/plan.md has local changes' } }))
+  })
+  try {
+    await context.grantPermissions(['notifications'], { origin: core.url })
+    await page.clock.install()
+    await core.open(page, '/#/board')
+    await page.evaluate(() => navigator.serviceWorker.ready)
+    const worker = context.serviceWorkers()[0] ?? await context.waitForEvent('serviceworker')
+    const look = async () => { await page.clock.fastForward(10_000); return shownBy(worker) }
+    const missed = (of: string) => pushTo(worker, { title: 'DEMO-1: plan lines not ticked', tag: 'pm-plan-DEMO-1', about: { at: 1, kind: 'plan', of } })
+    await missed('7')
+    await expect(page.getByText('Draft').first()).toBeVisible()
+    for (let i = 0; i < 3; i++) expect(await look()).toEqual(['pm-plan-DEMO-1'])
+    await page.evaluate(() => { location.hash = '#/board?task=DEMO-1' })
+    await expect(page.getByTestId('task-plan-missed')).toHaveText('Plan lines not ticked: docs/plan.md has local changes')
+    await expect.poll(look, { intervals: [500] }).toEqual([])
+    await missed('8')
+    for (let i = 0; i < 3; i++) expect(await look()).toEqual(['pm-plan-DEMO-1'])
   } finally {
     await core.stop()
   }
