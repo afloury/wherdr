@@ -28,7 +28,7 @@ type Deps = CoreAdminDeps & { store: PmStore }
 type Coord = CoordinatorRecord
 const BY = 'engine'
 // Its machine cannot run it now: tried again at the next tick.
-const TRANSIENT = ['unreachable', 'offline', 'busy']
+export const TRANSIENT = ['unreachable', 'offline', 'busy']
 
 // about: the projects of its wake (Wake.asked); one On is enough. A member that left the workspace counts as the coordinator's own.
 function eligible(c: Coord, projects: Project[], setting: string | undefined, about: string[] = [c.project]) {

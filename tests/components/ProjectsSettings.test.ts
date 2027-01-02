@@ -3,7 +3,7 @@ import { mountSuspended, registerEndpoint } from '@nuxt/test-utils/runtime'
 import { getQuery, readBody, setResponseStatus } from 'h3'
 import { nextTick } from 'vue'
 import ProjectsSettings from '~/components/ProjectsSettings.vue'
-import { loadCoordinators, stopWokenCoordinators } from '~/composables/useCoordinators'
+import { loadCoordinators, resumeCoordinators, stopWokenCoordinators } from '~/composables/useCoordinators'
 import { settingsLoaded } from '~/composables/useSyncedSettings'
 import type { CoordinatorView } from '#shared/pm/coordinator'
 import type { PmOverview, Project } from '#shared/pm/project'
@@ -441,6 +441,17 @@ it('the General tab\'s release row: 10 minutes unset, saves a pick alone, keeps 
   mounted = await mountSuspended(ProjectsSettings, { props: { active: true }, route: '/settings?section=projects&project=WEB&tab=general' })
   await vi.waitFor(() => expect((inSheet('pm-name')!.querySelector('input') ?? inSheet('pm-name') as HTMLInputElement as HTMLInputElement).value).toBe('Web'), { timeout: 5000 })
   expect(selectValue(mounted as never, 'pm-release-idle')).toBe('never')
+})
+
+it('turns resuming coordinators after a restart on, off by default, with projects off too (Alfred)', async () => {
+  settingsLoaded.value = true
+  const w = await mountSuspended(ProjectsSettings, { props: { active: true } })
+  mounted = w
+  await vi.waitFor(() => expect(w.get('[data-testid="pm-switch"]').attributes('aria-checked')).toBe('false'))
+  expect(w.get('[data-testid="pm-resume-coordinators"]').attributes('aria-checked')).toBe('false')
+  await w.get('[data-testid="pm-resume-coordinators"]').trigger('click')
+  expect(resumeCoordinators.value).toBe(true)
+  resumeCoordinators.value = false
 })
 
 it('turns waking stopped coordinators on for every project, off by default, once projects are on', async () => {

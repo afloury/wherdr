@@ -1359,6 +1359,32 @@ too), and one you started is never stopped, by your report or
 again until something new wakes it. Not covered: Alfred, and a coordinator
 whose program cannot resume a conversation.
 
+### Resume coordinators after a restart
+
+When herdr-core restarts (a reboot, an update), the coordinators that were
+running stay *Stopped* until you resume each one. *Resume coordinators after a
+restart* (Settings › Projects, off by default) has wherdr take their last
+conversation up again, with the agent that ran it, as *Resume the conversation*
+does. It covers Alfred, also with project management off.
+
+- Alfred comes first, then the others: one start every 30 seconds at most on each
+  machine. None starts while the machine is under the free memory set for it in
+  Settings › Machines (Auto by default), or its swap is nearly full; the project's log says why it waits.
+- Each restart resumes a coordinator once. A start that fails is logged and left
+  to you; one whose machine is out of reach is tried again. A start herdr-core does
+  not confirm is never repeated: its terminal is taken once herdr-core lists it, and
+  until then, or for 2 minutes, any other start is refused.
+- It never opens a new conversation in place of the last one: an omp or Copilot
+  coordinator with no saved session stays stopped, and the log says so.
+- One you stopped, one that stopped again after a wake and one whose agent exited
+  stay stopped. So does one wherdr had not yet seen running with the setting on
+  (it looks every 30 seconds): turning it on never starts those an earlier restart ended.
+- One kept as a shell by *Keep after restart* is left to herdr-core for 5 minutes, then
+  resumed, and the shell is ended.
+
+Not covered: a program that cannot resume a conversation, and a terminal
+herdr-core no longer knows.
+
 ### Who sends a wake
 
 A wake is a message wherdr sends the coordinator; its first line names who

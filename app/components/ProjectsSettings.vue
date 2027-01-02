@@ -61,6 +61,7 @@ async function toggle(on: boolean) {
   finally { busy.value = false }
 }
 const setStopWoken = (on: boolean) => { stopWokenCoordinators.value = on }
+const setResume = (on: boolean) => { resumeCoordinators.value = on }
 // The New sheet on its Project form (read by NewAgentSheet when it opens).
 function addProject() {
   newProjectOpen.value = true
@@ -127,6 +128,14 @@ const noneText = (what: 'project' | 'workspace') => (searching.value ? tl(`No ${
       </span>
       <SettingsSkeleton v-if="!data" kind="switch" />
       <USwitch v-else :model-value="data.enabled" :disabled="busy" size="xl" data-testid="pm-switch" :data-ui-target="data.enabled ? undefined : 'projects.setup'" @update:model-value="v => toggle(v)" />
+    </label>
+    <label class="settings-toggle">
+      <span>
+        <b>{{ tl('Resume coordinators after a restart') }}</b>
+        <small>{{ tl('When herdr-core restarts, the coordinators that were running take their last conversation up again, Alfred first, one at a time on each machine and only while it has the free memory set in Settings › Machines. One you stopped stays stopped. Off, you resume each one yourself.') }}</small>
+      </span>
+      <SettingsSkeleton v-if="!settingsLoaded" kind="switch" />
+      <USwitch v-else :model-value="resumeCoordinators" size="xl" data-testid="pm-resume-coordinators" @update:model-value="setResume" />
     </label>
 
     <template v-if="!data">

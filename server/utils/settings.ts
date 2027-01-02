@@ -1,6 +1,7 @@
 // Settings that follow the user across devices (shared/settings.ts): one
 // file in the data folder, written atomically, one write at a time. Every
 // change is pushed to the open apps over /ws/events.
+import { randomUUID } from 'node:crypto'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { writeFileAtomic } from './atomicWrite'
@@ -61,6 +62,8 @@ export function patchSettings(patch: SettingsPatch | ((now: SettingsMap) => Sett
     const now = await loadSettings(file)
     const { next, changed } = applySettingsPatch(now, typeof patch === 'function' ? patch(now) : patch, opts.onlyMissing)
     if (!Object.keys(changed).length) return next
+    // Turned on: a new period, so that what ran before it was off is never resumed (pmCoordinatorResume.ts).
+    if (changed.resumeCoordinators === '1') next.resumeCoordinatorsPeriod = randomUUID()
     await writeSettings(next, file)
     for (const fn of listeners) {
       try { fn(changed) }

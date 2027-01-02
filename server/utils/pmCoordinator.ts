@@ -35,6 +35,7 @@ import { answeredTask, clearQuestion } from './pmAnswer'
 import { PATH_SETUP, homeOf, machineOn, runTerminal, type CoreAdminDeps } from './coreCreate'
 import { startFailure } from './coreInput'
 import { deliverFirst, queuedFirst, startTurn } from './coordinatorFirst'
+import { adoptLost, alreadyResumed, isResuming } from './pmCoordinatorResume'
 import { CREATE_SCRIPT, WRITE_SCRIPT, exec, launched, startTask } from './pmLaunch'
 import { actionShell } from './pmActions'
 import { SCRIPT } from '../../shared/pm/actions'
@@ -112,7 +113,7 @@ export async function issueToken(store: PmStore, key: string) {
   const token = randomBytes(32).toString('hex')
   // Its settings stay (default agent, autopilot, pending change…); its turn,
   // terminal and agent that ran are the old conversation's.
-  const { turn: _turn, terminal: _terminal, ran: _ran, tokenHash: _hash, ...keep } = (await store.coordinator(key)) ?? {}
+  const { turn: _turn, terminal: _terminal, ran: _ran, tokenHash: _hash, lostStart: _lost, ...keep } = (await store.coordinator(key)) ?? {}
   await store.saveCoordinator({ ...keep, project: key, tokenHash: sha(token).toString('hex') })
   return token
 }
@@ -1004,14 +1005,18 @@ export function coordinatorUrls(here: URL): CoordinatorUrls {
 const OMP_LAST_SESSION = 'f="$1"; case "$f" in "$HOME"/*) n="-${f#"$HOME"/}";; *) n="--${f#/}--";; esac; n=$(printf %s "$n" | tr "/\\\\:" "---"); ls -t "$HOME/.omp/agent/sessions/$n"/*.jsonl 2>/dev/null | head -n 1'
 
 // When a project coordinator starts: its files, a new token, how to start it.
-export async function prepareCoordinator(deps: Deps, key: string, program: CoordinatorProgram, urls: CoordinatorUrls, resumeAsked = false, model?: string) {
+export async function prepareCoordinator(deps: Deps, key: string, program: CoordinatorProgram, urls: CoordinatorUrls, resumeAsked = false, model?: string, only = false) {
   const { p, local, on, folder, first, v2, none } = await writeRoleFiles(deps, key)
   const url = local ? urls.local : urls.remote
   if (!url) throw new HerdrError('unreachable', 'The project\'s machine cannot reach this wherdr: publish it on your tailnet first (Settings › Phone)')
+  let session: string | undefined
+  if (resumeAsked && (program === 'omp' || program === 'copilot')) {
+    const r = await exec(deps, on, program === 'omp' ? OMP_LAST_SESSION : COPILOT_LAST_SESSION, [folder])
+    session = r.out || undefined
+    if (only && !session) throw r.code === 0 ? new HerdrError('not_found', 'its folder has no conversation to resume') : new HerdrError('unreachable', 'its last conversation could not be looked for')
+  }
   const token = await issueToken(deps.store, key)
   if (key === MAIN) await issueAlfredToken(deps.store, folder!)
-  let session: string | undefined
-  if (resumeAsked && (program === 'omp' || program === 'copilot')) session = (await exec(deps, on, program === 'omp' ? OMP_LAST_SESSION : COPILOT_LAST_SESSION, [folder])).out || undefined
   // omp (Copilot) with no session file yet (stuck before its first reply): a new conversation, so a restart still unblocks it.
   const resume = resumeAsked && ((program !== 'omp' && program !== 'copilot') || !!session)
   // Alfred starts with its greeting (startPrompt); a resumed conversation had it already.
@@ -1026,12 +1031,17 @@ export async function prepareCoordinator(deps: Deps, key: string, program: Coord
 // first: messages it gets once ready, after its own start prompt.
 // resume: its last conversation again (after its machine restarted, say), with
 // the agent that ran it, instead of a new one.
+// only: never a new conversation when there is none to resume. stopped: the ended terminal a Resume was asked for.
 // woken: a wake starts it, so it stops again after it (pmCoordinatorRest.ts).
 // user: `first` is the user's own message.
-type StartAgent = { program?: unknown, model?: unknown, resume?: unknown }
-export async function startCoordinator(deps: Deps, key: unknown, agent: StartAgent, urls: CoordinatorUrls, first: string[] = [], user = false) {
+type StartAgent = { program?: unknown, model?: unknown, resume?: unknown, only?: true, stopped?: unknown }
+export async function startCoordinator(deps: Deps, key: unknown, agent: StartAgent, urls: CoordinatorUrls, first: string[] = [], user = false): Promise<{ terminal: string, folder?: string }> {
   if (typeof key !== 'string') throw new HerdrError('not_found', 'Unknown project')
-  return coordinatorLock(key, () => startCoordinatorHeld(deps, key, agent, urls, first, undefined, user))
+  const behind = isResuming(key)
+  return coordinatorLock(key, async () => {
+    const terminal = agent.resume === true && !first.length ? await alreadyResumed(deps, key, behind, agent.stopped) : undefined
+    return terminal ? { terminal } : startCoordinatorHeld(deps, key, agent, urls, first, undefined, user)
+  })
 }
 type Woken = Omit<WokenBy, 'terminal' | 'userAt'>
 
@@ -1053,6 +1063,8 @@ export async function startCoordinatorHeld(deps: Deps, key: string, agent: Start
   const projects = await deps.store.projects()
   const ws = coordinatorKey(key, projects)
   if (ws !== key) throw new HerdrError('refused', `${key} is a member of workspace ${ws}, whose coordinator handles its tasks: it has none of its own`)
+  // One that did start after all is replaced below, never left beside this one; refused while that is not known.
+  await adoptLost(deps, key)
   const before = await deps.store.coordinator(key)
   const resumeAsked = agent.resume === true
   if (resumeAsked && !before?.ran) throw new HerdrError('bad_input', 'No conversation to resume: start a new one')
@@ -1063,7 +1075,7 @@ export async function startCoordinatorHeld(deps: Deps, key: string, agent: Start
   if (!canRunCoordinator(a.program, key)) throw new HerdrError('bad_input', BAD_PROJECT_AGENT)
   const { program } = a
   if (resumeAsked && !canResume(program)) throw new HerdrError('bad_input', 'Only a Claude, Codex, omp, OpenCode, Kilo, Gemini, Qwen or Copilot conversation can be resumed: start a new one')
-  const c = await prepareCoordinator(deps, key, program, urls, resumeAsked, a.model)
+  const c = await prepareCoordinator(deps, key, program, urls, resumeAsked, a.model, agent.only)
   const { resume } = c
   // What the user applied on its cards while it did not run, said once (a resume too).
   const notes = cardNotesMessage(before)

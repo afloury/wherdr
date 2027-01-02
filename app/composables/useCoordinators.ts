@@ -25,6 +25,8 @@ export const coordinatorsShow = ref<CoordinatorShow>(import.meta.client ? readCo
 watch(coordinatorsShow, (v) => { if (v === 'all') safeStorage.remove('coordinatorsShow'); else safeStorage.set('coordinatorsShow', v) })
 // A wake starts a stopped coordinator, which stops again after it (Settings › Projects); a project may choose otherwise (stopsWoken).
 export const stopWokenCoordinators = syncedRef('stopWokenCoordinators', flag.read(false), flag.write)
+// The coordinators a herdr-core restart ended, Alfred included, resume by themselves (Settings › Projects).
+export const resumeCoordinators = syncedRef('resumeCoordinators', flag.read(false), flag.write)
 // The removed ACT · IDL · HID toggles kept their state here: forgotten.
 if (import.meta.client) { try { localStorage.removeItem('coordinatorGroups') } catch { /* storage unavailable */ } }
 let loading: Promise<void> | null = null
@@ -173,7 +175,9 @@ export const coordinatorMismatch = (c: CoordinatorView) => !!coordinatorPane(c) 
 // unless one is given), or its last one resumed, then its pane once herdr-core shows it.
 export async function launchCoordinator(project: string, agent?: CoordinatorAgent | 'resume') {
   const c = coordinators.value.find(x => x.project === project)
-  const how = agent === 'resume' ? { resume: true } : agent ?? (c ? coordinatorAgent(c) : undefined)
+  // The ended terminal this page shows: one resumed since is not started twice. Alfred's own view: with projects off, he is in no list.
+  const stopped = project === MAIN ? (alfredPane.value ? undefined : alfred.value?.terminal) : c && !coordinatorPane(c) ? c.terminal : undefined
+  const how = agent === 'resume' ? { resume: true, ...(stopped ? { stopped } : {}) } : agent ?? (c ? coordinatorAgent(c) : undefined)
   const { [project]: _before, ...others } = coordinatorStartErrors.value
   coordinatorStartErrors.value = others
   let terminal: string
