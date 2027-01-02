@@ -222,7 +222,7 @@ describe('resume and first message', () => {
     t = setup(() => ({ address: 't3' }))
     await coreCreate(t.deps, { kind: 'codex', cwd: '/home/u', resume: true })
     // Codex: its update check off, and a line that keeps the terminal when an update ends it.
-    expect(t.runs()[0]![1].line).toContain(`'codex' '-c' 'check_for_update_on_startup=false' 'resume' '--last'; s=$?;`)
+    expect(t.runs()[0]![1].line).toContain(`'codex' '-c' 'check_for_update_on_startup=false' 'resume' '--last' ); s=$?;`)
     t = setup(() => ({ address: 't3' }))
     await coreCreate(t.deps, { kind: 'claude', cwd: '/home/u' })
     expect(t.runs()[0]![1].line).toMatch(/exec claude$/)

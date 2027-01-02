@@ -57,7 +57,7 @@ const ready = ref<Record<string, string>>({}) // each other machine's last readi
 const loaded = ref(false)
 const error = ref('')
 const busy = ref('')
-const form = reactive({ name: '', coordinatorName: '', key: '', color: '', base: '', branchName: '', commitMessage: '', onStateCommand: '', onStateEvents: ['done'] as string[], onStateRepeat: false, archiveAfter: '', releaseIdle: String(DEFAULT_RELEASE_IDLE_MIN), deleteBranch: true, agent: '', model: '', reviewAgent: '', reviewModel: '', fallbackAgent: '', fallbackModel: '', reviewFallbackAgent: '', reviewFallbackModel: '', reach: {} as Record<string, string>, stopWoken: 'default' as 'default' | 'on' | 'off' })
+const form = reactive({ name: '', coordinatorName: '', key: '', color: '', base: '', branchName: '', commitMessage: '', onStateCommand: '', onStateEvents: ['done'] as string[], onStateRepeat: false, archiveAfter: '', rebuildableCleanupAfter: '0', releaseIdle: String(DEFAULT_RELEASE_IDLE_MIN), deleteBranch: true, agent: '', model: '', reviewAgent: '', reviewModel: '', fallbackAgent: '', fallbackModel: '', reviewFallbackAgent: '', reviewFallbackModel: '', reach: {} as Record<string, string>, stopWoken: 'default' as 'default' | 'on' | 'off' })
 const others = computed(() => (props.projects ?? []).filter(x => x.key !== p.value.key))
 // The sheet's latest copy of the project (a save answers before the prop follows).
 const last = shallowRef(props.project)
@@ -86,7 +86,7 @@ async function load(x = p.value) {
   loaded.value = true
 }
 // A workspace's base, branch name, archive delay and delete-branch are in its shared settings (liftShared).
-const fill = (raw: Project, prefs: Prefs, x = liftShared(raw)) => Object.assign(form, { name: x.name, coordinatorName: x.coordinatorName ?? '', key: shownKey(x), color: x.color ?? '', base: x.base ?? '', branchName: x.branchName ?? '', commitMessage: (x.kind === 'workspace' ? x.shared?.commitMessage : x.commitMessage) ?? '', ...onStateForm(x.kind === 'workspace' ? x.shared?.onStateChange : x.onStateChange), archiveAfter: String(archiveDays(x)), releaseIdle: String(x.releaseIdleMinutes ?? DEFAULT_RELEASE_IDLE_MIN), stopWoken: x.stopWoken === undefined ? 'default' : x.stopWoken ? 'on' : 'off', deleteBranch: x.deleteBranch !== false, agent: prefs.agent ?? '', model: prefs.model ?? '', reviewAgent: prefs.reviewAgent ?? '', reviewModel: prefs.reviewModel ?? '', fallbackAgent: prefs.fallbackAgent ?? '', fallbackModel: prefs.fallbackModel ?? '', reviewFallbackAgent: prefs.reviewFallbackAgent ?? '', reviewFallbackModel: prefs.reviewFallbackModel ?? '', reach: Object.fromEntries((x.reach ?? []).map(r => [r.project, r.level])) })
+const fill = (raw: Project, prefs: Prefs, x = liftShared(raw)) => Object.assign(form, { name: x.name, coordinatorName: x.coordinatorName ?? '', key: shownKey(x), color: x.color ?? '', base: x.base ?? '', branchName: x.branchName ?? '', commitMessage: (x.kind === 'workspace' ? x.shared?.commitMessage : x.commitMessage) ?? '', ...onStateForm(x.kind === 'workspace' ? x.shared?.onStateChange : x.onStateChange), archiveAfter: String(archiveDays(x)), rebuildableCleanupAfter: String(x.rebuildableCleanup?.days ?? 0), releaseIdle: String(x.releaseIdleMinutes ?? DEFAULT_RELEASE_IDLE_MIN), stopWoken: x.stopWoken === undefined ? 'default' : x.stopWoken ? 'on' : 'off', deleteBranch: x.deleteBranch !== false, agent: prefs.agent ?? '', model: prefs.model ?? '', reviewAgent: prefs.reviewAgent ?? '', reviewModel: prefs.reviewModel ?? '', fallbackAgent: prefs.fallbackAgent ?? '', fallbackModel: prefs.fallbackModel ?? '', reviewFallbackAgent: prefs.reviewFallbackAgent ?? '', reviewFallbackModel: prefs.reviewFallbackModel ?? '', reach: Object.fromEntries((x.reach ?? []).map(r => [r.project, r.level])) })
 // The On state change command and its events (none set: done ticked, for a first command).
 const onStateForm = (o?: OnStateChange) => ({ onStateCommand: o?.command ?? '', onStateEvents: o ? [...o.events] : ['done'], onStateRepeat: o?.repeatWaits === true })
 const onStateBody = () => ({ command: form.onStateCommand, events: form.onStateEvents, ...(form.onStateRepeat && form.onStateEvents.includes('waits') ? { repeatWaits: true } : {}) })
@@ -105,6 +105,7 @@ const setupBody = () => ({ copy: paths(setup.copy), share: setup.noShare ? [] : 
 // Workspace instructions files (workspace.ts), on a workspace or a member:
 // inherit (the workspace's, or on a workspace the default), off ([]), or these files.
 const wsKind = computed(() => (p.value.kind === 'workspace' ? 'workspace' : p.value.workspace ? 'member' : ''))
+const hasRepository = computed(() => wsKind.value !== 'workspace' && p.value.git !== false)
 // rootSkills: the root's .claude/skills in its members' worktrees (a workspace's only).
 const instr = reactive({ instrMode: 'inherit', instrFiles: '', rootSkills: 'default' })
 const fillInstr = (x: Project) => {
@@ -157,8 +158,8 @@ const nest = (o: Record<string, unknown>) => {
   return out
 }
 const fields = () => {
-  const { name, coordinatorName, key: _k, color: _c, base, branchName, commitMessage, onStateCommand: _oc, onStateEvents: _oe, onStateRepeat: _or, archiveAfter, releaseIdle, deleteBranch, reach, stopWoken, ...prefs } = form
-  return { name, coordinatorName, base, branchName, commitMessage, onStateChange: onStateBody(), archiveAfter: Number(archiveAfter), releaseIdleMinutes: releaseIdle === 'never' ? 'never' : Number(releaseIdle), deleteBranch, ...flat('reach', Object.fromEntries([...Object.keys(sentWas).filter(k => k.startsWith('reach.')).map(k => k.slice(6)), ...Object.keys(reach)].map(k => [k, reach[k] ?? '']))), ...(workflow.value ? { ...flat('prefs', prefs), ...flat('worktree', setupBody()) } : {}), ...(wsKind.value ? { instructionsFiles: instrBody() } : {}), ...(wsKind.value === 'workspace' ? { rootSkills: instr.rootSkills !== 'off' } : {}), ...(wsKind.value === 'member' ? { stopWoken: stopWoken === 'default' ? null : stopWoken === 'on' } : {}) } as Record<string, unknown>
+  const { name, coordinatorName, key: _k, color: _c, base, branchName, commitMessage, onStateCommand: _oc, onStateEvents: _oe, onStateRepeat: _or, archiveAfter, rebuildableCleanupAfter, releaseIdle, deleteBranch, reach, stopWoken, ...prefs } = form
+  return { name, coordinatorName, base, branchName, commitMessage, onStateChange: onStateBody(), archiveAfter: Number(archiveAfter), ...(hasRepository.value ? { rebuildableCleanupAfter: Number(rebuildableCleanupAfter) } : {}), releaseIdleMinutes: releaseIdle === 'never' ? 'never' : Number(releaseIdle), deleteBranch, ...flat('reach', Object.fromEntries([...Object.keys(sentWas).filter(k => k.startsWith('reach.')).map(k => k.slice(6)), ...Object.keys(reach)].map(k => [k, reach[k] ?? '']))), ...(workflow.value ? { ...flat('prefs', prefs), ...flat('worktree', setupBody()) } : {}), ...(wsKind.value ? { instructionsFiles: instrBody() } : {}), ...(wsKind.value === 'workspace' ? { rootSkills: instr.rootSkills !== 'off' } : {}), ...(wsKind.value === 'member' ? { stopWoken: stopWoken === 'default' ? null : stopWoken === 'on' } : {}) } as Record<string, unknown>
 }
 const snap = (o: Record<string, unknown>) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, JSON.stringify(v)]))
 let sentWas: Record<string, string> = {}
@@ -217,8 +218,10 @@ async function run(what: string, fn: () => Promise<unknown>) {
   catch (e) { error.value = (e as Error).message }
   finally { busy.value = '' }
 }
-// How long a done task stays in Done before it is archived.
-const archiveItems = ARCHIVE_DAYS.map(d => ({ label: d ? tl(`${d} day${d > 1 ? 's' : ''}`) : tl('Never'), value: String(d) }))
+// Archive and rebuildable cleanup use the same day presets.
+const delayItems = (off: string) => ARCHIVE_DAYS.map(d => ({ label: d ? tl(`${d} day${d > 1 ? 's' : ''}`) : off, value: String(d) }))
+const archiveItems = delayItems(tl('Never'))
+const rebuildableCleanupItems = delayItems(tl('Off'))
 // How long idle agents are kept while a task waits for you: presets, plus a stored value that is none of them.
 const RELEASE_PRESETS = [5, 10, 15, 30, 60, 120, 240, 480, 1440]
 const releaseItems = computed(() => [
@@ -431,6 +434,15 @@ async function remove() {
             <small v-if="auto.errors.archiveAfter" class="form-error pm-field-error" role="alert">{{ t(auto.errors.archiveAfter) }}</small>
             <small class="muted">{{ tl('A done task leaves the Done column after this time; the column\'s footer lists archived tasks. Its branch, PR and log stay.') }}</small>
           </span>
+
+          <template v-if="hasRepository">
+            <span class="field-label">{{ tl('Remove rebuildable folders after') }}<SavedMark :s="auto.state.rebuildableCleanupAfter" /></span>
+            <span class="pm-field">
+              <USelect v-model="form.rebuildableCleanupAfter" :items="rebuildableCleanupItems" size="lg" class="pm-base-pick min-h-[44px]" :aria-label="tl('Remove rebuildable folders after')" data-testid="pm-rebuildable-cleanup-after" />
+              <small v-if="auto.errors.rebuildableCleanupAfter" class="form-error pm-field-error" role="alert">{{ t(auto.errors.rebuildableCleanupAfter) }}</small>
+              <small class="muted">{{ tl('Removes only ignored folders listed under Folders to share, such as node_modules, from finished tasks whose worktrees are kept. Only tasks that finish after you turn this on or shorten the delay are eligible.') }}</small>
+            </span>
+          </template>
 
           <span class="field-label">{{ tl('Release idle agents after') }}<SavedMark :s="auto.state.releaseIdle" /></span>
           <span class="pm-field">

@@ -6,6 +6,7 @@ import { posix as px } from 'node:path'
 import { CoreError } from './core'
 import { asksTrust } from './coreScreen'
 import { HerdrError } from './herdr'
+import { withSessionOwner } from './sessionLaunch'
 import { programRuns } from '../../shared/coreInventory'
 import { failure } from './coreInput'
 import { AGENT_KINDS, RESUME_ARGS } from './env'
@@ -220,7 +221,7 @@ export async function sendAfterDialog(deps: CoreAdminDeps, address: string, text
 }
 
 // Codex runs in a line that keeps its terminal when an update ends it (shared/codexLaunch.ts).
-const launchLine = (kind: string, args: string[]) => (kind === 'codex' ? codexLine(args) : `exec ${[kind, ...args].join(' ')}`)
+const launchLine = (kind: string, args: string[]) => (kind === 'codex' ? codexLine(args) : [withSessionOwner(kind, kind, { resumes: args.length > 0 }), ...args].join(' '))
 
 export interface CreateBody { kind?: unknown, machine?: unknown, cwd?: unknown, name?: unknown, workspace?: unknown, prompt?: unknown, resume?: unknown, beside?: unknown, run?: unknown, size?: unknown }
 
