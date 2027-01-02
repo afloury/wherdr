@@ -1,4 +1,5 @@
-import { internalBack, isDetailRoute, LAST_VIEW_KEY } from '~/utils/viewHistory'
+import { takeBackLostEntries } from '~/composables/useSheetBack'
+import { internalBack, isDetailRoute, LAST_VIEW_KEY, reachableState } from '~/utils/viewHistory'
 
 export default defineNuxtPlugin((app) => {
   const router = useRouter()
@@ -8,6 +9,10 @@ export default defineNuxtPlugin((app) => {
   function onPop(event: PopStateEvent) {
     // A new native hash link has no router state. Entries already visited by
     // this app do: leave their back/forward metadata alone on history pops.
+    // Vue Router normalizes a new entry by replacing it, inheriting the previous
+    // position: advance it first.
+    const state = router.options.history.state
+    if (event.state === null && typeof state.position === 'number') state.position++
     hashEntry = !desk.value && event.state === null ? {
       from: router.currentRoute.value.fullPath,
       to: router.resolve(location.hash.slice(1) || '/').fullPath,
@@ -34,10 +39,14 @@ export default defineNuxtPlugin((app) => {
     await nextTick()
     document.querySelector('#home .scroll')?.scrollTo({ top: home.scroll })
   })
-  app.hook('app:mounted', () => {
+  app.hook('app:mounted', async () => {
     // Capture the predecessor before Vue Router handles this native entry.
     window.addEventListener('popstate', onPop, { capture: true })
-    const router = useRouter()
+    await takeBackLostEntries()
+    // The page under a lost window has its own state, not read at start
+    // (router.options.ts): its predecessor may be gone too.
+    const stack = router.options.history
+    if (reachableState(history.state) !== history.state) stack.replace(stack.location, { back: null })
     const route = router.currentRoute.value
     if (desk.value || !isDetailRoute(route.path) || internalBack(history.state?.back)) return
     // A cold notification or direct link has no app screen behind it. Put Home

@@ -5,9 +5,9 @@
 // When it belongs to a set (message with several images): ← → keys, swipe (not
 // zoomed) or the side buttons go through all of them, with a counter. A tap
 // outside the image, the close button or Escape closes it; on the phone, so do a
-// swipe down (not zoomed) and the back gesture (its own history entry). In body,
+// swipe down (not zoomed) and the back gesture (useSheetBack.ts). In body,
 // so it also covers a window (a task's screenshots open it from a sheet), and
-// closing it never closes that window (the root's pointerdown, the history entry).
+// closing it never closes that window (the root's pointerdown, its own entry).
 import { useMediaQuery } from '@vueuse/core'
 import { PHONE_QUERY } from '~/utils/layoutMode'
 import { canPan, clampView, fitScale, fitView, isZoomed, toggleZoom, wheelFactor, ZOOM_STEP, zoomAt, zoomBounds } from '~/utils/imageZoom'
@@ -198,33 +198,21 @@ function stopGesture(e: Event) { if (lightboxSrc.value) e.preventDefault() }
 
 watch(lightboxSrc, () => { img.value = null; pointers.clear(); gesture = null; lastTap = null; closeOnClick = false })
 
-// Phone: the viewer has its own history entry (same URL), so the back gesture
-// closes it and not the sheet or the screen under it. Vue Router does not see
-// that entry: its listeners are paused for the pop that leaves it (an internal
-// RouterHistory method, absent from its types; without it, that pop is a same-URL
-// navigation). Closed any other way, the entry is taken back.
-const ENTRY = 'wherdrImageViewer'
+// Phone: the back gesture closes the viewer, not the sheet or the screen under it.
+// Fixed at open, as for a sheet: a rotation does not take its entry away.
 const phone = useMediaQuery(PHONE_QUERY)
-const routerHistory = useRouter().options.history as { pauseListeners?: () => void }
-const onEntry = () => Boolean(history.state?.[ENTRY])
-watch(() => Boolean(lightboxSrc.value), (shown) => {
-  if (shown && phone.value && !onEntry()) {
-    history.pushState({ ...history.state, [ENTRY]: true }, '')
-    routerHistory.pauseListeners?.()
-  } else if (!shown && onEntry()) history.back()
-})
-function onPop() { if (lightboxSrc.value && !onEntry()) close() }
+const takesBack = ref(false)
+watch(() => Boolean(lightboxSrc.value), (shown) => { takesBack.value = shown && phone.value })
+useSheetBack(() => takesBack.value, close)
 
 onMounted(() => {
   window.addEventListener('keydown', onKey, true)
   window.addEventListener('resize', onResize)
-  window.addEventListener('popstate', onPop)
   document.addEventListener('gesturestart', stopGesture)
 })
 onUnmounted(() => {
   window.removeEventListener('keydown', onKey, true)
   window.removeEventListener('resize', onResize)
-  window.removeEventListener('popstate', onPop)
   document.removeEventListener('gesturestart', stopGesture)
 })
 </script>
