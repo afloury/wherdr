@@ -67,6 +67,23 @@ it('jumps across a reply-only page to the previous question and back to the newe
   } finally { w.unmount() }
 })
 
+it('keeps the selected question when scrolling up prepends an earlier one', async () => {
+  jumpMyMessages.value = true
+  const { w } = await mount(q => q.before === '1' ? page(0, 'Earlier question.') : tail('opaque-tail', 1))
+  try {
+    const selected = () => w.find('.my-flash').text()
+    await w.get('.my-prev').trigger('click')
+    await expect.poll(selected).toContain('The latest question.')
+    await w.get('.chat').trigger('scroll')
+    await expect.poll(() => w.find('.chat').text()).toContain('Earlier question.')
+    expect(selected()).toContain('The latest question.')
+    await expect.poll(() => w.get('.my-prev').attributes('disabled')).toBeUndefined()
+    expect(w.get('.my-next').attributes('disabled')).toBeDefined()
+    await w.get('.my-prev').trigger('click')
+    await expect.poll(selected).toContain('Earlier question.')
+  } finally { w.unmount() }
+})
+
 it('reloads the tail when a daemon cursor expired, then pages from the new cursor', async () => {
   let expired = false
   const { w, older } = await mount((q) => {

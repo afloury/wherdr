@@ -11,6 +11,7 @@ const props = defineProps<{
   list: HTMLElement
   more: boolean
   hidden: number
+  olderCount: number
   busy: boolean
   loadOlder: () => Promise<boolean>
   reveal: (index: number) => Promise<void>
@@ -99,12 +100,27 @@ function measure() {
   if (desktopRail.value) gaps.value = railWeights(messages, rows, props.hidden, box.scrollHeight)
   update()
 }
-watch([() => props.messages, () => props.hidden, jumpMyMessages, pinMyMessage, desktopRail, needsPositions], measure, { flush: 'post' })
+// A prepend renumbers equal role/timestamp keys (including missing times).
+// The selected question keeps its distance from the end, not its DOM node.
+watch([() => props.olderCount, () => props.messages, () => props.hidden, jumpMyMessages, pinMyMessage, desktopRail, needsPositions],
+  ([count, messages], [before, old]) => {
+    if (count > before && selected !== null) {
+      const index = old.findIndex(m => m.key === selected)
+      selected = index < 0 ? null : messages.at(index - old.length)?.key ?? null
+      if (flash) {
+        flash.classList.remove('my-flash')
+        flash = selected === null ? null : bubble(selected)
+        flash?.classList.add('my-flash')
+      }
+    }
+    measure()
+  }, { flush: 'post' })
 watch([() => props.more, trackMark], update, { flush: 'post' })
 onMounted(measure)
 function cancel() {
   pending++
   selected = null
+  clearFlash()
   controls.value?.close()
   update()
 }
@@ -117,6 +133,9 @@ function clearFlash() {
 }
 onBeforeUnmount(() => { pending++; clearFlash() })
 
+function bubble(key: string) {
+  return props.list.querySelector<HTMLElement>(`.msg-user-wrap[data-hit-key="${CSS.escape(key)}"]`)
+}
 async function jump(key: string) {
   const request = ++pending
   controls.value?.close()
@@ -124,7 +143,7 @@ async function jump(key: string) {
   if (i === undefined) return
   await props.reveal(props.messages[i]!.index)
   if (request !== pending) return
-  const target = props.list.querySelector<HTMLElement>(`.msg-user-wrap[data-hit-key="${CSS.escape(key)}"]`)
+  const target = bubble(key)
   if (!target) return
   emit('jump')
   selected = key

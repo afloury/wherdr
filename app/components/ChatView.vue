@@ -192,16 +192,18 @@ const atEnd = (b: HTMLElement) => b.scrollHeight - b.scrollTop - b.clientHeight 
 // To the end, remembered at once: a scroll up right after is still seen as one.
 const pin = (b: HTMLElement) => { b.scrollTop = b.scrollHeight; lastTop = b.scrollTop }
 function scrollToEnd(force: boolean) {
+  if (force) messageNav.value?.cancel()
+  if (force || (!held && stick)) followEnd()
+}
+// Following a growing reply is not a request to leave the message picker.
+function followEnd() {
   const b = box.value
   if (!b) return
-  if (force || (!held && stick)) {
-    if (force) messageNav.value?.cancel()
-    stick = true
-    held = false
-    // At once (no frame of a conversation opened at its top), and again once laid out.
-    pin(b)
-    requestAnimationFrame(() => { if (!unmounted && stick && !held && box.value === b) pin(b) })
-  }
+  stick = true
+  held = false
+  // At once (no frame of a conversation opened at its top), and again once laid out.
+  pin(b)
+  requestAnimationFrame(() => { if (!unmounted && stick && !held && box.value === b) pin(b) })
 }
 // Updates the conversation while keeping the current reading position: stuck to the bottom if
 // we were there (or on first display), otherwise at the same place.
@@ -234,7 +236,7 @@ async function apply(update: () => void, keepScroll = false) {
     stick = false
     box.value.scrollTop = restoreTop
   }
-  else if (!keepScroll && (wasNear || first)) scrollToEnd(true)
+  else if (!keepScroll && (wasNear || first)) followEnd()
 }
 // Opened on a search result: that is what we show.
 let restoring = typeof route.query.hit !== 'string'
@@ -2248,7 +2250,7 @@ defineExpose({ scrollToEnd, reload: () => setTimeout(loadChat, 400), focusSearch
   <div class="chat-wrap" data-wherdr="conversation">
     <MyMessageNavigator v-if="navigationOn && box && listEl" ref="messageNav" :messages="myMessages"
       :box="box" :list="listEl" :hidden="hiddenBlocks" :more="!readOnly && chat.olderCursor > 0"
-      :busy="olderBusy" :load-older="previousPage" :reveal="revealMessage" @jump="leaveEnd" />
+      :busy="olderBusy" :older-count="chat.older.length" :load-older="previousPage" :reveal="revealMessage" @jump="leaveEnd" />
     <OfflineNote v-if="readOnly || netDown" :label="readOnly ? t('Offline reading') : undefined" :at="savedAt" />
     <OfflineNote v-else-if="isStale(misses) && !connecting" :label="t('Conversation not up to date — reconnecting…')" />
     <ConnectingTag />
